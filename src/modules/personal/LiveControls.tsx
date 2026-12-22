@@ -45,12 +45,12 @@ export function PauseLive({pool}:{pool?:string}){
   </div>;
 }
 
-export function LiveMode({item}:{item:LivePool}){
+export function LiveMode({item,restriction}:{item:LivePool;restriction?:string}){
   const {refresh}=useLive();
   const [busy,setBusy]=useState(false),[error,fail]=useState(""),[warnings,setWarnings]=useState<string[]>([]);
   async function enable(){
     const accounts=item.accounts.map(id=>"#"+id).join("、");
-    if(!window.confirm("为账户 "+accounts+" 所属资金开启实盘？\n仅持续委托可以按当前账户仓位与止损边界向交易所真实下单。"))return;
+    if(!window.confirm("为账户 "+accounts+" 所属资金开启实盘？\n"+(restriction??"仅持续委托可以按当前账户仓位与止损边界向交易所真实下单。")))return;
     setBusy(true);fail("");setWarnings([]);
     try{
       const result=await get<{warnings?:string[]}>("live",{action:"save",pool:item.pool,enabled:true,confirmed:true,revision:item.revision});
@@ -59,7 +59,7 @@ export function LiveMode({item}:{item:LivePool}){
     finally{setBusy(false);refresh();}
   }
   return <div className="tx-mode">
-    <strong>{item.enabled?"实盘已开启":"观察模式"}</strong>
+    <strong>{item.enabled?"账户实盘已开":"账户实盘已关"}</strong>
     {item.enabled?<PauseLive pool={item.pool}/>:item.supported?
       <button type="button" disabled={busy} onClick={()=>void enable()}>{busy?"核对交易权限…":"开启实盘"}</button>:
       <small>当前连接仅支持观察</small>}

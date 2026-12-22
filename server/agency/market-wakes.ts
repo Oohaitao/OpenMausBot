@@ -1,0 +1,82 @@
+import type { Mandate, MarketHit, Work } from "../../shared/agency.ts";
+import type { Host } from "./host.ts";
+import {current, receipt, type Ledger} from "./ledger.ts";
+
+type Result = {changed:boolean; hit?:MarketHit & {inputs?:unknown[]}; through?:number;
+  revision?:string; gaps?:string[]; unchanged?:boolean};
+
+const available=(m:Mandate,w:Work)=>m.status==="active" && w.revision===current(m).version && !w.stage &&
+  w.state==="waiting" && !w.dependency && !w.dependencies?.length && !!w.wake;
+
+export function marketWakes(ledger:Ledger,host:Host){
+  const retries=new Map<string,number>();
+  return async (m:Mandate,now:number)=>{
+    const tasks:Work[]=[], due:Work[]=[];
+    const entries=m.work.filter(w=>available(m,w));
+    const probes=entries.flatMap(w=>{
+      const c=w.wake!,context=w.wakeScope??current(m).profile.market;
+      if(c.kind==="time" && c.at && c.at<=now || c.deadline && c.deadline<=now){
+        due.push(w);
+        return [];
+      }
+      if(!context || !m.owner || !["price","bar","condition"].includes(c.kind) || (retries.get(w.id)??0)>now)return [];
+      const after=Math.max(Math.floor((w.wakeAfter??w.at)/1000),w.checkedThrough??0);
+      if(Math.floor(now/1000/context.interval)<=Math.floor(after/context.interval))return [];
+      tasks.push(w);
+      retries.set(w.id,now+30_000);
+      return [{context,after,revision:w.probeRevision,threshold:c.kind==="price"?
+        {product:c.product,direction:c.direction,price:c.price}:c.kind==="condition"?
+        {product:c.product,rule:c.rule,and:c.and}:undefined}];
+    });
+    let changed=false;
+    if(probes.length && m.owner){
+      let results:Result[]=[];
+      try {
+        results=await host.tool<Result[]>(m.owner,"changed-batch",{probes});
+        if(results.length!==tasks.length)throw new Error("监控结果数量不一致");
+      } catch {
+        results=tasks.map(()=>({changed:false,gaps:["行情监控暂不可用"]}));
+      }
+      for(const [i,w] of tasks.entries()){
+        const result=results[i];
+        if(!available(m,w) || result.unchanged)continue;
+        const problem=result.gaps?.join("、")||undefined;
+        const through=result.gaps?.some(g=>!g.endsWith(":INCOMPLETE_WINDOW"))?undefined:result.through;
+        if(result.revision!==w.probeRevision || w.probeGap!==problem || through && through>(w.checkedThrough??0)){
+          w.probeRevision=result.revision;w.probeGap=problem;changed=true;
+          if(through)w.checkedThrough=Math.max(through,w.checkedThrough??0);
+        }
+        if(!result.changed || !result.hit)continue;
+        const {inputs,...hit}=result.hit;
+        const evidence=ledger.artifact({request:probes[i],hit,inputs,gaps:result.gaps,observedAt:now});
+        w.hit={...hit,evidence};
+        // A delayed or revised hit can start research, never replay stale execution.
+        if(hit.close_at+probes[i].context.interval<=now/1000 || problem)w.observationOnly=true;
+        due.push(w);
+      }
+    }
+    for(const w of due){
+      if(!available(m,w))continue;
+      changed=true;
+      retries.delete(w.id);
+      const hit=w.hit;
+      const same=hit && m.work.find(a=>a!==w && a.revision===w.revision && a.state==="ready" && !a.snapshot &&
+        !a.dependency && !a.dependencies?.length && a.wake && a.hit?.product===hit.product &&
+        a.hit.close_at===hit.close_at && a.hit.version===hit.version && a.hit.available_at===hit.available_at &&
+        !!a.observationOnly===!!w.observationOnly && a.topic===w.topic && a.question===w.question &&
+        (a.topic || a.question || a.original && a.original===w.original) &&
+        a.wakeScope?.pool===w.wakeScope?.pool &&
+        a.wakeScope?.interval===w.wakeScope?.interval);
+      if(same){
+        (same.alsoTriggered??=[]).push({work:w.id,topic:w.topic,question:w.question,reason:w.task,hit});
+        w.state="done";w.finished=now;
+        receipt(m,same,{kind:"event",action:w.wake!.reason,status:"triggered",ref:w.id,result:hit?.evidence});
+        receipt(m,w,{kind:"event",action:"合并同一问题和时点的唤醒",status:"reused",ref:same.id,result:hit?.evidence});
+      } else {
+        w.state="ready";
+        receipt(m,w,{kind:"event",action:w.wake!.reason,status:"triggered",ref:w.original,result:hit?.evidence});
+      }
+    }
+    if(changed)ledger.save(m);
+  };
+}

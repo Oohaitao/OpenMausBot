@@ -1,6 +1,7 @@
 import type { Mandate, Observation, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
+import { methodCandidates } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
@@ -108,7 +109,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           items:info.items.map(({id,title,source_domain,source_url,published_at,available_at,correction,duplicate_of})=>
             ({id,title,source_domain,source_url,published_at,available_at,correction,duplicate_of}))});
       } else {
-        const data=expanded?raw:digestResult(raw);
+        const data=expanded?raw:digestResult(raw,item.stage==="program" || item.stage==="fields"?6000:12_000);
         results.push({...head,data});
       }
       if(expanded)shown[item.id]=results.pop();
@@ -127,18 +128,32 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const recall=await memory.prepare(m,w,obs);
     if(!ready(m,w))throw new Error("委托已变更");
     const memories:Fields={};
-    const earlier:{ref:string;title:string;start?:number;end?:number;more?:boolean}[]=[];
+    const earlier:{ref:string;text:string;title:string;start?:number;end?:number;more?:boolean}[]=[];
     for(const item of recall.items) {
       if(!memory.visibleRef(m,item.ref,w))continue;
       if(item.original && item.sent && item.external && !w.activeRead?.includes(item.ref)){
         available.push(item.ref);
-        earlier.push({ref:item.ref,title:item.external.title,start:item.external.start,end:item.external.end,more:item.external.more});
+        earlier.push({ref:item.ref,text:item.text,title:item.external.title,start:item.external.start,end:item.external.end,more:item.external.more});
         continue;
       }
       memories[item.ref]={...item,sent:undefined};
     }
     const results=outputs(m,w,available,shown);
-    const context=workContext(m,w);
+    const context=workContext(m,w,obs,host.settingsError?.());
+    const methods=obs && !w.revisit && !w.scenario?methodCandidates(m,w.id):[];
+    for(const entry of methods){
+      available.push(entry.ref);
+      if(!w.activeRead?.includes(entry.ref))continue;
+      const sample=m.work.find(row=>row.id===entry.ref)!;
+      shown[entry.ref]={question:sample.task,code:sample.inputs?.code,context:sample.context,
+        sample:digestResult(ledger.read<Fields>(sample.artifact!)),note:"历史样例。核对时点、产品和版本后再适配。"};
+    }
+    for(const row of context.backlog??[])available.push(row.id);
+    for(const q of context.pending)if(q.view && !available.includes(q.id))available.push(q.id);
+    for(const q of context.pending)if(q.view && w.activeRead?.includes(q.id)){
+      const v=m.views.find(item=>item.id===q.view && !item.withdrawn);
+      if(v)shown[q.id]={...q,claim:v.claim,counter:v.counter,invalidation:v.invalidation,outcome:v.outcome,corrections:v.corrections?.map(c=>ledger.read(c.evidence))};
+    }
     const independent=!!obs && !w.revisit && !w.scenario;
     const collaborators=independent?host.agents().filter(a=>a.id!==p.agent && a.canDelegate).map(({id,name})=>({id,name})):[];
     const cli=independent?host.cli?.(p.agent)??[]:[];
@@ -163,7 +178,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const correcting=w.correction;
     const original=correcting && m.receipts.find(r=>r.id===correcting.original && r.work===w.id);
     const lastSearch=recall.calls?.at(-1);
-    const packet={...context,results,available,shown:{...shown,...memories},memory:!p.memory?"disabled":{
+    // This endpoint is stateless. Keep required facts in the prefix and append the changing turn last.
+    const packet={...context,...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
+        tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
+        researchMode:w.researchMode,capabilities:{collaborators,cli,skills,learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
+      methods:methods.length?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
       candidates:recall.candidates?.filter(c=>c.status==="available" || c.status==="too_large"),
       dropped:lastSearch?.dropped,excluded:recall.items.filter(i=>i.invalid).map(i=>({ref:i.ref,reason:i.invalid})),
@@ -172,9 +191,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       correction:correcting && {...correcting,previous:original?.result && JSON.stringify(ledger.read(original.result)).slice(0,1600),
         instruction:"仅修正上述错误。核对本次实际可见的证据、未决问题和已有成果，不得重复交办。"},
       efficiency:obs && !w.revisit?efficiencyAdvice(m,w):undefined,
-      readPreviously:w.expanded, ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
-        tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
-        researchMode:w.researchMode,capabilities:{collaborators,cli,skills,learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}}};
+      results,available,readPreviously:w.expanded,now:new Date().toISOString()};
     return {packet,tools,memories,facts:shown};
   }
   async function ask(m:Mandate,w:Work,obs?:Observation) {
@@ -220,15 +237,17 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       result=await host.infer(agent.id,selection,request,{mandate:m.id,work:w.id,question:w.question,event:w.event,
         trigger:r.trigger!,receipt:r.id,sections});
     } catch {
+      breaker?.recordSuccess(selection); // 宿主异常不能占住一次恢复探测。
       r.status="unavailable";recordUsage(r,undefined,r.at);
       throw new Error("推理服务不可用，保留未完成的问题与原件");
     }
     recordUsage(r,result.usage,r.at);
     Object.assign(r,{status:result.error??"received",request:result.requestId,actualModel:result.actualModel,
       result:ledger.artifact({text:result.text,toolCalls:result.toolCalls,finishReason:result.finishReason,error:result.error})});
-    if(!result.error) {
-      breaker?.recordSuccess(selection);
-    }
+    const failure=result.error && isRetryableInferenceError(result.error)
+      ?breaker?.recordFailure(selection,result.error,result.retryAt):undefined;
+    if(failure?.retryAfter)r.retry={after:failure.retryAfter,failures:failure.failures,trippedAt:failure.trippedAt};
+    if(!failure)breaker?.recordSuccess(selection);
     if(ready(m,w) && !result.error) {
       w.savedReport=r.id;
       for(const item of w.recall?.items??[])if(Object.hasOwn(memories,item.ref))item.sent??=r.id;
@@ -236,8 +255,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     ledger.save(m);
     if(!ready(m,w))throw new Error("委托已更新");
     if(result.error) {
-      if(breaker && isRetryableInferenceError(result.error)) {
-        const recorded=breaker.recordFailure(selection,result.error);
+      if(failure) {
+        const recorded=failure;
         throw new InferenceBreakerError({
           reason:recorded.tripped?"circuit_open":"backoff",
           model:selection.model,
@@ -272,7 +291,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       for(const ref of earlier)if(history.shown && Object.hasOwn(history.shown,ref))shown[ref]=history.shown[ref];
     }
     for(const output of packet.results)shown[output.ref]??=output;
-    for(const q of packet.pending)shown[q.id]=q;
+    for(const q of packet.pending)shown[q.id]??=q;
     if(packet.prior)shown[packet.prior.id]=packet.prior;
     if(packet.cited)shown[packet.cited.id]=packet.cited;
     await memory.verify(m,w);

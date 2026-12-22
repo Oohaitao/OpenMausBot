@@ -9,7 +9,7 @@ import { assetName } from "./Universe";
 
 const tasks:Record<NonNullable<Work["stage"]>,string>={
   memory_search:"补查记忆",memory_read:"读取共享原文",delegate:"专项查证",review:"历史复核",research:"研究测算",measure:"风控核算",skill:"技能复用",
-  intelligence:"公开情报",program:"研究脚本",cli:"CLI 研发任务",evidence:"补查关联证据",discover:"发现线索",repair:"故障处理",
+  intelligence:"公开情报",fields:"冻结字段查询",program:"研究脚本",cli:"CLI 研发任务",evidence:"补查关联证据",discover:"发现线索",repair:"故障处理",
 };
 const triggers:Record<string,string>={...tasks,signal:"信号池唤醒",owner:"用户交办",intake:"用户输入",ask:"追问",revise:"修订",risk:"风控退回",scan:"市场扫描",
   reserve:"现金预留",due:"到期",telegram:"Telegram",revisit:"原件重查",time:"定时",price:"价格",condition:"条件",bar:"收盘"};
@@ -20,8 +20,9 @@ const usage=(r:Pick<Efficiency,"requests"|"reported"|"input"|"output"|"cached">)
 
 function PeriodUse({name,period:p}:{name:string;period:EfficiencyWindow}) {
   return <div className="tx-costs">
-    <strong>{name} · {p.works} 项工作 · 有效成果 {p.results} 项</strong>
+    <strong>{name} · 解决 {p.results} 项 · 进展 {p.progress} · 有条件等待 {p.waits} · 重复等待 {p.unchanged} · 每次判断 {unit(p.perJudgment)}</strong>
     <p>{stamp(p.since)}{p.until!==p.since?" 至 "+stamp(p.until):""} · 每项成果 {p.perResult==null?"暂不可算":unit(p.perResult)+" token"}</p>
+    <small>推理 {p.requests} 次 · 用量或缓存未知 {p.unknownUsage} 次 · 脚本 {p.scripts} 次 · 直接取数 {p.fields} 次 · 本人续做 {p.manualResumes} 次 · 首次推理到判断中位数 {p.elapsedMedianMs==null?"暂无":(p.elapsedMedianMs/1000).toFixed(1)+" 秒"}</small>
     <small>有依据 {p.withEvidence} · 说明反证或缺口 {p.counterexamples} · 完成只读核算 {p.risks} · 到期有数据 {p.reviewed} · 受阻或未确认 {p.failures}</small>
   </div>;
 }
@@ -42,7 +43,8 @@ export function EfficiencySummary({updated}:{updated:number}) {
       <small>{usage(data)}</small><small>调用失败 {data.failures} · 原件复用 {data.reused} 次</small>
       {!!data.retries && <small>续做 {data.retries} 次 · 沿用原答复完成 {data.replays} 次 · 重新请求模型 {data.resumeCalls} 次</small>}
     </div>
-    <p>完成 {data.completed} 项 · 每项平均 {unit(data.perResult)} · 单项工作中位数 {unit(data.median)} · 95 分位 {unit(data.p95)}</p>
+    <p>解决 {data.completed} 个问题 · 研究进展 {data.progress} · 有条件等待 {data.waits} · 重复等待 {data.unchanged} · 未决 {data.unresolved} · 受阻或未知 {data.failedWork}</p>
+    <p>新增输入与输出 {unit(data.net)} · 每次判断 {unit(data.perJudgment)} · 每个已解决问题 {unit(data.perResult)} · 完整工作中位数 {unit(data.median)} · 95 分位 {unit(data.p95)}</p>
     {data.opportunities.map(s=><p key={s}>{s}</p>)}
     {!!data.comparisons.length && <details><summary>同类工作的用量与质量对照</summary>
       <p>按资金池、触发原因、取材范围、样本规模和模型配置分组。前后各取相同数量的工作，每段最多 10 项。字段完整不代表判断正确。</p>
@@ -67,6 +69,7 @@ export function Repair({change:r}:{change:RepairChange}) {
   return <section className="tx-costs">
     <strong>{r.service} · {r.decision?.action==="reject"?"已拒绝，未部署":r.status==="pending"?"等待批准":r.status==="unknown"?"操作或回执待核实":state(r.status)}</strong>
     <p>{r.problem}</p><p>影响 · {r.impact}</p><p>拟改范围 · {r.scope}　中断 · {r.interruption}</p>
+    {r.incident && <p>关联 {r.incident.count} 次 · 首次 {stamp(r.incident.first)} · 最近 {stamp(r.incident.last)}</p>}
     {r.request && <p>请求 · {state(r.request.status)} {r.request.message && " #"+r.request.message}</p>}
     {r.decision && <p>{r.decision.via==="web"?"Web":"Telegram"} · {({approve:"批准",defer:"暂缓",reject:"已拒绝",details:"查看详情"})[r.decision.action]} · {stamp(r.decision.at)}</p>}
     {r.task && <a href={thread(r.task.agent,r.task.thread)}>查看对应研发任务</a>}
@@ -77,7 +80,9 @@ export function Repair({change:r}:{change:RepairChange}) {
     {r.recheckAt && <p>下次检查 · {stamp(r.recheckAt)}</p>}
     {r.result && <>
       <p>恢复核实 · {r.result.evidence}</p>{r.result.remaining && <p>待办 · {r.result.remaining}</p>}</>}
-    {r.notification && <p>结果通知 · {state(r.notification.status)}</p>}
+    {r.followup && <p>组件已就绪 · 原工作 {({pending:"等待接续",completed:"结果已保存",blocked:"仍受阻",inactive:"已失效"})[r.followup.state]}
+      {r.followup.delivery && " · 业务投递 "+(r.followup.delivery==="silent"?"仅记账":r.followup.delivery==="not_requested"?"未要求投递":state(r.followup.delivery))}</p>}
+    {r.notification && <p>大总管结果通知 · {state(r.notification.status)}</p>}
     {!!r.refs.length && <p>相关证据 · {r.refs.join("、")}</p>}
   </section>;
 }
@@ -117,6 +122,8 @@ export function Progress({m,work:w,act,busy}:{m:Mandate;work:Work;act:(data:Reco
     {!!w.tradeList?.length && <p>当时名单 · {w.tradeList.map(assetName).join("、")}</p>}
     {w.wake && <p>等待条件 · {w.wake.reason}{check && " · "+check}</p>}
     {w.hit && <p>已触发 · {hitDetail(w)}</p>}
+    {w.probeGap && <p>行情缺口 · {w.probeGap}{w.checkedThrough?" · 上次连续核实至 "+stamp(w.checkedThrough*1000):""}</p>}
+    {w.alsoTriggered?.map(item=><p key={item.work}>同窗命中 · {item.reason}</p>)}
     {w.recall && <details><summary>GBrain · {state(w.recall.status)} · {w.recall.items.length} 条</summary>
       <PageList items={w.recall.items} render={k=><div className="om-mini" key={k.ref}><small>{k.source} · {stamp(k.at)}</small><p>{k.text}</p></div>}/>
     </details>}

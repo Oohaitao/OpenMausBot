@@ -27,7 +27,7 @@ it("routes scheduled private investment decisions once and pins the sender acros
   m.delivery={view:"v",state:"scheduled",id:"mandate-v",at:0,channel:manager};
   const notify=vi.fn<Host["notify"]>().mockReturnValueOnce({status:"pending"}).mockReturnValue({status:"sent",message:17});
   const channels=vi.fn(()=>[manager,contact]);
-  const runtime=runner({save:vi.fn()} as never,{available:()=>true,notify,channels} as never,{} as never,{} as never);
+  const runtime=runner({save:vi.fn(),all:()=>[m]} as never,{available:()=>true,notify,channels} as never,{} as never,{} as never);
   runtime.deliver(m);
   expect(notify.mock.calls[0]).toEqual([contact,"mandate-v","a/v",expect.stringContaining("投资观察")]);
   channels.mockReturnValue([manager]);
@@ -96,6 +96,7 @@ it("requires an earlier fixed method and later untouched evidence, not just an i
   const prior={...s,at:(at+10)*1000,work:"fixed",parent:"task1",sample_bounds:[at,at+10]};
   expect(independentStudy(s,[])).toBeUndefined();
   expect(independentStudy(s,[{...prior,sample_bounds:[at,at+25]}])).toBeUndefined();
+  expect(independentStudy(s,[prior,{...prior,work:"tune",method_version:"alternative",sample_bounds:[at,at+25]}])).toBeUndefined();
   expect(independentStudy(s,[prior])).toBe(prior);
 });
 

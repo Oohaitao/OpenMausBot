@@ -8,18 +8,31 @@ export function triggerOf(w:Work) {
   return ["due","risk","reserve","reserve-expired","scan","telegram","intake"].includes(source)?source:"owner";
 }
 
-type Sample={m:Mandate;w:Work;v?:Report;calls:Receipt[];results:number;tokens:number|null};
+type Outcome="solved"|"progress"|"wait"|"unchanged"|"unresolved";
+type Sample={outcome?:Outcome;m:Mandate;w:Work;v?:Report;calls:Receipt[];results:number;tokens:number|null};
 function windowOf(rows:Sample[]):EfficiencyWindow{
   const results=rows.reduce((n,row)=>n+row.results,0);
   const measured=rows.every(row=>row.tokens!=null);
-  return {works:rows.length,results,perResult:measured && results?Math.round(
+  const judgments=rows.filter(row=>row.v).length;
+  const count=(kind:Outcome)=>rows.filter(row=>row.outcome===kind).length;
+  const calls=rows.flatMap(s=>s.calls);
+  const stages=rows.flatMap(({w,m})=>m.work.filter(t=>t.parent===w.id));
+  const durations=rows.flatMap(({calls,v})=>v && v.at>=calls[0].at?[v.at-calls[0].at]:[]).sort((a,b)=>a-b);
+  const middle=Math.floor(durations.length/2);
+  const elapsedMedianMs=durations.length?(durations[middle]+durations[Math.ceil(durations.length/2)-1])/2:null;
+  return {requests:calls.length,unknownUsage:calls.filter(r=>r.usage?.cachedInput==null ||
+      r.usageStatus==="partial" || r.usageStatus==="unavailable").length,
+    manualResumes:rows.reduce((n,s)=>n+s.m.receipts.filter(r=>r.work===s.w.id && r.action==="本人要求续做").length,0),
+    scripts:stages.filter(t=>t.stage==="program").length,fields:stages.filter(t=>t.stage==="fields").length,
+    elapsedMedianMs,judgments,perJudgment:measured && judgments?Math.round(rows.reduce((n,r)=>n+(r.tokens??0),0)/judgments):null,
+    waits:count("wait"),progress:count("progress"),unchanged:count("unchanged"),works:rows.length,results,perResult:measured && results?Math.round(
       rows.reduce((sum,row)=>sum+(row.tokens??0),0)/results):null,
     failures:rows.filter(row=>row.w.state==="blocked" || row.w.state==="unknown").length,
     withEvidence:rows.filter(row=>row.v?.uses.length).length,
-    counterexamples:rows.filter(row=>row.v?.counter.trim()).length,
+    counterexamples:rows.filter(row=>row.v?.counter?.trim()).length,
     risks:rows.filter(row=>row.v?.risk?.orders_sent===0).length,
     reviewed:rows.filter(row=>row.v?.outcome?.status==="MARKET_ONLY").length,
-    since:rows[0].w.at,until:rows.at(-1)!.w.at};
+    since:rows[0].calls[0].at,until:rows.at(-1)!.calls[0].at};
 }
 
 // Match like work only. Count unsuccessful work as cost, and show quality
@@ -32,12 +45,12 @@ function compare(samples:Sample[]):Efficiency["comparisons"]{
     const models=new Set(calls.map(r=>JSON.stringify([r.source,r.model?.instanceId,r.actualModel??r.model?.model,
       r.model?.effort??r.model?.variant])));
     const key=JSON.stringify([scope.pool,triggerOf(w),w.once,w.researchMode,scope.interval,scope.lookback,
-      scope.products.length,scope.include.toSorted(),scope.required.toSorted(),[...models].sort()]);
+      scope.products.toSorted(),scope.include.toSorted(),scope.required.toSorted(),[...models].sort()]);
     const group=groups.get(key)??[];
     group.push(s);groups.set(key,group);
   }
   return [...groups.values()].map(group=>{
-    group.sort((a,b)=>a.w.at-b.w.at);
+    group.sort((a,b)=>a.calls[0].at-b.calls[0].at);
     const {m,w,v,calls}=group.at(-1)!;
     const size=Math.min(10,Math.max(1,Math.floor(group.length/2)));
     return {pool:w.context!.pool,trigger:triggerOf(w),mode:w.researchMode??"unknown",
@@ -53,7 +66,7 @@ export function efficiency(list:Mandate[]):Efficiency {
   const byWork=new Map<string,number>(), partial=new Set<string>();
   const seen=new Set<string>(), solved=new Set<string>();
   const samples:Sample[]=[];
-  let replays=0,resumeCalls=0;
+  let replays=0,resumeCalls=0,judgments=0,progress=0,waits=0,unchanged=0,unresolved=0,failedWork=0;
   let requests=0,reported=0,input=0,output=0,reused=0,retries=0,failures=0;
   let cached:number|null=0;
   for(const m of list){
@@ -61,22 +74,32 @@ export function efficiency(list:Mandate[]):Efficiency {
     const resultCounts=new Map<string,number>();
     const calls=new Map<string,Receipt[]>();
     const resume=new Set<string>();
+    const outcomes=new Map<string,Outcome>();
+    const lastWait=new Map<string,string>();
+    failedWork+=m.work.filter(w=>!w.stage && ["unknown","blocked"].includes(w.state)).length;
+    unresolved+=m.questions.filter(q=>!q.disposition && !q.mergedInto).length;
     for(const v of m.views){
       const w=work.get(v.work);
-      if(v.withdrawn || v.action==="unresolved" || v.scenario || w?.revisit || !v.uses.length)continue;
-      const count=solved.size;
-      const answered=m.questions.filter(q=>q.answer===v.id && q.state==="answered");
-      for(const q of answered)solved.add(q.id);
-      if(answered.length){resultCounts.set(v.work,solved.size-count);continue;}
-      const q=m.questions.find(item=>item.id===w?.question);
-      if(q && (q.state==="investigating" || q.state==="abandoned" || q.state==="merged"))continue;
-      if(v.action==="wait" || q?.state==="waiting"){
-        if(v.next.kind==="none" || !v.next.reason.trim())continue;
-      } else if(q && !q.disposition)continue;
-      const origin=w?.original && m.views.find(item=>item.id===w.original);
-      const originalQuestion=origin && work.get(origin.work)?.question;
-      solved.add(q?.id || originalQuestion || v.work);
-      resultCounts.set(v.work,solved.size-count);
+      if(v.withdrawn || v.scenario || w?.revisit)continue;
+      judgments++;
+      let outcome:Outcome="unresolved";
+      const answered=m.questions.filter(q=>q.answer===v.id && q.state==="answered" && !q.mergedInto);
+      if(v.action==="wait" && v.uses.length && v.next.kind!=="none" && v.next.reason?.trim()){
+        const key=JSON.stringify([m.id,v.revision,w?.topic,w?.context?.products.toSorted(),v.next.product]);
+        const mark=JSON.stringify([v.claim?.trim(),v.counter?.trim(),v.invalidation?.trim(),v.next.kind,v.next.rule,v.next.and,v.next.price,v.next.direction]);
+        if(lastWait.get(key)===mark){unchanged++;outcome="unchanged";}
+        else {waits++;outcome="wait";}
+        lastWait.set(key,mark);
+      } else if(v.action!=="wait" && v.action!=="unresolved" && v.uses.length && answered.length){
+        const before=solved.size;
+        for(const q of answered)solved.add(m.id+"/"+q.id);
+        resultCounts.set(v.work,solved.size-before);
+        outcome="solved";
+      } else if(v.uses.length && (m.topicHistory?.some(t=>t.work===v.work) ||
+          m.work.some(a=>a.parent===v.work && a.state==="done" && a.artifact && v.uses.some(u=>u.ref===a.id)))){
+        progress++;outcome="progress";
+      }
+      outcomes.set(v.work,outcome);
     }
     for(const row of m.receipts){
       if(row.status==="reused")reused++;
@@ -107,16 +130,18 @@ export function efficiency(list:Mandate[]):Efficiency {
       if(row.usage?.cachedInput==null){cached=null;group.cached=null;}
       if(!row.usage || row.usageStatus==="unavailable"){partial.add(root);continue;}
       const u=row.usage;
+      if(u.cachedInput==null)partial.add(root);
       if(row.usageStatus==="partial")partial.add(root);
       else {reported++;group.reported++;}
-      input+=u.input;output+=u.output;if(cached!=null)cached+=u.cachedInput??0;
-      group.input+=u.input;group.output+=u.output;if(group.cached!=null)group.cached+=u.cachedInput??0;
-      byWork.set(root,(byWork.get(root)??0)+u.input+u.output);
+      const hit=Math.max(0,Math.min(u.input,u.cachedInput??0));
+      input+=u.input;output+=u.output;if(cached!=null)cached+=hit;
+      group.input+=u.input;group.output+=u.output;if(group.cached!=null)group.cached+=hit;
+      byWork.set(root,(byWork.get(root)??0)+u.input-hit+u.output);
     }
     for(const [key,entries] of calls){
       const w=work.get(key);
       if(!w || !["done","blocked","unknown","cancelled"].includes(w.state))continue;
-      samples.push({m,w,v:m.views.find(v=>v.work===key && !v.withdrawn),calls:entries,results:resultCounts.get(key)??0,
+      samples.push({m,w,outcome:outcomes.get(key),v:m.views.find(v=>v.work===key && !v.withdrawn),calls:entries,results:resultCounts.get(key)??0,
         tokens:partial.has(key)?null:byWork.get(key)??null});
     }
   }
@@ -125,26 +150,35 @@ export function efficiency(list:Mandate[]):Efficiency {
   const percentile=(p:number)=>complete[Math.ceil(complete.length*p)-1]??null;
   const opportunities:string[]=[];
   if(!comparisons.some(row=>row.prior))opportunities.push("尚无足够的同类工作作比较，优化效果待观察");
-  if(requests>reported)opportunities.push("部分调用缺少完整用量，暂不推算节省比例");
+  if(requests>reported || cached==null)opportunities.push("部分调用缺少完整用量或缓存回执，暂不推算节省比例");
   if(failures)opportunities.push("核查失败调用的原件与重试原因");
   if(comparisons.some(row=>row.prior?.perResult && row.current.perResult &&
      row.current.perResult>row.prior.perResult*2 && row.prior.works>=2))
     opportunities.push("部分同类工作的每项成果用量超过前期两倍，请对照原件和研究质量检查变化");
+  const net=requests && reported===requests && cached!=null?input-cached+output:null;
+  if(unchanged)opportunities.push("出现相同证据结论下的重复等待，可核对反例、复审条件和遗漏机会");
   return {requests,reported,input,output,cached,failures,reused,retries,replays,resumeCalls,comparisons,completed:solved.size,
-    median:percentile(.5),p95:percentile(.95),perResult:solved.size && reported===requests && requests?
-      Math.round((input+output)/solved.size):null,groups:[...groups.values()],opportunities};
+    net,judgments,progress,waits,unchanged,unresolved,failedWork,perJudgment:judgments && net!=null?Math.round(net/judgments):null,
+    median:percentile(.5),p95:percentile(.95),perResult:solved.size && net!=null?
+      Math.round(net/solved.size):null,groups:[...groups.values()],opportunities};
 }
 
 // Attach a concrete anomaly to the next normal turn, never wake a model for bookkeeping.
 export function efficiencyAdvice(m:Mandate,w:Work){
   if(!w.context || w.once || w.scenario || w.revisit || m.views.length<4 ||
     m.receipts.some(r=>r.kind==="model" && r.work===w.id && r.trigger!=="intake"))return;
-  const cohort=efficiency([m]).comparisons.find(row=>row.trigger===triggerOf(w) &&
-    row.mode===w.researchMode && row.interval===w.context!.interval && row.products===w.context!.products.length &&
-    row.prior?.perResult && row.current.perResult && row.prior.works>=2 && row.current.perResult>row.prior.perResult*2);
+  const cohort=efficiency([m]).comparisons.find(row=>{
+    if(row.trigger!==triggerOf(w) || row.mode!==(w.researchMode??"unknown") || !row.prior || row.prior.works<2)return false;
+    const scope=m.work.find(a=>a.id===row.example.work)?.context;
+    if(!scope || scope.pool!==w.context!.pool || scope.interval!==w.context!.interval ||
+       JSON.stringify(scope.products.toSorted())!==JSON.stringify(w.context!.products.toSorted()))return false;
+    const {current:recent,prior}=row;
+    return recent.unchanged>0 || recent.scripts>=recent.works && prior.scripts>=prior.works ||
+      !!(prior.perResult && recent.perResult && recent.perResult>prior.perResult*2);
+  });
   if(!cohort)return;
   return {current:cohort.current,prior:cohort.prior,work:cohort.example.work,
-    note:"同类工作每项成果用量上升，请检查重复取材和可复用成果。保留必要证据、反例与风控，不降低推理强度。"};
+    note:"同类工作存在重复等待、频繁脚本或单项用量变化。可查原件、反例与直接取数机会，自选方法，保留必要研究与风控。"};
 }
 
 export function recordUsage(r:Receipt,usage:Receipt["usage"],start:number) {

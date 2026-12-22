@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { canRun, investmentDestination, investmentHistory, isOneOffQuestion, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
+import { investmentMode, modeText, canRun, investmentDestination, investmentHistory, isOneOffQuestion, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
 import { assetKey, researchScope } from "../../shared/investment-scope.ts";
-import type { Catalog, Domain, Mandate, Profile, Report, Topic } from "../../shared/agency.ts";
+import type { LivePool, Observation, Catalog, Domain, Mandate, Profile, Report, Topic } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
@@ -69,6 +69,7 @@ function decisionBrief(m: Mandate, v: Report, symbol: string) {
     [decisionClock.format(v.at),products?.slice(0,100)||"品种未记录",venues,context && context.interval/60+" 分钟"].filter(Boolean).join(" · "),
     [mode,"委托第 "+v.revision+" 版",work?.tradeListRevision!=null && "名单第 "+work.tradeListRevision+" 版"].filter(Boolean).join(" · "),
     action+" · "+(work?.once?"单次观察，未自动订阅":next)+" · 风控 "+risk,
+    v.risk?.modeState?modeText(v.risk.modeState):"",
     references.length?"依据 · "+references.join("、"):"",
     "/case "+code,
   ].filter(Boolean).join("\n");
@@ -342,9 +343,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       for(const target of new Set([profile.sharedWith,current(m).profile.sharedWith])) runtime.changedReserve(m,target);
     }
     const activeProfile=current(m).profile;
-    const ownerAgent=host.agents().find(a=>a.id===activeProfile.agent);
+
     const warnings=cmd.action==="revise" && m.domain==="investment"
-      ? liveReadOnlyConflicts({ constraints: activeProfile.constraints, soulSnippet: ownerAgent?.readOnlySoulSnippet, goal: activeProfile.goal, assessmentScope: activeProfile.assessmentScope })
+      ? liveReadOnlyConflicts({ constraints: activeProfile.constraints, goal: activeProfile.goal, assessmentScope: activeProfile.assessmentScope })
       : [];
     return {...result,work:w.id,...(warnings.length?{warnings}:{})};
   }
@@ -456,6 +457,21 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const row=searchInvestments([m],{kind:"decisions",row:v.id}).items[0];
       return {text:decisionBrief(m,v,row?.symbol??""),reference:link};
     }
+    if(!file && /^(?:进度|状态|查看|\/status)$/.test(simple) && !number && !selected){
+      const entries=m?[m]:refs.filter(item=>item.status!=="closed");
+      if(!entries.length)return {text:"本会话暂无进行中的投资委托。"};
+      const live=await tool<{items:LivePool[]}>("live",{action:"list"}).catch(()=>undefined);
+      const lines=entries.slice(0,10).map(entry=>{
+        const p=current(entry).profile,grant=live?.items?.find(item=>item.pool===p.market?.pool);
+        const mode=investmentMode(p,entry.status,grant,undefined,listProblem);
+        const {inference,latest}=ledger.summary(entry);
+        return ["/case "+entry.id.slice(0,8)+" · "+({active:"跟踪中",paused:"已暂停",closed:"已结束"})[entry.status],
+          modeText(mode),inference?.failure && inference.failure>(inference.success??0) && "最近推理异常 · "+inference.error,
+          inference?.retry && "原模型重试 · "+decisionClock.format(inference.retry),
+          latest && "最近判断 · "+decisionClock.format(latest.at)+" · "+latest.claim.slice(0,180)].filter(Boolean).join("\n");
+      });
+      return {text:lines.join("\n\n").slice(0,3700),reference:m?.id};
+    }
     if(m && !file && (!line || /^(进度|状态|查看|\/status)$/.test(simple))){
       if(v && (!original || question?.answer===v.id))return {text:digest(m,v,channel.chat<0),reference:link};
       const w=original || m.work.findLast(item=>!item.parent);
@@ -544,23 +560,23 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         if(!result.error && input.action==="save" && input.enabled && input.pool){
           host.liveNotice?.("live-enable-"+input.pool+"-"+input.revision,"home",
             "资金池 "+input.pool.slice(0,8)+" 已开启实盘。可随时暂停全部资金池，现有保护单保留。");
-          const team=host.agents();
+
           for(const m of investments()){
             if(m.status==="closed")continue;
             const p=current(m).profile;
             if(p.market?.pool!==input.pool)continue;
-            const lead=team.find(a=>a.id===p.agent);
-            warnings.push(...liveReadOnlyConflicts({
-              constraints:p.constraints,
-              soulSnippet:lead?.readOnlySoulSnippet,
-              goal:p.goal,
-              liveEnabled:true,
-              assessmentScope:p.assessmentScope,
-            }));
+            warnings.push(...liveReadOnlyConflicts(p));
           }
           warnings=[...new Set(warnings)];
         }
         return json(res,result.error?409:200,{...result,...(warnings.length?{warnings}:{})});
+      }
+      if(kind==="frozen-balance" && method==="POST"){
+        const {pool}=z.object({pool:z.string().min(1)}).parse(await readBody(req));
+        const view=investments().filter(m=>current(m).profile.market?.pool===pool).map(latest)
+          .filter((v):v is Report=>!!v?.snapshot).sort((a,b)=>b.at-a.at)[0];
+        const obs=view?.snapshot?ledger.read<Observation>(view.snapshot):undefined;
+        return json(res,200,{portfolio:obs?.scope.pool===pool?obs.portfolio:null});
       }
       if(kind==="balance" && method==="POST")
         return json(res,200,await tool("balance",z.object({pool:z.string().min(1)}).parse(await readBody(req))));

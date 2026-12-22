@@ -3,7 +3,7 @@ import {receipt, type Ledger} from "./ledger.ts";
 import type {Lesson} from "./learning.ts";
 
 function observed(b:Bar, cutoff:number, width:number) {
-  return b.close_at===b.t+width && b.close_at<=cutoff && b.available_at<=cutoff &&
+  return b.close_at===b.t+width && b.close_at<=cutoff && b.close_at<=b.available_at && b.available_at<=cutoff &&
     Number.isFinite(b.c) && b.c>0;
 }
 
@@ -113,7 +113,48 @@ export function signalLesson(v:Report):Lesson|undefined {
     sources:[...signals.map(ref=>"signal-"+ref),check.evidence,v.id]}};
 }
 
+// Compare only the actual close used for that trigger. Never replace a historical observation.
+export function reviewRevisions(m:Mandate,ledger:Ledger,observation:Observation) {
+  const series=new Map(observation.instruments.map(i=>[i.product.id,new Map(i.data.bars?.map(b=>[b.close_at,b]))]));
+  for(const w of m.work) {
+    const {hit,wake,wakeScope}=w;
+    if(!hit || !wake || !wakeScope || w.once || w.revisit || w.scenario ||
+        wakeScope.pool!==observation.scope.pool || wakeScope.interval!==observation.scope.interval)continue;
+    const bar=series.get(hit.product)?.get(hit.close_at);
+    if(!bar || !observed(bar,observation.as_of,wakeScope.interval) || bar.available_at<hit.available_at)continue;
+    const v=m.views.find(view=>view.work===w.id && !view.withdrawn);
+    if(!v)continue;
+    const triggers=[w,...(w.alsoTriggered??[]).flatMap(t=>m.work.filter(a=>a.id===t.work))];
+    const checks=triggers.map(a=>{
+      const condition=a.wake!;
+      let match:boolean|undefined;
+      if(condition.kind==="price" && condition.price!=null)
+        match=condition.direction==="above"?bar.c>=condition.price:bar.c<=condition.price;
+      else if(condition.rule?.metric==="close" && !condition.and?.length) {
+        const n=condition.rule.threshold;
+        match={gt:bar.c>n,gte:bar.c>=n,lt:bar.c<n,lte:bar.c<=n}[condition.rule.operator];
+      } else if(condition.kind==="bar")match=true;
+      return {work:a.id,condition,original:a.hit,match};
+    });
+    const priceChanged=checks.some(c=>c.match!=null && c.original?.observed!==bar.c);
+    if(bar.available_at===hit.available_at && !priceChanged && (!hit.source || hit.source===bar.source))continue;
+    const event=["revision",w.id,hit.product,hit.close_at,bar.c,bar.available_at,bar.source].join(":");
+    if(m.questions.some(q=>q.event===event))continue;
+    const effect=checks.some(c=>c.match===false)?"changed":checks.some(c=>c.match==null)?"unknown":"same";
+    const evidence=ledger.artifact({product:hit.product,interval:wakeScope.interval,condition:wake,checks,
+      original:hit,later:bar,asOf:observation.as_of,effect,decision:"保留原判断，后到版本仅供复查"});
+    (v.corrections??=[]).push({product:hit.product,close:hit.close_at,at:observation.as_of,evidence,effect});
+    m.questions.push({event,id:event,view:v.id,state:"investigating",at:Date.now(),
+      text:"原触发行情有修订，核对原判断与依赖的经验。原值 "+hit.observed+"，后见收盘 "+bar.c+
+        "，首次可见时间从 "+hit.available_at+" 变为 "+bar.available_at+"，条件 "+effect+"。"});
+    if(effect!=="same" || priceChanged || hit.source && hit.source!==bar.source)for(const k of m.knowledge)
+      if(!k.withdrawn && (k.view===v.id || k.id===v.knowledge || k.evidence?.sources.includes(v.id)))k.reviewRequired=evidence;
+    receipt(m,w,{kind:"event",action:"后到行情复核",ref:v.id,status:effect,result:evidence});
+  }
+}
+
 export function recordReview(m:Mandate, ledger:Ledger, observation:Observation) {
+  reviewRevisions(m,ledger,observation);
   observeSignals(m,ledger,observation);
   const replays=new Set(m.work.filter(w=>w.revisit).map(w=>w.id));
   for (const v of m.views) {
@@ -127,7 +168,7 @@ export function recordReview(m:Mandate, ledger:Ledger, observation:Observation) 
     if (outcome.status==="INCOMPLETE") continue;
     const event="outcome:"+v.id;
     if (!m.questions.some(q=>q.event===event)) m.questions.push({
-      id:event,event,view:v.id,at:Date.now(),text:"到期复盘，原依据是否仍成立？"+JSON.stringify(outcome),
+      id:event,event,view:v.id,at:Date.now(),text:"到期复盘 · 原判断与失效条件是否仍成立？核对当时可见证据与后来结果。",
     });
   }
 }

@@ -57,7 +57,7 @@ def venue_terms(client, symbol):
     return leverage, dec(fee["takerCommissionRate"])
 
 
-def build_orders(j, work, snapshot, report, client):
+def build_orders(j, work, snapshot, report, client, *, original_equity=None):
     """Validate the whole basket before reserving the first leg. Never scale to a risk limit."""
     account = snapshot["portfolio"]
     limits = RiskLimits.model_validate(account["limits"])
@@ -93,6 +93,12 @@ def build_orders(j, work, snapshot, report, client):
         rate = dec(item["fx"]["quote_to_usd"])
         require(mark > 0 and abs(mark-price) <= price*deviation, "ENTRY_DEVIATION_LIMIT")
         precision = client._get_precision(symbol)
+        if original_equity is not None and original_equity != equity and target:
+            # A mark-to-market tick is harmless only when it leaves the side and venue lot unchanged.
+            original = original_equity * dec(row["weight"]) / (price * rate)
+            step = dec(precision["step_size"])
+            require((original-previous) * (target-previous) > 0 and
+                    (original-previous) // step == (target-previous) // step, "CAPITAL_CHANGED")
         leverage, fee = venue_terms(client, symbol)
         require(leverage > 0 and (not added or leverage <= policy.leverage_cap), "VENUE_LEVERAGE_LIMIT")
         require(fee >= 0, "FEE_UNAVAILABLE")
@@ -312,8 +318,36 @@ def execute(owner, request):
                 with j.locked():
                     if j.previous(request.work):
                         tripped = reason in {"ORDER_UNKNOWN", "PROTECTION_UNCONFIRMED"} or not isinstance(exc, Refused)
-                        return j.finish(request.work, "TRIPPED" if tripped else "REJECTED", reason)
+                        completed = any(p.get("order") or p.get("stopOrder") for p in j.entries(request.work))
+                        return j.finish(request.work, "TRIPPED" if tripped else "PARTIAL" if completed else "REJECTED", reason)
                 return dict(status="REJECTED", reason=reason, orders=[])
+
+
+def order_terms(account):
+    # A later read has a new timestamp even when every open order is identical.
+    return sorted(json.dumps({k: v for k, v in order.items() if k != "observed_at"}, sort_keys=True, default=str)
+                  for order in account["orders"])
+
+
+def verify_next_leg(j, request, client, snapshot, report, plans, group):
+    """Revalue pending legs against confirmed fills. Never replace the reserved order parameters."""
+    with read_engine().connect() as conn:
+        account = capital(conn, j.key[0], group)
+    require(account.get("status") == "AVAILABLE" and account.get("balance_observed_at")
+            and 0 <= time() - account["balance_observed_at"] <= 120, "CAPITAL_UNAVAILABLE")
+    require(account["limits"] == snapshot["portfolio"]["limits"], "RISK_OR_BINDING_CHANGED")
+    require(account.get("positions") is not None and account.get("orders") is not None, "EXPOSURE_READ_INCOMPLETE")
+    symbols = {item["product"]["id"]: item["product"]["symbol"] for item in snapshot["instruments"]}
+    pending = {p["symbol"]: p for p in plans}
+    remaining = [dict(row, actual_quantity=pending[symbols[row["product"]]]["before"])
+                 for row in report["adjustments"] if symbols[row["product"]] in pending]
+    reserve = max(dec(account["venue_reported_equity"]) * dec(request.reserve), dec(request.reserve_usd))
+    recalculated = build_orders(j, request.work, dict(snapshot, portfolio=account),
+                                dict(report, adjustments=remaining, reserve_usd=str(reserve)), client)
+    def terms(p):
+        return (p["symbol"], p.get("side"), p["reduce"], p.get("stop"), p.get("leverage"),
+                p.get("params", {}).get("quantity"), p.get("params", {}).get("price"))
+    require([terms(p) for p in recalculated] == [terms(p) for p in plans], "ORDER_TERMS_CHANGED")
 
 
 def dispatch(j, grant, request):
@@ -334,11 +368,15 @@ def dispatch(j, grant, request):
             return sorted((p["venue_symbol"], p.get("position_side") or "BOTH", dec(p["quantity"]))
                           for p in snapshot["positions"])
         require(positions(account) == positions(frozen["portfolio"]), "POSITION_CHANGED")
+        require(order_terms(account) == order_terms(frozen["portfolio"]), "ORDERS_CHANGED")
+        require(account["limits"] == frozen["portfolio"]["limits"], "RISK_OR_BINDING_CHANGED")
         instruments = products(conn)
         for i in frozen["instruments"]:
             if i["product"]["id"] in {t.product for t in request.targets}:
                 native = instruments.get(i["product"]["id"])
-                require(native and native["symbol"] == i["product"]["symbol"], "INSTRUMENT_CHANGED")
+                require(native and all(native.get(k) == i["product"].get(k)
+                        for k in ("venue", "symbol", "market", "kind", "currency", "settlement", "multiplier")),
+                        "INSTRUMENT_CHANGED")
                 i["product"] = native
     fresh = dict(frozen, portfolio=account)
     report = assess(fresh, request)
@@ -358,14 +396,18 @@ def dispatch(j, grant, request):
                     account_limits(conn, group_now) == account["limits"], "RISK_OR_BINDING_CHANGED")
 
     client = client_for(group, wallet, guard)
-    plans = build_orders(j, request.work, fresh, report, client)
+    plans = build_orders(j, request.work, fresh, report, client,
+                         original_equity=dec(frozen["portfolio"]["venue_reported_equity"]))
     with j.locked():
         guard()
         pending = j.db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
             AND state IN ('RESERVED','SENDING','UNKNOWN','UNPROTECTED','PROTECTION_UNKNOWN','PROTECTING','FILLED') LIMIT 1""", j.key).fetchone()
         require(not pending, "PRIOR_ORDER_UNCONFIRMED")
         j.reserve(request.work, request.mandate, plans)
-    for plan in plans:
+    for index, plan in enumerate(plans):
+        if index and not plan["reduce"]:
+            guard()
+            verify_next_leg(j, request, client, fresh, report, plans[index:], group)
         if not send(j, client, plan, guard, gate):
             with j.locked():
                 return j.finish(request.work, "PARTIAL", "IOC_NOT_FULLY_FILLED")

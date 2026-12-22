@@ -145,16 +145,18 @@ class LiveExecution(unittest.TestCase):
         with self.db:
             self.db.execute("UPDATE grants SET limits=?", (legacy,))
         self.assertNotIn("limits", self.j.public())
-        group = dict(venue="binance", accounts=[dict(id=11, leverage=1)])
+        group = dict(id="pool", bound=True, venue="binance", accounts=[dict(id=11, leverage=1)])
         from investment import authorization as auth
         with (patch("investment.facts.configured_limits") as read,
               patch.object(auth, "read_engine"), patch.object(auth, "_group", return_value=group),
+              patch.object(auth, "binding", return_value=({}, "binding")),
               patch.object(ex, "_group", return_value=group),
               patch.object(ex, "account_limits", side_effect=account_limits),
               patch.object(ex, "venue_terms", return_value=(5, D(".0004")))):
             for maximum in (3, 5):
                 read.return_value = RiskLimits(max_leverage=maximum, position_portion_tolerance=.1)
-                fresh, _ = auth.current_risk(11, self.req.snapshot)
+                fresh, grant = auth.current_risk(11, self.req.snapshot)
+                self.assertTrue(grant["enabled"] and grant["supported"])
                 report = ex.assess(fresh, self.req)
                 self.assertEqual(report["risk_parameters"]["max_leverage"], maximum)
                 self.account["limits"] = fresh["portfolio"]["limits"]
@@ -171,6 +173,7 @@ class LiveExecution(unittest.TestCase):
         self.enable()
         self.account["positions"] = [dict(venue_symbol="ETHUSDT", quantity="1", position_side="BOTH", mark_price=100)]
         self.req.targets.append(self.req.targets[0].model_copy(update=dict(product="ETHUSDT", weight=0, stop=None)))
+        ex.capital.side_effect = [self.account, dict(self.account, positions=[])]
         result = self.run_order()
         self.assertEqual(result["status"], "EXECUTED", result)
         self.assertEqual(self.run_order(), result)
@@ -181,6 +184,21 @@ class LiveExecution(unittest.TestCase):
         with patch("investment.live_ledger.business_day", return_value="2099-01-01"):
             self.assertEqual(self.j.usage()["count"], 0)
         self.assertEqual(len(self.venue.sent), 2)
+
+    def test_changed_open_orders_block_dispatch_and_reduced_cash_stops_the_second_leg(self):
+        self.enable()
+        ex.capital.return_value = dict(self.account, orders=[dict(order_id="new")])
+        self.assertEqual(self.run_order()["reason"], "ORDERS_CHANGED")
+        ex.capital.return_value = dict(self.account, venue_reported_equity="800")
+        self.assertEqual(self.run_order()["reason"], "CAPITAL_CHANGED")
+        self.assertFalse(self.venue.sent)
+        self.account["positions"] = [dict(venue_symbol="ETHUSDT", quantity="1", position_side="BOTH", mark_price=100)]
+        self.req.targets.append(self.req.targets[0].model_copy(update=dict(product="ETHUSDT", weight=0, stop=None)))
+        ex.capital.side_effect = [self.account, dict(self.account, positions=[], venue_reported_available="1")]
+        result = self.run_order()
+        self.assertEqual((result["status"], result["reason"]), ("PARTIAL", "CASH_AFTER_COSTS"))
+        self.assertEqual([p["symbol"] for p in self.venue.sent], ["ETHUSDT"])
+        self.assertEqual(self.run_order(), result)
 
     def test_partial_protected_and_timeout_queried_by_original_id(self):
         self.enable()

@@ -186,15 +186,14 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     if(!context || !m.owner || m.status!=="active" || !view || m.domain!=="investment" ||
        m.work.find(w=>w.id===view.work)?.once || (revision.profile.until && revision.profile.until<=now))return;
     const busy=()=>m.work.some(w=>!w.stage && (w.state==="running" ||
-      w.state==="ready" && (!w.wake || w.once || w.revisit || w.scenario) ||
-      w.once && w.trigger!=="ask" && w.state==="blocked" ||
-      w.state==="waiting" && (!!w.dependency || !!w.dependencies?.length)));
+      w.state==="ready" && (w.retryAfter??0)<=now && (!w.wake || w.once || w.revisit || w.scenario) ||
+      w.once && w.trigger!=="ask" && w.state==="blocked"));
     if(busy())return;
     await reviewSignals(m,now);
     if(m.status!=="active" || current(m)!==revision || busy())return;
     const prior=m.scan,last=prior?.at??view.at;
     const seconds=Math.max(300,context.interval);
-    const wake=m.work.find(w=>w.state==="ready" && !w.stage && w.wake);
+    const wake=m.work.find(w=>w.state==="ready" && !w.stage && w.wake && !w.snapshot && !w.dependency && !w.dependencies?.length);
     const samePeriod=wake?.hit && wake.wakeScope?.interval===context.interval && wake.hit.close_at*1000>last;
     const due=(samePeriod || now>=last+seconds*1000) && (prior?.retryAfter??0)<=now;
     const defaults=host.defaults(),listVersion=defaults?.tradeListRevision??0;
@@ -226,7 +225,7 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     if(changed())return;
     const seen=new Set(prior?.seen??[]);
     const regular=result?[...changedFacts(result,prior),...result.events.filter(e=>e.kind!=="signal" && e.available_at<=result!.as_of)]:[];
-    const fresh=[...signals,...regular].filter(e=>!seen.has(e.id));
+    const fresh=[...new Map([...signals,...regular].filter(e=>!seen.has(e.id)).map(e=>[e.id,e])).values()];
     for(const item of fresh)seen.add(item.id);
     m.signalCursor=cursor;
     const summary=result?coverage(result)+" · "+fresh.length+" 条新线索":problem?"巡查未取到完整资料":prior?.summary??"等待常规巡查";
@@ -238,11 +237,29 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     if(fresh.length){
       const event="scan:"+fingerprint([revision.version,listVersion,fresh.map(e=>e.id).sort()]);
       if(!m.work.some(w=>w.event===event)){
-        const existing=wake?.state==="ready"?wake:undefined;
+        // Keep unrelated or historical research from absorbing a current position or signal alert.
+        const focused=wake?.wake?.product;
+        const compatible=wake && !wake.observationOnly && !wake.once && !wake.revisit && !wake.scenario &&
+          wake.revision===revision.version && !wake.topic && !wake.question &&
+          (!focused || fresh.every(e=>e.products.includes(focused)));
+        const existing=compatible && wake.state==="ready"?wake:undefined;
         const task=signals.length?"盘中信号池命中。核对数值、窗口和影响，说明采纳或拒绝的依据。":"新事实已到，请判断是否值得调查或影响了已有判断。无实质变化可安静等待。";
         const w=existing??enqueue(m,event,task,{trigger:signals.length?"signal":"scan",original:view.id});
-        w.scanEvents=fresh;
+        w.scanEvents=[...w.scanEvents??[],...fresh];
         if(!existing)question(m,w,w.task,w.original);
+        const news=fresh.filter(e=>e.kind==="news");
+        if(news.length){
+          const affected=new Set(news.flatMap(e=>e.products));
+          const keys=new Set(result?.universe.filter(p=>affected.has(p.id)).map(assetKey));
+          if(view.snapshot){
+            const latestFacts=ledger.read<Observation>(view.snapshot);
+            for(const item of latestFacts.instruments)if(affected.has(item.product.id))keys.add(assetKey(item.product));
+          }
+          const topics=m.topics?.filter(t=>!["closed","paused"].includes(t.status) && keys.has(t.asset))??[];
+          const anchors=topics.flatMap(t=>t.questionId?[t.questionId]:[]);
+          if(anchors.length)w.anchors=[...new Set([...w.anchors??[],...anchors])];
+          receipt(m,w,{kind:"event",action:"情报影响核对",status:"linked",result:ledger.artifact({news,topics:topics.map(t=>t.id)})});
+        }
         if(result)receipt(m,w,{kind:"tool",action:"自主巡查",status:"returned",result:ledger.artifact(result)});
         if(signals.length)receipt(m,w,{kind:"event",action:"信号池唤醒",status:"triggered",
           ref:signals.map(e=>e.ref).join(","),result:ledger.artifact(signals)});

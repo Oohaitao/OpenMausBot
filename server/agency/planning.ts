@@ -25,6 +25,7 @@ export function rememberTopic(m:Mandate,t:ResearchTopic) {
 // implicitly answered just because the model saw it in the same context.
 export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation) {
   const changes=new Map<string,Question>(), additions:Question[]=[], topics:ResearchTopic[]=[];
+  const bindings=new Map<string,string>();
   const historical=w.scenario || w.revisit || w.once;
   for(const row of plan.changes) {
     const q=m.questions.find(item=>item.id===row.question_id && !item.disposition);
@@ -59,10 +60,20 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(old && old.asset!==asset)throw new Error("修改研究对象请单独立项");
       checkRefs(item.refs,known);
       const now=Date.now();
-      topics.push({...old,...item,id:old?.id??id(),asset,created:old?.created??now,updated:now,work:w.id,source:w.trigger??w.event});
+      const {key,reviewAt,...fields}=item;
+      if(key && (bindings.has(key) || m.topics?.some(t=>t.id===key)))throw new AnswerIssue("plan","本轮课题 key 需要唯一");
+      if(reviewAt && (reviewAt<=now || ["paused","closed"].includes(item.status)))
+        throw new AnswerIssue("plan","仅进行中的课题可以约定未来复审时间");
+      const topicId=old?.id??id();
+      if(key)bindings.set(key,topicId);
+      if(topics.some(t=>t.id===topicId || t.asset===asset && t.question===item.question))
+        throw new AnswerIssue("plan","同一课题请合并为一次修订");
+      const keepReview=old?.reviewAt && old.reviewAt>now && !["paused","closed"].includes(item.status);
+      topics.push({...old,...fields,id:topicId,asset,reviewAt:reviewAt??(keepReview?old?.reviewAt:undefined),
+        created:old?.created??now,updated:now,work:w.id,source:w.trigger??w.event});
     }
   }
-  return (view?:string)=>{
+  const apply=(view?:string)=>{
     for(const [key,q] of changes) {
       if(q.disposition) {
         q.answer=q.state==="answered"?view:undefined;
@@ -72,6 +83,26 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
     }
     for(const q of additions)m.questions.push({...q,view});
     for(const topic of topics) {
+      const previous=m.topics?.find(t=>t.id===topic.id);
+      let q=m.questions.find(q=>q.id===topic.questionId && !q.disposition);
+      if(!q && !["paused","closed"].includes(topic.status)){
+        q={id:id(),event:"topic:"+topic.id,at:Date.now(),text:topic.question,view,
+          state:topic.status==="waiting"?"waiting":"investigating"};
+        m.questions.push(q);
+        topic.questionId=q.id;
+      }
+      if(q && topic.status==="closed"){
+        q.state="abandoned";q.disposition=topic.reason;q.reason=topic.reason;
+      }
+      if(q && topic.reviewAt && topic.reviewAt!==previous?.reviewAt){
+        for(const prior of m.work)if(prior!==w && prior.topic===topic.id && prior.trigger==="review" &&
+          prior.state==="waiting" && !prior.dependency && !prior.dependencies?.length)stopBranch(m,prior,"复审时间已调整");
+        const event="review:"+topic.id+":"+topic.reviewAt+":"+w.id;
+        const next=enqueue(m,event,topic.question,{trigger:"review",question:q.id,topic:topic.id,original:view,
+          state:"waiting",observationOnly:true,tradeListRevision:w.tradeListRevision,
+          wake:{kind:"time",at:topic.reviewAt,reason:topic.condition??topic.question}});
+        receipt(m,next,{kind:"event",action:"课题复审",status:"waiting",ref:topic.id});
+      }
       rememberTopic(m,topic);
       if(["paused","closed"].includes(topic.status))
         for(const row of m.work)if(row!==w && row.topic===topic.id)stopBranch(m,row,topic.reason);
@@ -80,9 +111,10 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       receipt(m,w,{kind:"event",action:plan.kind==="plan"?plan.reason:"按问题更新进度与关注范围",
         status:"recorded",ref:view});
   };
+  return Object.assign(apply,{bindings});
 }
 
-export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,supplements:Observation[]=[]) {
+export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,supplements:Observation[]=[],bindings=new Map<string,string>()) {
   const watches:{id?:string;topic?:string;condition?:Condition;scope?:MarketContext}[]=[];
   function scopeFor(c:Condition) {
     const source=c.product && obs && !obs.scope.products.includes(c.product)?
@@ -98,12 +130,13 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
     return {...source.scope,products:c.product?[c.product]:allowed};
   }
   for(const row of plan.monitors) {
-    const prior=m.work.find(a=>a.id===row.id && a.state==="waiting" && a.wake);
+    const prior=m.work.find(a=>a.id===row.id && a.state==="waiting" && a.wake && !a.dependency && !a.dependencies?.length);
     if(row.id && !prior)throw new AnswerIssue("plan","原监控已变化");
     if(!row.cancel && !row.condition)throw new AnswerIssue("plan","请说明新的监控条件");
     const condition=row.cancel?undefined:row.condition;
-    const topic=row.topic??prior?.topic??w.topic;
-    if(condition && topic && !m.topics?.some(t=>t.id===topic))throw new AnswerIssue("plan","请关联已建立的课题");
+    const topic=row.topic?(bindings.get(row.topic)??row.topic):prior?.topic??w.topic;
+    if(condition && topic && !m.topics?.some(t=>t.id===topic) && ![...bindings.values()].includes(topic))
+      throw new AnswerIssue("plan","请关联已有课题 id 或本轮课题 key");
     watches.push({id:prior?.id,topic,condition,scope:condition && scopeFor(condition)});
   }
   if(plan.next.kind!=="none")watches.push({topic:w.topic,condition:plan.next,scope:scopeFor(plan.next)});
@@ -116,7 +149,8 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
       if(m.work.some(a=>a.state==="waiting" && a.topic===item.topic && a.wake && JSON.stringify(a.wake)===JSON.stringify(c) &&
          JSON.stringify(a.wakeScope)===JSON.stringify(item.scope)))continue;
       const watch=enqueue(m,"follow:"+view+":"+index,(c.kind==="input"?"等待补充 · ":"")+c.reason,
-        {state:"waiting",wake:c,original:view,wakeScope:item.scope,wakeAfter:at,topic:item.topic,tradeListRevision:w.tradeListRevision});
+        {state:"waiting",wake:c,original:view,wakeScope:item.scope,wakeAfter:at,topic:item.topic,observationOnly:w.observationOnly,
+          question:item.topic?m.topics?.find(t=>t.id===item.topic)?.questionId:undefined,tradeListRevision:w.tradeListRevision});
       receipt(m,watch,{kind:"event",action:c.reason,status:"waiting",ref:view});
     }
   };

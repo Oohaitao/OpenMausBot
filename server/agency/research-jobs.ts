@@ -64,13 +64,13 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       scope:{...initial.scope,products:instruments.map(i=>i.product.id)}};
     return ledger.artifact({...composite,id:fingerprint(composite)});
   }
-  async function assess(m:Mandate,w:Work,targets:Holding[],expiresAt?:number) {
+  async function assess(m:Mandate,w:Work,targets:Holding[],expiresAt?:number, refreshed?:string) {
     const parent=w.parent?m.work.find(a=>a.id===w.parent)!:w;
-    const key=riskInput(parent,targets);
+    const key=refreshed??riskInput(parent,targets);
     const settings={...funds(m,parent),targets,assessment_scope:parent.assessmentScope??current(m).profile.assessmentScope??"ACCOUNT",
       expires_at:expiresAt && Math.floor(expiresAt/1000)};
     // 账户边界和授权可随时变更。保留历史回执，每次正式判断按现值核算。
-    if(key!==parent.snapshot)receipt(m,w,{kind:"tool",action:"合并同一时点的目标证据",status:"read",result:key});
+    if(!refreshed && key!==parent.snapshot)receipt(m,w,{kind:"tool",action:"合并同一时点的目标证据",status:"read",result:key});
     return tool<Risk>(m,w,"risk",settings,key);
   }
 
@@ -87,6 +87,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
         !parent.recall?.items.some(i=>i.ref===job.ref && i.external?.kind==="document" && !i.invalid))
         throw new AnswerIssue("reference","请使用本工作记忆目录或原文的编号",[job.ref]);
       const task=job.kind==="memory_search"?"补查记忆 "+job.query:job.kind==="memory_read"?"读取共享原文":
+        job.kind==="fields"?"冻结字段 · "+job.product+" · "+job.group+" · "+job.fields.join("、"):
         "question" in job?job.question:job.kind==="evidence"?job.purpose:
         job.kind==="discover"?"查找线索 "+job.query:job.kind==="intelligence"?"查询公开情报 "+job.query:"测算组合影响";
       const refs="refs" in job?job.refs:[];
@@ -295,8 +296,14 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     if(!ready(m,w))return;
     for(const link of affected)if(link.view && !parent.once && !parent.revisit && !parent.scenario){
       const event="correction:"+link.view+":"+link.to;
-      if(!m.questions.some(q=>q.event===event))m.questions.push({event,id:id(),view:link.view,state:"investigating",
-        text:"原引用报道已更新，请核实它是否改变原判断。新情报工作 "+w.id,at:Date.now()});
+      if(m.questions.some(q=>q.event===event))continue;
+      const prior=m.views.find(v=>v.id===link.view);
+      if(!prior || prior.withdrawn)continue;
+      const q={event,id:id(),view:link.view,state:"investigating" as const,at:Date.now(),
+        text:"原引用报道已更新，请核实对原判断的影响。原情报 "+link.work+"，新情报 "+w.id};
+      m.questions.push(q);
+      (parent.anchors??=[]).push(q.id);
+      receipt(m,parent,{kind:"event",action:"核对原引用与更新",status:"linked",ref:link.view,result:w.artifact});
     }
   }
 
@@ -311,6 +318,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       w.artifact=ledger.artifact(await memory.supplement(m,parent,job));
     }
     else if(job.kind==="intelligence")await intelligence(m,w,parent,job);
+    else if(job.kind==="fields")w.artifact=ledger.artifact(await tool(m,w,"fields",job,w.snapshot));
     else if(job.kind==="measure")w.artifact=ledger.artifact(await assess(m,w,job.targets,job.expiresAt));
     else if(job.kind==="study" || job.kind==="skill" || job.kind==="program")await calculation(m,w,parent,job);
     else {

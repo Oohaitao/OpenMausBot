@@ -32,7 +32,9 @@ function question(m:Mandate,w:Work,obs?:Observation) {
     return [product.market,product.venue,product.symbol,product.kind,move==null?"":move>0?"上涨":move<0?"回落":"横盘"].join(" ");
   });
   const held=obs?.portfolio.positions?.map(p=>String((p as {venue_symbol?:string}).venue_symbol??"")).filter(Boolean);
-  return [profile.goal,w.task,w.hit?.product,...w.scanEvents?.map(e=>e.title)??[],...market??[],
+  const topic=m.topics?.find(t=>t.id===w.topic);
+  const counter=topic?.counter??m.views.find(v=>v.id===w.original)?.counter;
+  return [profile.goal,topic?.question,topic?.hypothesis,w.task,counter && '反例与失效条件 '+counter,w.hit?.product,...w.scanEvents?.map(e=>e.title)??[],...market??[],
     obs && obs.scope.interval+" 秒",held?.length?"已有持仓 "+held.join(" "):"",obs?.portfolio.orders?.length?"存在挂单":""]
     .filter(Boolean).join(" · ");
 }
@@ -49,7 +51,11 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
   }
   async function globalSearch(m:Mandate,query:string,tokens:number,until:number):Promise<Batch> {
     const result=await client.search(query,undefined,tokens);
-    const hits=result.items.filter(i=>shared.admissible(m,i));
+    // Locally maintained shared facts go through the version/parent checks above.
+    // Global search remains open to the other roles, including when our own ledger is empty.
+    const managed=new Set(ledger.all().filter(a=>a.owner===m.owner).flatMap(a=>a.knowledge
+      .filter(k=>k.evidence?.domain==="shared" && k.remote).map(k=>k.remote)));
+    const hits=result.items.filter(i=>shared.admissible(m,i) && !(i.kind==="fact" && i.id && managed.has(i.id)));
     const docs=hits.filter(h=>h.kind==="document").sort((a,b)=>(b.relevance??0)-(a.relevance??0) ||
       priority[a.memoryLayer!]-priority[b.memoryLayer!]).filter((h,n,all)=>all.findIndex(x=>x.slug===h.slug)===n);
     const items:Ranked[]=[];
@@ -117,14 +123,14 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
         if(batch.remote==null)remoteKnown=false;
         else remote+=batch.remote;
         call.dropped+=batch.dropped??0;
-        // Scores from different searches are not comparable. Take the best
-        // from each source before the next pass, favouring durable ties.
+        // Rank within each source first. Across sources prefer durable layers,
+        // then interleave equally applicable results without comparing raw scores.
         return batch.items.sort((a,b)=>(b.relevance??0)-(a.relevance??0) || rank(a)-rank(b))
           .map((item,index)=>({item,index}));
       } catch {failed++;remoteKnown=false;return [];}
     }));
     const skip=(message:string)=>{call.dropped++;(call.skipped??=[]).push(message);};
-    for(const {item} of batches.flat().sort((a,b)=>a.index-b.index || rank(a.item)-rank(b.item))) {
+    for(const {item} of batches.flat().sort((a,b)=>rank(a.item)-rank(b.item) || a.index-b.index)) {
       if(!enabled(m) || record.items.some(i=>same(i,item)))continue;
       if(item.external?shared.ignored(m,shared.keyOf(item)!):!visibleRef(m,item.ref))continue;
       const size=estimate(item);

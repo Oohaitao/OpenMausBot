@@ -19,7 +19,7 @@ from services.canonical_market.repository import MarketDataRepository
 from services.canonical_market.source import MarketType, equity_baseline, equity_baseline_bindings, instrument_catalog
 from services.canonical_market.timeframe_aggregation_service import aggregate_minutes, interval_minutes
 from services.technical_indicators import calculate_indicators
-from services.signal_rules import (COOLDOWN, CRYPTO_METRICS, LOOKBACK, advance_pool, combine,
+from services.signal_rules import (DEFAULT_COOLDOWN_SECONDS, CRYPTO_METRICS, LOOKBACK, advance_pool, combine,
                                    derivative_points, evidence, measure, relative_points)
 
 
@@ -87,6 +87,7 @@ class PoolWrite(BaseModel):
     signal_ids: list[int] = Field(max_length=50)
     symbols: list[str] = Field(max_length=50)
     logic: Literal['AND', 'OR', 'MOMENTUM']
+    cooldown_seconds: int | None = Field(default=None, ge=0, le=86400)
     enabled: bool
     exchange: Venue
     source_type: Literal['market_signals', 'wallet_tracking'] = 'market_signals'
@@ -253,12 +254,14 @@ def save_pool(values):
             if set(matched) != set(ids):
                 _fail('SIGNAL_POOL_MEMBER_INVALID')
         if values.id is None:
-            statement = '''INSERT INTO signal_pools (pool_name, signal_ids, symbols, enabled, logic, exchange, source_type, source_config)
-                VALUES (:pool_name, :signal_ids, :symbols, :enabled, :logic, :exchange, :source_type, :source_config)
+            params["cooldown_seconds"] = DEFAULT_COOLDOWN_SECONDS if values.cooldown_seconds is None else values.cooldown_seconds
+            statement = '''INSERT INTO signal_pools (pool_name, signal_ids, symbols, enabled, logic, exchange, source_type, source_config, cooldown_seconds)
+                VALUES (:pool_name, :signal_ids, :symbols, :enabled, :logic, :exchange, :source_type, :source_config, :cooldown_seconds)
                 RETURNING id'''
         else:
             statement = '''UPDATE signal_pools SET pool_name = :pool_name, signal_ids = :signal_ids, symbols = :symbols,
-                enabled = :enabled, logic = :logic, exchange = :exchange, source_config = :source_config
+                enabled = :enabled, logic = :logic, exchange = :exchange, source_config = :source_config,
+                cooldown_seconds = COALESCE(:cooldown_seconds, cooldown_seconds)
                 WHERE id = :id AND NOT is_deleted AND COALESCE(source_type, 'market_signals') = :source_type
                     AND (exchange LIKE 'equity:%') = (:market_type = 'US_EQUITY') RETURNING id'''
         result = connection.execute(text(statement), params).scalar_one_or_none()
@@ -541,12 +544,12 @@ def _replay_config(values):
     if sum(x is not None for x in (values.signal_id, values.pool_id, values.trigger_condition)) != 1:
         _fail('SIGNAL_REPLAY_TARGET_REQUIRED')
     if values.trigger_condition is not None:
-        return 'OR', [(None, values.trigger_condition)]
+        return 'OR', [(None, values.trigger_condition)], DEFAULT_COOLDOWN_SECONDS
     venue = signal_exchange(values.source, values.market_type)
     with read_engine().connect() as connection:
         if values.pool_id is not None:
             pool = connection.execute(text('''
-                SELECT signal_ids, logic FROM signal_pools
+                SELECT signal_ids, logic, cooldown_seconds FROM signal_pools
                 WHERE id = :id AND NOT is_deleted AND source_type = 'market_signals' AND exchange = :source
             '''), {'id': values.pool_id, 'source': venue}).one_or_none()
             if pool is None:
@@ -563,23 +566,23 @@ def _replay_config(values):
     selected = [(row.id, dict(json.loads(row.trigger_condition), _name=row.signal_name)) for row in records if values.pool_id is None or row.enabled]
     if not selected:
         _fail('SIGNAL_REPLAY_NO_ENABLED_MEMBERS')
-    return logic, selected
+    return logic, selected, pool.cooldown_seconds if values.pool_id is not None else DEFAULT_COOLDOWN_SECONDS
 
 
 def replay(values):
     _bounds(values.start, values.end)
-    logic, definitions = _replay_config(values)
-    return replay_definitions(values, logic, definitions, limit=250)
+    logic, definitions, cooldown = _replay_config(values)
+    return replay_definitions(values, logic, definitions, limit=250, cooldown_seconds=cooldown)
 
 
-def replay_definitions(values, logic, definitions, *, limit=None):
+def replay_definitions(values, logic, definitions, *, limit=None, cooldown_seconds=DEFAULT_COOLDOWN_SECONDS):
     """Read only. Use exactly the same observations, combination and cooldown as the worker."""
     timeline, coverage = {}, []
     market = getattr(values, "market_type", "CRYPTO")
     for signal_id, condition in definitions:
         metric, period = _condition(condition)
         width = interval_minutes(period) * 60
-        start = max(1, values.start - max(width, COOLDOWN), values.end - 30 * 86400)
+        start = max(1, values.start - max(width, cooldown_seconds), values.end - 30 * 86400)
         provenance = {}
         rows = metric_series(metric, values.symbol.upper(), values.source, period, start, values.end,
                              market_type=market, provenance=provenance)
@@ -601,7 +604,7 @@ def replay_definitions(values, logic, definitions, *, limit=None):
         current = combine(logic, known, len(definitions))
         if not current:
             continue
-        hit = advance_pool(previous, current)
+        hit = advance_pool(previous, current, cooldown_seconds)
         previous = current
         if boundary <= values.start:
             continue
@@ -617,4 +620,4 @@ def replay_definitions(values, logic, definitions, *, limit=None):
                              level=item["level"], reason=item["reason"]))
     return dict(state="AVAILABLE" if samples else "NO_DATA", logic=logic, samples=samples,
                 raw=raw, merged=merged, total=len(triggers), items=triggers[:limit], coverage=coverage,
-                cooldown_seconds=COOLDOWN)
+                cooldown_seconds=cooldown_seconds)

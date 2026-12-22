@@ -7098,7 +7098,9 @@ function runtimeWorkPending(threadId: string): boolean {
         && coordinator.children(root.id).some(child => child.reply !== "none" && child.createdAt >= (root.startedAt ?? 0)))));
 }
 
+let reportHostIssue: import("./agency/repair.ts").Repairs["hostIncident"] | undefined;
 const { reportIncident, incidentRefused, retryThread } = createChiefNotices({
+  hostIncident:event=>reportHostIssue?.(event)??false,
   store, notify, threadBusy, botAtThreadCapacity, startTurn, quietThread: (_botId, threadId) => proactive.fence.confines(threadId) || botApiThread(threadId), privateThread: (threadId) => teamHost.ownTurn(threadId), confined: outsideLineage.confinedWork, threadLanguage,
   assignerOf: (threadId) => coordinator.assignerOf(threadId), failedRequester: (threadId) => failedRequester(coordinator, threadId),
   threadSettling: (threadId) => settlingTurns.has(threadId), threadQueued: (botId, threadId) => queuedThreadPosition(botId, threadId) !== null,
@@ -12542,6 +12544,7 @@ const {host:investmentHost,planInvestmentExecution}=investmentRuntime({
 });
 const personal = agency(DATA_DIR,investmentHost,sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
   ()=>quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS));
+reportHostIssue=personal.repair.hostIncident;
 ROUTES.push(personal.route);
 telegram = createTelegramHost({
   mandate:personal.incoming,repair:personal.repair,

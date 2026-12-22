@@ -131,7 +131,6 @@ def _calculate_rsi(df: pd.DataFrame, period: int) -> List[float]:
 
 def _calculate_bollinger_bands(df: pd.DataFrame, period: int = 20, std: float = 2) -> Dict[str, List[float]]:
     """计算布林带"""
-    logger.info(f"Starting BOLL calculation with {len(df)} data points, period={period}, std={std}")
 
     try:
         # 检查输入数据
@@ -139,10 +138,7 @@ def _calculate_bollinger_bands(df: pd.DataFrame, period: int = 20, std: float = 
             logger.error(f"Insufficient data for BOLL calculation: {len(df)} < {period}")
             return None
 
-        logger.info(f"Close price sample: {df['close'].head().tolist()}")
-
         bb = ta.bbands(df['close'], length=period, std=std)
-        logger.info(f"BOLL calculation completed, result type: {type(bb)}")
 
         if bb is None:
             logger.error("BOLL calculation returned None")
@@ -153,9 +149,6 @@ def _calculate_bollinger_bands(df: pd.DataFrame, period: int = 20, std: float = 
             return None
 
         # 打印列名以调试
-        logger.info(f"BOLL columns: {bb.columns.tolist()}")
-        logger.info(f"BOLL shape: {bb.shape}")
-        logger.info(f"BOLL sample data:\n{bb.head()}")
 
         # 尝试不同的列名格式
         upper_col = None
@@ -163,16 +156,12 @@ def _calculate_bollinger_bands(df: pd.DataFrame, period: int = 20, std: float = 
         lower_col = None
 
         for col in bb.columns:
-            logger.info(f"Checking column: {col}")
             if 'BBU' in col or 'upper' in col.lower():
                 upper_col = col
-                logger.info(f"Found upper column: {col}")
             elif 'BBM' in col or 'middle' in col.lower():
                 middle_col = col
-                logger.info(f"Found middle column: {col}")
             elif 'BBL' in col or 'lower' in col.lower():
                 lower_col = col
-                logger.info(f"Found lower column: {col}")
 
         if not all([upper_col, middle_col, lower_col]):
             logger.error(f"Could not find all BOLL columns. Found: upper={upper_col}, middle={middle_col}, lower={lower_col}")
@@ -185,7 +174,6 @@ def _calculate_bollinger_bands(df: pd.DataFrame, period: int = 20, std: float = 
             'lower': bb[lower_col].fillna(0).tolist()
         }
 
-        logger.info(f"BOLL calculation successful, returning {len(result['upper'])} data points")
         return result
 
     except Exception as e:

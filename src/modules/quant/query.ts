@@ -13,6 +13,9 @@ export function useQuantQuery<T>(path: string | null, revision: number, required
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async (background: boolean) => {
+      if(controller.signal.aborted || pending || document.hidden)return;
+      pending=true;
+      clearTimeout(timer);
       try {
         const value = await api<T>(path, { signal: controller.signal, background, timeoutMs: 40_000 });
         const data = snapshotArrays(value, ...requiredLists);
@@ -23,11 +26,16 @@ export function useQuantQuery<T>(path: string | null, revision: number, required
         const restricted = error instanceof ApiError && [401, 403, 404].includes(error.status);
         setResult((previous) => ({ path, data: !restricted && previous?.path === path ? previous.data : undefined, error: message }));
       } finally {
+        pending=false;
         if (poll && !controller.signal.aborted) timer = setTimeout(() => void load(true), typeof poll === "number" ? poll : 60_000);
       }
     };
+    let pending=false;
+    const visible=()=>{if(!document.hidden)void load(true);};
+    document.addEventListener("visibilitychange",visible);
     void load(false);
     return () => {
+      document.removeEventListener("visibilitychange",visible);
       controller.abort();
       clearTimeout(timer);
     };

@@ -4,15 +4,15 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
-from .facts import catalog, changed, snapshot, capital, pools, discover, evidence, signal_events
+from .facts import catalog, changed, changed_batch, snapshot, capital, pools, discover, evidence, signal_events
 from database.connection import read_engine
 from .laboratory import laboratory
 from .intelligence import Intelligence, public_reports
-from .program import run_program, runner_probe
+from .program import run_program, runner_probe, query_fields
 from .research import study
 from .risk import assess
 from .memory import PoolMemory, pool_memory
-from .authorization import Control, controls, current_risk, outstanding
+from .authorization import Control, grant_status, controls, current_risk, outstanding
 from .execution import execute, reconcile
 
 router = APIRouter(prefix="/investment")
@@ -81,6 +81,7 @@ class Evidence(BaseModel):
     as_of: int = Field(gt=0)
     products: list[str] = Field(min_length=1)
     purpose: str = Field(min_length=1)
+    factorHistory: str | None = None
     interval: Interval | None = None
     lookback: int | None = Field(default=None, ge=1, le=2000)
     include: list[Source] | None = None
@@ -121,8 +122,13 @@ class PriceThreshold(BaseModel, extra="forbid"):
 
 class Probe(BaseModel):
     context: ObservationRequest
-    after: int
+    after: int = Field(ge=0)
+    revision: str | None = None
     threshold: MetricThreshold | PriceThreshold | None = None
+
+
+class BatchProbes(BaseModel):
+    probes: list[Probe]
 
 
 class Experiment(MetricRule):
@@ -150,6 +156,22 @@ class SkillInput(BaseModel):
     requiredFields: list[str] = Field(min_length=1)
     minimumBars: int = Field(default=0, ge=0, le=2000)
     intervalMode: Literal["fixed", "independent"] = "fixed"
+
+
+class FieldQuery(BaseModel):
+    snapshot: dict
+    product: str
+    group: Literal["bars", "derivatives", "book", "factors", "signals", "news"]
+    fields: list[str] = Field(min_length=1)
+    name: str | None = None
+    start: int | None = None
+    end: int | None = None
+    venue: str | None = None
+    provider: str | None = None
+    order: Literal["desc", "asc"] = "asc"
+    aggregate: Literal["rows", "first", "last", "sum", "mean", "min", "max", "change_pct", "percentile_rank"] = "rows"
+    limit: int = Field(default=20, ge=1, le=200)
+    offset: int = Field(default=0, ge=0)
 
 
 class Program(BaseModel):
@@ -262,7 +284,7 @@ def preview(x_quant_user_id: Owner, request: Context):
 @router.post("/snapshot")
 def observe(x_quant_user_id: Owner, request: ObservationRequest):
     try:
-        return snapshot(x_quant_user_id, request)
+        return snapshot(x_quant_user_id, request, grant_reader=grant_status)
     except ValueError as error:
         raise HTTPException(422, "Invalid investment context") from error
 
@@ -288,12 +310,25 @@ def check(x_quant_user_id: Owner, request: Probe):
     return changed(x_quant_user_id, request.context, request.after, request.threshold)
 
 
+@router.post("/changed-batch")
+def check_batch(x_quant_user_id: Owner, request: BatchProbes):
+    return changed_batch(x_quant_user_id, request.probes)
+
+
 @router.post("/study")
 def compute(request: Study):
     try:
         return study(request.snapshot, request)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
+
+
+@router.post("/fields")
+def fields(x_quant_user_id: Owner, request: FieldQuery):
+    try:
+        return query_fields(request.snapshot, request)
+    except ValueError as error:
+        return dict(status="UNAVAILABLE", reason=str(error))
 
 
 @router.get("/program-check")
@@ -314,7 +349,8 @@ def feasibility(x_quant_user_id: Owner, request: Assessment):
     try:
         snapshot_now, grant = current_risk(x_quant_user_id, request.snapshot)
         result = assess(snapshot_now, request)
-        if grant["enabled"]:
+        result["accountGrant"] = {k: grant[k] for k in ("enabled", "revision", "updated", "supported")}
+        if grant["enabled"] and grant["supported"]:
             result["authorization"] = dict(revision=grant["revision"], updated=grant["updated"])
         return result
     except ValueError as error:

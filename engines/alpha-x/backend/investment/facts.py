@@ -196,6 +196,7 @@ def market_data(product, seconds, count, as_of, groups, *, history=False, receiv
         "AND is_closed=1 AND modulo(toUnixTimestamp(ts),60)=0 AND toUnixTimestamp(ts)+60<={end:Int64}")
         for row in rows:
             row["source"] = row.pop("close_source", product["venue"])
+            row["sources"] = sorted(row["sources"])
             if not prefix:
                 row["quote_unit"] = "USDT" if row["source"] == "binance" else "USD"
         data["bars"] = [dict(row, close_at=row["t"]+seconds,
@@ -220,7 +221,7 @@ def market_data(product, seconds, count, as_of, groups, *, history=False, receiv
     return data
 
 
-def current_factors(conn, product, seconds, as_of):
+def current_factors(conn, product, seconds, as_of, *, name=None, lookback=1):
     # Online values are distinct from retrospective historical_value, even when
     # the two are stored on the same row. Do not silently fall back to older bars.
     if product["market"] != "CRYPTO":
@@ -228,19 +229,23 @@ def current_factors(conn, product, seconds, as_of):
     period = PERIODS[seconds]
     closed = as_of // seconds * seconds
     names = list(FACTOR_BY_NAME) + [row.name for row in active_custom_factors(conn)]
+    if name is not None:
+        if name not in names:
+            return []
+        names = [name]
     rows = conn.execute(text("""
-        SELECT DISTINCT ON (factor_name) id, factor_name, factor_category, value, timestamp, exchange AS source,
-               GREATEST(:closed, CEIL(EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC'))::bigint) AS available_at
+        SELECT DISTINCT ON (timestamp, factor_name) id, factor_name, factor_category, value, timestamp, exchange AS source,
+               GREATEST(timestamp + :width, CEIL(EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC'))::bigint) AS available_at
         FROM factor_values
         WHERE exchange IN ('binance','hyperliquid') AND symbol=:symbol AND period=:period
-          AND factor_name=ANY(:names) AND timestamp=:opened AND value IS NOT NULL
+          AND factor_name=ANY(:names) AND timestamp>=:opened AND timestamp<:closed AND value IS NOT NULL
           AND created_at <= to_timestamp(:cutoff) AT TIME ZONE 'UTC'
-        ORDER BY factor_name, created_at DESC, id DESC
-    """), dict(symbol=product["series"], period=period, names=names,
-               opened=closed-seconds, closed=closed, cutoff=as_of)).mappings()
+        ORDER BY timestamp, factor_name, created_at DESC, id DESC
+    """), dict(symbol=product["series"], period=period, names=names, width=seconds,
+               opened=closed-lookback*seconds, closed=closed, cutoff=as_of)).mappings()
     return [dict(r, period=period, symbol=product["series"],
                  unit=FACTOR_BY_NAME.get(r["factor_name"], {}).get("unit", ""),
-                 close_at=closed, availability_basis="OBSERVED_DATABASE_WRITE")
+                 close_at=r["timestamp"]+seconds, availability_basis="OBSERVED_DATABASE_WRITE")
             for r in rows if isfinite(r["value"])]
 
 
@@ -355,10 +360,10 @@ def discover(owner, request):
         cutoff = request.as_of or int(time())
         return clean(scan(conn, catalog_items, group, request.context, request.after, cutoff,
                           public=public, portfolio=portfolio, query=request.query, offset=request.offset, limit=request.limit,
-                          historical=historical))
+                          historical=historical, owner=owner))
 
 
-def _instrument(conn, product, settings, at, *, historical=False, prior=None, quote=None):
+def _instrument(conn, product, settings, at, *, historical=False, prior=None, quote=None, factor_history=None):
     groups = set(settings.include)
     width = settings.interval
     end = at // width * width
@@ -368,7 +373,10 @@ def _instrument(conn, product, settings, at, *, historical=False, prior=None, qu
     for name in groups & {"news", "signals", "factors", "strategies"}:
         try:
             with conn.begin_nested():
-                data.update(references(conn, product, {name}, at, width, start, historical=historical))
+                if name == "factors" and factor_history:
+                    data[name] = current_factors(conn, product, width, at, name=factor_history, lookback=settings.lookback)
+                else:
+                    data.update(references(conn, product, {name}, at, width, start, historical=historical))
         except SQLAlchemyError:
             issues[name] = "SOURCE_UNAVAILABLE"
     if historical and "signals" in groups:
@@ -385,7 +393,7 @@ def _instrument(conn, product, settings, at, *, historical=False, prior=None, qu
         except (ClickHouseError, OSError, TimeoutError):
             issues[name] = "MARKET_UNAVAILABLE"
     bars = data.get("bars", [])
-    if "bars" in groups and "factors" in groups and (not bars or bars[-1]["close_at"] != end):
+    if not factor_history and "bars" in groups and "factors" in groups and (not bars or bars[-1]["close_at"] != end):
         data["factors"] = []
         issues["factors"] = "LATEST_BAR_UNCONFIRMED"
     gaps = sum(max(0, (b["t"]-a["close_at"])//width) for a, b in zip(bars, bars[1:]))
@@ -406,7 +414,7 @@ def _instrument(conn, product, settings, at, *, historical=False, prior=None, qu
                 window=dict(start=start, end_exclusive=end, interval_seconds=width,
                             first_open=bars[0]["t"] if bars else None, last_close=bars[-1]["close_at"] if bars else None,
                             missing_bars=settings.lookback-len(bars) if "bars" in groups else None),
-                factor_policy="LATEST_COMPLETED_BAR_OBSERVED_BY_CUTOFF" if "factors" in groups else None,
+                factor_policy="OBSERVED_HISTORY_BY_CUTOFF" if factor_history else "LATEST_COMPLETED_BAR_OBSERVED_BY_CUTOFF" if "factors" in groups else None,
                 fx=dict(quote_to_usd=fx, observed_at=fx_at, source="quant_equity_quote_fx"),
                 units=dict(time="UTC seconds", price="bar.quote_unit" if product["market"]=="CRYPTO" else product["currency"],
                            volume="base", q="source quote" if product["market"]=="CRYPTO" else product["currency"],
@@ -466,7 +474,7 @@ def _collection_coverage(collection, items):
                                                                     default=None)))
 
 
-def snapshot(owner, settings, *, market_only=False):
+def snapshot(owner, settings, *, market_only=False, grant_reader=None):
     with read_engine().connect() as conn:
         group = _group(conn, owner, settings.pool)
         catalog_items = products(conn)
@@ -475,6 +483,7 @@ def snapshot(owner, settings, *, market_only=False):
             eligible = {k: p for k, p in catalog_items.items() if p["market"] in group["markets"]}
         keys = list(dict.fromkeys(settings.products))
         portfolio = None if market_only else capital(conn, owner, group)
+        grant = grant_reader(conn, owner, group) if grant_reader and not market_only else None
         exposures = {}
         if keys and portfolio:
             exposures, gaps = exposure_products(catalog_items, group, portfolio)
@@ -492,7 +501,7 @@ def snapshot(owner, settings, *, market_only=False):
             # 固定标的也记录异动基线。持仓保护仍可读名单外产品，不用巡查页替换本人选定的目标。
             start = max(at // settings.interval * settings.interval - settings.lookback * settings.interval,
                         at - max(settings.interval, 86400))
-            discovery = scan(conn, catalog_items, group, settings, start, at, portfolio=portfolio, public=public)
+            discovery = scan(conn, catalog_items, group, settings, start, at, portfolio=portfolio, public=public, owner=owner)
             if not keys:
                 keys = list(discovery["reasons"])
         items = [_instrument(conn, catalog_items[key], settings, at, quote=public[0].get(key)) for key in keys]
@@ -513,7 +522,7 @@ def snapshot(owner, settings, *, market_only=False):
     if collection:
         _collection_coverage(collection, items)
     return _receipt(as_of=at, scope=scope, portfolio=portfolio, instruments=items, discovery=discovery,
-                    collection=collection)
+                    collection=collection, **({"accountGrant": grant} if grant is not None else {}))
 
 
 def _later_evidence(items, scope, original, purpose):
@@ -565,6 +574,8 @@ def evidence(owner, request):
         raise ValueError("ORIGINAL_CUTOFF_REQUIRED")
     scope = original["scope"]
     include = request.include if request.include is not None else scope["include"]
+    if request.factorHistory and "factors" not in include:
+        raise ValueError("FACTOR_SOURCE_REQUIRED")
     if not set(include).issubset(scope["include"]):
         raise ValueError("SOURCE_OUTSIDE_MANDATE")
     keys = list(dict.fromkeys(request.products))
@@ -592,7 +603,7 @@ def evidence(owner, request):
             else:
                 quote = frozen_quote(product, quotes[key], include, cutoff) if key in quotes else cached.get(key)
                 items.append(_instrument(conn, product, settings, cutoff, historical=True, prior=prior.get(key),
-                                         quote=quote))
+                                         quote=quote, factor_history=request.factorHistory))
     scoped = settings.model_dump()
     if settings.target_products is None:
         scoped.pop("target_products")
@@ -603,53 +614,117 @@ def evidence(owner, request):
                     public_gaps=public_gaps, later_evidence=later, evidence_only=True)
 
 
-def changed(owner, settings, after, threshold=None):
-    """First matching closed observation, without fetching balances or invoking an agent."""
-    now = int(time())
-    width = settings.interval
-    count = min(settings.lookback, now // width - after // width)
-    if count <= 0 or "bars" not in settings.include:
-        return {"changed": False}
-    rules = [threshold.rule, *getattr(threshold, "additional", [])] if threshold else [None]
-    groups = {"bars"}
-    if any(rule and rule.metric in DERIVATIVE_METRICS for rule in rules):
-        if "derivatives" not in settings.include:
-            return {"changed": False, "gaps": ["DERIVATIVES_NOT_INCLUDED"]}
-        groups.add("derivatives")
-    with read_engine().connect() as conn:
-        group = _group(conn, owner, settings.pool)
-        eligible = eligible_products(products(conn), group, settings)
-    if threshold:
-        if threshold.product not in eligible or settings.products and threshold.product not in settings.products:
-            return {"changed": False, "gaps": ["PRODUCT_OUTSIDE_MANDATE"]}
-        keys = [threshold.product]
-    else:
-        # The open-ended case uses the aggregate discover tool, not one query per catalog product.
-        keys = [key for key in settings.products if key in eligible]
+def _market_revision(product, width, first, end, groups, now):
+    """Small change detector for incomplete data. A later write invalidates the prior gap."""
+    prefix, scope, received = _series(product)
+    revisions = []
+    client = get_clickhouse_client()
+    for table in (["market_klines_1m", "market_asset_metrics"] if "derivatives" in groups else ["market_klines_1m"]):
+        row = client.query(f"""
+            SELECT count(), max(toUnixTimestamp64Milli({received})), max(toUnixTimestamp(ts))
+            FROM {prefix}{table} WHERE {scope}
+            AND ts>=fromUnixTimestamp({{first:Int64}}) AND ts<fromUnixTimestamp({{end:Int64}})
+            AND {received}<=fromUnixTimestamp({{cutoff:Int64}})
+        """, parameters=dict(series=product["series"], first=first, end=end//width*width, cutoff=now)).result_rows[0]
+        revisions.append(row)
+    return digest([product["id"], width, first, end//width, revisions])
+
+
+def _evaluate(bars, key, width, rules, after, now):
+    # Only a contiguous, fully observed prefix advances the cursor. A newer valid hit remains actionable.
     length = max(map(rule_bars, rules))
-    start = max(after, (now // width - count) * width)
-    first, latest, gaps = None, None, []
-    for key in keys:
-        try:
-            data = market_data(eligible[key], width, count + length - 1, now, groups, history=True)
-        except (ClickHouseError, OSError, TimeoutError):
-            gaps.append(key + ":MARKET_UNAVAILABLE")
+    through = after // width * width
+    first = latest = None
+    for i in range(length - 1, len(bars)):
+        if bars[i]["close_at"] <= after:
             continue
-        bars = with_metrics(data, width)
-        if len(bars) < count + length - 1:
-            gaps.append(key + ":INCOMPLETE_WINDOW")
-        for i in range(length - 1, len(bars)):
-            if bars[i]["close_at"] <= start:
+        rows = bars[i + 1 - length:i + 1]
+        hit = observe_conditions(rows, rules, width, now)
+        if not hit:
+            continue
+        if hit["close_at"] == through + width:
+            through = hit["close_at"]
+        latest = dict(product=key, source=rows[-1].get("source"), **hit)
+        if hit["matched"]:
+            first = dict(latest, version=digest(clean(rows[-1])), inputs=clean(rows))
+            break
+    return first, latest, through
+
+
+def changed_batch(owner, probes):
+    """Share one frozen read per compatible product window, retaining owner scope and individual rules."""
+    now = int(time())
+    batches, groups = {}, {}
+    results = [dict(changed=False, gaps=[]) for _ in probes]
+    with read_engine().connect() as conn:
+        catalog_items = products(conn)
+        for i, probe in enumerate(probes):
+            settings, threshold = probe.context, probe.threshold
+            width, after = settings.interval, probe.after
+            if after // width >= now // width or "bars" not in settings.include:
                 continue
-            hit = observe_conditions(bars[i + 1 - length:i + 1], rules, width, now)
-            if not hit:
+            if settings.pool not in groups:
+                groups[settings.pool] = _group(conn, owner, settings.pool)
+            eligible = eligible_products(catalog_items, groups[settings.pool], settings)
+            rules = [threshold.rule, *getattr(threshold, "additional", [])] if threshold else [None]
+            needs_metrics = any(rule and rule.metric in DERIVATIVE_METRICS for rule in rules)
+            if needs_metrics and "derivatives" not in settings.include:
+                results[i]["gaps"].append("DERIVATIVES_NOT_INCLUDED")
                 continue
-            current = dict(product=key, **hit)
-            if latest is None or hit["close_at"] > latest["close_at"]:
-                latest = current
-            if not hit["matched"]:
+            keys = [threshold.product] if threshold else settings.products
+            for key in dict.fromkeys(keys):
+                if key not in eligible or settings.products and key not in settings.products:
+                    results[i]["gaps"].append("PRODUCT_OUTSIDE_MANDATE")
+                    continue
+                product = eligible[key]
+                group = (settings.pool, key, product["market"], product["venue"], product["series"], width, needs_metrics)
+                batches.setdefault(group, []).append((i, rules, after))
+    for (_, key, _, _, _, width, needs_metrics), items in batches.items():
+        product = catalog_items[key]
+        fields = {"bars", "derivatives"} if needs_metrics else {"bars"}
+        start = min(after // width - max(map(rule_bars, rules)) + 1 for _, rules, after in items)
+        # A permanent gap (for example, a weekend) must not hide later closes.
+        # Chunk long interruptions, retaining the lookback across boundaries.
+        stop = now // width
+        window = max(max(map(rule_bars, rules)) for _, rules, _ in items)
+        try:
+            revision = _market_revision(product, width, start*width, now, fields, now)
+            if all(probes[i].revision == revision for i, _, _ in items):
+                for i, _, _ in items:
+                    results[i].update(revision=revision, unchanged=True)
                 continue
-            if first is None or (hit["close_at"], hit["available_at"]) < (first["close_at"], first["available_at"]):
-                first = current
-    return dict(changed=bool(first), gaps=gaps, **({"hit": first} if first else {}),
-                **({"latest": latest} if latest else {}))
+            earliest = min(after // width for _, _, after in items)
+            progress = {i: after // width * width for i, _, after in items}
+            for chunk in range(earliest, stop, 4000):
+                end = min(stop, chunk + 4000) * width
+                begin = start if chunk == earliest else chunk - window + 1
+                data = market_data(product, width, end//width - begin, end, fields, history=True, received_through=now)
+                bars = with_metrics(data, width)
+                for i, rules, after in items:
+                    result = results[i]
+                    if after >= end or ("hit" in result and result["hit"]["close_at"] <= chunk * width):
+                        continue
+                    hit, latest, through = _evaluate(bars, key, width, rules, max(after, chunk*width), now)
+                    if len(probes[i].context.products) == 1 or probes[i].threshold:
+                        result["revision"] = revision
+                    if hit and ("hit" not in result or (hit["close_at"], hit["available_at"]) <
+                                (result["hit"]["close_at"], result["hit"]["available_at"])):
+                        result.update(changed=True, hit=hit)
+                    if latest and latest["close_at"] > result.get("latest", {}).get("close_at", 0):
+                        result["latest"] = latest
+                    if through < (hit["close_at"] if hit else end) and key + ":INCOMPLETE_WINDOW" not in result["gaps"]:
+                        result["gaps"].append(key + ":INCOMPLETE_WINDOW")
+                    if progress[i] >= chunk * width:
+                        progress[i] = through
+            for i, through in progress.items():
+                results[i]["through"] = min(results[i].get("through", through), through)
+        except (ClickHouseError, OSError, TimeoutError):
+            for i, _, _ in items:
+                results[i]["gaps"].append(key + ":MARKET_UNAVAILABLE")
+                results[i].pop("revision", None)
+    return results
+
+
+def changed(owner, settings, after, threshold=None):
+    from types import SimpleNamespace
+    return changed_batch(owner, [SimpleNamespace(context=settings, after=after, threshold=threshold, revision=None)])[0]

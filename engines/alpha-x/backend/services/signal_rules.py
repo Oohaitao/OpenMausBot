@@ -6,7 +6,7 @@ from services.canonical_market.repository import utc_seconds
 
 
 CRYPTO_METRICS = {"volume_breakout", "range_spike", "taker_skew", "cvd_pulse", "funding_level"}
-COOLDOWN = 15 * 60
+DEFAULT_COOLDOWN_SECONDS = 15 * 60
 LOOKBACK = 20
 
 
@@ -127,7 +127,7 @@ def combine(logic, known, count):
                 is_active=active, evidence=detail)
 
 
-def advance_pool(previous, current):
+def advance_pool(previous, current, cooldown_seconds=DEFAULT_COOLDOWN_SECONDS):
     """Maintain a single cooldown per pool and asset. Pass the same state through replay."""
     prior = previous or {}
     at = current["observed_at"]
@@ -140,12 +140,12 @@ def advance_pool(previous, current):
         return False
     hit = current["evidence"]
     upgraded = bool(wake and hit["level"] > peak)
-    cooling = bool(wake and at - wake < COOLDOWN)
+    cooling = bool(wake and at - wake < cooldown_seconds)
     continuous = prior.get("is_active") and (prior.get("valid_until") or 0) >= at
     notify = bool(upgraded or not wake or not (cooling or continuous))
     reason = "upgrade" if upgraded else "cooldown" if cooling else "continuous" if continuous else "hit"
     current.update(last_trigger_at=at, last_wake_at=at if notify else wake,
                    wake_level=hit["level"] if notify else peak, merged=0 if notify else merged + 1)
-    hit.update(wake=notify, reason=reason, merged=current["merged"], cooldown_seconds=COOLDOWN,
+    hit.update(wake=notify, reason=reason, merged=current["merged"], cooldown_seconds=cooldown_seconds,
                last_wake_at=current["last_wake_at"])
     return True

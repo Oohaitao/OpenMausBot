@@ -46,7 +46,10 @@ it("uses only supplied windows in a real packet, excludes private and later sour
       const refs=turn===1?[packet.memory.candidates[0].ref]:items.map(i=>i.ref);
       if(turn===2)return {text:"",toolCalls:[{name:"memory_read",arguments:JSON.stringify({ref:items[0].ref})}]};
       if(turn===3)return {text:JSON.stringify({kind:"memory_read",ref:items.find(i=>i.original)!.ref,next:true})};
-      if(turn===4)refs.push(packet.memory.earlier[0].ref);
+      if(turn===4){
+        expect(packet.memory.earlier[0].text).toBe("第一段");
+        refs.push(packet.memory.earlier[0].ref);
+      }
       return {text:JSON.stringify({kind:"report",action:"wait",claim:"环境不符",next:{kind:"none",reason:"单次"},
         uses:refs.map(ref=>({ref,use:"reject",reason:"流动性条件有别"}))})};
     });

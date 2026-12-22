@@ -204,6 +204,7 @@ function SignalMonitor({mandates}:{mandates:Summary[]}) {
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-tertiary">
                   <span className="rounded border border-accent-border/40 bg-raised px-1.5 py-0.5 font-semibold text-accent-text">{pool.source_type==="wallet_tracking"?"钱包":logicNames[pool.logic]}</span>
                   <span>{pool.signal_ids.length} {tr("rules", "条规则", "條規則")}</span>
+                  {pool.source_type!=="wallet_tracking" && <span>冷却 {(pool.cooldown_seconds??900)/60} 分钟</span>}
                   <span className="truncate" translate="no">{pool.symbols.slice(0, 3).join("/") || (equity?"已绑定产品":pool.source_type==="wallet_tracking"?"Hyperliquid":"采集 + 名单")}</span>
                 </div>
               </button>
@@ -406,7 +407,7 @@ function SignalMonitor({mandates}:{mandates:Summary[]}) {
 
         {rightTab === "watch" && (
           <div className="space-y-2.5 text-xs">
-            <p>池级命中可提前唤醒持续委托。同池同标的冷却 15 分钟，连续命中合并，强度升级可提前提醒。</p>
+            <p>每池按标的独立冷却。连续命中合并，强度升级可以提前唤醒。回放沿用池内设置。</p>
             <p>默认监测 · {snapshot?.data?.symbols?.join("、")||"暂无可监测标的"}</p>
             {watch.length?watch.map(m=><div className="rounded-lg border border-hairline p-2" key={m.id}>
               <a href={"#"+m.id}>{subject(m.current.profile.goal)}</a>
@@ -525,6 +526,7 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
   const [eventTypes, setEventTypes] = useState("");
   const [members, setMembers] = useState<number[]>([]);
   const [logic, setLogic] = useState<QuantSignalPool["logic"]>("OR");
+  const [cooldown,setCooldown]=useState("15");
   const [enabled, setEnabled] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -532,7 +534,7 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
 
   function clear(mode: "signal" | "pool" | "wallet") {
     setKind(mode); setId(undefined); setName(""); setDescription(""); setConditions(blank());
-    setSymbols(""); setMembers([]); setLogic("OR"); setEnabled(true); setError(""); setStatus("");
+    setSymbols(""); setMembers([]); setLogic("OR"); setCooldown("15"); setEnabled(true); setError(""); setStatus("");
     setAddresses(""); setEventTypes("");
   }
 
@@ -546,6 +548,7 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
     clear(item.source_type === "wallet_tracking" ? "wallet" : "pool");
     setId(item.id); setName(item.pool_name); setSymbols(item.symbols.join(", "));
     setMembers(item.signal_ids); setLogic(item.logic); setEnabled(item.enabled);
+    setCooldown(String((item.cooldown_seconds??900)/60));
     setAddresses(item.source_config?.addresses?.join(", ") ?? "");
     setEventTypes(item.source_config?.event_types?.join(", ") ?? "");
   }
@@ -556,7 +559,7 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
       void mutate("definition",{...common,signal_name:item.signal_name,description:item.description,trigger_condition:item.trigger_condition},item);
     }else{
       void mutate("pool",{...common,pool_name:item.pool_name,source_type:item.source_type,signal_ids:item.signal_ids,
-        symbols:item.symbols,logic:item.logic,...(item.source_type==="wallet_tracking"?{exchange:"hyperliquid",source_config:item.source_config}:{})},item);
+        symbols:item.symbols,logic:item.logic,cooldown_seconds:item.cooldown_seconds,...(item.source_type==="wallet_tracking"?{exchange:"hyperliquid",source_config:item.source_config}:{})},item);
     }
   }
 
@@ -597,7 +600,7 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
       });
     } else {
       void mutate("pool", { id, pool_name: name, signal_ids: members, symbols: symbols.split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean),
-        logic, enabled, exchange: venue });
+        logic, enabled, cooldown_seconds:Math.round(Number(cooldown)*60), exchange: venue });
     }
   }
 
@@ -658,6 +661,11 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
       </> : <>
         <label className={LABEL}>{tr("Symbols (comma-separated)", "标的（逗号分隔）", "標的（逗號分隔）")}
           <input className={CONTROL} name="symbols" placeholder={market==="CRYPTO"?"留空跟随已采集资产和本人名单":"留空跟随美股基准产品"} value={symbols} disabled={busy} onChange={(event) => setSymbols(event.target.value)} />
+        </label>
+        <label className={LABEL}>同一标的唤醒冷却（分钟）
+          <input className={CONTROL} name="cooldown" type="number" min={0} max={1440} step="any" required
+            disabled={busy} value={cooldown} onChange={event=>setCooldown(event.target.value)}/>
+          <span className="text-xs text-ink-secondary">0 关闭计时冷却，连续命中仍合并。等级提升可提前唤醒。</span>
         </label>
         <label className={LABEL}>{tr("Pool logic", "组合逻辑", "組合邏輯")}
           <select className={CONTROL} value={logic} disabled={busy} onChange={(event) => setLogic(event.target.value as QuantSignalPool["logic"])}>

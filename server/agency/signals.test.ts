@@ -41,6 +41,16 @@ it("coalesces two pool hits before the regular close and persists the receipts a
   expect(tool).toHaveBeenLastCalledWith(1,"signal-events",expect.objectContaining({cursor:5}));
 });
 
+it("keeps a current signal independent of a research-only topic review",async()=>{
+  const {m,scan,events}=setup();
+  m.work.push({...m.work[0],id:"review",state:"ready",topic:"unrelated",observationOnly:true,
+    wake:{kind:"time",at,reason:"复审"}});
+  await scan(m,at+900000);
+  expect(m.work[1].scanEvents).toBeUndefined();
+  expect(m.work[1].state).toBe("ready");
+  expect(m.work[2]).toMatchObject({trigger:"signal",scanEvents:events});
+});
+
 it("attaches signal evidence to an already due wake without scheduling a second judgment",async()=>{
   const {m,scan,events}=setup();
   m.work.push({...m.work[0],id:"due",wake:{kind:"time",at,reason:"到期"},state:"ready"});

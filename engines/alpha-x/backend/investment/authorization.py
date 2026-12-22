@@ -111,12 +111,25 @@ def controls(owner, request):
                 return j.public()
 
 
+def grant_status(conn, owner, group):
+    # Only share the effective connection and authorization version. Never return the binding or keys.
+    with closing(database()) as db:
+        grant = Journal(db, owner, group["id"]).grant()
+    supported = bool(group["bound"] and group["venue"] == "binance")
+    if supported and grant["enabled"]:
+        try:
+            supported = grant["binding"] == binding(conn, owner, group)[1]
+        except (ValueError, KeyError, TypeError):
+            supported = False
+    return dict(enabled=grant["enabled"], revision=grant["revision"], updated=grant["updated"], supported=supported)
+
+
 def current_risk(owner, snapshot):
     # 行情和资金保留原时点，硬风控始终按当下有效设置计算。
     pool = snapshot["scope"]["pool"]
-    with closing(database()) as db, read_engine().connect() as conn:
+    with read_engine().connect() as conn:
         group = _group(conn, owner, pool)
-        grant = Journal(db, owner, pool).grant()
+        grant = grant_status(conn, owner, group)
         limits = account_limits(conn, group)
     return dict(snapshot, portfolio=dict(snapshot["portfolio"], limits=limits)), grant
 

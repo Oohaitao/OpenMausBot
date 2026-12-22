@@ -7,7 +7,7 @@ OpenMausBot 是个人自用的 AI 原生投资与生活助手。**简单易用�
 1. 先恢复用户最新要求、已确认决定、授权范围和暂停状态。分析或讨论只回答问题。文档任务只处理所要求的文档。代码开发、发布和正式运行操作按当次明确要求执行。历史许可不自动扩展到新事项，同范围已有授权不重复请示。
 2. [统一架构](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)定义宿主与各业务的关系。[自主化与智能化架构升级开发文档](docs/INVESTMENT_AUTONOMY_UPGRADE.md)是当前投资业务唯一实施清单。[验收记录](docs/AUTONOMY_ACCEPTANCE.md)只记事实、缺口和下一观察条件。冲突时遵循用户最新决定和本约定。旧方案、评审示例、原型及子目录说明不能恢复已退出的约束。
 3. 当前先完成投资业务。工作、生活、学习暂缓，保留共用能力。按[实施顺序](docs/INVESTMENT_AUTONOMY_UPGRADE.md#delivery)使用 `INV-P0-01` 至 `INV-P0-13` 和 `INV-P1-01` 至 `INV-P1-16`。观察版七项 P0 和旧权重仅供追溯。开发阶段不规定运行时的研究顺序。
-4. 以 [GitHub main](https://github.com/Oohaitao/OpenMausBot) 为源码基准。业务开发与集中验收使用 Home Intel 的 `/agent/OpenMausBot`。按任务核对当前工作区、远端和实际运行版本，保留用户改动。已定位的差异只刷新变化部分。不得强制重置、回灌旧记录或为验收重置身份、模型、委托与数据。
+4. 以 [GitHub main](https://github.com/Oohaitao/OpenMausBot) 为源码基准。唯一开发目录为 Home Intel 的 `/agent/OpenMausBot`。源码修改、构建、集中验收和获准的提交推送均在 Home 完成。本地仓库只从 GitHub 快进拉取，不在本地开发、提交或用文件拷贝同步。按任务核对当前工作区、远端和实际运行版本，保留用户改动。已定位的差异只刷新变化部分。不得强制重置、回灌旧记录或为验收重置身份、模型、委托与数据。
 5. 换会话、压缩上下文或换开发者时，在现有工作中沿用[六项交接信息](docs/INVESTMENT_AUTONOMY_UPGRADE.md#handover)。记录任务号与能力、基线差异、AI 新承担的责任、本人减少的操作、复用和退出范围、最小证据及接续位置。无须本人填表。未受托时不另开开发子代理。
 
 ## AI 原生的六项交付要求

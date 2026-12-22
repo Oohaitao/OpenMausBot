@@ -4,6 +4,25 @@ import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "..
 
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
+// 只记录可核对的阶段和类别，不把上游响应正文、URL 或底层异常原文写进账本。
+export function professionalFailure(error:unknown) {
+  const err=error as {name?:string;code?:string;cause?:{code?:string}};
+  const code=err?.cause?.code??err?.code??"";
+  if(["EAI_AGAIN","ENOTFOUND"].includes(code))return "professional_provider_dns";
+  if(err?.name==="TimeoutError" || ["ETIMEDOUT","UND_ERR_CONNECT_TIMEOUT","UND_ERR_HEADERS_TIMEOUT","UND_ERR_BODY_TIMEOUT"].includes(code))
+    return "professional_provider_timeout";
+  if(["ECONNREFUSED","ECONNRESET","EHOSTUNREACH","ENETUNREACH","UND_ERR_SOCKET"].includes(code))
+    return "professional_provider_connection";
+  if(error instanceof SyntaxError)return "professional_provider_protocol";
+  return "professional_provider_unknown";
+}
+
+function retryAt(value:string|null){
+  if(!value)return;
+  const time=/^\d+$/.test(value)?Date.now()+Number(value)*1000:Date.parse(value);
+  return Number.isSafeInteger(time) && time>Date.now()?time:undefined;
+}
+
 export function openAIProfessionalInference(apiUrl: string, apiKey: string, timeoutMs: number, reasoningBody?: (model: string, variant: string | undefined) => Record<string, unknown>) {
   return async (input: ProfessionalInferenceInput): Promise<ProfessionalInferenceResult> => {
     const effort = reasoningBody?.(input.model, input.reasoningEffort) ?? {};
@@ -22,20 +41,32 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
     const remaining = Math.min(timeoutMs, (input.timing?.deadlineAt ?? Infinity) - Date.now());
     if (remaining <= 0) return { text: "", error: "professional_deadline_exceeded" };
     const signal = AbortSignal.timeout(remaining);
-    const response = await fetch(apiUrl + "/chat/completions", {
-      method: "POST", redirect: "error",
-      headers: { authorization: "Bearer " + apiKey, "content-type": "application/json" },
-      body: JSON.stringify(request), signal,
-    }).catch(error => { if (!signal.aborted) throw error; });
-    if (!response) return { text: "", error: remaining < timeoutMs ? "professional_deadline_exceeded" : "professional_provider_timeout" };
+    const timeout=remaining<timeoutMs?"professional_deadline_exceeded":"professional_provider_timeout";
+    let response:Response;
+    try {
+      response=await fetch(apiUrl+"/chat/completions",{
+        method:"POST",redirect:"error",headers:{authorization:"Bearer "+apiKey,"content-type":"application/json"},
+        body:JSON.stringify(request),signal
+      });
+    } catch(error) {
+      return {text:"",error:signal.aborted?timeout:professionalFailure(error)};
+    }
     if (input.timing) input.timing.firstEventAt = Date.now();
     if (!response.ok) {
-      const detail = await response.json().catch(() => null) as { error?: { message?: unknown } } | null;
-      const message = detail?.error?.message;
-      return { text: "", error: "professional_provider_http_" + response.status,
-        errorDetail: "HTTP " + response.status + (typeof message === "string" ? " · " + message.slice(0, 280) : "") };
+      const detail=await response.json().catch(()=>null) as {error?:{code?:unknown;type?:unknown}}|null;
+      const quota=[detail?.error?.code,detail?.error?.type].includes("insufficient_quota");
+      const status=response.status;
+      return {text:"",error:quota?"professional_provider_quota":"professional_provider_http_"+status,
+        requestId:response.headers.get("x-request-id")??undefined,retryAt:retryAt(response.headers.get("retry-after")),
+        errorDetail:"HTTP "+status+(quota?" · 额度不足":[401,403].includes(status)?" · 认证或访问被拒":"")};
     }
-    const body = await response.json() as {
+    let payload:unknown;
+    try { payload=await response.json(); }
+    catch(error) {
+      return {text:"",error:signal.aborted?timeout:professionalFailure(error),requestId:response.headers.get("x-request-id")??undefined};
+    }
+    if(!payload || typeof payload!=="object" || Array.isArray(payload))return {text:"",error:"professional_provider_protocol"};
+    const body = payload as {
       id?: string;
       model?: unknown;
       usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; completion_tokens_details?:{reasoning_tokens?:unknown}; prompt_tokens_details?: { cached_tokens?: unknown } };

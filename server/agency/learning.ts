@@ -20,16 +20,18 @@ export function independentStudy(s:Study,previous:Study[]) {
     !s.holdout_ranges.every(([start,end],i,ranges)=>start<end && (!i || ranges[i-1][1]<=start)))return;
   const from=s.holdout_ranges[0][0],to=s.holdout_ranges.at(-1)![1];
   if(!(Number(s.training.end)<=from && from<to && to<=s.sample_bounds[1]))return;
-  const prior=previous.filter(p=>p.work!==s.work && p.at>=memoryStartMs && p.at<s.at && method(s)===method(p));
-  if(prior.some(p=>p.sample_bounds && !distinct([from,to],p.sample_bounds)))return;
+  const observed=previous.filter(p=>p.work!==s.work && p.at>=memoryStartMs && p.at<=s.at &&
+    p.product.id===s.product.id && p.interval===s.interval);
+  if(observed.some(p=>p.sample_bounds && !distinct([from,to],p.sample_bounds)))return;
+  const prior=observed.filter(p=>p.at<s.at && method(s)===method(p));
   return prior.find(p=>p.parent!==s.parent && p.at<=from*1000 && p.sample_bounds && p.sample_bounds[1]<=from);
 }
 
 export function synthesize(k:Knowledge,all:Knowledge[]):Lesson|undefined {
   const e=k.evidence;
-  if(k.state!=="committed" || k.withdrawn || !k.remote)return;
+  if(k.state!=="committed" || k.withdrawn || k.reviewRequired || !k.remote)return;
   if(!e?.method || e.layer!=="LONG_TERM" || !e.window || !e.work || !e.boundary || !e.market || !e.interval)return;
-  const sameScope=(a:Knowledge)=>a.state==="committed" && !a.withdrawn && !!a.remote && a.evidence?.domain===e.domain &&
+  const sameScope=(a:Knowledge)=>a.state==="committed" && !a.withdrawn && !a.reviewRequired && !!a.remote && a.evidence?.domain===e.domain &&
     (e.domain==="shared" || a.entity===k.entity && a.evidence.product===e.product);
   const candidate=all.find(a=>sameScope(a) && a.id!==k.id && a.remote!==k.remote && a.evidence?.layer==="LONG_TERM" && a.evidence.method===e.method &&
     a.evidence.work && a.evidence.work!==e.work && a.evidence.window && distinct(a.evidence.window,e.window!) &&
@@ -125,7 +127,7 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
   for(const w of m.work.filter(w=>w.parent===v.work && w.state==="done" && w.artifact && adopted(v,w.id))){
     if(w.stage==="intelligence"){
       const info=ledger.read<import("../../shared/agency.ts").Intelligence>(w.artifact!);
-      const corrected=info.items.find(i=>i.correction || i.correction_of || i.supersedes);
+      const corrected=info.items.find(i=>i.correction || i.correction_of);
       if(corrected)result.push({text:"宏观情报 · "+corrected.source_domain+" 已更正「"+corrected.title+
         "」。按首次可见时间复核原结论，不能把更正后的内容前移到原判断。",
         evidence:{domain:"shared",layer:"MEDIUM_TERM",sources:[corrected.source_url,corrected.id,w.artifact!],work:v.work}});
@@ -161,6 +163,7 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
   }
   const previous=m.views.find(x=>x.id===v.previous);
   if(previous && (previous.outcome?.status==="MARKET_ONLY" || previous.signalReview?.status==="observed") && eligible(m,previous) &&
+    v.assessments?.some(a=>a.result==="refuted" && (a.ref===previous.id || m.questions.find(q=>q.id===a.ref)?.view===previous.id)) &&
     v.uses.some(u=>u.ref===previous.id && u.use==="reject" && u.reason.trim())){
     result.push({text:"原假设被证伪 · "+previous.claim+"。反证 · "+v.uses.find(u=>u.ref===previous.id)!.reason,
       evidence:{domain:"account",layer:"MEDIUM_TERM",work:v.work,interval,sources:[previous.id,v.id],

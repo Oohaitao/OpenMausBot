@@ -1,0 +1,70 @@
+import unittest
+from unittest.mock import patch
+
+from investment import facts
+from investment.api import FieldQuery, Probe
+from investment.program import query_fields
+
+
+PRODUCT = dict(id="btc", market="CRYPTO", venue="binance", series="BTC")
+SCOPE = dict(pool="p", products=["btc"], interval=900, lookback=4, include=["bars"])
+
+
+def close(t, c, delay=1):
+    return dict(t=t, c=c, close_at=t+900, available_at=t+900+delay, source="binance")
+
+
+class InvestmentAutonomy(unittest.TestCase):
+    def test_six_conditions_share_a_read_and_gap_reopens_only_on_new_input(self):
+        product = {"btc": PRODUCT}
+        for name, value in [("time", 3605), ("products", product), ("eligible_products", product),
+                            ("_group", {}), ("read_engine", None)]:
+            mock = self.enterContext(patch.object(facts, name))
+            if value is not None:
+                mock.return_value = value
+        revision = self.enterContext(patch.object(facts, "_market_revision", return_value="1"))
+        read = self.enterContext(patch.object(facts, "market_data", return_value={"bars": [close(2700, 10)]}))
+        probes = [Probe(context=SCOPE, after=1800, threshold=dict(product="btc", direction="above", price=p))
+                  for p in (5, 8, 9, 10, 11, 12)]
+        results = facts.changed_batch(1, probes)
+        read.assert_called_once()
+        self.assertEqual([r["changed"] for r in results], [True]*4+[False]*2)
+        self.assertEqual(results[-1]["through"], 1800)
+        self.assertIn("btc:INCOMPLETE_WINDOW", results[-1]["gaps"])
+        waiting = probes[-2:]
+        for p in waiting:
+            p.revision = "1"
+        self.assertTrue(all(r["unchanged"] for r in facts.changed_batch(1, waiting)))
+        read.assert_called_once()
+        revision.return_value = "2"
+        read.return_value = {"bars": [close(1800, 11, 901), close(2700, 10)]}
+        first, second = facts.changed_batch(1, waiting)
+        self.assertEqual((first["hit"]["close_at"], first["hit"]["available_at"]), (2700, 3601))
+        self.assertEqual(first["hit"]["inputs"][0]["source"], "binance")
+        self.assertEqual((second["changed"], second["through"], second["gaps"]), (False, 3600, []))
+        self.assertEqual(read.call_count, 2)
+
+    def test_fields_from_the_frozen_public_snapshot_only(self):
+        data = dict(bars=[close(0, 10), close(900, 11), close(1800, 20, 400)])
+        snapshot = dict(id="s", as_of=3000, scope=SCOPE, portfolio={"private": 42},
+                        instruments=[dict(product=PRODUCT, data=data, units=dict(price="USDT"))])
+
+        def query(**kw):
+            args = dict(snapshot=snapshot, product="btc", group="bars", fields=["c"])
+            return query_fields(snapshot, FieldQuery(**dict(args, **kw)))
+
+        page = query(fields=["closedUTC", "c", "v"], limit=1)
+        self.assertEqual((page["count"], page["next_offset"], page["missing"]["v"]), (2, 1, 1))
+        self.assertEqual(page["rows"][0]["closedUTC"], "1970-01-01T00:30:00.000Z")
+        self.assertEqual(page["rows"][0]["source"], "binance")
+        self.assertNotIn("private", str(page))
+        self.assertAlmostEqual(query(aggregate="change_pct")["values"]["c"], 10)
+        self.assertEqual(query(provider="other")["status"], "NO_VISIBLE_ROWS")
+        self.assertEqual(query(aggregate="percentile_rank", limit=1)["status"], "INCOMPLETE")
+        with self.assertRaisesRegex(ValueError, "UNKNOWN_DATASET_FIELD"):
+            query(fields=["private"])
+        data["derivatives"] = [dict(t=i*900, available_at=i*900+1, open_interest=4, source=s)
+                               for i, s in enumerate(("binance", "hyperliquid"))]
+        snapshot["scope"] = dict(SCOPE, include=["bars", "derivatives"])
+        with self.assertRaisesRegex(ValueError, "DIFFERENT_DERIVATIVE_VENUES"):
+            query(group="derivatives", fields=["open_interest"], aggregate="change_pct")

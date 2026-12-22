@@ -1,3 +1,5 @@
+import { hostFaultOf } from "../host-fault.ts";
+import type { HostIncident } from "./repair-coordination.ts";
 import { classifyError } from "../drivers/retry.ts";
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import { admit } from "../admission.ts";
@@ -55,6 +57,7 @@ export interface ChiefNoticeDeps {
   threadLanguage?(threadId: string): string | undefined;
   /** The incident turns a Chief may start in an hour, across threads (OMB_CHIEF_INCIDENT_TURNS_PER_HOUR by default). */
   chiefTurnsPerHour?(): number;
+  hostIncident?(event:HostIncident):boolean;
   now?(): number;
   /** A Team Cloud: a notice reaches a Chief only when the conversation's asks are its person's (a member's private chat
    * is theirs alone), into a notices chat of that person's own. */
@@ -287,10 +290,14 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     // The failed turn already shows this gateway error; a Chief cannot restore the provider account pool by retrying.
     if (input.kind === "failed" && classifyError({ text: input.failure ?? input.detail }).reason === "provider_pool_unavailable") return;
     const task = store.taskByThread(bot.id, threadId);
+    if(deps.hostIncident && !deps.privateThread?.(threadId) && !deps.confined?.(threadId)){
+      const fault=hostFaultOf(input.failure??input.detail,input.facts?.stopReason);
+      if(fault && deps.hostIncident({agent:bot.id,thread:threadId,fault,at:Date.now()}))return;
+    }
     if (deps.assignerOf(threadId)) return;
     const group = store.groupByThread(threadId);
     // The driver owns direct replies. A provider error must not launch a paid Chief turn.
-    const direct = !group && input.kind !== "routine-failed" && !task?.openedBy && !task?.professionalTask &&
+    const direct = !group && input.kind !== "routine-failed" && input.kind !== "stalled" && !task?.openedBy && !task?.professionalTask &&
       !store.activePath(threadId).findLast((line) => line.role === "user")?.peerAsk;
     const incident: Incident = {
       kind: input.kind,

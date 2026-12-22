@@ -23,6 +23,7 @@ from services.research_classic_engine.models import BacktestConfig, TriggerEvent
 from services.research_classic_engine.virtual_account import VirtualAccount
 from services.research_jobs import account_research_fenced, insert_job, require_research_dispatch_owner
 from services.signal_workbench import _lock_catalog, replay_definitions
+from services.signal_rules import DEFAULT_COOLDOWN_SECONDS
 from services.strategy_schema import Strict
 
 
@@ -107,7 +108,7 @@ def _freeze(conn, owner, request):
     pools, symbols = [], set()
     source = binding['exchange'] or 'hyperliquid'
     for pool_id in _decoded(binding['signal_pool_ids']) or []:
-        pool = conn.execute(text("""SELECT id,pool_name,symbols,signal_ids,logic FROM signal_pools
+        pool = conn.execute(text("""SELECT id,pool_name,symbols,signal_ids,logic,cooldown_seconds FROM signal_pools
             WHERE id=:id AND exchange='crypto' AND is_deleted IS NOT TRUE
               AND COALESCE(source_type,'market_signals')='market_signals'"""),{'id':pool_id,'source':source}).mappings().one_or_none()
         if not pool:
@@ -119,7 +120,7 @@ def _freeze(conn, owner, request):
         if not members or set(ids) != {m['id'] for m in members}:
             raise ValueError('CLASSIC_SIGNAL_DEFINITION_MISSING')
         symbols.update(_decoded(pool['symbols']) or [])
-        pools.append({'id':pool['id'],'name':pool['pool_name'],'logic':pool['logic'] or 'OR',
+        pools.append({'id':pool['id'],'name':pool['pool_name'],'logic':pool['logic'] or 'OR','cooldown_seconds':pool['cooldown_seconds'],
                       'definitions':[{**m,'trigger_condition':_decoded(m['trigger_condition'])} for m in members]})
     interval = binding['trigger_interval'] if binding['scheduled_trigger_enabled'] else None
     if (interval is not None and interval <= 0) or (not pools and not interval):
@@ -176,7 +177,8 @@ def _events(config, pools, market):
             check_budget()
             values = SimpleNamespace(symbol=symbol, source=config.exchange,
                                      start=(config.start_time_ms + 999)//1000,end=config.end_time_ms//1000)
-            replay = replay_definitions(values, pool['logic'], definitions)
+            replay = replay_definitions(values, pool['logic'], definitions,
+                                        cooldown_seconds=pool.get('cooldown_seconds', DEFAULT_COOLDOWN_SECONDS))
             if replay['state'] != 'AVAILABLE':
                 raise ValueError('CLASSIC_SIGNAL_HISTORY_UNAVAILABLE')
             for item in replay['items']:

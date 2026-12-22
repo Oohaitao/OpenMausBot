@@ -114,7 +114,14 @@ export function newLedger(dataDir: string) {
     const view=latest(m);
     const latestScope=view && (m.work.find(w=>w.id===view.work)?.context ??
       m.revisions.find(c=>c.version===view.revision)?.profile.market);
+    const judged=(r:Receipt)=>r.kind==="model" && r.source!=="cli" && !["intake","delegate","repair"].includes(r.trigger??"");
+    const success=m.receipts.findLast(r=>judged(r) && r.status==="received");
+    const failure=m.receipts.findLast(r=>judged(r) && !["requested","received","done"].includes(r.status));
+    const pending=m.work.filter(w=>unresolved(w) && !w.stage && w.revision===current(m).version);
+    const retry=pending.filter(w=>w.retryAfter).sort((a,b)=>a.retryAfter!-b.retryAfter!)[0];
     return { id: m.id, domain: m.domain, status: m.status, created: m.created, updated: m.updated,
+      inference:{success:success?.at,failure:failure?.at,error:failure?.status,retry:retry?.retryAfter,
+        pending:pending.filter(w=>w.problem || w.state==="blocked" || w.state==="unknown").length},
       pendingRepairs:m.work.filter(w=>w.repair?.status==="pending").map(w=>({id:w.id,problem:w.repair!.problem})),
       onceCompleted:m.status==="paused" && m.work.some(w=>w.once && w.state==="done" && w.id===view?.work),
       topics:m.topics, scan:m.scan, current: current(m), active: m.work.findLast(unresolved), latest:view, latestScope,

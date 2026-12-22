@@ -2,6 +2,26 @@ import { z } from "zod";
 import { riskLabel, type Mandate } from "../../shared/agency.ts";
 import { current } from "./ledger.ts";
 
+// Heuristic discovery only. Similar input fields never authorize reusing a calculation.
+export function methodCandidates(m:Mandate,currentWork:string) {
+  const groups=new Map<string,{work:string;examples:Set<string>;count:number;task:string;fields:string[];operations:string[]}>();
+  for(const w of m.work){
+    if(w.stage!=="program" || w.state!=="done" || !w.parent || w.parent===currentWork || !w.artifact ||
+       typeof w.inputs?.code!=="string" || w.inputs.saveAs || w.revisit || w.scenario)continue;
+    const code=w.inputs.code;
+    const fields=[...new Set(code.match(/\b(?:factors|derivatives|signals|book|bars|funding_rate|open_interest|mark_price|factor_name|volume|close_at|closedUTC)\b/g))].sort();
+    const operations=[...new Set(code.match(/\b(?:mean|median|std|stdev|sum|pct_change|corr|quantile|percentile|slope|qtmath|min|max)\b|[*/%]/g))].sort();
+    if(!fields.length)continue;
+    const key=JSON.stringify([fields,operations]);
+    const group=groups.get(key)??{work:w.id,examples:new Set<string>(),count:0,task:w.task,fields,operations};
+    group.count++;group.examples.add(w.parent);group.work=w.id;group.task=w.task;
+    groups.set(key,group);
+  }
+  return [...groups.values()].filter(g=>g.examples.size>1).sort((a,b)=>b.count-a.count).slice(0,3)
+    .map(({work,examples,count,fields,operations,task})=>({ref:work,fields,operations,count,works:examples.size,
+      question:task.slice(0,140),hint:operations.length?"核对方法和适用口径":"可尝试直接取字段"}));
+}
+
 const query=z.object({
   kind:z.enum(["decisions","studies","reviews","outcomes","questions","methods","skills","repairs","program","skill","intelligence"]),
   page:z.number().int().positive().default(1),size:z.number().int().min(1).max(50).default(12),

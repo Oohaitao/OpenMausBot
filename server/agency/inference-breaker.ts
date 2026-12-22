@@ -1,4 +1,5 @@
 import type { ModelSelection } from "../../shared/wire.ts";
+import type { Receipt } from "../../shared/agency.ts";
 
 export interface InferenceBreakerOptions {
   baseDelayMs?: number;
@@ -13,13 +14,14 @@ interface EndpointState {
   trippedAt?: number;
   notifiedTrippedAt?: number;
   lastError: string;
+  probing?:boolean;
 }
 
 export type BreakerDecision =
   | { allowed: true }
   | { allowed: false; reason: "backoff" | "circuit_open"; retryAfter?: number; failures: number; lastError: string; trippedAt?: number; shouldNotify: boolean };
 
-const RETRYABLE_PROVIDER_HTTP = /^professional_provider_http_(?:429|503)$/;
+const RETRYABLE_PROVIDER_HTTP = /^professional_provider_(?:http_(?:408|429|500|502|503|504)|dns|connection|timeout|stream_interrupted)$/;
 
 export function isRetryableInferenceError(error?: string): boolean {
   return typeof error === "string" && RETRYABLE_PROVIDER_HTTP.test(error);
@@ -61,10 +63,7 @@ export class InferenceBreakerError extends Error {
   }
 }
 
-/**
- * Per-(instanceId, model) exponential backoff and circuit breaker for investment inference HTTP 503/429.
- * Never switches models or lowers reasoning effort: preserves unresolved state and notifies the user once tripped.
- */
+// 同一实例和模型共享退避。恢复探测只占用一条已到期的真实工作。
 export function createInferenceBreaker(options: InferenceBreakerOptions = {}) {
   const baseDelayMs = Math.max(1_000, options.baseDelayMs ?? (Number(process.env.OMB_INFERENCE_BACKOFF_BASE_MS) || 30_000));
   const maxBackoffMs = Math.max(baseDelayMs, options.maxBackoffMs ?? (Number(process.env.OMB_INFERENCE_BACKOFF_MAX_MS) || 5 * 60_000));
@@ -72,42 +71,43 @@ export function createInferenceBreaker(options: InferenceBreakerOptions = {}) {
   const nowFn = options.now ?? Date.now;
   const states = new Map<string, EndpointState>();
 
+  function restore(receipts:Receipt[]) {
+    const latest=new Map<string,Receipt>();
+    for(const r of receipts) {
+      if(r.kind!=="model" || !r.model || r.source==="cli" || (!r.retry && r.status!=="received"))continue;
+      const key=selectionKey(r.model);
+      if(!latest.has(key) || latest.get(key)!.at<=r.at)latest.set(key,r);
+    }
+    for(const [key,r] of latest)if(r.retry && !states.has(key)) {
+      states.set(key,{failures:r.retry.failures,nextAttemptAt:r.retry.after,lastError:r.status,
+        trippedAt:r.retry.trippedAt,notifiedTrippedAt:r.retry.trippedAt});
+    }
+  }
+
   function canAttempt(selection: Pick<ModelSelection, "instanceId" | "model">, manualProbe = false): BreakerDecision {
-    const key = selectionKey(selection);
-    const state = states.get(key);
-    if (!state) return { allowed: true };
-    if (manualProbe) return { allowed: true };
-    const at = nowFn();
-    if (state.trippedAt !== undefined) {
-      const shouldNotify = state.notifiedTrippedAt !== state.trippedAt;
-      if (shouldNotify) state.notifiedTrippedAt = state.trippedAt;
-      return {
-        allowed: false,
-        reason: "circuit_open",
-        failures: state.failures,
-        lastError: state.lastError,
-        trippedAt: state.trippedAt,
-        shouldNotify,
-      };
+    const state=states.get(selectionKey(selection));
+    if(!state)return {allowed:true};
+    const now=nowFn();
+    if(!state.probing && (manualProbe || state.nextAttemptAt<=now)){
+      state.probing=true;
+      return {allowed:true};
     }
-    if (state.nextAttemptAt > at) {
-      return {
-        allowed: false,
-        reason: "backoff",
-        retryAfter: state.nextAttemptAt,
-        failures: state.failures,
-        lastError: state.lastError,
-        shouldNotify: false,
-      };
-    }
-    return { allowed: true };
+    return {allowed:false,reason:state.trippedAt===undefined?"backoff":"circuit_open",
+      retryAfter:Math.max(now+1000,state.nextAttemptAt),failures:state.failures,
+      lastError:state.lastError,trippedAt:state.trippedAt,shouldNotify:false};
+  }
+
+  function deferUntil(selection?:Pick<ModelSelection, "instanceId"|"model">){
+    if(!selection)return;
+    const state=states.get(selectionKey(selection));
+    if(state)return state.probing?nowFn()+1000:state.nextAttemptAt;
   }
 
   function recordSuccess(selection: Pick<ModelSelection, "instanceId" | "model">): void {
     states.delete(selectionKey(selection));
   }
 
-  function recordFailure(selection: Pick<ModelSelection, "instanceId" | "model">, error: string): {
+  function recordFailure(selection: Pick<ModelSelection, "instanceId" | "model">, error: string, retryAt?:number): {
     tripped: boolean;
     failures: number;
     retryAfter?: number;
@@ -118,20 +118,21 @@ export function createInferenceBreaker(options: InferenceBreakerOptions = {}) {
     const at = nowFn();
     const previous = states.get(key);
     const failures = (previous?.failures ?? 0) + 1;
+    const delay=Math.min(maxBackoffMs,baseDelayMs * (2 ** Math.min(failures-1,24)));
+    const retryAfter=Math.max(at+delay,retryAt??0);
     if (failures >= failureThreshold) {
       const trippedAt = previous?.trippedAt ?? at;
       const shouldNotify = previous?.notifiedTrippedAt !== trippedAt;
       states.set(key, {
         failures,
-        nextAttemptAt: at,
+        nextAttemptAt: retryAfter,
         trippedAt,
         notifiedTrippedAt: shouldNotify ? trippedAt : previous?.notifiedTrippedAt,
         lastError: error,
       });
-      return { tripped: true, failures, trippedAt, shouldNotify };
+      return { tripped: true, failures, retryAfter, trippedAt, shouldNotify };
     }
-    const delay = Math.min(maxBackoffMs, baseDelayMs * (2 ** (failures - 1)));
-    const retryAfter = at + delay;
+
     states.set(key, {
       failures,
       nextAttemptAt: retryAfter,
@@ -145,7 +146,7 @@ export function createInferenceBreaker(options: InferenceBreakerOptions = {}) {
     return states.get(selectionKey(selection))?.trippedAt !== undefined;
   }
 
-  return { canAttempt, recordSuccess, recordFailure, isTripped };
+  return { restore, deferUntil, canAttempt, recordSuccess, recordFailure, isTripped };
 }
 
 export type InferenceBreaker = ReturnType<typeof createInferenceBreaker>;

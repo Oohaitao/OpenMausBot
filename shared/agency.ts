@@ -62,7 +62,7 @@ export type MarketRule = {
   operator: "gt" | "gte" | "lt" | "lte";
   threshold: number;
 };
-export type MarketHit = { product: string; close_at: number; available_at: number; observed: number };
+export type MarketHit = { product: string; close_at: number; available_at: number; observed: number; version?:string; evidence?:string; observations?:number[]; source?:string };
 export type Condition = {
   kind: "time" | "bar" | "price" | "condition" | "input" | "none";
   rule?: MarketRule;
@@ -92,6 +92,8 @@ export const executionReasons:Record<string,string>={
   ORDER_UNKNOWN:"主单状态未确认",PROTECTION_UNCONFIRMED:"未确认剩余持仓的止损保护",STOP_QUERY_UNKNOWN:"无法确认保护单状态",
   PRIOR_ORDER_UNCONFIRMED:"上一笔订单或保护单还未核实",DISPATCH_UNKNOWN:"派单结果未知，已请求暂停",
   PAUSE_UNCONFIRMED:"暂停结果未知，请立即核对交易所",INTERRUPTED_RECONCILIATION:"派单期间服务中断，正在按原订单号核对",
+  ORDERS_CHANGED:"在途订单或保护已变化",CAPITAL_CHANGED:"实际资金或保证金已变化",FX_CHANGED:"汇率已变化",
+  PREMISE_CHANGED:"关键行情或研究依据已变化",TRADE_LIST_CHANGED:"交易名单已变化",REFRESH_UNAVAILABLE:"最新事实未能核实",
   GRANT_CHANGED:"实盘状态已变化",RISK_OR_BINDING_CHANGED:"风控或资金绑定已变化",POSITION_CHANGED:"实际持仓已变化",
   VENUE_CHECK_UNAVAILABLE:"交易所核验未完成",IOC_NOT_FULLY_FILLED:"限价单未全部成交，剩余部分已停止",
 };
@@ -101,6 +103,7 @@ export type LiveOrder = Partial<Fill> & {client:string; symbol:string; side?:str
 export type Execution = {status:"OBSERVATION"|"REJECTED"|"EXECUTED"|"PARTIAL"|"TRIPPED"|"PENDING"|"STOPPED"|"RECONCILED";
   orders:LiveOrder[]; reason?:string; pool?:string};
 export type Risk = {
+  modeState?:InvestmentMode; accountGrant?:AccountGrant;
   risk_parameters?:Record<string,number>;
   authorization?:{revision:number; updated:number};
   status: keyof typeof riskLabels;
@@ -147,9 +150,12 @@ export type Report = {
   snapshot?: string;
   intent?: { id: string; pool: string; expiresAt: number; targets: Holding[]; accounts: number[] };
   risk?: Risk;
+  preflight?: {original:Risk; snapshot?:string; difference?:string};
   execution?: Execution;
   executions?: {at:number; event:number; result:Execution; reviewPending?:boolean}[];
   outcome?: Outcome;
+  corrections?: {product:string;close:number;at:number;evidence:string;effect:"changed"|"same"|"unknown"}[];
+  assessments?: {ref:string;result:"supported"|"refuted"|"inconclusive";reason:string;refs:string[]}[];
   signalReview?: SignalReview;
   knowledge?: string;
   learning?: {exercise:string; feedback:string; issue:string};
@@ -161,6 +167,7 @@ export type ResearchTopic = {
   id:string; asset:string; question:string; reason:string; priority?:string; condition?:string;
   status:"active"|"waiting"|"paused"|"closed"; updated:number; refs:string[]; work:string;
   hypothesis?:string; counter?:string; created?:number; source?:string;
+  reviewAt?:number; invalidation?:string; questionId?:string;
 };
 export type SignalMatch = {
   signal_id:number; signal_name?:string; metric:string; time_window:string; observed_at:number;
@@ -173,6 +180,8 @@ export type PoolHit = {
 };
 export type DiscoveryEvent = {
   trigger_value?:PoolHit; symbol?:string;
+  severity?:string; summary?:string; upcoming?:boolean; invalidation?:string[];
+  related?:{ref:string;source:string;url:string;available_at:number;published_at?:number|null}[];
   id:string; kind:"signal"|"market"|"news"|"portfolio"|"coverage"; product?:string; products:string[]; at:number; available_at:number;
   source:string; title:string; url?:string; observed?:number; unit?:string; metric?:string; ref?:string;
 };
@@ -259,6 +268,7 @@ export type Work = {
   repair?: import("./telegram.ts").RepairChange;
   topic?: string;
   anchors?: string[];
+  alsoTriggered?:{work:string;topic?:string;question?:string;reason:string;hit?:MarketHit}[];
   trigger?: string;
   observationOnly?:boolean;
   requestScope?:MarketContext;
@@ -277,6 +287,9 @@ export type Work = {
   researchMode?: "list" | "discovery" | "specific";
   wakeScope?: MarketContext;
   wakeAfter?: number;
+  checkedThrough?:number;
+  probeRevision?:string;
+  probeGap?:string;
   retryAfter?: number;
   manualRetry?: boolean;
   hit?: MarketHit;
@@ -294,7 +307,7 @@ export type Work = {
   override?: ModelSelection;
   reviewer?: ModelSelection;
   attached?: string[];
-  stage?: "research" | "review" | "measure" | "delegate" | "skill" | "cli" | "evidence" | "discover" | "repair" | "program" | "intelligence" | "memory_search" | "memory_read";
+  stage?: "research" | "review" | "measure" | "delegate" | "skill" | "cli" | "evidence" | "discover" | "repair" | "program" | "fields" | "intelligence" | "memory_search" | "memory_read";
   expanded?: string[];
   inputs?: Record<string, unknown>;
 };
@@ -309,6 +322,7 @@ export type Receipt = {
   model?: ModelSelection;
   actualModel?: string;
   usage?: { input: number; output: number; cachedInput?: number; reasoning?:number; cacheWrite?:number };
+  retry?:{failures:number;after:number;trippedAt?:number};
   usageStatus?: string;
   trigger?:string; elapsedMs?:number; source?:"api"|"cli"; sections?:Record<string,number>;
   request?: string;
@@ -347,6 +361,7 @@ export type Knowledge = {
   id: string; epoch: number; at: number; view: string; text: string; entity: string;
   source: string; request: string; remote?: string; state: string; replaces?: string;
   withdrawn?: number; reason?: string; withdrawalRequest?: string;
+  reviewRequired?:string; observations?:{view:string;result:string;reason:string;evidence:string}[];
 };
 export type Attachment = { id: string; at: number; name: string; body: string; sha256: string; original?: string };
 export function isOneOffQuestion(w?:Partial<Work>) {
@@ -379,7 +394,7 @@ export type Mandate = {
   pendingDeliveries?: Delivery[];
 };
 export type Summary = Pick<Mandate, "id" | "domain" | "created" | "updated" | "status"> &
-  { pendingRepairs?:{id:string;problem:string}[]; onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
+  { inference?: {success?:number; failure?:number; error?:string; retry?:number; pending:number}; pendingRepairs?:{id:string;problem:string}[]; onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
 export type Bar = { source?:string; sources?:string[]; quote_unit?:string; t: number; close_at: number; c: number; o: number; h: number; l: number; v: number; q: number; available_at: number; session: string };
 export type Collection = {
   source:string;market:string;as_of:number;enabled:boolean|null;status:"AVAILABLE"|"UNAVAILABLE";
@@ -390,6 +405,7 @@ export type Collection = {
     closed:number|null;missing:number|null;last_close:number|null;available_at:number|null}[];
 };
 export type Observation = {
+  accountGrant?:AccountGrant;
   collection?:Collection|null;
   later_evidence?:Observation|null;
   original_as_of?:number;
@@ -403,50 +419,64 @@ export type Observation = {
       added:number;missing:number;fetched_at:number;status:"COMPLETE"|"PARTIAL"}; closed: number; requested: number; gaps: number; missing: Source[];
     data: Partial<Record<Exclude<Source, "bars">, unknown[]>> & { bars?: Bar[] }; error?: string; fx: unknown; units: unknown }[];
 };
-export type AgentChoice = { id: string; name: string; model?: ModelSelection; thread?: string; selectedModel?: string; canDelegate: boolean; readOnlySoulSnippet?: string };
+export type AgentChoice = { id: string; name: string; model?: ModelSelection; thread?: string; selectedModel?: string; canDelegate: boolean };
 
-const READ_ONLY_RESTRICTION_RE = /(?:本轮)?(?:只读观察|只读模式|仅观察|只做观察|观察模式不提交订单|不提交订单|禁止下单|不下单|不做真实交易|禁止交易|read[\s-]*only|no[\s-]*orders?|do\s+not\s+(?:place|submit)\s+orders?)/i;
-const LIVE_TRADING_GOAL_RE = /(?:实盘|下单|交易员|开仓|调仓|真实交易|激进|积极交易|live\s+trading|execute\s+orders?)/i;
+// 只从本人目标和约束识别限制。角色里的条件说明不能授予或取消账户权限。
+const READ_ONLY_RESTRICTION_RE = /只读(?:观察|模式)?|(?:只|仅)(?:做|作|进行)?(?:模拟|观察|研究(?!\s*[a-zA-Z0-9])|分析(?!\s*[a-zA-Z0-9]))|仅限观察|观察模式|不(?:得|要|允许|能|可|做|进行|再)?(?:真实|实际|自动|实盘)?(?:下单|交易|开仓|提交订单|执行订单|派单|实盘)|禁止(?:自动|实盘|真实)?(?:下单|交易|开仓|派单|实盘)|read[\s-]*only|no[\s-]*orders?|do\s+not\s+(?:place|submit)\s+orders?|observation[\s-]*only/i;
 
 export function findReadOnlyRestriction(text?: string | null): string | undefined {
-  if (!text) return undefined;
-  const match = text.match(READ_ONLY_RESTRICTION_RE);
-  if (!match || match.index === undefined) return undefined;
-  const start = Math.max(0, match.index - 12);
-  const end = Math.min(text.length, match.index + match[0].length + 24);
-  return text.slice(start, end).replace(/\s+/g, " ").trim();
+  if(!text)return;
+  const match=text.match(READ_ONLY_RESTRICTION_RE);
+  if(!match || match.index==null)return;
+  return text.slice(Math.max(0,match.index-12),match.index+match[0].length+24).replace(/\s+/g," ").trim();
+}
+
+export type AccountGrant = Pick<LivePool,"enabled"|"supported"|"revision"|"updated">;
+export type InvestmentMode = {
+  tracking:Mandate["status"]; authorized:boolean|null; grantRevision?:number;
+  eligible:boolean; reason:string; restricted:boolean;
+};
+
+// “具备执行核验资格”只表明可向独立风险与执行器提交意图。调用模型不能改变资格。
+export function investmentMode(profile:Profile, tracking:Mandate["status"], grant?:AccountGrant,
+    work?:Partial<Work>, settingsError?:string, now=Date.now()):InvestmentMode {
+  const restricted=!!(findReadOnlyRestriction(profile.constraints) || findReadOnlyRestriction(profile.goal));
+  const reason=work?.revisit?"历史复看":work?.scenario?"现金情景":
+    work?.once || work?.trigger==="ask"?"单次提问或观察":
+    work?.stage || work?.parent || work?.observationOnly?"仅供研究":
+    tracking!=="active"?tracking==="closed"?"委托已结束":"跟踪已暂停":
+    profile.until && profile.until<=now?"委托已到期":
+    restricted?"本人委托限制为观察":settingsError?"交易名单暂不可用":
+    !profile.market?"未指定资金池":!grant?"账户授权待核实":!grant.supported?"真实连接未核实":
+    !grant.enabled?"本人未开启实盘":"";
+  return {tracking,authorized:grant?.enabled??null,grantRevision:grant?.revision,restricted,
+    eligible:!reason,reason:reason||"可提交独立执行核验"};
+}
+
+export function modeText(mode:InvestmentMode){
+  const auth=mode.authorized==null?"授权未核实":mode.authorized?"账户实盘已开":"账户实盘已关";
+  return auth+" · "+mode.reason;
 }
 
 export function liveReadOnlyConflicts(input: {
-  constraints?: string;
-  soulSnippet?: string;
-  goal?: string;
-  liveEnabled?: boolean;
+  constraints?: string; soulSnippet?: string; goal?: string; liveEnabled?: boolean;
   assessmentScope?: Profile["assessmentScope"];
 }): string[] {
-  const warnings: string[] = [];
-  const wantsLive = Boolean(input.liveEnabled) || Boolean(input.goal && LIVE_TRADING_GOAL_RE.test(input.goal));
-  if (!wantsLive) return warnings;
-  const constraintHit = findReadOnlyRestriction(input.constraints);
-  if (constraintHit) {
-    warnings.push(`「其他约束」中仍残留只读/不下单限制（“${constraintHit}”），会导致 AI 持续输出无意图（NO_INTENT）而无法执行实盘，请修改或清空后再保存。`);
-  }
-  if (input.soulSnippet) {
-    warnings.push(`负责人常驻人设（SOUL.md）中仍残留只读/不下单限制（“${input.soulSnippet}”），会与实盘授权或投资目标冲突导致实盘死锁，请前往智能体设置同步更新人设。`);
-  }
-  if (input.liveEnabled && (input.assessmentScope ?? "ACCOUNT") === "ACCOUNT") {
-    warnings.push("当前风险核算范围为「全账户（默认）」。若统一账户现货或币本位敞口暂未核对，风控可能因敞口未覆盖而保持拒绝；如仅交易币安 U 本位合约，请核对或调整风险核算范围。");
-  }
-  return warnings;
+  const hit=findReadOnlyRestriction(input.constraints) ?? findReadOnlyRestriction(input.goal);
+  if(!hit)return [];
+  return ["本人目标或约束中有观察限制（“"+hit+"”）。保留原文和账户授权，本委托只研究和测算。需要变更时请本人修订委托。"];
 }
 export type InferenceChoice = ModelSelection & { provider?: string };
 export type InvestmentDefaults = { style?: InvestmentStyle; agent: string; model?: ModelSelection; tradeListRevision?: number; tradeList?: string[] };
 export type EfficiencyWindow = {
+  judgments:number; perJudgment:number|null; waits:number; progress:number; unchanged:number;
   works:number; results:number; perResult:number|null; failures:number; withEvidence:number;
   counterexamples:number; risks:number; reviewed:number; since:number; until:number;
+  requests:number; unknownUsage:number; manualResumes:number; scripts:number; fields:number; elapsedMedianMs:number|null;
 };
 export type Efficiency = {
   requests:number; reported:number; input:number; output:number; cached:number|null; failures:number; completed:number;
+  net:number|null; judgments:number; progress:number; waits:number; unchanged:number; unresolved:number; failedWork:number; perJudgment:number|null;
   median:number|null; p95:number|null; perResult:number|null; reused:number; retries:number;replays:number;resumeCalls:number;
   comparisons:{pool:string;trigger:string;mode:string;model:string;interval:number;products:number;
     current:EfficiencyWindow;prior?:EfficiencyWindow;example:{mandate:string;work:string;view?:string}}[];

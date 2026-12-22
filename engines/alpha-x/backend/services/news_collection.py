@@ -104,7 +104,7 @@ def mirror_news(rows):
 
 
 def _store(items, keywords, *, refresh_calendar=False):
-    keys = set()
+    keys, inserted = set(), 0
     with write_engine().begin() as connection:
         for item in items:
             url = urlsplit(item.source_url)
@@ -124,7 +124,7 @@ def _store(items, keywords, *, refresh_calendar=False):
             published = published.replace(tzinfo=published.tzinfo or timezone.utc).astimezone(timezone.utc)
             on_conflict = '''DO UPDATE SET summary = EXCLUDED.summary, raw_data = EXCLUDED.raw_data, fetched_at = now()
                 WHERE news_articles.raw_data IS DISTINCT FROM EXCLUDED.raw_data''' if refresh_calendar else 'DO NOTHING'
-            connection.execute(text(f'''
+            result = connection.execute(text(f'''
                 INSERT INTO news_articles
                     (source_domain, source_url, title, summary, published_at, symbols, sentiment,
                      sentiment_source, image_url, raw_data, classified)
@@ -136,36 +136,94 @@ def _store(items, keywords, *, refresh_calendar=False):
                    'symbols': json.dumps(symbols) if symbols else None, 'sentiment': item.sentiment,
                    'sentiment_source': item.sentiment_source or ('keyword' if symbols else None),
                    'image_url': item.image_url, 'raw_data': item.raw_data, 'classified': bool(symbols and item.sentiment)})
+            if result.rowcount:
+                inserted += 1
         rows = [connection.execute(text(f'''
             SELECT {NEWS_FIELDS} FROM news_articles WHERE source_domain = :domain AND source_url = :url
         '''), {'domain': domain[:255], 'url': url}).mappings().one() for domain, url in sorted(keys)]
     mirror_news(rows)
+    return inserted
 
 
-def collect_pass(last_fetch):
+def source_id(feed):
+    adapter = feed.get("adapter", "rss_generic")
+    name = urlsplit(feed.get("url", "")).hostname or adapter
+    return name, sha256((adapter + ":" + feed.get("url", "")).encode()).hexdigest()[:16]
+
+
+def collection_health(owner):
+    """The process heartbeat, last successful fetch, and last insert are independent observations."""
+    from services.canonical_market.realtime_cache import read_cache
+    now = int(time.time())
+    worker = read_cache("quant:worker:news")
+    enabled, feeds, _, _ = _configuration()
+    mode = worker.get("collector", "unknown")
+    with read_engine().connect() as conn:
+        latest = dict(conn.execute(text("""
+            SELECT source_domain, floor(extract(epoch FROM max(created_at)))::bigint
+            FROM news_articles GROUP BY source_domain
+        """)).all())
+        report = conn.execute(text("""
+            SELECT max(available_at) FROM macro_digest_versions WHERE owner_id=:owner AND available_at<=:now
+        """), dict(owner=owner, now=now)).scalar()
+        last = conn.execute(text("""
+            SELECT state, error_code, created_at FROM ecosystem_agent_jobs
+            WHERE owner_id=:owner AND agent_key='news' AND idempotency_key LIKE 'openmausbot:news:%'
+              AND idempotency_key NOT LIKE 'openmausbot:news:classify:%'
+            ORDER BY created_at DESC LIMIT 1
+        """), dict(owner=owner)).mappings().first()
+        schedule = conn.execute(text("""
+            SELECT enabled, next_run_at FROM macro_agent_schedules WHERE owner_id=:owner
+        """), dict(owner=owner)).mappings().first()
+    sources = []
+    for feed in feeds:
+        if not feed.get("enabled", True):
+            continue
+        name, key = source_id(feed)
+        status = worker.get("sources", {}).get(key, {}) if mode == "openmausbot" else {}
+        sources.append(dict(source=name, last_article=latest.get(name), **status))
+    last_insert = max((v for v in latest.values() if v), default=None)
+    state = ("disabled" if not enabled else "unknown" if not mode or mode == "unknown" else
+             "stale" if not last_insert or now-last_insert>86400 else
+             "degraded" if any(s.get("failures") for s in sources) else
+             "external" if mode == "external" else
+             "checking" if not sources or not all(s.get("checked") for s in sources) else "current")
+    return dict(state=state, collector=mode, worker_at=worker.get("timestamp"), last_insert=last_insert,
+                sources=sources, last_report=report, job=dict(last) if last else None,
+                schedule=dict(schedule) if schedule else None, as_of=now)
+
+
+def collect_pass(last_fetch, statuses=None):
     enabled, feeds, keywords, watchlist = _configuration()
     if not enabled:
         return True
-    success = True
+    if statuses is None:
+        statuses = {}
     for feed in feeds:
         if not feed.get('enabled', True):
             continue
         name = feed.get('adapter', 'rss_generic')
-        adapter = get_adapter(name)
-        if adapter is None:
-            logger.warning('Unsupported news adapter: %s', name)
-            success = False
-            continue
-        url = feed.get('url', '')
-        key = (name, url)
+        url = feed.get("url", "")
+        _, key = source_id(feed)
+        status = statuses.setdefault(key, {})
         now = time.monotonic()
-        if key in last_fetch and now - last_fetch[key] < max(30, int(feed.get('interval_seconds', 300))):
+        if key in last_fetch and now - last_fetch[key] < max(30, int(feed.get("interval_seconds", 300))):
             continue
         last_fetch[key] = now
+        stage = "request"
         try:
-            _store(adapter.fetch(watchlist, {**feed.get('config', {}), 'url': url}), keywords,
-                   refresh_calendar=name == 'finnhub_calendar')
+            adapter = get_adapter(name)
+            if adapter is None:
+                raise ValueError("unknown_adapter")
+            items = adapter.fetch(watchlist, {**feed.get("config", {}), "url": url, "_report_errors": True})
+            stage = "storage"
+            inserted = _store(items, keywords, refresh_calendar=name == "finnhub_calendar")
+            status.update(checked=int(time.time()), success=int(time.time()), failures=0, error=None,
+                          received=len(items), inserted=inserted)
+            if inserted:
+                status["last_change"] = int(time.time())
         except Exception as error:
-            logger.error('News collection failed (%s): %s', name, type(error).__name__)
-            success = False
-    return success
+            issue = getattr(error, "stage", stage)
+            status.update(checked=int(time.time()), error=issue, failures=status.get("failures", 0)+1)
+            logger.error("News collection failed (%s, %s): %s", name, issue, type(error).__name__)
+    return not any(status.get("failures") for status in statuses.values())

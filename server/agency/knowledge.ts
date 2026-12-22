@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Knowledge, Mandate, MemoryEvidence, Observation, Report } from "../../shared/agency.ts";
+import type { Knowledge, Mandate, MemoryEvidence, Observation, Report, Work } from "../../shared/agency.ts";
 import type { createSharedMemory } from "../shared-memory.ts";
 import { memoryEpoch, memoryStartMs } from "../memory-epoch.ts";
 import { current, id, receipt, type Ledger } from "./ledger.ts";
@@ -8,6 +8,10 @@ import { executionLessons, learned, synthesize, type Lesson } from "./learning.t
 import type { Host } from "./host.ts";
 import { signalLesson } from "./outcome.ts";
 import { expirePrivateFact } from "./private-facts.ts";
+
+export function capitalGap(v:Report) {
+  return [...v.risk?.blockers??[],...v.risk?.missing??[],...v.preflight?.original.blockers??[]].some(code=>code.startsWith("CAPITAL_"));
+}
 
 type Memory = ReturnType<typeof createSharedMemory>;
 export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
@@ -18,9 +22,10 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     return "openmausbot-" + createHash("sha256").update(memoryEpoch+":"+m.domain+":"+scope).digest("hex").slice(0,28);
   }
   const sharedEntity=(layer:MemoryEvidence["layer"])=>"openmausbot/memory/"+layer.toLowerCase().replaceAll("_","-")+"/investment-"+memoryEpoch;
-  const visible = (m: Mandate, k: Knowledge) => k.epoch === memoryEpoch && k.at >= memoryStartMs &&
+  const owned = (m: Mandate, k: Knowledge) => k.epoch === memoryEpoch && k.at >= memoryStartMs &&
     (k.evidence?.domain==="shared"?m.domain==="investment" && k.entity===sharedEntity(k.evidence.layer):k.entity===entity(m)) &&
     k.state === "committed" && !k.withdrawn && !!k.remote;
+  const visible = (m: Mandate, k: Knowledge) => owned(m,k) && !k.reviewRequired;
 
   function candidatesFor(m:Mandate) {
     const all=ledger.all().filter(other=>other.owner===m.owner && other.domain===m.domain)
@@ -61,11 +66,13 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     const evidence=proof??(m.domain==="investment" && host?{domain:"account" as const,layer:"MEDIUM_TERM" as const,
       sources:[v.id,...v.uses.map(u=>u.ref)],work:v.work}:undefined);
     const shared=evidence?.domain==="shared";
+    if(!shared && m.domain==="investment" && capitalGap(v) && !v.execution?.orders.some(order=>order.order && Number(order.quantity)>0))
+      throw new Error("资金证据不完整，暂不写入账户经验");
     if(!shared && m.domain==="investment" && v.snapshot &&
       ledger.read<Observation>(v.snapshot).scope.pool!==current(m).profile.market?.pool)throw new Error("原判断属于其他账户");
     if(evidence?.parents && !evidence.parents.every(ref=>recall.visibleRef(m,ref)))throw new Error("晋升依据已失效");
     if (!current(m).profile.memory || state() !== "ready") throw new Error("未启用记忆写入");
-    if (v.at < memoryStartMs || v.withdrawn || (replacing && !visible(m,replacing))) throw new Error("原始来源已失效");
+    if (v.at < memoryStartMs || v.withdrawn || (replacing && !owned(m,replacing))) throw new Error("原始来源已失效");
     const old = m.knowledge.find(k => k.view===v.id && k.text===text && k.evidence?.layer===evidence?.layer &&
       k.evidence?.domain===evidence?.domain && (!proof || JSON.stringify(k.evidence?.sources)===JSON.stringify(proof.sources)));
     if (old?.withdrawn)throw new Error("已撤回的经验不能自动重发");
@@ -119,7 +126,46 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     return k;
   }
   async function learn(m:Mandate,v:Report,obs:Observation) {
+    for(const review of v.assessments??[]){
+      const ref=m.questions.find(q=>q.id===review.ref)?.view??review.ref;
+      const prior=m.views.find(a=>a.id===ref && !a.withdrawn);
+      if(!prior || prior.at>=v.at || prior.scenario)continue;
+      const evidence=ledger.artifact({view:prior.id,snapshot:prior.snapshot,outcome:prior.outcome,
+        signal:prior.signalReview?.evidence,corrections:prior.corrections});
+      // Multiple judgments about one result keep a single sample. The reports retain all opinions.
+      for(const k of m.knowledge) {
+        if(k.view!==prior.id && k.id!==prior.knowledge || k.withdrawn ||
+            k.evidence?.domain!=="account" || k.evidence.layer!=="MEDIUM_TERM")continue;
+        const observations=k.observations??=[];
+        const row={view:v.id,result:review.result,reason:review.reason,evidence};
+        const index=observations.findIndex(o=>o.evidence===evidence);
+        if(index<0)observations.push(row);
+        else observations[index]=row;
+        if(review.result==="refuted")k.reviewRequired=evidence;
+      }
+      const work=m.work.find(row=>row.id===v.work)!;
+      receipt(m,work,{kind:"memory",action:"核对原假设",ref:ref,status:review.result,result:evidence});
+      ledger.save(m);
+    }
     for(const lesson of learned(ledger,m,v,obs))await rememberLesson(m,v,lesson).catch(()=>undefined);
+  }
+  async function finding(m:Mandate,w:Work,v:Report,obs:Observation) {
+    if(!v.finding)return;
+    const topic=m.topics?.find(t=>t.id===w.topic)??m.topics?.find(t=>t.work===w.id && t.hypothesis);
+    const normalized=(s:string)=>s.trim().toLowerCase().replace(/[\s，。；、？！,.]+/g,"");
+    const method=createHash("sha256").update(JSON.stringify([obs.scope.pool,obs.scope.interval,topic?.asset,
+      topic?.id,normalized(topic?.hypothesis || v.finding),topic?.invalidation,obs.scope.products.toSorted()])).digest("hex");
+    const same=m.knowledge.find(k=>k.evidence?.domain==="account" && k.evidence.layer==="MEDIUM_TERM" &&
+      k.evidence.method===method && !k.withdrawn && k.state==="committed");
+    if(same){
+      v.knowledge=same.id;
+      receipt(m,w,{kind:"memory",action:"同一假设沿用原件",ref:same.id,status:same.reviewRequired?"review":"reused"});
+      ledger.save(m);
+      return;
+    }
+    await publish(m,v,v.finding,undefined,{domain:"account",layer:"MEDIUM_TERM",work:w.id,method,
+      market:topic?.asset.split("/")[0]??obs.instruments[0]?.product.market,interval:obs.scope.interval,
+      sources:[v.id,...v.uses.map(u=>u.ref)],boundary:topic?.invalidation??v.invalidation});
   }
   async function learnExecution(m:Mandate,v:Report,event:number) {
     for(const lesson of executionLessons(ledger,m,v,event,candidatesFor(m)))await rememberLesson(m,v,lesson);
@@ -137,6 +183,6 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     return {ok,summary:ok?"GBrain 当前资金池只读召回正常":"GBrain 召回降级",
       reading:{source:result.source,count:result.items.length,degraded:!!result.degraded}};
   }
-  return { ...recall, publish, withdraw, state, checkMemory, learn, learnSignal, learnExecution };
+  return { ...recall, publish, withdraw, state, checkMemory, learn, learnSignal, learnExecution, finding };
 }
 export type KnowledgeBase = ReturnType<typeof knowledgeBase>;

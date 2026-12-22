@@ -46,6 +46,8 @@ export type RepairChange = {
   notification?: RepairNotice;
   issue?: string;
   resumed?: string;
+  incident?: {key:string;first:number;last:number;count:number;agent:string;thread?:string};
+  followup?: {state:"pending"|"completed"|"blocked"|"inactive";view?:string;delivery?:string};
 };
 
 export interface TelegramTarget {

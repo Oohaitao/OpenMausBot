@@ -45,6 +45,15 @@ export interface QuantNewsMarketContext {
   }>;
 }
 
+export type NewsHealth = {
+  collector:string;state:"current"|"external"|"disabled"|"unknown"|"stale"|"degraded"|"checking";
+  last_insert?:number;last_report?:number;worker_at?:number;as_of:number;
+  schedule?:{enabled:boolean;next_run_at?:number};
+  job?:{state:string;error_code?:string;created_at?:string};
+  sources:{source:string;last_article?:number;checked?:number;success?:number;failures?:number;error?:string;
+    last_change?:number;received?:number;inserted?:number}[];
+};
+
 export interface QuantMacroRead {
   items: Array<{
     id: string;
@@ -77,6 +86,7 @@ export interface QuantSignalDefinition {
 export interface QuantSignalPool {
   id: number;
   pool_name: string;
+  cooldown_seconds?: number;
   signal_ids: number[];
   symbols: string[];
   logic: "AND" | "OR" | "MOMENTUM";

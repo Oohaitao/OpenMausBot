@@ -10,7 +10,7 @@ import { runner } from "./runner.ts";
 import type { Host } from "./host.ts";
 
 describe("Bug 6: live mode and goal vs read-only constraints / SOUL.md conflict detection", () => {
-  it("flags stale read-only constraints, SOUL.md text, and ACCOUNT scope advisory when live is enabled", () => {
+  it("honours explicit restrictions independently of conditional role notes and assessment scope", () => {
     const soulSnippet = findReadOnlyRestriction("你是投资负责人。观察模式不提交订单。");
     expect(soulSnippet).toContain("观察模式不提交订单");
     const warnings = liveReadOnlyConflicts({
@@ -20,10 +20,11 @@ describe("Bug 6: live mode and goal vs read-only constraints / SOUL.md conflict 
       liveEnabled: true,
       assessmentScope: "ACCOUNT",
     });
-    expect(warnings).toHaveLength(3);
-    expect(warnings[0]).toContain("其他约束");
-    expect(warnings[1]).toContain("SOUL.md");
-    expect(warnings[2]).toContain("全账户");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("观察限制");
+    expect(liveReadOnlyConflicts({soulSnippet,assessmentScope:"ACCOUNT",liveEnabled:true})).toEqual([]);
+    expect(findReadOnlyRestriction("当前只观察")).toBeTruthy();
+    expect(findReadOnlyRestriction("仅研究 BTC，遵守止损")).toBeUndefined();
   });
 
   it("returns no warnings when constraints and SOUL.md are clean and scope is BINANCE_UM", () => {
@@ -164,7 +165,7 @@ describe("Bug 7B: exponential backoff and circuit breaker on HTTP 503/429", () =
         vi.setSystemTime(now);
         await rt.pump(m);
         expect(infer).toHaveBeenCalledTimes(3);
-        expect(m.work[0].state).toBe("blocked");
+        expect(m.work[0].state).toBe("ready");
         expect(m.work[0].problem).toContain("熔断");
         expect(liveNotice).toHaveBeenCalledTimes(1);
         expect(breaker.isTripped(model)).toBe(true);
@@ -173,8 +174,16 @@ describe("Bug 7B: exponential backoff and circuit breaker on HTTP 503/429", () =
         m.work.push({ id: "w-2", event: "ev-2", at: now, revision: 1, task: "next", state: "ready" });
         await rt.pump(m);
         expect(infer).toHaveBeenCalledTimes(3);
-        expect(m.work[1].state).toBe("blocked");
+        expect(m.work[1].state).toBe("ready");
         expect(liveNotice).toHaveBeenCalledTimes(1);
+        const restored=createInferenceBreaker({now:()=>now});
+        restored.restore(ledger.persisted(m.id).receipts);
+        expect(restored.canAttempt(model).allowed).toBe(false);
+        now=m.work[0].retryAfter!;
+        expect(restored.canAttempt(model).allowed).toBe(true);
+        expect(restored.canAttempt(model).allowed).toBe(false);
+        restored.recordSuccess(model);
+        expect(restored.isTripped(model)).toBe(false);
 
         // Every attempt kept the exact same model and reasoning effort
         for (const call of infer.mock.calls) {

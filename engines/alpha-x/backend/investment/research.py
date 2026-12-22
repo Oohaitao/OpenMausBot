@@ -168,7 +168,8 @@ def series_stats(samples, costs):
                   mean_absolute_move=mean(map(abs, changes)), sample_hash=digest(samples))
     if costs is not None:
         result.update(after_fee_slippage=mean(changes)-costs,
-                      above_cost=sum(v > costs for v in changes)/len(changes))
+                      above_cost=sum(v > costs for v in changes)/len(changes),
+                      mean_at_double_cost=mean(changes)-2*costs, break_even_roundtrip_bps=mean(changes)*10000)
     if "worst_close_move" in samples[0]:
         result.update(mean_adverse_close=mean(row["worst_close_move"] for row in samples),
                       worst_adverse_close=min(row["worst_close_move"] for row in samples))
@@ -178,7 +179,7 @@ def series_stats(samples, costs):
     sr = (mean(changes) - (costs or 0)) / sigma
     sk = float(skew(changes, bias=False))
     k = float(kurtosis(changes, fisher=False, bias=False))
-    result.update(stdev=sigma, sharpe_per_sample=sr,
+    result.update(stdev=sigma, sharpe_per_sample=sr, standard_error_iid=sigma/len(changes)**0.5,
                   diagnostic_basis="RAW" if costs is None else "AFTER_FEES_AND_SLIPPAGE")
     if not isfinite(sk + k) or 1-sk*sr+(k-1)*sr**2/4 <= 0:
         return dict(result, reason="UNSTABLE_MOMENTS")

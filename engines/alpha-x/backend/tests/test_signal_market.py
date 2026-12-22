@@ -73,6 +73,17 @@ class SignalMarketTests(unittest.TestCase):
         del bars[12]
         self.assertFalse(list(relative_points("volume_breakout",bars,180)))
 
+    def test_cooldown_is_separate_for_each_pool(self):
+        def pulse(at):
+            return dict(is_active=True, observed_at=at, evidence={"level": 1})
+        original = pulse(1000)
+        self.assertTrue(advance_pool(None, original))
+        for seconds, notify in ((0, True), (60, True), (900, False)):
+            again = pulse(1060)
+            self.assertTrue(advance_pool(original, again, seconds))
+            self.assertEqual(again["evidence"]["wake"], notify)
+            self.assertEqual(again["evidence"]["cooldown_seconds"], seconds)
+
     def test_momentum_cooldown_and_strength_upgrade(self):
         def pulse(at, price, flow):
             return combine("MOMENTUM",[member("volume_breakout",price,at),

@@ -36,6 +36,7 @@ import type { QuantAccount, QuantInstrumentCatalog } from "../../../shared/quant
 import type { AgentChoice } from "../../../shared/agency";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
+import { NewsStatus } from "./NewsHealth";
 import { useQuantQuery } from "./query";
 import { MacroEventCards, type TimelineCardItem } from "./MacroEventCards";
 import { quantHref, useQuantMarket } from "./location";
@@ -641,7 +642,7 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
   );
   const activeDigest = digests[activeDigestIndex] ?? digests[0];
   const memoryDelivered = activeDigest?.memory_state === "DELIVERED";
-  const memoryStatus = memoryDelivered ? tr("Delivered", "已写入") : activeDigest?.memory_state === "PENDING" ? tr("Pending", "等待写入") : activeDigest?.memory_state === "CANCELLED" ? tr("Cancelled", "写入已取消") : tr("Not verified", "未取得写入回执");
+  const memoryStatus = memoryDelivered ? tr("Delivered", "已写入") : activeDigest?.memory_state === "PENDING" ? tr("Pending", "等待写入") : activeDigest?.memory_state === "CANCELLED" ? tr("Cancelled", "写入已取消") : displayText(objectFields(activeDigest?.summary).memory_reason) || tr("Not verified", "未取得写入回执");
   const activeDigestVersion = activeDigest ? `v${digests.length - activeDigestIndex}.0` : "—";
   const activeDigestTime = activeDigest ? date.format(activeDigest.available_at * 1000) : "—";
   const summaryObj = activeDigest ? objectFields(activeDigest.summary) : {};
@@ -826,6 +827,7 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
           </a>}
         </div>
       </header>
+      <NewsStatus revision={revision}/>
 
       {anyError && (
         <p role="alert" className="shrink-0 truncate rounded-lg border border-danger/40 bg-card px-3 py-1 text-xs text-danger">

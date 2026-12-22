@@ -115,6 +115,8 @@ export function TopicList({topics,mandate,readOnly}:{topics:ResearchTopic[];mand
       {t.hypothesis && <p>当前假设 · {t.hypothesis}</p>}
       {t.counter && <p>反证 · {t.counter}</p>}
       {t.condition && <p>跟踪条件 · {t.condition}</p>}
+      {t.invalidation && <p>失效边界 · {t.invalidation}</p>}
+      {t.reviewAt && t.reviewAt>Date.now() && t.status!=="closed" && t.status!=="paused" && <p>独立复审 · {stamp(t.reviewAt)}</p>}
       <small>{[t.priority,t.source,t.created&&"加入 "+stamp(t.created),"更新 "+stamp(t.updated)].filter(Boolean).join(" · ")}</small>
       {!!t.refs.length && <p>证据引用 · {t.refs.join("、")}</p>}
       <div className="tx-line"><a href={"#"+mandate+"?tab=work&work="+encodeURIComponent(t.work)}>查看来源工作</a>

@@ -145,13 +145,7 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
   const agent=desk.agents.find(a=>a.id===profile.agent);
   const live=useLive();
   const liveEnabled=Boolean(market.pool && live.items?.some(p=>p.pool===market.pool && p.enabled));
-  const readOnlyConflicts=once?[]:liveReadOnlyConflicts({
-    constraints:profile.constraints,
-    soulSnippet:agent?.readOnlySoulSnippet,
-    goal:profile.goal,
-    liveEnabled,
-    assessmentScope:profile.assessmentScope,
-  });
+  const readOnlyConflicts=once?[]:liveReadOnlyConflicts(profile);
   const hasConstraintConflict=Boolean(!once && findReadOnlyRestriction(profile.constraints) && (liveEnabled || readOnlyConflicts.length>0));
   const assessment=<>
         <label>风险核算范围<select value={profile.assessmentScope??"ACCOUNT"}
@@ -200,7 +194,7 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
       <details open={!!profile.reserve || !!profile.reserveUsd || !!profile.constraints || hasConstraintConflict}><summary>现金底线和其他约束<Chevron/></summary>
         {assessment}
         <label>其他约束<textarea rows={2} value={profile.constraints} onChange={e=>patch({constraints:e.target.value})}/></label>
-        {hasConstraintConflict && <p role="alert">检测到「其他约束」中残留只读/不下单限制，会与实盘授权或交易目标冲突导致 AI 持续返回 NO_INTENT，请修改或清空。</p>}
+
         <div className="om-grid"><label>占权益比例 · %<input type="number" min={0} max={100} step="any"
           value={profile.reserve==null?"":Number((profile.reserve*100).toFixed(6))}
           onChange={e=>patch({reserve:e.target.value===""?undefined:Number(e.target.value)/100})}/></label>
@@ -222,9 +216,9 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
     </>}
     {m && !once && <label>修订原因<textarea rows={2} value={text} onChange={e=>note(e.target.value)}/></label>}
     {readOnlyConflicts.length>0 && <div role="alert" className="om-alert">
-      <strong>实盘与约束冲突提醒</strong>
+      <strong>{liveEnabled?"账户已授权，本委托仍只观察":"当前委托限制"}</strong>
       {readOnlyConflicts.map((line,i)=><p key={i}>{line}</p>)}
-      {agent?.readOnlySoulSnippet && <p><a href={agent.thread?"/agents?"+new URLSearchParams({thread:agent.thread,bot:agent.id}):"/agents"} target="_blank" rel="noopener noreferrer">前往更新负责人人设（SOUL.md）</a></p>}
+
     </div>}
     <button className="om-primary" disabled={busy || !!desk.settingsError || !profile.agent || !market.pool || (!override && !personal) || !(once?text:profile.goal).trim()}>
       <Check/>{busy?"正在保存…":once?evidence?"按原截止补查":"仅核实这次问题":m?m.status==="paused"?"保存并保持暂停":"保存新版本并重新判断":single?"开始单次观察":"交给负责人"}</button>

@@ -189,6 +189,42 @@ def _news(conn, eligible, args, historical, open_scope):
     return list(clusters.values())
 
 
+def _macro_events(conn, owner, eligible, start, through):
+    """Use the release time of the signed-off digest, never the much earlier article time."""
+    rows = conn.execute(text("""
+        SELECT id, available_at, summary, facts FROM macro_digest_versions
+        WHERE owner_id=:owner AND available_at>:start AND available_at<=:through
+        ORDER BY available_at, id
+    """), dict(owner=owner, start=start, through=through)).mappings()
+    result = {}
+    for row in rows:
+        summary = row["summary"]
+        facts = {str(f["id"]): f for f in row["facts"]}
+        for event in summary.get("events") or [summary]:
+            evidence = [facts[str(key)] for key in event.get("source_ids", []) if str(key) in facts]
+            if not evidence:
+                continue
+            tickers = {str(s).upper() for f in evidence for s in f.get("symbols", [])}
+            products = sorted(k for k, p in eligible.items() if str(p.get("base") or "").upper() in tickers)
+            category = event.get("category")
+            # A cross-market release can affect a position without naming its ticker.
+            if not products and tickers and category in ("CRYPTO", "OTHER") and event.get("severity") != "HIGH":
+                continue
+            published = max((f["published_at"] for f in evidence if f.get("published_at")), default=None)
+            title = event.get("title") or "宏观情报更新"
+            refs = [dict(ref=str(f["id"]), source=f["source"], url=f["url"], published_at=f.get("published_at"),
+                         available_at=f["available_at"]) for f in evidence]
+            key = digest(["macro", sorted({" ".join(f["title"].casefold().split()) for f in evidence}),
+                          sorted(f["available_at"] // 86400 for f in evidence)[:1], category, event.get("severity"),
+                          " ".join(event.get("summary", "").casefold().split())])
+            result[key] = dict(id=key, kind="news", products=products, source="情报负责人", ref=str(row["id"]),
+                               title=title, summary=event["summary"], severity=event.get("severity"),
+                               invalidation=summary.get("uncertainty", []), related=refs, url=refs[0]["url"],
+                               at=published or row["available_at"], available_at=row["available_at"],
+                               upcoming=bool(published and published > through))
+    return list(result.values())
+
+
 def pool_rows(conn, start, through, cursor=0):
     # Pool events are committed together with the cooldown state. A child hit never wakes an owner.
     return conn.execute(text("""
@@ -288,7 +324,7 @@ def _portfolio_state(portfolio, product_ids, through):
 
 
 def scan(conn, catalog, group, settings, after, through, *, public, portfolio=None, query="", offset=0, limit=12,
-         historical=False):
+         historical=False, owner=None):
     allowed = eligible_products(catalog, group, settings)
     eligible = research_directory(allowed, group.get("venue"))
     quotes, public_coverage, public_gaps = public
@@ -323,6 +359,16 @@ def scan(conn, catalog, group, settings, after, through, *, public, portfolio=No
                 utc=datetime.fromtimestamp(through, timezone.utc).replace(tzinfo=None))
     news_at = None
     if "news" in settings.include:
+        news_products = dict(eligible)
+        if portfolio and not historical:
+            held, _ = exposure_products(catalog, group, portfolio)
+            news_products.update({k: catalog[k] for k in held if k in catalog})
+        if owner is not None:
+            try:
+                with conn.begin_nested():
+                    events.extend(_macro_events(conn, owner, news_products, start, through))
+            except SQLAlchemyError:
+                gaps.append("正式宏观情报暂不可读")
         try:
             with conn.begin_nested():
                 news_at = latest_news(conn, args)
@@ -330,7 +376,7 @@ def scan(conn, catalog, group, settings, after, through, *, public, portfolio=No
                     gaps.append("截止时点没有可核实的新闻")
                 elif through - news_at > 86400:
                     gaps.append("最新新闻已超过 24 小时，近期情报存在缺口")
-                events.extend(_news(conn, eligible, args, historical, settings.target_products is None))
+                events.extend(_news(conn, news_products, args, historical, settings.target_products is None))
         except SQLAlchemyError:
             gaps.append("新闻暂不可读")
     if "signals" in settings.include and eligible:
@@ -372,7 +418,7 @@ def scan(conn, catalog, group, settings, after, through, *, public, portfolio=No
     if search:
         matched = {p["id"] for p in universe}
         events = [e for e in events if search in e["title"].casefold() or matched.intersection(e["products"])]
-    events.sort(key=lambda event: (-event["at"], event["id"]))
+    events.sort(key=lambda event: (event["source"] != "情报负责人", -event["available_at"], event["id"]))
     page = events[offset:offset + limit]
     for event in page:
         for key in event["products"]:

@@ -101,37 +101,50 @@ def _parse_rss_date(date_str: str) -> Optional[datetime]:
         return None
 
 
+class FeedIssue(Exception):
+    def __init__(self, stage):
+        super().__init__(stage)
+        self.stage = stage
+
+
 class RSSAdapter(NewsSourceAdapter):
     source_type = "rss"
 
     def fetch(
         self, symbols: List[str], config: dict
     ) -> List[NewsItem]:
+        def failed(stage):
+            if config.get("_report_errors"):
+                raise FeedIssue(stage)
+            return []
+
         url = config.get("url", "")
         if not url:
             logger.warning("[RSS] No URL configured, skipping")
-            return []
+            return failed("request")
 
         try:
             endpoint = urlsplit(url)
             if endpoint.scheme not in ("http", "https") or not endpoint.hostname or endpoint.username or endpoint.password:
-                return []
+                return failed("request")
             addresses = getaddrinfo(endpoint.hostname, endpoint.port)
             if not addresses or any(not ip_address(item[4][0]).is_global for item in addresses):
-                return []
+                return failed("request")
             with requests.get(url, timeout=REQUEST_TIMEOUT, allow_redirects=False, stream=True,
                               headers={"User-Agent": "OpenMausBot NewsCollector"}) as response:
                 if response.status_code != 200:
                     logger.warning("[RSS] HTTP %s", response.status_code)
-                    return []
+                    return failed("request")
                 body = bytearray()
                 for chunk in response.iter_content(65_536):
                     body.extend(chunk)
                     if len(body) > 2_097_152:
-                        return []
+                        return failed("request")
 
             root = ET.fromstring(body)
             items = []
+            if root.find("channel") is None and root.tag.split("}")[-1] != "feed":
+                return failed("parse")
 
             # RSS 2.0 format
             channel = root.find("channel")
@@ -151,9 +164,11 @@ class RSSAdapter(NewsSourceAdapter):
             logger.info("[RSS] fetched %d articles", len(items))
             return items
 
+        except FeedIssue:
+            raise
         except Exception as e:
             logger.error("[RSS] Error fetching: %s", type(e).__name__)
-            return []
+            return failed("parse" if isinstance(e, ET.ParseError) else "request")
 
     def _parse_rss_item(self, el) -> Optional[NewsItem]:
         """Parse a single RSS 2.0 <item> element."""

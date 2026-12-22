@@ -40,21 +40,31 @@ export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
     return ()=>window.removeEventListener("hashchange",hash);
   },[]);
   useEffect(()=>{
-    let live=true;
+    let live=true,running=false,version:number|undefined;
     const fetchData=async()=>{
+      if(running || document.hidden)return;
+      running=true;
       try{
-        const [data,entry]=await Promise.all([get<Desk>("trading"),mandate?get<Mandate>("mandates/"+key):undefined]);
-        if(live){
-          show(data);
-          if(entry && entry.domain!=="investment")throw new Error("这不是交易委托");
+        const data=await get<Desk>("trading");
+        if(!live)return;
+        show(data);
+        const updated=data.mandates.find(row=>row.id===key)?.updated;
+        if(mandate && (updated===undefined || version!==updated)){
+          const entry=await get<Mandate>("mandates/"+key);
+          if(!live)return;
+          if(entry.domain!=="investment")throw new Error("这不是交易委托");
+          version=entry.updated;
           display(entry);
         }
       }catch(e){if(live)fail(e instanceof Error?e.message:"当前无法连接投资服务");}
+      finally {running=false;}
     };
+    const visible=()=>{if(!document.hidden)void fetchData();};
     void fetchData();
-    const job=setInterval(()=>{if(!document.hidden && !lab && !collection)void fetchData();},mandate?7000:15000);
-    return ()=>{live=false;clearInterval(job);};
-  },[key,refresh,mandate,lab,collection]);
+    const job=mandate || home || journal?setInterval(visible,mandate?15000:30000):undefined;
+    document.addEventListener("visibilitychange",visible);
+    return ()=>{live=false;clearInterval(job);document.removeEventListener("visibilitychange",visible);};
+  },[key,refresh,mandate,home,journal]);
   useEffect(()=>{
     if(!record || record.status==="closed" || !new URLSearchParams(route.split("?")[1]).has("edit"))return;
     prepare(undefined);open("edit");

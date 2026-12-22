@@ -1,8 +1,8 @@
-import { canRun, investmentDestination, type Delivery } from "../../shared/agency.ts";
-import type { Mandate, MarketHit, Observation, Report, Work } from "../../shared/agency.ts";
+import { investmentMode, canRun, investmentDestination, type Delivery } from "../../shared/agency.ts";
+import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts";
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
-import type { KnowledgeBase } from "./knowledge.ts";
+import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
 import { cancelActive, current, enqueue, id, latest, question, receipt, type Ledger } from "./ledger.ts";
 import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
@@ -12,11 +12,14 @@ import { createInferenceBreaker, InferenceBreakerError, type InferenceBreaker } 
 import { fingerprint, ready, researchJobs, shortError } from "./research-jobs.ts";
 import { AnswerIssue, checkRefs, queueCorrection } from "./correction.ts";
 import { executeProposal, formalWork, liveReceipts } from "./live.ts";
+import { marketWakes } from "./market-wakes.ts";
 import { signalWindow } from "./outcome.ts";
 import { observationService } from "./observation.ts";
 
 export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repairs,breaker:InferenceBreaker=createInferenceBreaker()) {
-  const active=new Set<string>(),checking=new Set<string>(),probes=new Map<string,number>();
+  breaker.restore(ledger.all().flatMap(m=>m.receipts));
+  const active=new Set<string>(),checking=new Set<string>();
+  const checkWakes=marketWakes(ledger,host);
   const jobs=researchJobs(ledger,host,memory);
   const packet=packets(ledger,host,memory,jobs,breaker);
   const checkLive=liveReceipts(ledger,host,memory);
@@ -43,12 +46,28 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     // A one-off observation can conclude "wait" without subscribing the owner.
     if(!w.once && !w.revisit && !w.scenario && decision.next.kind==="none" && ["wait","unresolved"].includes(action))
       throw new AnswerIssue("format","等待时需要下次核查条件");
+    for(const a of decision.assessments??[]){
+      checkRefs([a.ref,...a.refs],known);
+      const ref=m.questions.find(q=>q.id===a.ref)?.view??a.ref;
+      const prior=m.views.find(v=>v.id===ref && !v.withdrawn && !v.scenario);
+      if(!prior || !prior.outcome && !prior.corrections && !prior.signalReview ||
+          a.result!=="inconclusive" && (prior.outcome?.status!=="MARKET_ONLY" && prior.signalReview?.status!=="observed" ||
+          !a.refs.some(r=>r!==a.ref && r!==ref)))
+        throw new AnswerIssue("reference","复盘需引用已读的到期判断及独立结果，缺口请标 inconclusive",[a.ref]);
+    }
+    const retired=decision.retireSkills?.map(item=>{
+      checkRefs(item.refs,known);
+      const entry=jobs.skills(m).find(({skill:s})=>s.name===item.name && s.version===item.version && s.status==="available");
+      if(!entry || !obs || w.revisit || w.scenario || !current(m).profile.memory)
+        throw new AnswerIssue("reference","只能暂停已登记并可用的当前研究技能");
+      return {...entry,item};
+    });
     const applyPlan=preparePlan(m,w,decision,known,obs);
-    const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)));
+    const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)),applyPlan.bindings);
     const view:Report={
       id:id(),previous:latest(m)?.id,reviewed:w.original,scenario:w.scenario,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
       claim:decision.claim,counter:decision.counter,change:decision.change,invalidation:decision.invalidation,
-      uses:decision.uses,action,next:decision.next,learning:decision.learning,finding:decision.finding,notify:decision.notify,
+      uses:decision.uses,action,next:decision.next,learning:decision.learning,finding:decision.finding,notify:decision.notify,assessments:decision.assessments,
     };
     if(obs) {
       view.signalReview=signalWindow(w,view,obs);
@@ -62,12 +81,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       }
       view.risk=await jobs.assess(m,w,view.intent?.targets??[],view.intent?.expiresAt);
       if(!ready(m,w))return;
+      view.risk.modeState=investmentMode(current(m).profile,m.status,view.risk.accountGrant,w,host.settingsError?.());
       if(view.intent)await executeProposal(m,w,view,obs,jobs,host,ledger);
-      if(view.execution?.status==="REJECTED" && !view.risk.conflicts?.length && !view.risk.missing?.length){
-        const reason=view.execution.reason??"LIVE_REJECTED";
-        view.risk={...view.risk,status:"RECONSIDER",conflicts:[...view.risk.conflicts??[],reason],
-          blockers:[...view.risk.blockers,reason]};
-      }
+
       if(!ready(m,w)){
         if(view.execution){m.views.push(view);ledger.save(m);}
         return;
@@ -75,10 +91,19 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     } else if(decision.targets.length || ["propose","hold"].includes(action))throw new Error("个人事项没有投资授权");
     const p=current(m).profile;
     const previous=m.views.find(v=>v.id===w.original);
-    const reasons=[...view.risk?.conflicts??[],...(view.execution?.status==="REJECTED"?view.risk?.missing??[]:[])];
-    const newConflict=view.intent && reasons.some(k=>!previous?.risk?.conflicts?.includes(k) && !previous?.risk?.missing?.includes(k));
+    const rejected=view.execution?.status==="REJECTED" && view.execution.reason;
+    const reasons=[...new Set([...view.risk?.conflicts??[],...(rejected?[rejected,...view.risk?.missing??[]]:[])])];
+    const newConflict=view.intent && reasons.some(k=>k!==previous?.execution?.reason &&
+      !previous?.risk?.conflicts?.includes(k) && !previous?.risk?.missing?.includes(k));
     const formal=formalWork(m,w);
     applyPlan(view.id);
+    for(const {skill,owner,item} of retired??[]){
+      skill.status="suspended";skill.lastFailure=item.reason;
+      for(const k of owner.knowledge)if(k.evidence?.sources.includes(skill.work))k.reviewRequired=view.id;
+      receipt(m,w,{kind:"event",action:"停用技能 · "+skill.name+" "+skill.version,status:"suspended",
+        ref:skill.work,result:ledger.artifact(item)});
+      if(owner!==m)ledger.save(owner);
+    }
     m.views.push(view);
     w.state="done";w.finished=Date.now();w.artifact=ledger.artifact(view);
     receipt(m,w,{kind:"event",action:"保存判断",status:"recorded",ref:view.id,result:w.artifact});
@@ -92,25 +117,34 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         question(m,retry,retry.task,view.id);
       } else watch?.(view.id,view.at);
       const channel=w.replyTo??(w.once && w.trigger==="ask"?undefined:p.delivery);
-      if(channel && (w.once || w.replyTo || decision.notify!==false) && (w.once || !(newConflict && !w.event.startsWith("risk:"))))
-        schedule(m,{view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel});
+      const assigned=w.once || w.replyTo || ["ask","revise","resume","owner"].includes(w.trigger??"") ||
+        !w.trigger && !w.wake && !!w.question && !w.original;
+      const important=!!view.intent || !!w.hit && !!w.probeGap || newConflict || view.execution && view.execution.status!=="OBSERVATION" ||
+        w.scanEvents?.some(e=>e.kind==="portfolio" || e.kind==="news" && e.severity==="HIGH" && !e.upcoming) || w.trigger==="risk";
+      const notify=m.domain!=="investment"?decision.notify!==false:decision.notify===true || important;
+      if(channel && (assigned || notify))schedule(m,{view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel});
+      else if(m.domain==="investment" && channel)receipt(m,w,{kind:"event",action:"保留在决策记录",status:"silent",ref:view.id});
     }
     ledger.save(m);
     if(view.execution)void checkLive().catch(()=>{});
     if(obs && p.memory && !w.revisit && !w.scenario && memory.state()==="ready")
       await memory.learn(m,view,obs).catch(()=>undefined);
     if(view.finding && obs && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&
-      view.uses.length && view.action!=="unresolved" && view.risk && !view.risk.conflicts?.length &&
+      !capitalGap(view) && view.uses.length && view.action!=="unresolved" && view.risk && !view.risk.conflicts?.length &&
       ["NO_INTENT","OBSERVATION_WITHIN_LIMITS","OBSERVATION_WITH_WARNINGS"].includes(view.risk.status))
-      await memory.publish(m,view,view.finding).catch(()=>undefined);
+      await memory.finding(m,w,view,obs).catch(()=>undefined);
   }
 
   async function step(m:Mandate,w:Work) {
     if(w.revision!==current(m).version){stopBranch(m,w,"委托已修订");ledger.save(m);return;}
+    if(w.topic && !w.stage && !m.topics?.some(t=>t.id===w.topic && ["waiting","active"].includes(t.status))){
+      stopBranch(m,w,"原课题已暂停或结束");ledger.save(m);return;
+    }
     w.state="running";delete w.problem;ledger.save(m);
     let directory:string[]=[];
     try {
       if(w.stage)return await jobs.run(m,w);
+      if(!w.savedReport && repair.requestHostRepair?.(m,w))return;
       const obs=await observations.obtain(m,w);
       if(!ready(m,w))return;
       if(obs && w.evidenceProducts?.length && !m.work.some(a=>a.parent===w.id && a.stage==="evidence")) {
@@ -149,36 +183,25 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       if(ready(m,w)) {
         if(error instanceof AnswerIssue && queueCorrection(m,w,error,directory,ledger))return;
         if(error instanceof InferenceBreakerError) {
-          if(error.reason==="backoff" && error.retryAfter) {
-            const waitSec=Math.max(1,Math.ceil((error.retryAfter-Date.now())/1000));
-            w.state="ready";
-            w.retryAfter=error.retryAfter;
-            w.problem=`上游推理 ${error.model} 返回 ${error.lastError}（连续第 ${error.failures} 次），将于 ${waitSec} 秒后退避重试（未切换模型）`;
-            receipt(m,w,{kind:"event",action:w.problem,status:"backoff",ref:m.receipts.findLast(r=>r.work===w.id)?.id});
-            return;
-          }
-          w.state="blocked";
-          delete w.retryAfter;
-          w.problem=`上游推理 API（${error.model}）连续返回 ${error.lastError} 达 ${error.failures} 次，已触发熔断停手并保留未决状态，请核对上游服务后手动续做（未切换模型或降低推理强度）`;
-          receipt(m,w,{kind:"event",action:w.problem,status:"circuit_open",ref:m.receipts.findLast(r=>r.work===w.id)?.id});
-          if(error.shouldNotify) {
-            const alertText=`告警 · 推理服务熔断停手\n模型：${error.model}\n原因：连续返回 ${error.lastError} 达 ${error.failures} 次\n处理：已暂停自动重试并保留未决状态（未切换模型或降低推理强度），请检查上游服务后在 Web 手动续做。`;
-            const key=`inference-breaker-${m.id}-${error.trippedAt??Date.now()}`;
-            const delivered=host.liveNotice?.(key,m.id,alertText);
+          w.state="ready";
+          w.retryAfter=error.retryAfter??Date.now()+300_000;
+          const open=error.reason==="circuit_open";
+          w.problem=error.model+" · "+error.lastError+" · "+(open?"熔断中":"退避中")+"，到期由一项有效工作尝试恢复";
+          receipt(m,w,{kind:"event",action:w.problem,status:open?"circuit_open":"backoff",ref:m.receipts.findLast(r=>r.work===w.id)?.id});
+          if(error.shouldNotify){
+            const key="inference-breaker-"+(w.override?.instanceId??"")+"-"+error.model+"-"+error.trippedAt;
+            const alert="推理暂时中断 · "+w.problem+"。保留原问题和原模型，持仓保护继续运行。";
             const delivery=current(m).profile.delivery;
-            if(!delivered && delivery) {
-              host.notify?.(delivery,key,m.id,alertText);
-            }
+            if(!host.liveNotice?.(key,m.id,alert) && delivery)host.notify?.(delivery,key,m.id,alert);
           }
           return;
         }
         const message=error instanceof Error?error.message:"";
-        const provider=/^professional_provider_http_50[023]$/.test(message);
         const failedRead=message.match(/投资工具未返回结果 · (snapshot|risk|catalog) · 502$/);
-        if(!w.stage && (provider || failedRead)) {
-          const problem=provider?"原推理 API 返回服务错误 · "+message:"投资读取接口未完成 · "+failedRead![1];
+        if(!w.stage && failedRead) {
+          const problem="投资读取接口未完成 · "+failedRead[1];
           const failure=receipt(m,w,{kind:"event",action:problem,status:"service_error",ref:m.receipts.findLast(r=>r.work===w.id)?.id});
-          if(repair.serviceFailure(m,w,provider?"inference":"workflow",failure.id,problem))return;
+          if(repair.serviceFailure(m,w,"workflow",failure.id,problem))return;
         }
         w.state="blocked";w.problem=shortError(error);
         receipt(m,w,{kind:"event",action:w.problem,status:"blocked"});
@@ -200,7 +223,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
           await Promise.all(children.map(w=>step(m,w)));
           continue;
         }
-        const w=m.work.find(a=>a.state==="ready" && canRun(m,a) && !a.stage && (a.retryAfter??0)<=now);
+        const w=m.work.find(a=>a.state==="ready" && canRun(m,a) && !a.stage && !a.dependency && !a.dependencies?.length &&
+          (a.manualRetry || a.savedReport || (a.retryAfter??0)<=now && (breaker.deferUntil(effectiveSelection(m,a))??0)<=now));
         if(!w)break;
         await step(m,w);
       }
@@ -274,7 +298,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     if(m.status==="paused" || once) {
       if(active.has(m.id))return;
       for(const w of m.work)if(w.stage!=="repair" && w.state==="waiting" && w.native && canRun(m,w) &&
-        ["accepted","running"].includes(w.native.status))w.state="ready";
+        !w.dependency && !w.dependencies?.length && ["accepted","running"].includes(w.native.status))w.state="ready";
       if(m.work.some(w=>w.state==="ready" && canRun(m,w)))await pump(m);
       return;
     }
@@ -285,47 +309,16 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       ledger.save(m);changedReserve(m,p.sharedWith);
     }
     if (p.due && p.due<=now && !m.work.some(w=>w.event==="due:"+current(m).version) && latest(m)?.next.kind!=="none") {
-      const planned=m.work.findLast(w=>w.wake && w.state==="waiting");
-      for(const w of m.work) if (w.wake && w.state==="waiting") w.state="cancelled";
+      const planned=m.work.findLast(w=>w.wake && w.state==="waiting" && !w.dependency && !w.dependencies?.length);
       enqueue(m,"due:"+current(m).version,"承诺已经到期，核对交付情况与缺口",
         {original:planned?.original,wakeScope:planned?.wakeScope});
       ledger.save(m);
     }
-    for (const w of m.work) {
-      if(w.stage==="repair" || w.state!=="waiting")continue;
-      if(w.native && ["accepted","running"].includes(w.native.status)){w.state="ready";continue;}
-      if(!w.wake)continue;
-      const c=w.wake,scope=w.wakeScope??p.market;
-      let triggered=(c.kind==="time" && !!c.at && c.at<=now) || (!!c.deadline && c.deadline<=now);
-      if (!triggered && (c.kind==="bar" || c.kind==="price" || c.kind==="condition") && scope && m.owner && (probes.get(w.id)??0)<=now) {
-        const after=Math.floor((w.wakeAfter??w.at)/1000);
-        if (Math.floor(now/1000/scope.interval)<=Math.floor(after/scope.interval)) continue;
-        probes.set(w.id,now+30_000);
-        try {
-          const result=await host.tool<{changed:boolean;hit?:MarketHit;gaps?:string[]}>(m.owner,"changed",{context:scope,after,
-            threshold:c.kind==="price"?{product:c.product,direction:c.direction,price:c.price}:
-              c.kind==="condition"?{product:c.product,rule:c.rule,and:c.and}:undefined});
-          triggered=result.changed;
-          if(triggered && result.hit)w.hit=result.hit;
-        } catch { continue; }
-      }
-      if (triggered && w.state==="waiting" && w.revision===current(m).version && m.status==="active") {
-        w.state="ready";probes.delete(w.id);
-        const same=m.work.find(a=>a!==w && a.state==="ready" && a.wake && w.hit && a.hit?.product===w.hit.product &&
-          a.hit.close_at===w.hit.close_at && a.wakeScope?.interval===w.wakeScope?.interval);
-        if(same) {
-          (same.anchors??=[]).push(w.id);
-          same.task+=" · "+w.task;w.state="done";w.finished=now;
-          receipt(m,w,{kind:"event",action:"合并同一时点的唤醒",status:"reused",ref:same.id});
-          ledger.save(m);continue;
-        }
-        receipt(m,w,{kind:"event",action:c.reason,status:"triggered",ref:w.original});
-        ledger.save(m);
-      }
-    }
-    const tripped=breaker.isTripped(effectiveSelection(m));
-    if(!tripped) await observations.scan(m,now);
-    if(!tripped || m.work.some(w=>w.state==="ready" && !w.stage && w.manualRetry)) await pump(m);
+    for(const w of m.work)if(w.stage!=="repair" && w.state==="waiting" && w.native &&
+      !w.dependency && !w.dependencies?.length && ["accepted","running"].includes(w.native.status))w.state="ready";
+    await checkWakes(m,now);
+    await observations.scan(m,now);
+    await pump(m);
   }
 
   function start() {

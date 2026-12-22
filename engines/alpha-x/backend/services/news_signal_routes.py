@@ -18,7 +18,7 @@ from services.news.equity_corporate_actions import (
     save_corporate_action_collection,
 )
 from services.news.sec_edgar_adapter import SecEvidenceUnavailable, fetch_evidence, read_evidence, save_evidence
-from services.news_collection import write_engine
+from services.news_collection import write_engine, collection_health
 from services.news_factor_evidence import news_factor_asof
 from services.news_market_context import load_market_context
 from services.news_publication import CLASSIFIER_NAMESPACE, DigestRequest, NAMESPACE, queue_digest
@@ -371,6 +371,11 @@ def signal_analysis(metric: Annotated[str, Query(min_length=1, max_length=100)],
         return {'state': 'UNAVAILABLE', 'reason': str(error)}
 
 
+@router.get('/news/health')
+def news_health(x_quant_user_id: Identity):
+    return collection_health(x_quant_user_id)
+
+
 @router.get('/news/macro')
 def macro(x_quant_user_id: Identity, account_id: Account | None = None, symbol: Symbol | None = None,
           limit: Annotated[int, Query(ge=1, le=30)] = 10):
@@ -445,7 +450,7 @@ def signal_catalog(market_type: MarketType = 'CRYPTO'):
             FROM signal_definitions WHERE NOT is_deleted AND exchange=ANY(:exchanges) AND exchange <> 'hyperliquid' ORDER BY id DESC
         '''), {'exchanges': exchanges}).mappings().all()
         pools = connection.execute(text('''
-            SELECT id, pool_name, signal_ids, symbols, COALESCE(logic, 'OR') AS logic,
+            SELECT id, pool_name, signal_ids, symbols, cooldown_seconds, COALESCE(logic, 'OR') AS logic,
                    COALESCE(enabled, true) AS enabled, exchange, source_type, source_config
             FROM signal_pools WHERE NOT is_deleted AND exchange=ANY(:exchanges)
                 AND (exchange <> 'hyperliquid' OR source_type='wallet_tracking') ORDER BY id DESC

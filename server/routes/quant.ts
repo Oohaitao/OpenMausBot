@@ -122,6 +122,7 @@ const signalPool = z.object({
   ...signalMarket,
   id: signalId.optional(), pool_name: z.string().trim().min(1).max(100),
   signal_ids: z.array(signalId).max(50), symbols: z.array(symbol).max(50),
+  cooldown_seconds: z.number().int().min(0).max(86400).optional(),
   logic: z.enum(["AND", "OR", "MOMENTUM"]), enabled: z.boolean(), exchange: source,
   source_type: z.enum(["market_signals", "wallet_tracking"]).optional(),
   source_config: z.object({
@@ -451,6 +452,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
     query: strategyAccount.extend({ market_type: marketType.optional(), instrument_id: z.string().min(1).max(512).optional() }) },
   "/api/quant/news/articles": { upstream: "/news/articles", query: z.object({ symbol: optionalSymbol, source: z.string().max(255).optional(),
     sentiment: z.enum(["bullish", "bearish", "neutral"]).optional(), hours: numericQuery.optional(), offset: numericQuery.optional(), limit: numericQuery.optional() }).strict() },
+  "/api/quant/news/health": { upstream: "/news/health", query: z.object({}), account: true },
   "/api/quant/news/macro": { upstream: "/news/macro", query: strategyAccount.partial().extend({ symbol: optionalSymbol, limit: numericQuery.optional() }), account: true },
   "/api/quant/news/macro-jobs": { upstream: "/news/macro-jobs", query: strategyAccount.partial(), account: true },
   "/api/quant/news/macro-schedule": { upstream: "/news/macro-schedule", query: strategyAccount.partial(), account: true },

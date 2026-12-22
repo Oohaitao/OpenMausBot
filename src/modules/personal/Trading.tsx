@@ -1,4 +1,4 @@
-import { liveReadOnlyConflicts, riskLabel, styleNames } from "../../../shared/agency";
+import { investmentMode, liveReadOnlyConflicts, riskLabel, styleNames } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, RefreshCw, ScanLine } from "lucide-react";
 import type { Catalog, Desk, MarketContext, Observation, Pool, Product, Summary } from "../../../shared/agency";
@@ -8,6 +8,7 @@ import { MyUniverse, poolName, productName, searchText, TopicList } from "./Univ
 import { newScope } from "./Edit";
 import { RiskReasons, triggerDetail } from "./Evidence";
 import {LiveMode,executionLabels,useLive} from "./LiveControls";
+import {NewsStatus} from "../quant/NewsHealth";
 import "./trade.css";
 
 type Balance=Observation["portfolio"];
@@ -35,9 +36,11 @@ function useRead<T>(path:string,body?:object,refresh=0,period=0) {
       }catch{if(active)set({key,error:true});}
       finally{running=false;}
     };
-    void run();
-    const timer=period?setInterval(()=>{if(!document.hidden)void run();},period):undefined;
-    return ()=>{active=false;clearInterval(timer);};
+    const visible=()=>{if(!document.hidden)void run();};
+    visible();
+    const timer=period?setInterval(visible,period):undefined;
+    document.addEventListener("visibilitychange",visible);
+    return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",visible);};
   },[key,path,refresh,period]);
   return result.key===key?result:{};
 }
@@ -54,14 +57,25 @@ function OrderLine({r}:{r:Record<string,unknown>}) {
   </>;
 }
 
-function Account({pool,refresh}:{pool:Pool;refresh:number}){
-  const {value:p,error}=useRead<Balance>("balance",{pool:pool.id},refresh,120000);
-  if(error)return <p role="alert">资金读取失败，行情仍可查看。请刷新重试。</p>;
-  if(!p)return <p role="status">正在读取交易所资金和持仓…</p>;
+function Account({pool,snapshot}:{pool:Pool;snapshot?:string}){
+  const [live,show]=useState<Balance>(),[busy,reading]=useState(false),[failed,fail]=useState(false);
+  const {value:stored,error}=useRead<{portfolio:Balance|null}>("frozen-balance",{pool:pool.id,snapshot});
+  const frozen=stored?.portfolio;
+  const p=live && (!frozen || Number(live.balance_received_at??0)>=Number(frozen.balance_received_at??0))?live:frozen;
+  const refresh=async()=>{
+    reading(true);fail(false);
+    try { show(await get<Balance>("balance",{pool:pool.id})); }
+    catch {fail(true);}
+    finally { reading(false); }
+  };
+  const controls=<div className="tx-line"><small role="status" aria-atomic="true">
+    {failed?"刷新失败，保留上次数据":error && !live?"账本读取失败":p?live===p?"交易所手动读取":"最近判断的资金快照":stored?"暂无资金快照":"读取已保存的资金快照…"}
+    </small><button type="button" disabled={busy} onClick={()=>void refresh()}><RefreshCw/>{busy?"读取中…":"刷新账户"}</button></div>;
+  if(!p)return controls;
   const fields=[["账户权益","equity"],["可用资金","available"],["初始保证金","margin"]];
   const pnl=p.venue_reported_unrealized_pnl;
   const byCurrency=Object.entries((p.um_unrealized_pnl_by_currency??{}) as Record<string,string>);
-  return <section className="tx-balance">
+  return <section className="tx-balance">{controls}
     <div className="tx-metrics">{fields.map(([name,key])=><div key={key}><small>{name} · USD</small><strong>{num(p["venue_reported_"+key],true)}</strong></div>)}
       <div>{pnl!=null?<><small>未实现盈亏 · USD</small><strong>{num(pnl,true)}</strong></>:byCurrency.length?
         <><small>U 本位浮盈亏 · 按币种</small>{byCurrency.map(([currency,value])=><strong key={currency}>{num(value)} {currency}</strong>)}</>:
@@ -251,36 +265,41 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
   const info=live.items?.find(p=>p.pool===pool.id);
   const market=active?.current.profile.market??newScope(pool.id);
   const blocked=!!desk.settingsError || (!!ids.length && !listed.length);
-  const activeAgent=active?desk.agents.find(a=>a.id===active.current.profile.agent):undefined;
-  const liveConflicts=info?.enabled && active?liveReadOnlyConflicts({
-    constraints:active.current.profile.constraints,
-    soulSnippet:activeAgent?.readOnlySoulSnippet,
-    goal:active.current.profile.goal,
-    liveEnabled:true,
-    assessmentScope:active.current.profile.assessmentScope,
-  }):[];
+  const mode=active && investmentMode(active.current.profile,active.status,info,undefined,desk.settingsError);
+  const health=active?.inference;
+  const liveConflicts=active?liveReadOnlyConflicts(active.current.profile):[];
   return <>
     <section className="tx-status" data-active={active?.status==="active"}>
       <div><strong>{!active?"待启动":active.status==="paused"?"已暂停":active.active?.state==="blocked"?"巡查受阻":"持续巡查中"}</strong>
         <small>{styleNames[active?.current.profile.style??desk.defaults?.style??"aggressive"]} · {market.interval/60} 分钟 · {poolName(pool)}</small></div>
-      {info?<LiveMode key={info.pool} item={info}/>:<span>{live.error??"确认实盘状态…"}</span>}
+      {info?<LiveMode key={info.pool} item={info} restriction={liveConflicts[0]}/>:<span>{live.error??"确认实盘状态…"}</span>}
       <div className="om-actions">{active?<button disabled={controls.busy} className={active.status==="paused"?"om-primary":""}
         onClick={()=>controls.change(active.id,active.current.version,active.status==="paused"?"resume":"pause")}>
         {active.status==="paused"?"恢复跟踪":"暂停跟踪"}</button>:<button className="om-primary" disabled={blocked||controls.busy}
         onClick={()=>create("",market)}>开始跟踪</button>}
         <a href={"#settings?section=risk&account_id="+pool.accounts[0]?.id}>账户边界 <ArrowUpRight/></a></div>
     </section>
-    {liveConflicts.length>0 && active && <div role="alert" className="tx-card om-alert">
-      <strong>已开启实盘，但检测到只读/范围冲突</strong>
+    <NewsStatus compact revision={refresh}/>
+    {active && mode && <div className="tx-line" role="status" aria-atomic="true">
+      <strong>{mode.reason}</strong>
+      <small>巡查 {active.active?.probeGap??active.scan?.error??(active.scan?stamp(active.scan.at):"待首次检查")}</small>
+      <small>推理成功 {health?.success?stamp(health.success):"暂无记录"}</small>
+      {health?.failure && health.failure>(health.success??0) && <small className="tx-unknown">最近异常 {health.error} · {stamp(health.failure)}</small>}
+      {health?.retry && <small>原模型重试 {stamp(health.retry)}</small>}
+      <small>最近判断 {active.latest?stamp(active.latest.at):"尚未形成"}</small>
+      <a href={"#"+active.id+"?tab=work"}>待处理 {health?.pending??0} · 未决问题 {active.questions}</a>
+    </div>}
+    {info?.enabled && liveConflicts.length>0 && active && <div role="alert" className="tx-card om-alert">
+      <strong>账户已授权，本委托仍只观察</strong>
       {liveConflicts.map((line,i)=><p key={i}>{line}</p>)}
       <div className="om-actions">
         <a href={"#"+active.id+"?edit=1"}>修订委托与约束 <ArrowUpRight/></a>
-        {activeAgent?.readOnlySoulSnippet && <a href={activeAgent.thread?"/agents?"+new URLSearchParams({thread:activeAgent.thread,bot:activeAgent.id}):"/agents"} target="_blank" rel="noopener noreferrer">检查负责人 SOUL.md <ArrowUpRight/></a>}
+
       </div>
     </div>}
     <div className="tx-columns">
     <div className="tx-side">
-      {pool.bound?<Account pool={pool} refresh={refresh}/>:<p className="tx-card">未绑定真实资金 · 仅研究行情</p>}
+      {pool.bound?<Account pool={pool} snapshot={active?.latest?.snapshot}/>:<p className="tx-card">未绑定真实资金 · 仅研究行情</p>}
       <div className="tx-card tx-quotes"><div className="tx-line"><h3>市场快照</h3><small>独立切换不改变委托</small></div>
     {requested && !initial && <p className="om-alert">此市场没有匹配到 {venue} · {requested}，以下为当前可选品种。</p>}
     {!!listed.length && <details className="tx-scope"><summary>从名单切换 · {listed.length} 项标的</summary>

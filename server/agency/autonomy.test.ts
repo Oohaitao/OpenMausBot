@@ -1,0 +1,113 @@
+import {expect,it,vi} from "vitest";
+import {investmentMode,type Mandate,type Observation,type Work} from "../../shared/agency.ts";
+import {professionalFailure} from "../drivers/openai-professional.ts";
+import {repairOutcome} from "../host/repair-coordination.ts";
+import {createInferenceBreaker} from "./inference-breaker.ts";
+import {marketWakes} from "./market-wakes.ts";
+import {changedPremise,formalWork} from "./live.ts";
+import {prepareMonitors,preparePlan} from "./planning.ts";
+import {reviewRevisions} from "./outcome.ts";
+import {efficiency} from "./efficiency.ts";
+
+const grant={enabled:true,supported:true,revision:3,updated:1};
+const scope={pool:"one",products:["BTC"],interval:900,lookback:12,include:["bars"],required:[]};
+const active=()=>({id:"m",status:"active",domain:"investment",owner:1,questions:[],receipts:[],views:[],knowledge:[],
+  revisions:[{version:3,profile:{goal:"管理持仓",market:scope}}],work:[{id:"a",event:"scan",at:1,revision:3,
+  state:"running",targetMarkets:["CRYPTO"],context:scope}]}) as unknown as Mandate;
+const observed=()=>({scope,accountGrant:grant,as_of:3000,portfolio:{status:"AVAILABLE",accounts:[{id:1}],
+  positions:[],orders:[],limits:{},venue_reported_equity:100,venue_reported_available:100,venue_reported_margin:0},
+  instruments:[{product:{id:"BTC",base:"BTC",market:"CRYPTO",venue:"BINANCE"},fx:{quote_to_usd:1},
+    data:{bars:[{t:1800,close_at:2700,available_at:2992,c:45062.3,source:"BINANCE"}]}}]}) as unknown as Observation;
+
+it("retains the account grant but excludes read-only, one-off and historical work from dispatch",()=>{
+  const m=active(),p=m.revisions[0].profile,w=m.work[0];
+  expect(formalWork(m,w)).toBe(true);
+  for(const flag of [{once:true},{observationOnly:true},{revisit:"v"},{scenario:{}},{trigger:"ask"}]){
+    const task={...w,...flag} as Work;
+    expect(investmentMode(p,m.status,grant,task).eligible).toBe(false);
+    expect(formalWork(m,task)).toBe(false);
+  }
+  for(const constraints of ["当前只观察","只读","不下单"]){
+    p.constraints=constraints;
+    expect(investmentMode(p,m.status,grant,w)).toMatchObject({eligible:false,authorized:true,restricted:true});
+    expect(formalWork(m,w)).toBe(false);
+  }
+  const a=observed(),b=observed();
+  b.as_of++;
+  expect(changedPremise(a,b,["BTC"])).toBeUndefined();
+  b.portfolio.orders!.push({order_id:123});
+  expect(changedPremise(a,b,["BTC"])).toBe("ORDERS_CHANGED");
+  b.portfolio.orders=[];
+  b.portfolio.venue_reported_available=90;
+  expect(changedPremise(a,b,["BTC"])).toBe("CAPITAL_CHANGED");
+});
+
+it("links a new topic, its conditions and an independent research-only review on the first turn",()=>{
+  const m=active(),w=m.work[0],obs=observed(),reviewAt=Date.now()+60000;
+  const plan={kind:"report",changes:[],topics:[{key:"basis",asset:"CRYPTO/BTC",question:"价差会收敛吗",
+    status:"active",reason:"价差扩大",counter:"成本",refs:["s"],reviewAt}],
+    monitors:[{topic:"basis",condition:{kind:"price",product:"BTC",direction:"above",price:45000,reason:"价格"}}],
+    next:{kind:"none"}} as never;
+  const apply=preparePlan(m,w,plan,new Set(["s"]),obs);
+  const watch=prepareMonitors(m,w,plan,obs,[],apply.bindings);
+  apply("v");watch("v",1);
+  const [review,monitor]=m.work.slice(1);
+  expect(review).toMatchObject({observationOnly:true,state:"waiting",wake:{at:reviewAt},trigger:"review"});
+  expect(review.question).toBeTruthy();
+  expect(monitor).toMatchObject({topic:m.topics![0].id,question:review.question,state:"waiting"});
+  expect(m.topicHistory).toHaveLength(1);
+});
+
+it("batches compatible triggers, preserves unrelated questions and never releases a repair dependency",async()=>{
+  const m=active(),ledger={artifact:vi.fn(()=>"e"),save:vi.fn()};
+  m.work=["A","A","B","C"].map((topic,i)=>({...m.work[0],id:String(i),topic,state:"waiting",wakeAfter:1800000,
+    wake:{kind:"price",product:"BTC",direction:"above",price:45062.8,reason:"收盘"},wakeScope:m.revisions[0].profile.market,
+    dependency:i===3?"repair":undefined})) as Work[];
+  const hit={product:"BTC",version:"1",close_at:2700,available_at:2701,observed:45062.9,source:"BINANCE"};
+  const tool=vi.fn(async()=>[1,2,3].map(()=>({changed:true,hit})));
+  const wake=marketWakes(ledger as never,{tool} as never);
+  await wake(m,2600000);
+  expect(tool).not.toHaveBeenCalled();
+  await wake(m,2702000);
+  expect(tool).toHaveBeenCalledOnce();
+  expect(m.work.map(w=>w.state)).toEqual(["ready","done","ready","waiting"]);
+  expect(m.work[0].alsoTriggered?.[0].work).toBe("1");
+  m.views.push({id:"v",work:"0"} as never);
+  m.knowledge.push({view:"v"} as never);
+  reviewRevisions(m,ledger as never,observed());
+  reviewRevisions(m,ledger as never,observed());
+  expect(m.views[0].corrections?.map(c=>c.effect)).toEqual(["changed"]);
+  expect(ledger.artifact).toHaveBeenCalledWith(expect.objectContaining({checks:[
+    expect.objectContaining({work:"0",match:false}),expect.objectContaining({work:"1",match:false})]}));
+  expect(m.work[0].hit).toMatchObject(hit);
+  expect(m.knowledge[0].reviewRequired).toBe("e");
+});
+
+it("restores provider backoff, admits only one probe and separates business and delivery outcomes",()=>{
+  expect([new SyntaxError(),{cause:{code:"ENOTFOUND"}},{name:"TimeoutError"},new Error("5s")].map(professionalFailure))
+    .toEqual(["protocol","dns","timeout","unknown"].map(s=>"professional_provider_"+s));
+  let now=10;
+  const model={instanceId:"i",model:"m"},breaker=createInferenceBreaker({now:()=>now,failureThreshold:1});
+  breaker.restore([{kind:"model",model,at:9,status:"http_503",retry:{after:20,failures:4,trippedAt:9}}] as never);
+  expect(breaker.canAttempt(model).allowed).toBe(false);
+  now=20;
+  expect(breaker.canAttempt(model).allowed).toBe(true);
+  expect(breaker.canAttempt(model).allowed).toBe(false);
+  expect(breaker.recordFailure(model,"http_503").shouldNotify).toBe(false);
+  breaker.recordSuccess(model);
+  expect(breaker.isTripped(model)).toBe(false);
+  const m=active(),task={parent:"a"} as Work;
+  expect(repairOutcome(m,task,{} as never)?.state).toBe("pending");
+  m.views.push({id:"v",work:"a"} as never);
+  m.receipts.push({work:"a",kind:"message",ref:"v",status:"unknown"} as never);
+  expect(repairOutcome(m,task,{} as never)).toMatchObject({state:"completed",delivery:"unknown"});
+});
+
+it("counts waiting and unknown usage without fabricating a solved problem or savings",()=>{
+  const m=active();m.work[0].state="done";
+  m.views.push({work:"a",action:"wait",uses:[{}],next:{kind:"bar",reason:"核对后续"}} as never);
+  m.receipts.push({kind:"model",id:"1",work:"a",status:"received",usage:{input:100,cachedInput:25,output:5}} as never);
+  expect(efficiency([m])).toMatchObject({net:80,completed:0,perResult:null,waits:1});
+  m.receipts.push({kind:"model",id:"2",work:"a",status:"unknown"} as never);
+  expect(efficiency([m])).toMatchObject({net:null,failures:1,perJudgment:null});
+});

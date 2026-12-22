@@ -1,4 +1,4 @@
-import { riskLabel } from "../../../shared/agency";
+import { executionReasons, riskLabel } from "../../../shared/agency";
 import { useState,useEffect } from "react";
 import { ArrowLeft, Paperclip, Send, SlidersHorizontal } from "lucide-react";
 import { currentDecision, investmentDestination } from "../../../shared/agency";
@@ -102,7 +102,12 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
         {!!v.uses.length && <><h4>实际取舍</h4>{v.uses.map((u,i)=><p key={i}><b>{useName[u.use]} · {evidenceName(m,u.ref)}</b>　{u.reason}</p>)}</>}
         {v.risk && <div className="om-band"><strong>{riskLabel(v.risk)} · 提交 {v.risk.orders_sent} 笔</strong>
           <button onClick={()=>select("evidence")}>看行情与核算</button></div>}
+        {v.preflight && <p>执行前复核 · 原测算 {riskLabel(v.preflight.original)} · {v.preflight.difference?
+          executionReasons[v.preflight.difference]??v.preflight.difference:"沿用原目标，以新事实重算"}</p>}
         {v.outcome && <OutcomeDetails value={v.outcome}/>}
+        {v.corrections?.map(c=><p key={c.evidence}>后到行情 · {c.product} · {stamp(c.close*1000)} 收盘 ·
+          {c.effect==="changed"?"原条件不再成立":c.effect==="same"?"原条件仍成立":"需复查原条件"} · 保留当时判断</p>)}
+        {v.assessments?.map(a=><p key={a.ref}>复盘 · {({supported:"支持",refuted:"反驳",inconclusive:"证据不足"})[a.result]} · {a.reason}</p>)}
         <Raw value={v} title="此版观点与完整引用"/>
       </section>:<div className="om-paper"><h3>尚未收到负责人结论</h3><p>可以先查看已取得的工具结果和进度。</p>
         <button onClick={()=>select("log")}>查看回执</button></div>}</div>
@@ -238,6 +243,9 @@ function Memory({m,view,act,busy}:{m:Mandate;view?:Report;act:Change;busy:boolea
     <PageList key={focus} items={entries} render={a=><div key={a.id} className="om-mini">
       <small>{layers[a.evidence?.layer??"MEDIUM_TERM"]} · {a.evidence?.domain==="shared"?"共享":"账户私有"} · {state(a.state)} · {stamp(a.at)}</small><p>{a.text}</p>
       <a href={"#"+m.id+"/"+a.view}>查看原判断</a>
+      {a.reviewRequired && <p className="om-alert">依据有变化，已暂停引用，等待复核</p>}
+      {a.observations?.map(o=><a key={o.evidence} href={"#"+m.id+"/"+o.view}>
+        {o.result==="supported"?"支持":o.result==="refuted"?"反驳":"证据不足"} · {o.reason}</a>)}
       {a.evidence?.boundary && <p>失效边界 · {a.evidence.boundary}</p>}
       {a.evidence?.window && <small>验证区间 · {a.evidence.window.map(t=>stamp(t*1000)).join(" 至 ")}</small>}
       {a.evidence?.validation && <small>{a.evidence.validation.method} · 独立样本 {a.evidence.validation.sample} · 单侧检验 p = {a.evidence.validation.probability}</small>}

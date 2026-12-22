@@ -1,6 +1,9 @@
 """A disposable calculation over a public projection of an investment observation."""
 import ast
 from copy import deepcopy
+from datetime import datetime, timezone
+from math import isfinite
+from statistics import mean
 import importlib.metadata
 import json
 import os
@@ -20,11 +23,11 @@ from services.research_python_policy import check_code
 VERSION = "program/1"
 RESULT_BYTES = 64 * 1024
 FIELDS = {
-    "bars": ("t", "close_at", "available_at", "o", "h", "l", "c", "v", "q", "minutes", "session"),
-    "book": ("t", "available_at", "best_bid_avg", "best_ask_avg", "spread_avg", "imbalance_avg", "sample_count"),
-    "derivatives": ("t", "available_at", "open_interest", "funding_rate", "mark_price", "oracle_price"),
-    "factors": ("timestamp", "available_at", "close_at", "factor_name", "factor_category", "value", "unit", "period"),
-    "signals": ("t", "available_at", "signal_name", "trigger_value"),
+    "bars": ("t", "close_at", "closedUTC", "source", "sources", "quote_unit", "available_at", "o", "h", "l", "c", "v", "q", "minutes", "session"),
+    "book": ("t", "available_at", "source", "best_bid_avg", "best_ask_avg", "spread_avg", "imbalance_avg", "sample_count"),
+    "derivatives": ("t", "available_at", "source", "open_interest", "funding_rate", "mark_price", "oracle_price"),
+    "factors": ("timestamp", "available_at", "source", "close_at", "factor_name", "factor_category", "value", "unit", "period"),
+    "signals": ("t", "available_at", "source", "signal_name", "trigger_value"),
     "news": ("t", "available_at", "title", "source_domain", "source_url"),
 }
 
@@ -52,10 +55,13 @@ def market_dataset(snapshot):
                 continue
             rows = []
             for row in item["data"].get(key, []):
-                event = row.get("close_at", row.get("t"))
+                event = row.get("close_at", row.get("t", row.get("timestamp")))
                 seen = row.get("available_at")
                 if event is not None and seen is not None and event <= seen <= at:
-                    rows.append(_select(row, FIELDS[key]))
+                    sample = _select(row, FIELDS[key])
+                    if key == "bars":
+                        sample["closedUTC"] = datetime.fromtimestamp(event, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+                    rows.append(sample)
             data[key] = rows
         units = _select(item.get("units", {}), ("time", "price", "volume", "q", "funding_rate", "open_interest"))
         dataset["instruments"].append(dict(product=product, data=data, units=units,
@@ -63,6 +69,100 @@ def market_dataset(snapshot):
     if not any(any(item["data"].values()) for item in dataset["instruments"]):
         raise ValueError("NO_VISIBLE_MARKET_INPUT")
     return dataset
+
+
+def query_fields(snapshot, request):
+    """Project public rows from an existing observation. No new quote or account read."""
+    dataset = market_dataset(snapshot)
+    product = next((i for i in dataset["instruments"] if i["product"]["id"] == request.product), None)
+    if not product:
+        raise ValueError("PRODUCT_OUTSIDE_SNAPSHOT")
+    if request.group == "bars" and any(k in request.fields for k in ("taker_buy_ratio", "taker_buy_volume")):
+        raise ValueError("TAKER_BUY_VOLUME_NOT_COLLECTED")
+    if any(name not in FIELDS[request.group] for name in request.fields):
+        raise ValueError("UNKNOWN_DATASET_FIELD")
+    rows = product["data"].get(request.group, [])
+    if request.venue and product["product"]["venue"] != request.venue:
+        raise ValueError("PRODUCT_VENUE_MISMATCH")
+    if request.provider:
+        rows = [r for r in rows if r.get("source", r.get("source_domain")) == request.provider]
+    if request.name:
+        if request.group not in ("factors", "signals"):
+            raise ValueError("NAME_FILTER_REQUIRES_FACTOR_OR_SIGNAL")
+        field = "factor_name" if request.group == "factors" else "signal_name"
+        rows = [r for r in rows if r.get(field) == request.name]
+    if request.aggregate != "rows" and request.group in ("factors", "signals") and not request.name:
+        raise ValueError("AGGREGATION_REQUIRES_ONE_SERIES")
+    def key(r):
+        return r.get("close_at", r.get("t", r.get("timestamp"))), r["available_at"]
+    rows = sorted((r for r in rows if (request.start is None or key(r)[0] >= request.start) and
+                   (request.end is None or key(r)[0] <= request.end)), key=key)
+    result = dict(product=product["product"], units=product["units"], as_of=dataset["as_of"],
+                  snapshot=snapshot.get("id"), interval=dataset["interval"], group=request.group,
+                  aggregate=request.aggregate, fields=request.fields, count=len(rows),
+                  status="AVAILABLE" if rows else "NO_VISIBLE_ROWS")
+    if not rows:
+        return result
+    if request.aggregate != "rows":
+        rows = rows[-request.limit:]
+        result["sample"] = len(rows)
+        if request.group == "derivatives" and len({r.get("source") for r in rows}) > 1:
+            raise ValueError("DIFFERENT_DERIVATIVE_VENUES")
+    result.update(sources=sorted({r.get("source") or r.get("source_domain") or "unknown" for r in rows}),
+                  first=key(rows[0])[0], last=key(rows[-1])[0],
+                  available_at=max(r["available_at"] for r in rows))
+    if request.aggregate == "rows":
+        # Newest page first, chronological inside a page. No lookahead beyond this immutable snapshot.
+        end = max(0, len(rows)-request.offset)
+        start = max(0, end-request.limit)
+        result["rows"] = [_select(r, ("t", "timestamp", "close_at", "available_at", "source", "sources", "unit", "period", "quote_unit", *request.fields))
+                          for r in rows[start:end]]
+        if request.order == "desc":
+            result["rows"].reverse()
+        result["next_offset"] = len(rows)-start if start else None
+        result["missing"] = {name: sum(r.get(name) is None for r in rows[start:end]) for name in request.fields}
+        return result
+    if len({(r.get("unit"), r.get("quote_unit"), r.get("period")) for r in rows}) > 1:
+        raise ValueError("INCOMPATIBLE_UNITS")
+    observed = {key(row)[0]//dataset["interval"] for row in rows}
+    if request.group in ("bars", "factors", "derivatives"):
+        result["missing_windows"] = max(observed)-min(observed)+1-len(observed)
+    if request.group == "factors":
+        result["unit"] = rows[-1].get("unit")
+        result["period"] = rows[-1].get("period")
+    result["values"] = {}
+    for name in request.fields:
+        values = [r.get(name) for r in rows]
+        if request.aggregate == "first":
+            values = values[:1]
+        elif request.aggregate == "last":
+            values = values[-1:]
+        if any(v is None for v in values):
+            result.update(status="INCOMPLETE")
+            result["values"][name] = None
+        elif request.aggregate in ("first", "last"):
+            result["values"][name] = values[0]
+        elif not all(type(v) in (int, float) and isfinite(v) for v in values):
+            raise ValueError("NUMERIC_FIELDS_REQUIRED")
+        else:
+            if request.aggregate == "change_pct":
+                if len(values) < 2 or values[0] <= 0 or any(key(b)[0]//dataset["interval"]-key(a)[0]//dataset["interval"] != 1
+                                                                  for a, b in zip(rows, rows[1:])):
+                    result.update(status="INCOMPLETE")
+                    result["values"][name] = None
+                    continue
+                result["values"][name] = (values[-1]/values[0]-1)*100
+                result["derived_unit"] = "%"
+            elif request.aggregate == "percentile_rank":
+                if len(values) < 2:
+                    result.update(status="INCOMPLETE")
+                    result["values"][name] = None
+                    continue
+                result["values"][name] = 100*sum(x <= values[-1] for x in values)/len(values)
+                result["derived_unit"] = "最新值在样本中的百分位，含并列值"
+            else:
+                result["values"][name] = {"min": min, "max": max, "mean": mean, "sum": sum}[request.aggregate](values)
+    return result
 
 
 def skill_dataset(dataset, inputs, product=None):
@@ -177,6 +277,9 @@ def _compute(report, dataset, script):
             if error.startswith("bwrap:"):
                 raise OSError("ISOLATION_UNAVAILABLE")
             report["diagnostic"] = {"message": error[-500:]}
+            if "Python result object keys must be strings" in error:
+                report["diagnostic"]["hint"] = "所有层级的 result 对象键应为字符串。保留数值含义时使用记录数组。"
+                raise ValueError("RESULT_KEY_MUST_BE_STRING")
             raise ValueError("PYTHON_PROCESS_FAILED")
         raw = store.read(key, "result.json", RESULT_BYTES)
         receipt = json.loads(store.read(key, "done.json", 1024 * 1024))

@@ -203,6 +203,7 @@ export interface ProfessionalInferenceInput {
 }
 
 export interface ProfessionalInferenceResult {
+  retryAt?:number;
   requestId?: string;
   toolCalls?: { id: string; name: string; arguments: string }[];
   text: string;

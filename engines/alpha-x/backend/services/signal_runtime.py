@@ -115,7 +115,7 @@ def _rules(connection, storage_venue):
         WHERE NOT is_deleted AND COALESCE(enabled, true) AND exchange = :venue ORDER BY id
     """), {"venue": storage_venue}).all()
     pools = connection.execute(text("""
-        SELECT id, pool_name, signal_ids, symbols, logic FROM signal_pools
+        SELECT id, pool_name, signal_ids, symbols, logic, cooldown_seconds FROM signal_pools
         WHERE NOT is_deleted AND COALESCE(enabled, true)
             AND COALESCE(source_type, 'market_signals') = 'market_signals' AND exchange = :venue
         ORDER BY id
@@ -168,7 +168,7 @@ def detect_pass(venue, market_type='CRYPTO'):
         enabled_members = members & active_definitions
         for symbol in sorted(symbols):
             key = f'pool:{pool.id}:{symbol}'
-            current[key] = dict(pool_id=pool.id, symbol=symbol, pool_name=pool.pool_name)
+            current[key] = dict(pool_id=pool.id, symbol=symbol, pool_name=pool.pool_name, cooldown_seconds=pool.cooldown_seconds)
             evaluated = [current[f'signal:{identifier}:{symbol}'] for identifier in sorted(enabled_members)]
             known = [item for item in evaluated if item.get('observed_at') and item['valid_until'] > now]
             result = combine((pool.logic or "OR").upper(), known, len(enabled_members))
@@ -201,7 +201,7 @@ def detect_pass(venue, market_type='CRYPTO'):
                 state[state_key] = {'observed_at': None, 'is_active': False, **(previous or value), 'valid_until': 0}
                 continue
             if 'pool_id' in value:
-                emit = advance_pool(previous, value)
+                emit = advance_pool(previous, value, value["cooldown_seconds"])
             else:
                 last = previous.get('last_trigger_at', 0)
                 emit = value['is_active'] and not previous.get('is_active') and value['observed_at'] > last
