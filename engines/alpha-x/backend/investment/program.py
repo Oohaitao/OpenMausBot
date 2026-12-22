@@ -337,6 +337,10 @@ def run_program(snapshot, code, question, *, product=None, inputs=None, expected
         report["runtime"] = dict(python=sys.version.split()[0], launcher=sha(LAUNCHER.read_bytes()),
                                  packages={name: importlib.metadata.version(name) for name in packages})
         result = _compute(report, dataset, script)
+        # 临时探索可以直接返回序列。保留原顺序和结构，技能仍须交付约定的命名字段。
+        if inputs is None and expected is None and isinstance(result, list) and result:
+            report["result_shape"] = "list"
+            result = {"rows": result}
         if not isinstance(result, dict) or not result:
             raise ValueError("RESULT_MUST_BE_NONEMPTY_OBJECT")
         report.update(status="COMPLETED", result=result, result_hash=sha(encoded(result)))

@@ -40,6 +40,7 @@ class ObservationRequest(Context):
     # Only a new observation may discover products. Quotes and price alerts stay explicit.
     products: list[str] = []
     follow: list[str] = []
+    factor_windows: dict[str, list[str]] = Field(default_factory=dict, exclude=True)
 
 
 class Discovery(BaseModel):

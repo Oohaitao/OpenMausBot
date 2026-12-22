@@ -4,6 +4,7 @@ import type { Host } from "./host.ts";
 import { current, enqueue, latest, question, receipt, type Ledger } from "./ledger.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import { observeSignals, recordReview } from "./outcome.ts";
+import { factorWindows } from "./reasoning.ts";
 import { activeWork, rememberTopic, stopBranch } from "./planning.ts";
 import { fingerprint, ready, shortError, type Jobs } from "./research-jobs.ts";
 
@@ -109,7 +110,8 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
       const old=ledger.read<Observation>(previous.snapshot);
       for(const i of old.instruments)if(focus.includes(assetKey(i.product)))follows.push(i.product.id);
     }
-    const obs=await jobs.tool<Observation>(m,w,"snapshot",{...selected.context,follow:[...new Set(follows)]});
+    const obs=await jobs.tool<Observation>(m,w,"snapshot",{...selected.context,follow:[...new Set(follows)],
+      factor_windows:context.include.includes("factors")?factorWindows(m,w):undefined});
     if(!ready(m,w))return;
     w.context=obs.scope;w.snapshot=ledger.artifact(obs);
     const market=current(m).profile.market;

@@ -158,7 +158,7 @@ export function factsForAgent(o: Observation) {
   });
   if(o.portfolio)refs.capital = { ...balance, accountCount:accounts.length, outstanding:pending?.length, pending, observed:o.as_of };
   for (const [index, item] of o.instruments.entries()) {
-    const {product, data, ...meta} = item;
+    const {product, data, recent_factors: _window, ...meta} = item;
     const closed=data.bars?.length??0, split=Math.floor(closed*.7);
     // Each independent period needs a starting close. These are upper bounds before gaps and flat signals.
     const steps=Math.max(0,Math.min(split,closed-split)-1);
@@ -194,6 +194,29 @@ export function briefing(o: Observation, refs: Record<string, unknown>, expanded
   return { available, shown };
 }
 
+function factorNames(text:string) {
+  const names=new Set(text.match(/[A-Z][A-Z0-9_]+/g));
+  if(/主动(?:买|卖|成交)|TAKER/.test(text))names.add("TAKER_BUY_RATIO");
+  if(/量能|放量|缩量|量比/.test(text))names.add("VOLUME_SMA_RATIO");
+  if(/持仓量|未平仓|增仓|减仓|\bOI\b/.test(text))names.add("OI_CHANGE_PCT");
+  if(/资金费率/.test(text))names.add("FUNDING_RATE");
+  return names;
+}
+
+// 仅对负责人已提出的连续取证需求随快照取近几期。补查其他周期仍由负责人决定。
+export function factorWindows(m:Mandate,w:Work) {
+  if(w.once || w.scenario || w.revisit)return;
+  const windows:Record<string,string[]>={};
+  for(const t of m.topics??[]){
+    if(!["active","waiting"].includes(t.status) || !t.asset.startsWith("CRYPTO/"))continue;
+    const text=[t.question,t.condition,t.hypothesis].join(" ").toUpperCase();
+    if(!/连续|分段|分时|序列|近.{0,4}根|多期/.test(text))continue;
+    const names=[...factorNames(text)].filter(name=>name.includes("_"));
+    if(names.length)windows[t.asset]=[...new Set([...windows[t.asset]??[],...names])];
+  }
+  return Object.keys(windows).length?windows:undefined;
+}
+
 // 只选原问题提到、且在本次快照内可见的字段。目录中的其余因子仍需主动读取。
 export function focusEvidence(m:Mandate,w:Work,obs:Observation,shown:Record<string,unknown>){
   const previous=m.views.find(v=>v.id===w.original && !v.withdrawn);
@@ -201,19 +224,30 @@ export function focusEvidence(m:Mandate,w:Work,obs:Observation,shown:Record<stri
     const topics=w.once?[]:m.topics?.filter(t=>t.asset===assetKey(item.product) && ["active","waiting"].includes(t.status))??[];
     const focus=[w.task,...topics.flatMap(t=>[t.question,t.condition,t.hypothesis]),
       (obs.instruments.length===1 || w.wake?.product===item.product.id) && previous?.invalidation].join(" ").toUpperCase();
-    const names=new Set(focus.match(/[A-Z][A-Z0-9_]+/g));
-    if(/主动(?:买|卖|成交)|TAKER/.test(focus))names.add("TAKER_BUY_RATIO");
-    if(/量能|放量|缩量|量比/.test(focus))names.add("VOLUME_SMA_RATIO");
-    if(/持仓量|未平仓|增仓|减仓|\bOI\b/.test(focus))names.add("OI_CHANGE_PCT");
-    if(/资金费率/.test(focus))names.add("FUNDING_RATE");
-    const selected=(item.data.factors??[]).filter(raw=>{
-      const row=raw as {factor_name:string;available_at:number;close_at:number};
-      return names.has(row.factor_name) && row.close_at<=row.available_at && row.available_at<=obs.as_of;
-    });
+    const names=factorNames(focus);
+    type Factor=NonNullable<typeof item.recent_factors>[number];
+    const selected=((item.data.factors??[]) as Factor[]).filter(row=>
+      names.has(row.factor_name) && row.close_at<=row.available_at && row.available_at<=obs.as_of);
     const ref=index+".focus";
-    if(selected.length && !obs.scope.required.includes("factors") && obs.scope.include.includes("factors"))
-      shown[ref]={interval:obs.scope.interval,product:item.product.id,factors:selected,
-        note:"仅列本周期相关值。其他周期或连续样本用 evidence 补查，不能将单点当成趋势。"};
+    if(!selected.length || !obs.scope.include.includes("factors"))continue;
+    const interval=obs.scope.interval;
+    const recent=item.recent_factors;
+    const history=recent && !w.once?selected.flatMap(f=>{
+      const prior=recent.filter(r=>r.factor_name===f.factor_name && r.source===f.source &&
+        r.unit===f.unit && r.period===f.period && r.close_at<=r.available_at && r.available_at<=obs.as_of);
+      if(!prior.length)return [];
+      const series=[4,3,2,1].map(offset=>{
+        const close=f.close_at-offset*interval;
+        const row=prior.find(r=>r.close_at===close);
+        return [close,row?.available_at??null,row?.value??null];
+      });
+      return [{name:f.factor_name,source:f.source,unit:f.unit,series}];
+    }):[];
+    const required=obs.scope.required.includes("factors");
+    if(!required || history.length)shown[ref]={interval,product:item.product.id,factors:required?undefined:selected,
+      history:history.length?history:undefined,note:history.length?
+        "history 为当前值之前同源同周期的 [收盘UTC秒,可见UTC秒,值]，null 表示缺口，不能跨缺口推断连续性。":
+        "仅列本周期相关值。其他周期或连续样本用 evidence 补查，不能将单点当成趋势。"};
   }
 }
 
@@ -280,7 +314,7 @@ export const investmentGuide = `
 引用只写键名，例如 trigger、capital、product0，不加 shown. 前缀。新闻原始链接可 read trigger.sources，index 对应 trigger 的下标。discovery.earlierNews 可展开旧判断已收到的报道。盘中信号命中仅提示核查。trigger 有信号时在 uses 引用 trigger，说明结合触发窗口、实际数值和反证采纳或拒绝的理由。加密行情按基础资产共用，source 是采集场所，不能代替执行场所报价或把跨所持仓量差当成异动。\nshown、readPreviously 是本次及此前已看到的证据，available 仅是目录。需原件用 {"kind":"read","refs":["0.book"],"reason":"用途"}。discover 可检索其他产品，evidence 在同一时点跨市场补查，原时点后取得的数据不可前移。K 线 close_at 和 available_at 为 UTC 秒，closedUTC 为同一收盘时点的 ISO 字符串。取数或聚合可直接用 fields。工具结果以 ref 引用。方法和周期自定。study 支持 experiment 条件实验和对照，不能以留出集冒充未来验证。可用 program 自写 Python，可导入 qtmath，以 dataset 为输入，结果赋给 result。开启学习时可用 saveAs 保存成功版本，保存时必须按实际依赖填写 saveAs.inputs。methods 为重复脚本线索，先 read 核对历史程序和样例，再决定直接取字段、忽略或改写。确有反例时，可在 report 用 retireSkills:[{name,version,reason,refs}] 停用有误的技能版本，旧样本保留。可委派 cli 查 GitHub 或官方资料。以 capabilities 提供的具体编号和工具为准，不能替未启用的智能体作答。只按需调用，不需要第二模型或预先试算。intelligence 获取公开线索，注意可见时间、原始出处和更正。ticker 为滚动 24 小时报价，premium 为当时标记价和指示费率。没有采集到的 K 线不能当成历史样本。后到资料仅用于后续取舍，不用于证明当时已知。若补查有 later_evidence，可用 source 指定补查编号，sourceMode 为 later 时用后到独立样本进行新研究，不能替换原始材料或用于旧时点的持仓测算。
 请把 report 作为最终 JSON 提交，不要用工具重复已有研究。报告的 uses[].ref 仅使用 shown 的键、readPreviously 的已读编号、已返回工作的 ref 或已示出的原问题编号，不使用产品代码替代引用。每项实验须注明所用样本和缺口。
 可直接给出 propose，附 expiresAt 和 targets:[{product:"完整产品编号",weight:0.05,stop:止损价,take_profit:可选止盈价,max_risk:0.005,exit:"退出条件"}]，净值比例有正负，0 表示退出。只用本资金池可核实的标的。开仓或加仓必须有明确价格止损，说明催化、盈亏比、失效条件和试探仓风险。缺失的费用和资金不得当成零。仓位和止损只采用当前账户的有效风控边界，真实连接与运行模式由系统核验。
-next 也可为 bar、price(含 product/price/direction=above|below)、condition(含 product/rule={metric,window,operator,threshold}，可附 and 条件)，百分数 2 即 2%。报告可附 monitors:[{topic:"可选，已有课题 id 或本次课题 key",condition:同 next 结构}]，更新附 id，取消用 {id,cancel:true}。无有意义变化不要反复唤醒。
+next 也可为 bar、price(含 product/price/direction=above|below)、condition(含 product/rule={metric,window,operator,threshold}，可附 and 条件)，百分数 2 即 2%。报告可附 monitors:[{topic:"可选，已有课题 id 或本次课题 key",condition:同 next 结构}]，更新附 id，取消用 {id,cancel:true}。input 只等本人补充，行情、因子或历史缺口可先查 evidence 或 fields，能自行取得的资料不要交给本人补。收到新资料后用 monitors 取消已解决的等待，保留其他独立问题。无实质变化不要反复唤醒。
 如允许正式修复，仅对已定位故障返回 {"kind":"repair","problem":"问题","impact":"影响","scope":"具体修复范围","interruption":"可能影响","refs":["依据"],"service":"受影响的服务","check":{"source":"待验证来源","product":"涉及行情时填产品编号","field":"可选，待核对字段"}}。服务为 openmausbot.service、openmausbot-quant-api.service 或 openmausbot-quant-worker@market.service 等已确认的 market/news/factor/signal 服务。资金、目录和行情来源为 capital、catalog 或原行情来源。其他故障按 capabilities.components 选择 check.source 和对应 service，无需产品。CLI 引用原工作并用 field 指定 codex 或 grokBuild。只报告有原件的正式系统故障，资料不足、未配置、余额不足、额度或单个脚本错误不算系统故障。大总管取得本人同意后由研发运维处理，不得绕过。`;
 
 export const lifeGuide = `

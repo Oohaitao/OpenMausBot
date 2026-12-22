@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from investment import facts
 from investment.api import FieldQuery, Probe
-from investment.program import query_fields
+from investment.program import query_fields, run_program
 
 
 PRODUCT = dict(id="btc", market="CRYPTO", venue="binance", series="BTC")
@@ -43,6 +43,18 @@ class InvestmentAutonomy(unittest.TestCase):
         self.assertEqual(first["hit"]["inputs"][0]["source"], "binance")
         self.assertEqual((second["changed"], second["through"], second["gaps"]), (False, 3600, []))
         self.assertEqual(read.call_count, 2)
+
+    def test_only_exploratory_results_accept_nonempty_lists(self):
+        source = dict(as_of=901, scope=SCOPE, instruments=[dict(product=PRODUCT, data=dict(bars=[close(0, 10)]))])
+        rows = [[900, 10], ["成交量", None]]
+        with patch("investment.program._compute", return_value=rows) as compute:
+            result = run_program(source, "result = []", "按时间列出变化")
+            self.assertEqual((result["status"], result["result_shape"], result["result"]["rows"]),
+                             ("COMPLETED", "list", rows))
+            self.assertEqual(run_program(source, "result = []", "复用", expected={})["error"],
+                             "RESULT_MUST_BE_NONEMPTY_OBJECT")
+            compute.return_value = []
+            self.assertEqual(run_program(source, "result = []", "空样本")["error"], "RESULT_MUST_BE_NONEMPTY_OBJECT")
 
     def test_fields_from_the_frozen_public_snapshot_only(self):
         data = dict(bars=[close(0, 10), close(900, 11), close(1800, 20, 400)])

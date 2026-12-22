@@ -221,7 +221,7 @@ def market_data(product, seconds, count, as_of, groups, *, history=False, receiv
     return data
 
 
-def current_factors(conn, product, seconds, as_of, *, name=None, lookback=1):
+def current_factors(conn, product, seconds, as_of, *, name=None, lookback=1, recent=()):
     # Online values are distinct from retrospective historical_value, even when
     # the two are stored on the same row. Do not silently fall back to older bars.
     if product["market"] != "CRYPTO":
@@ -239,17 +239,19 @@ def current_factors(conn, product, seconds, as_of, *, name=None, lookback=1):
         FROM factor_values
         WHERE exchange IN ('binance','hyperliquid') AND symbol=:symbol AND period=:period
           AND factor_name=ANY(:names) AND timestamp>=:opened AND timestamp<:closed AND value IS NOT NULL
+          AND (timestamp>=:normal_start OR factor_name=ANY(:recent))
           AND created_at <= to_timestamp(:cutoff) AT TIME ZONE 'UTC'
         ORDER BY timestamp, factor_name, created_at DESC, id DESC
     """), dict(symbol=product["series"], period=period, names=names, width=seconds,
-               opened=closed-lookback*seconds, closed=closed, cutoff=as_of)).mappings()
+               opened=closed-max(lookback, 5 if recent else 1)*seconds, normal_start=closed-lookback*seconds,
+               recent=list(recent), closed=closed, cutoff=as_of)).mappings()
     return [dict(r, period=period, symbol=product["series"],
                  unit=FACTOR_BY_NAME.get(r["factor_name"], {}).get("unit", ""),
                  close_at=r["timestamp"]+seconds, availability_basis="OBSERVED_DATABASE_WRITE")
             for r in rows if isfinite(r["value"])]
 
 
-def references(conn, product, groups, as_of, seconds, start, *, historical=False):
+def references(conn, product, groups, as_of, seconds, start, *, historical=False, recent=()):
     evidence = {}
     args = dict(utc=datetime.fromtimestamp(as_of, timezone.utc).replace(tzinfo=None),
                 start=datetime.fromtimestamp(start, timezone.utc).replace(tzinfo=None))
@@ -272,7 +274,7 @@ def references(conn, product, groups, as_of, seconds, start, *, historical=False
             ORDER BY published_at DESC,id DESC LIMIT 5
         """)
     if "factors" in groups:
-        evidence["factors"] = current_factors(conn, product, seconds, as_of)
+        evidence["factors"] = current_factors(conn, product, seconds, as_of, recent=recent)
     if "strategies" in groups:
         # Research methods are tools. They are not evidence of a live strategy.
         evidence["strategies"] = []
@@ -368,7 +370,9 @@ def _instrument(conn, product, settings, at, *, historical=False, prior=None, qu
     width = settings.interval
     end = at // width * width
     start = end - settings.lookback * width
-    data, issues = {}, {}
+    data, issues, history = {}, {}, []
+    asset = product["market"] + "/" + (product.get("base") or "")
+    recent = getattr(settings, "factor_windows", {}).get(asset) if not historical else None
     # Preserve unaffected sources if one repository is down.
     for name in groups & {"news", "signals", "factors", "strategies"}:
         try:
@@ -376,7 +380,12 @@ def _instrument(conn, product, settings, at, *, historical=False, prior=None, qu
                 if name == "factors" and factor_history:
                     data[name] = current_factors(conn, product, width, at, name=factor_history, lookback=settings.lookback)
                 else:
-                    data.update(references(conn, product, {name}, at, width, start, historical=historical))
+                    data.update(references(conn, product, {name}, at, width, start, historical=historical,
+                                           recent=recent if recent and settings.lookback >= 5 else ()))
+                    if name == "factors" and recent:
+                        # 历史行只供课题对照，不能冒充当前值或改变既有脚本的输入。
+                        history = [r for r in data[name] if r["close_at"] < end]
+                        data[name] = [r for r in data[name] if r["close_at"] == end]
         except SQLAlchemyError:
             issues[name] = "SOURCE_UNAVAILABLE"
     if historical and "signals" in groups:
@@ -409,6 +418,7 @@ def _instrument(conn, product, settings, at, *, historical=False, prior=None, qu
         for key in missing:
             issues.setdefault(key, "NO_VERSION_VISIBLE_AT_CUTOFF")
     return dict(product=product, data=data, missing=missing, issues=issues, quote=quote,
+                **({"recent_factors": history} if history and data.get("factors") else {}),
                 requested=settings.lookback, closed=len(bars), gaps=gaps,
                 error=issues.get("bars"), as_of=at,
                 window=dict(start=start, end_exclusive=end, interval_seconds=width,

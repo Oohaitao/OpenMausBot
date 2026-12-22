@@ -7,7 +7,7 @@ import {createInferenceBreaker} from "./inference-breaker.ts";
 import {marketWakes} from "./market-wakes.ts";
 import {changedPremise,formalWork} from "./live.ts";
 import {normalizePlan,prepareMonitors,preparePlan} from "./planning.ts";
-import {focusEvidence,parseAction,workContext} from "./reasoning.ts";
+import {factorWindows,focusEvidence,parseAction,workContext} from "./reasoning.ts";
 import {reviewRevisions} from "./outcome.ts";
 import {efficiency} from "./efficiency.ts";
 
@@ -95,11 +95,20 @@ it("keeps each report on a shared monitor and shows only requested factors visib
   m.topics=[{id:"t",asset:"CRYPTO/BTC",status:"active",questionId:"q",question:"主动成交和OI有无确认",
     updated:1,reason:"确认",work:w.id,refs:[]}];
   obs.scope={...scope,include:["bars","factors"]};
-  const row={factor_name:"TAKER_BUY_RATIO",close_at:2700,available_at:2710,period:"15m",value:.52,source:"binance"};
+  const row={factor_name:"TAKER_BUY_RATIO",close_at:2700,available_at:2710,period:"15m",unit:"",value:.52,source:"binance"};
   obs.instruments[0].data.factors=[row,{...row,factor_name:"OTHER"},{...row,available_at:3100}];
   const shown={};
   focusEvidence(m,w,obs,shown);
   expect(shown).toEqual({"0.focus":expect.objectContaining({interval:900,factors:[row]})});
+  expect(factorWindows(m,w)).toBeUndefined();
+  m.topics[0].condition="核对连续同所OI和分段主动成交";
+  expect(factorWindows(m,w)?.["CRYPTO/BTC"].sort()).toEqual(["OI_CHANGE_PCT","TAKER_BUY_RATIO"]);
+  expect(factorWindows(m,{...w,once:true})).toBeUndefined();
+  obs.instruments[0].recent_factors=[{...row,close_at:1800,available_at:1810,value:.4},
+    {...row,close_at:900,available_at:920,source:"hyperliquid"},{...row,close_at:900,available_at:3100}];
+  focusEvidence(m,w,obs,shown);
+  expect(shown).toMatchObject({"0.focus":{history:[{source:"binance",series:[
+    [-900,null,null],[0,null,null],[900,null,null],[1800,1810,.4]]}]}});
   m.work.push({...w,id:"old",state:"done"});
   m.views.push({work:"old",id:"prev",outcome:{status:"MARKET_ONLY",assessedAt:2900000}} as never);
   m.questions.push({id:"due",event:"outcome:prev",at:2900000,text:"原判断",view:"prev"});

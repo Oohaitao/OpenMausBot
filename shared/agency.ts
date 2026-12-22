@@ -416,6 +416,7 @@ export type Observation = {
   discovery?: Discovery | null;
   portfolio: { status: string; accounts: {id: number}[]; blockers: string[]; positions?: unknown[]; orders?: unknown[] } & Record<string, unknown>;
   instruments: {product: Product; quote?:PublicQuote;
+    recent_factors?: {factor_name:string;unit:string;period:string;source:string;value:number;close_at:number;available_at:number}[];
     backfill?:{source:string;venue:string;symbol:string;interval:number;start:number;end_exclusive:number;
       added:number;missing:number;fetched_at:number;status:"COMPLETE"|"PARTIAL"}; closed: number; requested: number; gaps: number; missing: Source[];
     data: Partial<Record<Exclude<Source, "bars">, unknown[]>> & { bars?: Bar[] }; error?: string; fx: unknown; units: unknown }[];
