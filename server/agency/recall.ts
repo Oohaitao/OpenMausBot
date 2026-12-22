@@ -198,8 +198,17 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
   }
   async function supplement(m:Mandate,w:Work,job:{kind:"memory_search";query:string;complex?:boolean}|{kind:"memory_read";ref:string;next?:boolean}) {
     if(!w.recall || !enabled(m))return {status:"disabled"};
-    const result=job.kind==="memory_search"?await search(m,w.recall,job.query,w,job.complex):
-      await shared.read(m,w.recall,job.ref,!!job.next);
+    const record=w.recall;
+    const result=job.kind==="memory_search"?await search(m,record,job.query,w,job.complex):
+      await shared.read(m,record,job.ref,!!job.next,item=>{
+        // 下载原文期间，其他并行查询也可能占用余额。只对首次交付的完整窗口计量。
+        const size=estimate(item);
+        const budget=w.memoryRecallBudget??{epoch:w.at,ceiling:record.budget??7000,used:record.tokens??0};
+        if(size>budget.ceiling-budget.used)return false;
+        w.memoryRecallBudget={...budget,used:budget.used+size};
+        record.tokens=w.memoryRecallBudget.used;
+        return true;
+      });
     receipt(m,w,{kind:"memory",action:job.kind==="memory_read"?"读取共享原文":"自主补查记忆",
       status:result.status,result:ledger.artifact(result)});
     ledger.save(m);

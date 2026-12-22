@@ -81,7 +81,12 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       view.risk=await jobs.assess(m,w,view.intent?.targets??[],view.intent?.expiresAt);
       if(!ready(m,w))return;
       view.risk.modeState=investmentMode(current(m).profile,m.status,view.risk.accountGrant,w,host.settingsError?.());
-      if(view.intent)await executeProposal(m,w,view,obs,jobs,host,ledger);
+      const checkMemory=()=>{
+        const revoked=w.recall?.items.filter(i=>view.uses.some(u=>u.ref===i.ref) && !memory.visibleRef(m,i.ref,w));
+        if(revoked?.length)throw new AnswerIssue("reference","核算期间记忆已撤回或变更，请依据仍然有效的材料更新判断");
+      };
+      checkMemory();
+      if(view.intent)await executeProposal(m,w,view,obs,jobs,host,ledger,checkMemory);
 
       if(!ready(m,w)){
         if(view.execution){m.views.push(view);ledger.save(m);}

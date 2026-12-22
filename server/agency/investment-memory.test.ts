@@ -68,6 +68,13 @@ it("uses only supplied windows in a real packet, excludes private and later sour
     expect(m.knowledge).toHaveLength(0);
     const original=w.recall!.items[0];
     expect(original.sent).toBeTruthy();
+    expect(w.memoryRecallBudget!.used).toBeGreaterThan(w.recall!.calls![0].charged);
+    const before=w.memoryRecallBudget!.used;
+    expect(await kb.supplement(m,w,{kind:"memory_read",ref:original.ref})).toMatchObject({status:"already_read"});
+    expect(w.memoryRecallBudget!.used).toBe(before);
+    w.memoryRecallBudget!.used=7000;
+    expect(await kb.supplement(m,w,{kind:"memory_read",ref:w.recall!.items[1].ref})).toMatchObject({status:"budget"});
+    expect(w.recall!.items).toHaveLength(4);
     kb.ignore(m,original.ref);
     expect(kb.visibleRef(m,original.ref,w)).toBe(false);
     expect(client.forget).not.toHaveBeenCalled();

@@ -69,7 +69,7 @@ export function sharedSources(ledger:Ledger,client:Client) {
     }
     return row;
   }
-  async function read(m:Mandate,record:WorkRecall,ref:string,next:boolean) {
+  async function read(m:Mandate,record:WorkRecall,ref:string,next:boolean,charge:(item:RecallItem)=>boolean) {
     const prior=record.items.find(i=>i.ref===ref && !i.invalid)?.external;
     const source=prior??record.candidates?.find(c=>c.ref===ref && (c.status==="available" || c.status==="too_large"));
     if(!source || prior?.kind==="fact" || ignored(m,source.slug))return {status:"unavailable"};
@@ -80,7 +80,10 @@ export function sharedSources(ledger:Ledger,client:Client) {
     const found=record.items.find(i=>i.external?.slug===source.slug && i.external.revision===source.revision &&
       i.external.start===offset);
     if(found)return {status:"already_read",ref:found.ref};
-    record.items.push({...item,original:true});
+    if(ignored(m,source.slug))return {status:"unavailable"};
+    const original={...item,original:true};
+    if(!charge(original))return {status:"budget",reason:"本次余额不足以放入整段原文"};
+    record.items.push(original);
     const candidate=record.candidates?.find(c=>c.slug===source.slug && c.revision===source.revision);
     if(candidate)candidate.status="read";
     return {status:"read",ref:item.ref};

@@ -227,9 +227,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         await knowledge.publish(m,view,content,entry);
       }
       if(entry && m.status==="active") {
-        for(const w of m.work) if (w.state==="waiting" && w.wake) w.state="cancelled";
-        if(m.work.some(w=>w.state==="running"))cancelActive(m);
-        const w=enqueue(m,cmd.event,"经验发生纠正或撤回，请检查对当前判断的影响",{original:view.id,...picks(profile,cmd.override)});
+        // 撤回使原引用及派生经验立即失效。其他课题、条件和交付继续独立运行。
+        const w=enqueue(m,cmd.event,"经验发生纠正或撤回，请检查对当前判断的影响",{
+          original:view.id,observationOnly:true,...picks(profile,cmd.override)});
         question(m,w,w.task,view.id);
         return launch(m);
       }

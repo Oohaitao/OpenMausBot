@@ -49,7 +49,7 @@ export function changedPremise(old:Observation, fresh:Observation, ids:string[])
   }
 }
 
-export async function executeProposal(m:Mandate,w:Work,v:Report,obs:Observation,jobs:Jobs,host:Host,ledger:Ledger) {
+export async function executeProposal(m:Mandate,w:Work,v:Report,obs:Observation,jobs:Jobs,host:Host,ledger:Ledger,checkMemory?:()=>void) {
   const {intent,risk}=v;
   if(!intent || !risk || intent.pool!==current(m).profile.market?.pool)return;
   const auth=risk.authorization;
@@ -92,6 +92,7 @@ export async function executeProposal(m:Mandate,w:Work,v:Report,obs:Observation,
   if(!formalWork(m,w) || scopeChanged())return refuse("RISK_OR_BINDING_CHANGED");
   if(!v.risk?.status.startsWith("OBSERVATION_") || !v.risk.valid_until ||
       v.risk.valid_until*1000<=Date.now() || intent.expiresAt<=Date.now())return refuse("INTENT_OR_SNAPSHOT_STALE");
+  checkMemory?.();
   const data={mode:"formal",mandate:m.id,work:w.id,started,revision:auth.revision,targets:intent.targets,
     ...jobs.funds(m,w),assessment_scope:current(m).profile.assessmentScope??"ACCOUNT",
     expires_at:Math.floor(intent.expiresAt/1000)};
