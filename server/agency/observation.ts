@@ -5,6 +5,7 @@ import { current, enqueue, latest, question, receipt, type Ledger } from "./ledg
 import type { KnowledgeBase } from "./knowledge.ts";
 import { observeSignals, priorSignals, recordReview } from "./outcome.ts";
 import { factorWindows } from "./reasoning.ts";
+import { CLOSE_RETRY_MS } from "./market-wakes.ts";
 import { activeWork, rememberTopic, stopBranch } from "./planning.ts";
 import { fingerprint, ready, shortError, type Jobs } from "./research-jobs.ts";
 
@@ -95,6 +96,12 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
         (check.retryAt??0)>now || check.status==="observed" && !check.lessonPending)continue;
       if(check.status!=="observed") {
         const products=[...new Set(check.rows.filter(r=>!r.bar).map(r=>r.product))];
+        // 同轮价格监控刚确认原窗口尚未收齐，沿用其补查时点，避免再次空读。
+        const firstRetry=check.to*1000+CLOSE_RETRY_MS;
+        if(now<firstRetry && products.every(product=>m.work.some(w=>w.state==="waiting" &&
+          w.revision===current(m).version && w.wake?.kind==="price" && w.wake.product===product &&
+          w.wakeScope?.pool===check.pool && w.wakeScope.interval===check.interval &&
+          w.probeGap===product+":INCOMPLETE_WINDOW" && (w.checkedThrough??0)<check.to)))continue;
         const lookback=2+Math.floor((now/1000-check.to)/check.interval);
         if(lookback>2000) {
           if(!check.gap){check.status="incomplete";check.gap="原窗口已超出可核对范围";ledger.save(m);}
@@ -105,10 +112,11 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
             interval:check.interval,lookback,include:["bars"],required:["bars"]});
           if(m.status!=="active" || current(m).profile!==profile)return;
           observeSignals(m,ledger,market);
+          if(check.status==="incomplete")check.retryAt=now<firstRetry?firstRetry:now+Math.min(check.interval,300)*1000;
         } catch {
           check.status="incomplete";check.gap="原窗口行情读取失败，等待补齐";
+          check.retryAt=now+Math.min(check.interval,300)*1000;
         }
-        if(check.status==="incomplete")check.retryAt=now+Math.min(check.interval,300)*1000;
         ledger.save(m);
       }
       if(check.lessonPending && profile.memory && memory?.state()==="ready"){

@@ -3,6 +3,8 @@ import type { Mandate, MarketHit, Observation, Work } from "../../shared/agency.
 import type { Host } from "./host.ts";
 import {current, receipt, type Ledger} from "./ledger.ts";
 
+export const CLOSE_RETRY_MS=30_000;
+
 type Result = {changed:boolean; hit?:MarketHit & {inputs?:unknown[]}; through?:number;
   revision?:string; gaps?:string[]; unchanged?:boolean};
 
@@ -24,7 +26,7 @@ export function marketWakes(ledger:Ledger,host:Host){
       const after=Math.max(Math.floor((w.wakeAfter??w.at)/1000),w.checkedThrough??0);
       if(Math.floor(now/1000/context.interval)<=Math.floor(after/context.interval))return [];
       tasks.push(w);
-      retries.set(w.id,now+30_000);
+      retries.set(w.id,now+CLOSE_RETRY_MS);
       return [{context,after,revision:w.probeRevision,threshold:c.kind==="price"?
         {product:c.product,direction:c.direction,price:c.price}:c.kind==="condition"?
         {product:c.product,rule:c.rule,and:c.and}:undefined}];

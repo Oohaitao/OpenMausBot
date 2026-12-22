@@ -135,6 +135,41 @@ it("attaches signal evidence to an already due wake without scheduling a second 
   expect(m.scan?.at).toBe(at+900000);
 });
 
+it("shares the initial late close check with price monitoring and reviews the original signal window only once",async()=>{
+  for(const mode of ["same","other","unavailable"]){
+    const {m,tool,scan}=setup();
+    const scope=m.revisions[0].profile.market!;
+    scope.include=["bars"];
+    const product="binance-btc",to=at/1000;
+    const check=m.views[0].signalReview={pool:"one",interval:900,from:to-900,to,status:"pending",
+      rows:[{product,event:"event",trigger:"id",poolId:1}]} as NonNullable<Mandate["views"][number]["signalReview"]>;
+    const monitor={...m.work[0],id:"price",state:"waiting" as const,checkedThrough:to-900,
+      wake:{kind:"price" as const,product,reason:"观察价格"},probeGap:product+":INCOMPLETE_WINDOW",
+      wakeScope:{...scope,pool:mode==="same"?"one":"different"}};
+    m.work.push(monitor);
+    if(mode==="other")tool.mockResolvedValueOnce({scope,as_of:to,instruments:[]});
+    if(mode==="unavailable")tool.mockRejectedValueOnce(new Error("unavailable"));
+    await scan(m,at);
+    await scan(m,at+10000);
+    expect(tool).toHaveBeenCalledTimes(mode==="same"?0:1);
+    delete m.work[1].probeGap;
+    const bar={t:to-900,close_at:to,available_at:to+4,o:100,c:101};
+    tool.mockResolvedValueOnce({scope,as_of:to+30,instruments:[{product:{id:product},data:{bars:[bar]}}]});
+    await scan(m,at+30000);
+    if(mode==="unavailable"){
+      expect(check.retryAt).toBe(at+300000);
+      expect(tool).toHaveBeenCalledOnce();
+      continue;
+    }
+    await scan(m,at+40000);
+    expect(check.status).toBe("observed");
+    expect(check.rows[0].bar).toEqual(bar);
+    expect(tool).toHaveBeenCalledTimes(mode==="same"?1:2);
+    expect(m.receipts.filter(r=>r.action==="信号到期复盘")).toHaveLength(1);
+    expect(m.work).toHaveLength(2);
+  }
+});
+
 it("does not interrupt work or subscribe paused, one-off, excluded or closed mandates",async()=>{
   for(const mode of ["paused","closed","once","running","excluded","merged"]){
     const {m,tool,events,scan}=setup();
