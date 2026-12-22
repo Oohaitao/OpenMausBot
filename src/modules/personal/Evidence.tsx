@@ -71,6 +71,8 @@ function materialName(m:Mandate,ref:string) {
   if(ref==="capital")return "资金与持仓状态";
   if(ref==="collection")return "采集设置与数据覆盖";
   if(ref==="discovery")return "自主发现与覆盖范围";
+  if(ref==="discovery.earlierNews")return "已处理的历史情报";
+  if(ref==="discovery.earlierMoves")return "已处理的行情与信号";
   if(ref==="trigger")return "触发线索";
   if(ref==="trigger.news")return "触发情报";
   if(ref==="marketHit")return "到期行情条件";

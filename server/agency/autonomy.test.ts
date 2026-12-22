@@ -11,6 +11,7 @@ import {factorWindows,focusEvidence,parseAction,workContext} from "./reasoning.t
 import {reviewRevisions} from "./outcome.ts";
 import {efficiency,efficiencyAdvice} from "./efficiency.ts";
 import {historicalEvidence} from "./telegram-evidence.ts";
+import {discoveryEvents} from "./packet.ts";
 
 const grant={enabled:true,supported:true,revision:3,updated:1};
 const scope={pool:"one",products:["BTC"],interval:900,lookback:12,include:["bars"],required:[]};
@@ -43,6 +44,26 @@ it("retains the account grant but excludes read-only, one-off and historical wor
   b.portfolio.orders=[];
   b.portfolio.venue_reported_available=90;
   expect(changedPremise(a,b,["BTC"])).toBe("CAPITAL_CHANGED");
+});
+
+it("keeps judged signals available without passing them off as fresh triggers or hiding revisions",()=>{
+  const m=active(),old=m.work[0];
+  const prior={id:"first",kind:"market" as const,products:["BTC"],product:"BTC",at:900,available_at:904,
+    title:"放量",source:"binance",interval:900,metric:"volume_ratio",unit:"倍",observed:7.492421344648164};
+  const signal={...prior,kind:"signal" as const,id:"hit"};
+  const recent={...prior,id:"updated",available_at:906};
+  const repeated={...prior,id:"last-bit",observed:7.492421344648163};
+  const next={...signal,id:"new"};
+  const events=[repeated,signal,recent,next];
+  old.scanEvents=[prior,signal];
+  m.views.push({work:old.id,at:910000} as Mandate["views"][number]);
+  const w={...old,id:"current",scanEvents:[next]};
+  expect(discoveryEvents(m,w,920,events)).toEqual({fresh:[recent],moves:[repeated,signal],news:[]});
+  expect(discoveryEvents(m,{...w,once:true},920,events).fresh).toEqual(events.slice(0,3));
+  expect(discoveryEvents(m,w,909,events).moves).toHaveLength(0);
+  m.topics=[{id:"t",asset:"CRYPTO/BTC",status:"active",question:"动量",updated:1,reason:"波动",work:old.id,refs:["trigger"]}];
+  expect(workContext(m,w).topics?.[0]).not.toHaveProperty("refs");
+  expect(m.topics[0].refs).toEqual(["trigger"]);
 });
 
 it("answers a Telegram source question from the original trigger without attributing a group vote to an article",()=>{

@@ -1,4 +1,4 @@
-import type { Mandate, Observation, ResearchTopic, Work } from "../../shared/agency.ts";
+import type { DiscoveryEvent, Mandate, Observation, ResearchTopic, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
@@ -13,6 +13,30 @@ import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
 import { briefing, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
 
 type Fields=Record<string,unknown>;
+
+// 只折叠已出判断的同版事件。浮点聚合末位可能抖动，原数值、来源和修订时点仍留在快照。
+function eventKey(e:DiscoveryEvent) {
+  return e.kind==="market" && e.product && e.metric && e.observed!=null
+    ? JSON.stringify([e.product,e.source,e.interval,e.at,e.available_at,e.metric,e.unit,e.observed.toPrecision(15)])
+    : e.id;
+}
+
+export function discoveryEvents(m:Mandate,w:Work,at:number,events:DiscoveryEvent[]){
+  const current=new Set(w.scanEvents?.map(eventKey));
+  const prior=new Set(m.views.filter(v=>!v.withdrawn && !v.scenario && v.at<=at*1000).map(v=>v.work));
+  const seen=new Set(m.work.flatMap(t=>prior.has(t.id) && !t.once && !t.revisit?t.scanEvents?.map(eventKey)??[]:[]));
+  const fresh:DiscoveryEvent[]=[], news:DiscoveryEvent[]=[], moves:DiscoveryEvent[]=[];
+  for(const event of events){
+    const key=eventKey(event);
+    if(current.has(key))continue;
+    if(!w.once && !w.revisit && !w.scenario && seen.has(key)){
+      if(event.kind==="news"){news.push(event);continue;}
+      if(event.kind==="signal" || event.kind==="market"){moves.push(event);continue;}
+    }
+    fresh.push(event);
+  }
+  return {fresh,news,moves};
+}
 const FACTOR_ENTRY_KEYS=["factor_name","name","metric","symbol","product","value","unit","period","source","available_at","t"] as const;
 
 function isRecord(v:unknown):v is Fields {
@@ -194,16 +218,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       const {coverage,gaps,events,universe,next_offset,reasons}=obs.discovery;
       const included=new Set(obs.instruments.filter(i=>i.quote).map(i=>i.product.id));
       const quotes=obs.discovery.quotes?.filter(q=>!included.has(q.product)).map(({product,ticker,premium})=>({product,ticker,premium}));
-      const triggered=new Set(w.scanEvents?.map(e=>e.id));
-      const remaining=events.filter(e=>!triggered.has(e.id));
-      const prior=new Set(m.views.filter(v=>!v.withdrawn && !v.scenario && v.at<=obs.as_of*1000).map(v=>v.work));
-      const seen=new Set(m.work.flatMap(t=>prior.has(t.id)?t.scanEvents?.map(e=>e.id)??[]:[]));
-      const earlier=remaining.filter(e=>e.kind==="news" && seen.has(e.id) && !w.once && !w.revisit && !w.scenario);
-      if(earlier.length){
-        available.push("discovery.earlierNews");
-        if(w.activeRead?.includes("discovery.earlierNews"))shown["discovery.earlierNews"]=earlier;
+      const {fresh,news,moves}=discoveryEvents(m,w,obs.as_of,events);
+      for(const [key,rows] of [["discovery.earlierNews",news],["discovery.earlierMoves",moves]] as const){
+        if(!rows.length)continue;
+        available.push(key);
+        if(w.activeRead?.includes(key))shown[key]=rows;
       }
-      shown.discovery={coverage,gaps,events:remaining.filter(e=>!earlier.includes(e)),earlierNews:earlier.length||undefined,reasons,next_offset,quotes,
+      shown.discovery={coverage,gaps,events:fresh,earlierNews:news.length||undefined,earlierMoves:moves.length||undefined,reasons,next_offset,quotes,
         universe:universe.map(({id,base,market,venue,currency,kind})=>({id,base,market,venue,currency,kind}))};
     }
     const tools=obs?researchTools.filter(fn=>fn.name.startsWith("memory_")?p.memory && memory.state()!=="unavailable":fn.name==="cli"?cli.length:fn.name==="delegate"?collaborators.length:
