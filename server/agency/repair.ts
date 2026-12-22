@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { incidentKey, noteIncident, repairOutcome, type HostIncident } from "../host/repair-coordination.ts";
+import { faultKey, hostScope, incidentKey, noteIncident, repairOutcome, threadIssue, threadOutcome,
+  type HostIncident, type HostIssues } from "../host/repair-coordination.ts";
 import { canRun, sources, type Topic, type Mandate, type Observation, type Work } from "../../shared/agency.ts";
 import { componentChecks, type RepairChange, type RepairNotice, type RepairReply, type WebDecision } from "../../shared/telegram.ts";
 import type { Host, NativeRequest } from "./host.ts";
@@ -18,7 +19,7 @@ export interface RepairHost {
   checkDelivery?(since:number,topic?:Topic):{ok:boolean;reading:object;summary:string};
   notice(change:RepairChange,kind:"request"|"notification",mandate:string,text?:string):RepairNotice|undefined;
 }
-type Link={m:Mandate;w:Work;change:RepairChange};
+type Link={m:Mandate|HostIssues;w:Work;change:RepairChange};
 const states:Record<RepairChange["status"],string>={
   pending:"等待本人决定",deferred:"已暂缓",approved:"已同意，正在交办",running:"研发运维处理中",
   unknown:"回执待核实",restored:"组件已就绪",failed:"仍未恢复",expired:"原工作已失效",
@@ -28,7 +29,12 @@ const brief=(c:RepairChange)=>[summary(c),c.problem,"影响 · "+c.impact,"服�
   "修复范围 · "+c.scope,"可能中断 · "+c.interruption].join("\n");
 const equivalent=(a:RepairChange,b:Spec)=>a.service===b.service && a.scope===b.scope &&
   a.check.source===b.check.source && a.check.product===b.check.product && a.check.field===b.check.field;
-function affected({m,w,change}:Link){
+function isAffected({m,w,change}:Link,host:Host){
+  if(m.domain==="host"){
+    const source=w.inputs?.origin as HostIncident;
+    const state=host.hostRecovery?.inspect(source);
+    return w.state==="waiting" && (state==="ready" || state==="busy");
+  }
   const original=m.work.find(p=>p.id===w.parent);
   const q=m.questions.find(item=>item.id===w.question);
   const topic=m.topics?.find(item=>item.id===w.topic);
@@ -71,15 +77,23 @@ function assignment({m,w,change:c}:Link,ledger:Ledger):NativeRequest {
   return {id:task.sendId,agent:task.chief,executor:task.agent,kind:"delegate",title:"修复 · "+c.problem.slice(0,60),text,attribution};
 }
 
-export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
+export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,owner?:()=>number|undefined) {
+  const affected=(link:Link)=>isAffected(link,host);
+  function threadBook(){
+    const user=owner?.();
+    if(user && host.hostRecovery)return ledger.hostIssues(user);
+  }
   const busy=new Set<string>();
   function links(){
-    return ledger.all().flatMap(m=>m.work.flatMap(w=>w.repair?[{m,w,change:w.repair}]:[]));
+    const book=threadBook();
+    const records:Link["m"][]=ledger.all();
+    if(book)records.push(book);
+    return records.flatMap(m=>m.work.flatMap(w=>w.repair?[{m,w,change:w.repair}]:[]));
   }
   const primary=()=>links().filter(x=>x.change.id===x.w.id);
   const related=(c:RepairChange)=>links().filter(x=>x.change.id===c.id);
   function save(c:RepairChange){
-    const changed=new Set<Mandate>();
+    const changed=new Set<Link["m"]>();
     for(const {m,w} of related(c)){
       if(w.id!==c.id)w.repair={...c,resumed:w.repair?.resumed,followup:w.repair?.followup};
       changed.add(m);
@@ -109,7 +123,9 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
     } else if(spec.service==="gbrain" || source!=="catalog" && source!=="capital" && (!product || !scope.products.includes(product) || !scope.include.includes(source)))
       throw new Error("请给出原委托已观察的产品和数据源作为修复依据");
     // 同一修复可以影响多个问题。各自保留原件，只有首次发现的工作可以请示和委派。
-    const key=incidentKey(m,parent,spec);
+    const origin=m.work.find(a=>a.parent===parent.id && spec.refs.includes(a.id) && a.native)?.native;
+    const key=origin && source==="workflow" && spec.check.field && spec.service==="openmausbot.service"?
+      faultKey(m.owner,spec.check.field,origin.botId):incidentKey(m,parent,spec);
     const prior=primary().findLast(x=>x.m.owner===m.owner &&
       (x.change.incident?x.change.incident.key===key:(isComponent(source) || x.w.context?.pool===scope.pool) && equivalent(x.change,spec)) &&
       (x.w.parent===parent.id || x.change.decision?.action==="reject" && x.w.revision===parent.revision ||
@@ -125,7 +141,6 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
     }
     const w=enqueue(m,event,"正式变更 · "+spec.problem,{stage:"repair",parent:parent.id,state:"waiting",
       question:parent.question,topic:parent.topic,snapshot:parent.snapshot,context:scope,inputs:spec});
-    const origin=m.work.find(a=>a.parent===parent.id && spec.refs.includes(a.id) && a.native)?.native;
     const incident=noteIncident(prior?.change,key,origin?.botId??current(m).profile.agent,origin?.threadId);
     const observed=m.receipts.filter(r=>spec.refs.includes(r.id) && r.status==="host_fault");
     if(observed.length){
@@ -176,7 +191,15 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
       ledger.save(m);
       return !!prior;
     }
-    return false;
+    if(!event.request || !host.hostRecovery)return false;
+    const book=threadBook();
+    if(!book)return false;
+    const change=threadIssue(ledger,book,event,host.hostRecovery,key=>primary().findLast(x=>
+      x.change.incident?.key===key && ["pending","deferred","approved","running","unknown"].includes(x.change.status))?.change);
+    if(!change)return false;
+    save(change);
+    tick();
+    return true;
   }
 
   function requestHostRepair(m:Mandate,parent:Work) {
@@ -187,9 +210,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
       m.work.some(w=>w.id===r.work && w.native?.botId===child.native?.botId && w.revision===parent.revision));
     if(!fault || evidence.length<2 || m.work.some(w=>w.parent===parent.id &&
       w.repair && Array.isArray(w.inputs?.refs) && w.inputs.refs.includes(child.id)))return false;
-    request(m,parent,{kind:"repair",problem:"原生协作任务重复出现宿主故障 · "+fault,service:"openmausbot.service",
-      scope:"仅核对并修复宿主任务执行与接续 · "+fault,impact:"协作者无法交付原问题所需资料",
-      interruption:"可能重启宿主，不修改账户、外部工具权限或任何数据",check:{source:"workflow",field:fault},
+    request(m,parent,{kind:"repair",...hostScope(fault as HostIncident["fault"]),impact:"协作者无法交付原问题所需资料",
       refs:[child.id,...evidence.map(r=>r.id)]});
     return true;
   }
@@ -206,6 +227,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
       "点击按钮或引用本条回复「修复」「暂缓」。"].join("\n"):
       ["大总管 · "+summary(c),c.problem,result && "运行版本 "+result.running.slice(0,12),
         result?.evidence,result?.remaining && "遗留 · "+result.remaining,c.issue,
+        m.domain==="host" && result?.restored?"将核对原会话，仅接续仍有效且尚未完成的请求。":
         !parent?"未唤醒原工作。":parent.state==="ready"?"结果已交回原工作，等待接续。":
           parent.state==="blocked"?"原工作仍有其他阻碍。":"原工作已接续。"].filter(Boolean).join("\n");
     const sent=host.repairHost?.()?.notice(c,kind,m.id,old?.channel?undefined:text);
@@ -234,7 +256,17 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
     return decide(link,event);
   }
 
-  function webDecision(m:Mandate,id:string,action:WebDecision["action"],event:string) {
+  function hostChanges(){
+    const book=threadBook();
+    return book?.work.flatMap(w=>w.repair && w.id===w.repair.id?[w.repair]:[])??[];
+  }
+  function hostDecision(id:string,decision:WebDecision["action"],event:string){
+    const book=threadBook();
+    if(!book || !hostChanges().some(c=>c.id===id))throw new Error("没有对应的宿主请示");
+    return webDecision(book,id,decision,event);
+  }
+
+  function webDecision(m:Link["m"],id:string,action:WebDecision["action"],event:string) {
     const link=primary().find(row=>row.change.id===id && row.m.owner===m.owner);
     if(!m.owner || !link || !m.work.some(w=>w.repair?.id===id))throw new Error("未找到本人的原始修复事项");
     return decide(link,{id,action,owner:m.owner,via:"web",event,at:Date.now()});
@@ -266,7 +298,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
       w.state="blocked";w.problem=c.issue;w.finished=Date.now();
       w.artifact=ledger.artifact({change:c.id,status:c.status,reason:c.issue,
         instruction:"保留缺口，继续可独立完成的工作，不重复请求同一变更。"});
-      if(parent.state==="done")continue;
+      if(m.domain==="host" || parent.state==="done")continue;
       delete parent.dependency;
       if((w.inputs?.refs as string[]??c.refs).some(ref=>m.receipts.some(r=>r.id===ref && r.work===parent.id && r.status==="service_error"))){
         parent.state="blocked";parent.problem=c.issue??"服务尚未恢复，请核对原件";
@@ -296,7 +328,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
         if(c.result)w.artifact=ledger.artifact({change:c.id,check:c.check,reading:c.reading,checkedAt:Date.now(),...c.result,
           boundary:"恢复证据只用于判断后续可用性，不能回填到原快照。"});
       }
-      if(!canContinue)continue;
+      if(!canContinue || m.domain==="host")continue;
       const parent=m.work.find(x=>x.id===w.parent)!;
       if(parent.state==="done")continue;
       if(c.check.source==="memory")delete parent.recall;
@@ -392,7 +424,11 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
       c.result=result;
       return issue(link,"unknown","实际进程与目标发布版本尚未一致，未重复部署");
     }
-    const data=await readRecovery(host,m,w,c,ledger).catch(()=>({
+    const data=m.domain==="host"?{
+      ok:host.available() && !!host.hostRecovery && related(c).some(affected),
+      reading:{source:c.check.source,agent:c.incident?.agent,active:related(c).filter(affected).length},
+      summary:"已核对原会话、请求状态和接续入口，实际完成情况另记",
+    }:await readRecovery(host,m,w,c,ledger).catch(()=>({
       ok:false,reading:{source:c.check.source},summary:"业务回查暂不可用，未把进程在线视为已恢复"}));
     c.result={...result,restored:data.ok,evidence:report.evidence+"\n业务回查 · "+data.summary};
     c.reading=ledger.artifact({live,reading:data.reading});
@@ -410,7 +446,9 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
     if(!host.available())return;
     for(const {m,w,change:c} of links()){
       if(c.status!=="restored")continue;
-      const next=repairOutcome(m,w,c);
+      if(m.domain==="host" && (!host.hostRecovery || c.followup?.state==="completed" || c.followup?.state==="inactive"))continue;
+      const next:RepairChange["followup"]=m.domain==="host"?
+        threadOutcome(ledger,m,w,c,host.hostRecovery!):repairOutcome(m,w,c);
       if(JSON.stringify(next)===JSON.stringify(c.followup))continue;
       c.followup=next;
       receipt(m,w,{kind:"event",action:"原工作接续与交付",status:next!.state,ref:next!.view,result:ledger.artifact(next)});
@@ -430,7 +468,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
         .finally(()=>busy.delete(c.id));
     }
   }
-  return {request,receive,webDecision,serviceFailure,hostIncident,requestHostRepair,tick};
+  return {request,receive,webDecision,hostChanges,hostDecision,serviceFailure,hostIncident,requestHostRepair,tick};
 }
 
 export type Repairs=ReturnType<typeof createRepairs>;

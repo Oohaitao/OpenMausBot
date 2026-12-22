@@ -65,7 +65,8 @@ export function EfficiencySummary({updated}:{updated:number}) {
   </section>;
 }
 
-export function Repair({change:r}:{change:RepairChange}) {
+export function Repair({change:r,busy,decide}:{change:RepairChange;busy?:boolean;
+  decide?:(action:"approve"|"defer"|"reject")=>unknown}) {
   return <section className="tx-costs">
     <strong>{r.service} · {r.decision?.action==="reject"?"已拒绝，未部署":r.status==="pending"?"等待批准":r.status==="unknown"?"操作或回执待核实":state(r.status)}</strong>
     <p>{r.problem}</p><p>影响 · {r.impact}</p><p>拟改范围 · {r.scope}　中断 · {r.interruption}</p>
@@ -84,6 +85,14 @@ export function Repair({change:r}:{change:RepairChange}) {
       {r.followup.delivery && " · 业务投递 "+(r.followup.delivery==="silent"?"仅记账":r.followup.delivery==="not_requested"?"未要求投递":state(r.followup.delivery))}</p>}
     {r.notification && <p>大总管结果通知 · {state(r.notification.status)}</p>}
     {!!r.refs.length && <p>相关证据 · {r.refs.join("、")}</p>}
+    {decide && ["pending","deferred"].includes(r.status) && <div>
+      <p>大总管请示 · 同意仅覆盖上述范围的修复、验证、部署、必要重启与失败恢复。与 Telegram 共用同一决定。</p>
+      <div className="om-actions">
+        {(["approve","defer","reject"] as const).map(decision=>
+          <button key={decision} disabled={busy || decision==="defer" && r.status==="deferred"}
+            onClick={()=>void decide(decision)}>
+            {{approve:"同意修复并部署",defer:"暂缓",reject:"拒绝"}[decision]}</button>)}
+      </div></div>}
   </section>;
 }
 
@@ -128,15 +137,8 @@ export function Progress({m,work:w,act,busy}:{m:Mandate;work:Work;act:(data:Reco
       <PageList items={w.recall.items} render={k=><div className="om-mini" key={k.ref}><small>{k.source} · {stamp(k.at)}</small><p>{k.text}</p></div>}/>
     </details>}
     {w.native && <a href={thread(w.native.botId,w.native.threadId)}>{w.native.engine?"CLI 任务":"智能体任务"} · {w.native.selection.model} · {state(w.native.status)}</a>}
-    {w.repair && <Repair change={w.repair}/>}
-    {w.repair && ["pending","deferred"].includes(w.repair.status) && m.status!=="closed" && <div>
-      <p>大总管请示 · 同意仅覆盖上述范围的修复、验证、部署、必要重启与失败恢复。与 Telegram 共用同一决定。</p>
-      <div className="om-actions">
-        {(["approve","defer","reject"] as const).map(decision=>
-          <button key={decision} disabled={busy || decision==="defer" && w.repair?.status==="deferred"}
-            onClick={()=>void act({action:"repair",work:w.repair!.id,decision})}>
-            {{approve:"同意修复并部署",defer:"暂缓",reject:"拒绝"}[decision]}</button>)}
-      </div></div>}
+    {w.repair && <Repair change={w.repair} busy={busy} decide={m.status==="closed"?undefined:
+      decision=>act({action:"repair",work:w.repair!.id,decision})}/>}
     <div className="om-actions">
       {w.stage && ["program","skill","intelligence"].includes(w.stage) && <a href={"#lab?kind="+w.stage+"&row="+w.id}>研究室 · 查看{task}</a>}
       {w.parent && <a href={workLink(w.parent)}>上级工作</a>}

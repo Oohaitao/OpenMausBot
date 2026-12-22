@@ -181,21 +181,21 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
   }
 
   // Poll only the pool log between regular scans. Keep the market scan clock independent.
-  async function scan(m:Mandate,now:number) {
+  async function scan(m:Mandate,now:number,signalsOnly=false) {
     const revision=current(m),context=revision.profile.market,view=latest(m);
     if(!context || !m.owner || m.status!=="active" || !view || m.domain!=="investment" ||
        m.work.find(w=>w.id===view.work)?.once || (revision.profile.until && revision.profile.until<=now))return;
-    const busy=()=>m.work.some(w=>!w.stage && (w.state==="running" ||
+    const busy=()=>!signalsOnly && m.work.some(w=>!w.stage && (w.state==="running" ||
       w.state==="ready" && (w.retryAfter??0)<=now && (!w.wake || w.once || w.revisit || w.scenario) ||
       w.once && w.trigger!=="ask" && w.state==="blocked"));
     if(busy())return;
-    await reviewSignals(m,now);
+    if(!signalsOnly)await reviewSignals(m,now);
     if(m.status!=="active" || current(m)!==revision || busy())return;
     const prior=m.scan,last=prior?.at??view.at;
     const seconds=Math.max(300,context.interval);
-    const wake=m.work.find(w=>w.state==="ready" && !w.stage && w.wake && !w.snapshot && !w.dependency && !w.dependencies?.length);
+    const wake=signalsOnly?undefined:m.work.find(w=>w.state==="ready" && !w.stage && w.wake && !w.snapshot && !w.dependency && !w.dependencies?.length);
     const samePeriod=wake?.hit && wake.wakeScope?.interval===context.interval && wake.hit.close_at*1000>last;
-    const due=(samePeriod || now>=last+seconds*1000) && (prior?.retryAfter??0)<=now;
+    const due=!signalsOnly && (samePeriod || now>=last+seconds*1000) && (prior?.retryAfter??0)<=now;
     const defaults=host.defaults(),listVersion=defaults?.tradeListRevision??0;
     const changed=()=>m.status!=="active" || current(m).version!==revision.version || m.scan!==prior ||
       (host.defaults()?.tradeListRevision??0)!==listVersion || !!host.settingsError?.() || busy();

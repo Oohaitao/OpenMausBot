@@ -112,7 +112,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
   const host: Host={...api, defaults,settingsError:()=>settingsProblem};
   const knowledge=knowledgeBase(ledger,client,host);
   host.checkMemory=knowledge.checkMemory;
-  const repair=createRepairs(ledger,host,(m:Mandate):void=>{void runtime.pump(m);});
+  const repair=createRepairs(ledger,host,(m:Mandate):void=>{void runtime.pump(m);},owner);
   const runtime=runner(ledger,host,knowledge,repair);
   const list=()=>ledger.all().filter(m=>m.owner===owner() || (m.owner===undefined && m.domain!=="investment"));
   const tool=<T>(name:string,data?:object)=>{
@@ -143,7 +143,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     }
     return {agents,collaborators,models:host.models(),
       channels,defaults:saved,settingsError:settingsProblem,
-      memory:knowledge.state(),mandates:summaries};
+      memory:knowledge.state(),mandates:summaries,hostRepairs:repair.hostChanges()};
   };
   async function checkScope(scope?:Profile["market"]) {
     if (!scope) return;
@@ -522,6 +522,10 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     }
     try {
       if(kind==="requests" && method==="POST")return json(res,201,await submit(await readBody(req)));
+      if(kind==="repairs" && method==="POST" && key){
+        const {decision,event}=z.object({decision:z.enum(["approve","defer","reject"]),event:z.string().min(1)}).parse(await readBody(req));
+        return json(res,200,{result:repair.hostDecision(key,decision,event)});
+      }
       if(kind==="efficiency" && method==="GET")return json(res,200,efficiency(investments()));
       if(kind==="trading" && method==="GET")return json(res,200,desk(true));
       if(kind==="signal-links" && method==="POST"){

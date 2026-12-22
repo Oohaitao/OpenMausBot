@@ -483,4 +483,4 @@ export type Efficiency = {
   groups:{source:string;instance?:string;model:string;trigger:string;requests:number;reported:number;input:number;output:number;cached:number|null}[];
   opportunities:string[];
 };
-export type Desk = { settingsError?:string; agents: AgentChoice[]; collaborators?: AgentChoice[]; models: InferenceChoice[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: InvestmentDefaults };
+export type Desk = { hostRepairs?:import("./telegram.ts").RepairChange[]; settingsError?:string; agents: AgentChoice[]; collaborators?: AgentChoice[]; models: InferenceChoice[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: InvestmentDefaults };

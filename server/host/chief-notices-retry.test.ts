@@ -48,6 +48,22 @@ function fixture(over: Partial<ChiefNoticeDeps> = {}) {
 }
 
 describe("why a Chief's retry of a teammate's thread is refused", () => {
+  it("returns only the outstanding person request to its original route after a host repair",async()=>{
+    const hostIncident=vi.fn((_event:import("./repair-coordination.ts").HostIncident)=>true),continueRequest=vi.fn(async()=>{});
+    const f=fixture({hostIncident,continueRequest});
+    f.store.appendMessage("ada-main",{id:"ask",role:"user",kind:"text",text:"private request"});
+    f.notices.reportIncident({kind:"failed",bot:f.ada as never,threadId:"ada-main",detail:"spawn EAGAIN"});
+    const event=hostIncident.mock.calls[0][0];
+    expect(event).toMatchObject({fault:"process_start",request:"ask",thread:"ada-main"});
+    expect(JSON.stringify(event)).not.toContain("private request");
+    await f.notices.hostRecovery.resume(event);
+    expect(continueRequest).toHaveBeenCalledOnce();
+    f.store.appendMessage("ada-main",{role:"bot",kind:"text",requestMessageId:"ask",turnSucceeded:true});
+    expect(f.notices.hostRecovery.inspect(event)).toBe("completed");
+    f.store.appendMessage("ada-main",{id:"later",role:"user",kind:"text"});
+    expect(f.notices.hostRecovery.inspect(event)).toBe("inactive");
+  });
+
   it("keeps a direct provider failure with its caller, without starting a retry or a Chief conversation", () => {
     const f = fixture();
     f.store.appendMessage("ada-main", { role: "user", kind: "text", text: "Explain compound interest." });

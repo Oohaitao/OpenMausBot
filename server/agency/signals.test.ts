@@ -41,6 +41,19 @@ it("coalesces two pool hits before the regular close and persists the receipts a
   expect(tool).toHaveBeenLastCalledWith(1,"signal-events",expect.objectContaining({cursor:5}));
 });
 
+it("records a live alert during long research without changing its snapshot or advancing the full scan",async()=>{
+  const {m,tool,events,scan}=setup();
+  m.work.push({...m.work[0],id:"research",state:"running",snapshot:"frozen"});
+  await scan(m,at+910000,true);
+  expect(tool.mock.calls.map(c=>c[1])).toEqual(["signal-events"]);
+  expect(m.work[1]).toMatchObject({state:"running",snapshot:"frozen"});
+  expect(m.work[1].scanEvents).toBeUndefined();
+  expect(m.work[2]).toMatchObject({trigger:"signal",state:"ready",scanEvents:events});
+  expect(m.scan?.at).toBe(at);
+  await scan(m,at+920000,true);
+  expect(m.work).toHaveLength(3);
+});
+
 it("keeps a current signal independent of a research-only topic review",async()=>{
   const {m,scan,events}=setup();
   m.work.push({...m.work[0],id:"review",state:"ready",topic:"unrelated",observationOnly:true,

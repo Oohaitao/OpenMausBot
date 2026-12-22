@@ -7099,8 +7099,9 @@ function runtimeWorkPending(threadId: string): boolean {
 }
 
 let reportHostIssue: import("./agency/repair.ts").Repairs["hostIncident"] | undefined;
-const { reportIncident, incidentRefused, retryThread } = createChiefNotices({
-  hostIncident:event=>reportHostIssue?.(event)??false,
+const { reportIncident, incidentRefused, retryThread, hostRecovery } = createChiefNotices({
+  hostIncident:event=>!CLOUD_TEAM && (reportHostIssue?.(event)??false),
+  held:agent=>botHolds.held(agent),
   store, notify, threadBusy, botAtThreadCapacity, startTurn, quietThread: (_botId, threadId) => proactive.fence.confines(threadId) || botApiThread(threadId), privateThread: (threadId) => teamHost.ownTurn(threadId), confined: outsideLineage.confinedWork, threadLanguage,
   assignerOf: (threadId) => coordinator.assignerOf(threadId), failedRequester: (threadId) => failedRequester(coordinator, threadId),
   threadSettling: (threadId) => settlingTurns.has(threadId), threadQueued: (botId, threadId) => queuedThreadPosition(botId, threadId) !== null,
@@ -12542,7 +12543,7 @@ const {host:investmentHost,planInvestmentExecution}=investmentRuntime({
   checkBudget:()=>assertWithinBudget(cfg,DATA_DIR),
   bookUsage:(row,reported,thread)=>bookTurnUsage(row,reported,thread,{}),
 });
-const personal = agency(DATA_DIR,investmentHost,sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
+const personal = agency(DATA_DIR,{...investmentHost,hostRecovery},sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
   ()=>quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS));
 reportHostIssue=personal.repair.hostIncident;
 ROUTES.push(personal.route);

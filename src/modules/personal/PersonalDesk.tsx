@@ -5,6 +5,7 @@ import { get, Sheet } from "./common";
 import { Defaults, Edit } from "./Edit";
 import { productName } from "./Universe";
 import { Details } from "./Details";
+import { Repair } from "./WorkTrack";
 import { Laboratory } from "./Laboratory";
 import "./desk.css";
 import { Trading } from "./Trading";
@@ -106,6 +107,10 @@ export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
   </div></header>
   <main id="desk-content" tabIndex={-1}>{!sheet && errorBox}
     {!desk && !error && <p role="status">读取账户目录…</p>}
+    {desk?.hostRepairs?.filter(c=>key==="repairs" || c.status==="pending" || c.status==="deferred").map(c=>
+      <details key={c.id} open={key==="repairs"}><summary className="tx-request">
+        大总管 · {c.status==="pending"?"待本人决定":c.status==="deferred"?"已暂缓":"宿主维修"} · {c.problem}
+      </summary><Repair change={c} busy={busy} decide={decision=>send("repairs/"+c.id,{decision})}/></details>)}
     {desk?.mandates.flatMap(entry=>entry.pendingRepairs?.map(r=><a key={r.id} className="tx-request" href={"#"+entry.id+"?tab=work&work="+r.id}>
       大总管待批自愈 · {r.problem}　查看并处理 →</a>)??[])}
     {signals && <div className="tx-collection tx-signals">

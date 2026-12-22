@@ -301,7 +301,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       if(m.work.some(w=>w.state==="ready" && canRun(m,w)))await pump(m);
       return;
     }
-    if (active.has(m.id)) return;
+    if (active.has(m.id))return observations.scan(m,now,true);
     if (p.reserveUntil && p.reserveUntil<=now && !(m.work.some(w=>w.event==="reserve-expired:"+current(m).version))) {
       const next=enqueue(m,"reserve-expired:"+current(m).version,"现金预留期限结束，请复核剩余约束");
       if (m.domain==="life") {next.state="done";next.finished=now;}
@@ -317,7 +317,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       !w.dependency && !w.dependencies?.length && ["accepted","running"].includes(w.native.status))w.state="ready";
     await checkWakes(m,now);
     await observations.scan(m,now);
-    await pump(m);
+    // 推理期间保留信号游标检查。工作仍由同一 pump 串行提交。
+    void pump(m).catch(()=>console.warn("Mandate work failed",m.id));
   }
 
   function start() {

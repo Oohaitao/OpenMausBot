@@ -5,6 +5,7 @@ import { z } from "zod";
 import { canRun, currentDecision, disciplines, sources, styles, type Attachment, type Mandate, type Profile, type Receipt, type Summary, type Work } from "../../shared/agency.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
+import type { HostIssues } from "../host/repair-coordination.ts";
 
 export const id = () => randomUUID();
 export const selection = z.object({
@@ -35,7 +36,7 @@ export const current = (m: Mandate) => m.revisions.at(-1)!;
 export const latest = currentDecision;
 export const unresolved = (w: Work) => !["done","cancelled"].includes(w.state);
 
-export function receipt(m: Mandate, w: Work, row: Omit<Receipt,"id"|"at"|"work">) {
+export function receipt(m: Pick<Mandate,"receipts">, w: Work, row: Omit<Receipt,"id"|"at"|"work">) {
   const item: Receipt = { ...row, id: id(), at: Date.now(), work: w.id };
   m.receipts.push(item);
   return item;
@@ -93,7 +94,20 @@ export function newLedger(dataDir: string) {
     for(const k of m.knowledge)if(k.state==="pending")k.state="unconfirmed";
     entries.set(m.id, m);
   }
-  function save(m: Mandate) {
+  let host:HostIssues|undefined;
+  const hostPath=(owner:number)=>join(dataDir,"host-repairs-"+owner+".json");
+  function hostIssues(owner:number):HostIssues{
+    if(host?.owner===owner)return host;
+    const file=hostPath(owner);
+    host=existsSync(file)?JSON.parse(readFileSync(file,"utf8")) as HostIssues:
+      {domain:"host",id:"repairs",owner,recent:[],work:[],receipts:[]};
+    return host;
+  }
+  function save(m: Mandate|HostIssues) {
+    if(m.domain==="host"){
+      writeFileAtomic(hostPath(m.owner),JSON.stringify(m),{mode:0o600});
+      return;
+    }
     m.updated = Date.now();
     writeFileAtomic(join(root, m.id+".json"), JSON.stringify(m), { mode: 0o600 });
     entries.set(m.id, m);
@@ -128,6 +142,6 @@ export function newLedger(dataDir: string) {
       tasks: m.work.length, questions: m.questions.filter(q=>!q.disposition).length };
   }
   const persisted=(key:string):Mandate=>JSON.parse(readFileSync(join(root,key+".json"),"utf8"));
-  return { all, save, summary, artifact, read, persisted, get: (key: string) => entries.get(key) };
+  return { all, save, summary, artifact, read, persisted, hostIssues, get: (key: string) => entries.get(key) };
 }
 export type Ledger = ReturnType<typeof newLedger>;

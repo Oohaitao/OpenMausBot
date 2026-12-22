@@ -1,7 +1,8 @@
 import {expect,it,vi} from "vitest";
 import {investmentMode,type Mandate,type Observation,type Work} from "../../shared/agency.ts";
 import {professionalFailure} from "../drivers/openai-professional.ts";
-import {repairOutcome} from "../host/repair-coordination.ts";
+import {createRepairs} from "./repair.ts";
+import {repairOutcome,type HostIssues} from "../host/repair-coordination.ts";
 import {createInferenceBreaker} from "./inference-breaker.ts";
 import {marketWakes} from "./market-wakes.ts";
 import {changedPremise,formalWork} from "./live.ts";
@@ -107,6 +108,29 @@ it("batches compatible triggers, preserves unrelated questions and never release
     expect.objectContaining({work:"0",match:false}),expect.objectContaining({work:"1",match:false})]}));
   expect(m.work[0].hit).toMatchObject(hit);
   expect(m.knowledge[0].reviewRequired).toBe("e");
+});
+
+it("shares one decision for repeated native failures without opening an investment mandate or replaying work",async()=>{
+  const book:HostIssues={id:"repairs",domain:"host",owner:1,recent:[],work:[],receipts:[]};
+  const ledger={hostIssues:()=>book,all:()=>[],save:vi.fn(),artifact:vi.fn(()=>"e")};
+  const resume=vi.fn(async()=>{}),notice=vi.fn(()=>({status:"sent",message:1})),native=vi.fn();
+  const host={available:()=>true,hostRecovery:{inspect:()=>"ready",resume},native,repairHost:()=>({notice})};
+  const service=createRepairs(ledger as never,host as never,vi.fn(),()=>1);
+  const event={agent:"agent",thread:"thread",fault:"process_start" as const,at:1,request:"ask"};
+  expect(service.hostIncident(event)).toBe(false);
+  expect(service.hostIncident({...event,at:2})).toBe(true);
+  const [change]=service.hostChanges();
+  expect(change.incident?.count).toBe(2);expect(change.refs).toHaveLength(2);
+  expect(notice).toHaveBeenCalledOnce();expect(native).not.toHaveBeenCalled();
+  service.hostDecision(change.id,"defer","web");
+  expect(service.hostIncident({...event,at:3})).toBe(true);
+  expect(service.hostChanges()).toHaveLength(1);expect(notice).toHaveBeenCalledOnce();
+  expect(change.status).toBe("deferred");expect(resume).not.toHaveBeenCalled();
+  change.status="restored";change.notification={status:"sent"};
+  service.tick();service.tick();
+  const restart=createRepairs(ledger as never,host as never,vi.fn(),()=>1);
+  restart.tick();
+  expect(resume).toHaveBeenCalledOnce();expect(native).not.toHaveBeenCalled();
 });
 
 it("restores provider backoff, admits only one probe and separates business and delivery outcomes",()=>{

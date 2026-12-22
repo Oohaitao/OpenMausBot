@@ -1,5 +1,6 @@
 import { hostFaultOf } from "../host-fault.ts";
-import type { HostIncident } from "./repair-coordination.ts";
+import type { HostIncident, HostRecovery } from "./repair-coordination.ts";
+import { requestNeedsInput } from "../guarded-requests.ts";
 import { classifyError } from "../drivers/retry.ts";
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import { admit } from "../admission.ts";
@@ -58,6 +59,7 @@ export interface ChiefNoticeDeps {
   /** The incident turns a Chief may start in an hour, across threads (OMB_CHIEF_INCIDENT_TURNS_PER_HOUR by default). */
   chiefTurnsPerHour?(): number;
   hostIncident?(event:HostIncident):boolean;
+  held?(agent:string):boolean;
   now?(): number;
   /** A Team Cloud: a notice reaches a Chief only when the conversation's asks are its person's (a member's private chat
    * is theirs alone), into a notices chat of that person's own. */
@@ -292,7 +294,15 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     const task = store.taskByThread(bot.id, threadId);
     if(deps.hostIncident && !deps.privateThread?.(threadId) && !deps.confined?.(threadId)){
       const fault=hostFaultOf(input.failure??input.detail,input.facts?.stopReason);
-      if(fault && deps.hostIncident({agent:bot.id,thread:threadId,fault,at:Date.now()}))return;
+      if(fault){
+        const direct=task && !task.professionalTask && !task.nativeExecution && !task.outside && !task.private &&
+          !task.archivedAt && !task.closedBy && !task.routineRunId && !task.openedBy && !store.groupByThread(threadId);
+        const original=direct && (input.kind==="failed" || input.kind==="could-not-start") &&
+          store.activePath(threadId).findLast(line=>line.role==="user");
+        const request=original && !original.requestCancelled && !original.peerAsk?original.id:undefined;
+        if(deps.hostIncident({agent:bot.id,thread:threadId,fault,at:Date.now(),request,
+          route:request?JSON.stringify(task?.modelSelection??bot.modelSelection):undefined}))return;
+      }
     }
     if (deps.assignerOf(threadId)) return;
     const group = store.groupByThread(threadId);
@@ -340,5 +350,25 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     });
   }
 
-  return { reportIncident, incidentRefused, retryRefusal, retryThread };
+  const hostRecovery:HostRecovery={
+    inspect(event){
+      const {agent,thread,request}=event,bot=store.bot(agent),task=store.taskByThread(agent,thread);
+      if(!bot || !task || !request || task.archivedAt || task.closedBy || task.private || task.outside ||
+         task.professionalTask || task.nativeExecution || task.openedBy || task.routineRunId ||
+         deps.quietThread?.(agent,thread) || deps.confined?.(thread) || deps.privateThread?.(thread) ||
+         JSON.stringify(task.modelSelection??bot.modelSelection)!==event.route)return "inactive";
+      const path=store.activePath(thread),original=path.findLast(line=>line.role==="user");
+      if(!original || original.id!==request || original.requestCancelled || original.peerAsk)return "inactive";
+      const after=path.slice(path.indexOf(original)+1);
+      if(after.some(line=>line.turnSucceeded && (!line.requestMessageId || line.requestMessageId===request)))return "completed";
+      if(after.some(requestNeedsInput) || deps.held?.(agent))return "inactive";
+      return deps.threadBusy(agent,thread) || deps.threadQueued?.(agent,thread)?"busy":"ready";
+    },
+    async resume(event){
+      const bot=store.bot(event.agent),chief=store.bots.find(b=>b.chiefOfStaff && !b.hidden && !b.movedTo && !b.home);
+      if(!bot || !chief || hostRecovery.inspect(event)!=="ready")throw new Error("原会话不再等待接续");
+      await retryThread({bot,chief,threadId:event.thread,unattended:true,automatic:true});
+    },
+  };
+  return { reportIncident, incidentRefused, retryRefusal, retryThread, hostRecovery };
 }
