@@ -1,6 +1,10 @@
 import sys
 import unittest
+from collections import OrderedDict
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -9,10 +13,10 @@ if str(BACKEND_DIR) not in sys.path:
 from services.news_publication import _dedupe_source_ids, _schema, _normalize_digest
 from services.news_memory_outbox import _macro_fact
 from services.news_factor_evidence import news_factor_asof
-from types import SimpleNamespace
 from investment.discovery import _macro_events
-from unittest.mock import MagicMock, patch
 from services.news.rss_adapter import FeedIssue, RSSAdapter
+from services.news.base import NewsItem
+from services.news_collection import _store
 
 
 def _contains_key(node, target):
@@ -45,6 +49,30 @@ class TestNewsPublicationSchema(unittest.TestCase):
                 with self.assertRaisesRegex(FeedIssue, "dns"):
                     fetch(other, ip)
             get.assert_called_once()
+
+    @patch("services.news_collection._mirrored", new_callable=OrderedDict)
+    @patch("services.news_collection.get_clickhouse_client")
+    @patch("services.news_collection.write_engine")
+    def test_repeated_feed_only_mirrors_changes_and_retries_unconfirmed_versions(self, engine, client, cache):
+        items = [NewsItem("News", "https://example.org/" + str(i)) for i in range(2)]
+        rows = [dict(source_url=a.source_url, source_domain=a.source_domain, published_at=datetime.now(timezone.utc),
+                     title=a.title, summary="", symbols=None, sentiment=None, ai_summary=None, sentiment_source=None)
+                for a in items]
+        query = engine.return_value.begin.return_value.__enter__.return_value.execute
+        query.return_value.mappings.return_value = rows
+        insert = client.return_value.insert
+        self.assertEqual(_store(items + items, {}), 0)
+        self.assertEqual(len(insert.call_args.args[1]), 2)
+        _store(items, {})
+        self.assertEqual((query.call_count, insert.call_count), (2, 1))
+        rows[1].update(ai_summary="新分类", sentiment_source="ai")
+        insert.side_effect = [TimeoutError(), None]
+        with self.assertRaises(TimeoutError):
+            _store(items, {})
+        _store(items, {})
+        self.assertEqual((insert.call_count, len(insert.call_args.args[1])), (3, 1))
+        self.assertEqual(insert.call_args.args[1][0][-3], "新分类")
+        self.assertEqual(len(cache), 2)
 
     def test_macro_release_and_shared_lesson_are_bound_to_public_evidence(self):
         conn = MagicMock()

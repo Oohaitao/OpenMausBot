@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from functools import cache
 from hashlib import sha256
@@ -13,6 +14,7 @@ from sqlalchemy import create_engine, text
 
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine, source_pool_options
+from services.evidence_hash import digest
 from services.news.registry import get_adapter
 from services.news.rss_adapter import DEFAULT_FEEDS
 
@@ -73,8 +75,12 @@ def _configuration():
     return values.get('news_collector_enabled', True) is True, feeds, values.get('news_symbol_keywords', KEYWORDS), sorted(watchlist)
 
 
+# 仅缓存单个新闻进程已成功同步的版本。重启后用订阅源当前批次重新核对。
+_mirrored = OrderedDict()
+
+
 def mirror_news(rows):
-    records = []
+    records, pending = [], {}
     for row in rows:
         published = row['published_at'] or row['fetched_at']
         if published is None:
@@ -83,28 +89,49 @@ def mirror_news(rows):
         key = sha256(row['source_url'].encode()).hexdigest()
         symbols = article_symbols(row['symbols'])
         sentiment = {'bullish': 1., 'bearish': -1., 'neutral': 0.}.get(row['sentiment'])
-        records.append((key, published, published, row['source_domain'], row['source_url'], key, row['title'],
-                        row['summary'] or '', symbols, [], sentiment, 'unknown',
-                        row['ai_summary'] or '', row['sentiment_source'] or '', time.time_ns()))
+        fields = (row['source_domain'], row['source_url'], key, row['title'], row['summary'] or '',
+                  symbols, [], sentiment, 'unknown', row['ai_summary'] or '', row['sentiment_source'] or '')
+        version = digest([published.isoformat(), *fields])
+        if pending.get(key, _mirrored.get(key)) == version:
+            if key in _mirrored:
+                _mirrored.move_to_end(key)
+            continue
+        records.append((key, published, published, *fields, time.time_ns()))
+        pending[key] = version
     if records:
         get_clickhouse_client().insert('market_news', records, column_names=[
             'news_id', 'event_time', 'published_at', 'source', 'url', 'url_hash', 'title', 'content', 'symbols',
             'categories', 'sentiment_score', 'impact_level', 'ai_summary', 'sentiment_source', 'version',
         ])
+        for key, version in pending.items():
+            _mirrored[key] = version
+            _mirrored.move_to_end(key)
+        while len(_mirrored) > 2048:
+            _mirrored.popitem(last=False)
 
 
 def _store(items, keywords, *, refresh_calendar=False):
-    keys, inserted = set(), 0
+    articles = {}
+    for item in items:
+        url = urlsplit(item.source_url)
+        if url.scheme not in ('http', 'https') or not url.hostname or url.username or url.password:
+            continue
+        domain = (item.source_domain or url.hostname).lower()[:255]
+        articles.setdefault((domain, item.source_url), item)
+    if not articles:
+        return 0
+    inserted = 0
     with write_engine().begin() as connection:
-        for item in items:
-            url = urlsplit(item.source_url)
-            if url.scheme not in ('http', 'https') or not url.hostname or url.username or url.password:
+        # 复用原有唯一键。每源一次取回当前事实，包括已分类或上次同步失败的旧稿。
+        known = connection.execute(text(f'''
+            SELECT {NEWS_FIELDS} FROM news_articles
+            WHERE source_domain = ANY(:domains) AND source_url = ANY(:urls)
+        '''), {'domains': list({key[0] for key in articles}), 'urls': [key[1] for key in articles]}).mappings()
+        rows = {(row['source_domain'], row['source_url']): row for row in known}
+        for key, item in articles.items():
+            if key in rows and not refresh_calendar:
                 continue
-            domain = (item.source_domain or url.hostname).lower()
-            key = (domain, item.source_url)
-            if key in keys:
-                continue
-            keys.add(key)
+            domain, _ = key
             item_text = f'{item.title} {item.summary}'.casefold()
             symbols = item.symbols or [
                 symbol for symbol, words in keywords.items()
@@ -120,18 +147,17 @@ def _store(items, keywords, *, refresh_calendar=False):
                      sentiment_source, image_url, raw_data, classified)
                 VALUES (:domain, :url, :title, :summary, :published, :symbols, :sentiment,
                         :sentiment_source, :image_url, :raw_data, :classified)
-                ON CONFLICT (source_domain, source_url) {on_conflict}
-            '''), {'domain': domain[:255], 'url': item.source_url, 'title': item.title[:500],
+                ON CONFLICT (source_domain, source_url) {on_conflict} RETURNING {NEWS_FIELDS}
+            '''), {'domain': domain, 'url': item.source_url, 'title': item.title[:500],
                    'summary': (item.summary or '')[:2000], 'published': published.replace(tzinfo=None),
                    'symbols': json.dumps(symbols) if symbols else None, 'sentiment': item.sentiment,
                    'sentiment_source': item.sentiment_source or ('keyword' if symbols else None),
-                   'image_url': item.image_url, 'raw_data': item.raw_data, 'classified': bool(symbols and item.sentiment)})
-            if result.rowcount:
+                   'image_url': item.image_url, 'raw_data': item.raw_data,
+                   'classified': bool(symbols and item.sentiment)}).mappings().one_or_none()
+            if result is not None:
+                rows[key] = result
                 inserted += 1
-        rows = [connection.execute(text(f'''
-            SELECT {NEWS_FIELDS} FROM news_articles WHERE source_domain = :domain AND source_url = :url
-        '''), {'domain': domain[:255], 'url': url}).mappings().one() for domain, url in sorted(keys)]
-    mirror_news(rows)
+    mirror_news(rows[key] for key in sorted(articles) if key in rows)
     return inserted
 
 
