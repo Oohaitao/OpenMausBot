@@ -189,13 +189,16 @@ def _news(conn, eligible, args, historical, open_scope):
     return list(clusters.values())
 
 
-def _macro_events(conn, owner, eligible, start, through):
+def macro_rows(conn, owner, start, through):
     """Use the release time of the signed-off digest, never the much earlier article time."""
-    rows = conn.execute(text("""
+    return list(conn.execute(text("""
         SELECT id, available_at, summary, facts FROM macro_digest_versions
         WHERE owner_id=:owner AND available_at>:start AND available_at<=:through
         ORDER BY available_at, id
-    """), dict(owner=owner, start=start, through=through)).mappings()
+    """), dict(owner=owner, start=start, through=through)).mappings())
+
+
+def macro_events(rows, eligible, through):
     result = {}
     for row in rows:
         summary = row["summary"]
@@ -376,7 +379,7 @@ def scan(conn, catalog, group, settings, after, through, *, public, portfolio=No
         if owner is not None:
             try:
                 with conn.begin_nested():
-                    events.extend(_macro_events(conn, owner, news_products, start, through))
+                    events.extend(macro_events(macro_rows(conn, owner, start, through), news_products, through))
             except SQLAlchemyError:
                 gaps.append("正式宏观情报暂不可读")
         try:

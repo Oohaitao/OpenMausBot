@@ -13,7 +13,7 @@ if str(BACKEND_DIR) not in sys.path:
 from services.news_publication import _dedupe_source_ids, _schema, _normalize_digest
 from services.news_memory_outbox import _macro_fact
 from services.news_factor_evidence import news_factor_asof
-from investment.discovery import _macro_events
+from investment.discovery import macro_events, macro_rows
 from services.news.rss_adapter import FeedIssue, RSSAdapter
 from services.news.base import NewsItem
 from services.news_collection import _store
@@ -80,7 +80,7 @@ class TestNewsPublicationSchema(unittest.TestCase):
                    facts=[dict(id="7", source="agency", title="CPI", url="https://example.org/7",
                                published_at=125, available_at=167, symbols=["BTC"])])
         conn.execute.return_value.mappings.return_value = [row, row]
-        item, = _macro_events(conn, 1, {"BTCUSDT": {"base": "BTC"}}, 200, 400)
+        item, = macro_events(macro_rows(conn, 1, 200, 400), {"BTCUSDT": {"base": "BTC"}}, 400)
         self.assertEqual((item["at"], item["available_at"], item["products"]), (125, 333, ["BTCUSDT"]))
         self.assertEqual(item["related"][0]["available_at"], 167)
         payload = {"summary": dict(lesson="核对发布时间", account="private")}

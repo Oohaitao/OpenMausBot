@@ -42,6 +42,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     if(w.scanEvents?.some(e=>e.kind==="signal" && e.trigger_value?.wake) &&
       !decision.uses.some(u=>u.ref==="trigger" && u.use!=="cite" && u.reason.trim()))
       throw new AnswerIssue("reference","请在 uses 中对 trigger 明确采纳或拒绝，并说明触发窗口与反证",["trigger"]);
+    if(known.has("trigger.news") && w.scanEvents?.some(e=>e.kind==="news" && e.source==="情报负责人") &&
+      !decision.uses.some(u=>u.ref==="trigger.news" && u.use!=="cite" && u.reason.trim()))
+      throw new AnswerIssue("reference","请单列 trigger.news，说明采纳或拒绝哪项宏观事实及对课题的影响。行情和历史信号另列依据",["trigger.news"]);
     // A one-off observation can conclude "wait" without subscribing the owner.
     if(!w.once && !w.revisit && !w.scenario && decision.next.kind==="none" && ["wait","unresolved"].includes(action))
       throw new AnswerIssue("format","等待时需要下次核查条件");

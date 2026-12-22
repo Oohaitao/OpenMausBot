@@ -186,7 +186,7 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     ledger.save(m);
   }
 
-  // Poll only the pool log between regular scans. Keep the market scan clock independent.
+  // 正式报告和信号池共用现有轻量入口，各自推进位置，不改变完整巡查时钟。
   async function scan(m:Mandate,now:number,signalsOnly=false) {
     const revision=current(m),context=revision.profile.market,view=latest(m);
     if(!context || !m.owner || m.status!=="active" || !view || m.domain!=="investment" ||
@@ -205,22 +205,26 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     const defaults=host.defaults(),listVersion=defaults?.tradeListRevision??0;
     const changed=()=>m.status!=="active" || current(m).version!==revision.version || m.scan!==prior ||
       (host.defaults()?.tradeListRevision??0)!==listVersion || !!host.settingsError?.() || busy();
-    let cursor=m.signalCursor??0;
-    let signals:DiscoveryEvent[]=[];
-    if(context.include.includes("signals") && !host.settingsError?.()){
+    let cursor=m.signalCursor??0,macroAt=prior?.macroAt;
+    const watchSignals=context.include.includes("signals"),watchNews=context.include.includes("news");
+    let updates:DiscoveryEvent[]=[];
+    if((watchSignals || watchNews) && !host.settingsError?.()){
       try {
-        const pulse=await host.tool<{cursor:number;events:DiscoveryEvent[];as_of:number}>(m.owner,"signal-events",{
-          pool:context.pool,products:context.products,trade_list:defaults?.tradeList??[],
+        const pulse=await host.tool<{cursor:number;events:DiscoveryEvent[];as_of:number;macro_at?:number}>(m.owner,"signal-events",{
+          pool:context.pool,products:context.products,trade_list:defaults?.tradeList??[],signals:watchSignals,
+          ...(watchNews?{macro_after:Math.floor(Math.max(last,macroAt??0)/1000),held_products:prior?.portfolio?.products??[]}:{}),
           cursor,since:Math.floor(Math.max(revision.at,m.signalSince??0)/1000)});
         if(changed())return;
-        signals=pulse.events.filter(e=>e.kind==="signal" && e.trigger_value?.wake && e.available_at<=pulse.as_of);
-        cursor=pulse.cursor;
+        updates=pulse.events.filter(e=>e.available_at<=pulse.as_of &&
+          (watchSignals && e.kind==="signal" && e.trigger_value?.wake || watchNews && e.kind==="news" && e.source==="情报负责人"));
+        if(watchSignals)cursor=pulse.cursor;
+        if(watchNews && pulse.macro_at && pulse.macro_at<=pulse.as_of)macroAt=pulse.macro_at*1000;
       } catch {
         // Failure of the lightweight log read must not block a due account and market scan.
         if(!due)return;
       }
     }
-    if(!due && !signals.length && cursor===(m.signalCursor??0))return;
+    if(!due && !updates.length && cursor===(m.signalCursor??0) && macroAt===prior?.macroAt)return;
     let result:Discovery|undefined,problem:string|undefined;
     if(due){
       try {
@@ -231,13 +235,15 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     if(changed())return;
     const seen=new Set(prior?.seen??[]);
     const regular=result?[...changedFacts(result,prior),...result.events.filter(e=>e.kind!=="signal" && e.available_at<=result!.as_of)]:[];
-    const fresh=[...new Map([...signals,...regular].filter(e=>!seen.has(e.id)).map(e=>[e.id,e])).values()];
+    const fresh=[...new Map([...updates,...regular].filter(e=>!seen.has(e.id)).map(e=>[e.id,e])).values()];
+    const signals=fresh.filter(e=>e.kind==="signal"), news=fresh.filter(e=>e.kind==="news");
+    const macro=news.some(e=>e.source==="情报负责人");
     for(const item of fresh)seen.add(item.id);
     m.signalCursor=cursor;
     const summary=result?coverage(result)+" · "+fresh.length+" 条新线索":problem?"巡查未取到完整资料":prior?.summary??"等待常规巡查";
-    m.scan={...prior,...(result?observedState(result,prior):{}),at:result?result.as_of*1000:last,
+    m.scan={...prior,...(result?observedState(result,prior):{}),macroAt,at:result?result.as_of*1000:last,
       revision:listVersion,seen:[...seen].slice(-500),lastEvent:fresh.length?now:prior?.lastEvent,
-      summary:signals.length?"盘中信号 · "+signals.map(e=>e.title).join("、"):summary,
+      summary:signals.length?"盘中信号 · "+signals.map(e=>e.title).join("、"):macro?"宏观情报 · "+news.length+" 条新线索":summary,
       retryAfter:problem?now+Math.min(seconds,300)*1000:result?undefined:prior?.retryAfter,
       error:problem??(result?result.gaps.join("；")||undefined:prior?.error)};
     if(fresh.length){
@@ -245,18 +251,24 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
       if(!m.work.some(w=>w.event===event)){
         // Keep unrelated or historical research from absorbing a current position or signal alert.
         const focused=wake?.wake?.product;
+        // 有归属的课题只合并同一根收盘的行情事实。不同场所、修订、信号、持仓仍单独处理。
+        const hit=wake?.hit;
+        const sameClose=hit && wake.wakeScope?.pool===context.pool && wake.wakeScope.interval===context.interval &&
+          fresh.every(e=>e.kind==="market" && e.product===hit.product && e.source===hit.source &&
+            e.interval===context.interval && e.at===hit.close_at && e.available_at===hit.available_at);
         const compatible=wake && !wake.observationOnly && !wake.once && !wake.revisit && !wake.scenario &&
-          wake.revision===revision.version && !wake.topic && !wake.question &&
-          (!focused || fresh.every(e=>e.products.includes(focused)));
+          wake.revision===revision.version && (sameClose || !wake.topic && !wake.question &&
+          (!focused || fresh.every(e=>e.products.includes(focused))));
         const existing=compatible && wake.state==="ready"?wake:undefined;
-        const task=signals.length?"盘中信号池命中。核对数值、窗口和影响，说明采纳或拒绝的依据。":"新事实已到，请判断是否值得调查或影响了已有判断。无实质变化可安静等待。";
+        const task=signals.length?"盘中信号池命中。核对数值、窗口和影响，说明采纳或拒绝的依据。":
+          macro?"情报负责人已发布新报告。核对相关课题、报道时点与最新行情，说明是否改变判断。":
+          "新事实已到，请判断是否值得调查或影响了已有判断。无实质变化可安静等待。";
         const w=existing??enqueue(m,event,task,{trigger:signals.length?"signal":"scan",original:view.id});
         w.scanEvents=[...w.scanEvents??[],...fresh];
         if(!existing)question(m,w,w.task,w.original);
-        const news=fresh.filter(e=>e.kind==="news");
         if(news.length){
           const affected=new Set(news.flatMap(e=>e.products));
-          const keys=new Set(result?.universe.filter(p=>affected.has(p.id)).map(assetKey));
+          const keys=new Set(result?.universe?.filter(p=>affected.has(p.id)).map(assetKey));
           if(view.snapshot){
             const latestFacts=ledger.read<Observation>(view.snapshot);
             for(const item of latestFacts.instruments)if(affected.has(item.product.id))keys.add(assetKey(item.product));

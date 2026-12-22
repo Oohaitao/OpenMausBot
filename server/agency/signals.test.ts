@@ -14,7 +14,7 @@ function setup(){
     scan:{at,seen:[],revision:1}} as unknown as Mandate;
   const events=[4,5].map(n=>({id:"log-"+n,ref:String(n),kind:"signal",products:market.products,
     title:"pool-"+n,available_at:at/1000+5,trigger_value:{wake:true}}));
-  const tool=vi.fn(async(_:number,action:string)=>{
+  const tool=vi.fn(async(_:number,action:string):Promise<unknown>=>{
     if(action==="signal-events")return {cursor:5,events,as_of:at/1000+10};
     if(action==="catalog")return {products:[{id:"binance-btc",base:"BTC",symbol:"BTCUSDT",market:"CRYPTO"}],pools:[{id:"one",markets:["CRYPTO"]}]};
     if(action==="discover")return {as_of:at/1000+900,events,coverage:{},gaps:[],eligible:1,observed:1};
@@ -52,6 +52,48 @@ it("records a live alert during long research without changing its snapshot or a
   expect(m.scan?.at).toBe(at);
   await scan(m,at+920000,true);
   expect(m.work).toHaveLength(3);
+});
+
+it("links a released digest during research without reading the account or scheduling the same report twice",async()=>{
+  const {m,tool,scan}=setup();
+  m.revisions[0].profile.market!.include=["news"];
+  const story={id:"macro",kind:"news",source:"情报负责人",title:"新报告",ref:"r1",
+    products:["binance-btc"],at:at/1000-600,available_at:at/1000+5};
+  const pulse={cursor:0,events:[story],macro_at:story.available_at,as_of:at/1000+10};
+  tool.mockResolvedValueOnce(pulse);
+  await scan(m,at+10000,true);
+  expect(tool).toHaveBeenCalledExactlyOnceWith(1,"signal-events",expect.objectContaining({
+    signals:false,macro_after:at/1000}));
+  expect(m.scan).toMatchObject({at,macroAt:at+5000});
+  expect(m.work[1]).toMatchObject({trigger:"scan",scanEvents:[story]});
+  expect(m.receipts.at(-1)).toMatchObject({action:"情报影响核对",status:"linked"});
+  const restored=structuredClone(m);
+  restored.work[1].state="done";
+  tool.mockResolvedValueOnce({...pulse,events:[]}).mockResolvedValueOnce({products:[{id:"binance-btc",base:"BTC",market:"CRYPTO"}],pools:[{id:"one",markets:["CRYPTO"]}]})
+    .mockResolvedValueOnce({as_of:at/1000+900,events:[story],coverage:{},gaps:[],eligible:1,observed:1});
+  await scan(restored,at+900000);
+  expect(tool).toHaveBeenNthCalledWith(2,1,"signal-events",expect.objectContaining({macro_after:at/1000+5}));
+  expect(restored.work).toHaveLength(2);
+  expect(restored.scan?.at).toBe(at+900000);
+});
+
+it("folds only a matching market close into a pending topic before freezing its evidence",async()=>{
+  for(const version of ["same","later","other-source","signal"]){
+    const {m,tool,events,scan}=setup();
+    const product="binance-btc",close=at/1000+900;
+    const hit={product,source:"binance",close_at:close,available_at:close+4,observed:46561};
+    m.work.push({...m.work[0],id:"watch",state:"ready",topic:"t",question:"q",hit,
+      wake:{kind:"bar",product,reason:"本期收盘"},wakeScope:m.revisions[0].profile.market});
+    const event={id:"move",kind:"market",product,products:[product],source:version==="other-source"?"other":"binance",
+      at:close,available_at:close+(version==="later"?5:4),title:"成交量异动",interval:900};
+    tool.mockResolvedValueOnce({as_of:close+10,events:version==="signal"?events:[],cursor:0});
+    tool.mockResolvedValueOnce({products:[{id:product,base:"BTC",market:"CRYPTO"}],pools:[{id:"one",markets:["CRYPTO"]}]})
+      .mockResolvedValueOnce({events:[event],as_of:close+10,coverage:{},gaps:[],observed:1,eligible:1});
+    await scan(m,(close+10)*1000);
+    expect(m.work).toHaveLength(version==="same"?2:3);
+    expect(m.work[1].scanEvents).toEqual(version==="same"?[event]:undefined);
+    expect(m.work[1]).toMatchObject({hit,question:"q",topic:"t"});
+  }
 });
 
 it("keeps a current signal independent of a research-only topic review",async()=>{

@@ -72,6 +72,8 @@ function materialName(m:Mandate,ref:string) {
   if(ref==="collection")return "采集设置与数据覆盖";
   if(ref==="discovery")return "自主发现与覆盖范围";
   if(ref==="trigger")return "触发线索";
+  if(ref==="trigger.news")return "触发情报";
+  if(ref==="marketHit")return "到期行情条件";
   if(ref==="trigger.sources")return "情报原始链接";
   if(ref.startsWith("outcome:"))return "原判断与到期问题";
   if(ref==="signalHistory")return "同类信号和反例";

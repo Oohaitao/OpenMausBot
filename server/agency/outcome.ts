@@ -85,7 +85,9 @@ export function priorSignals(m:Mandate,w:Work,obs:Observation):SignalComparison[
           const other=prior.scanEvents?.find(e=>e.id===row.event)?.trigger_value;
           if(!other || other.rule_version!==hit.rule_version || other.source!==hit.source || other.regime!==hit.regime ||
              other.regime_period!==hit.regime_period || members(other)!==members(hit))continue;
-          const vote=prior.scanEvents?.length===1?v.uses.find(u=>u.ref==="trigger")?.use:undefined;
+          const separate=v.uses.some(u=>u.ref==="trigger.news");
+          const count=prior.scanEvents?.filter(e=>!separate || e.kind!=="news").length;
+          const vote=count===1?v.uses.find(u=>u.ref==="trigger")?.use:undefined;
           if(vote==="adopt")comparison.adopted++;
           else if(vote==="reject")comparison.rejected++;
           else comparison.joint++;

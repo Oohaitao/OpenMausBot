@@ -278,6 +278,16 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     });
   }
 
+  // Shared fact identity and report provenance use the same active, public inventory.
+  async function worldFacts(entity:string) {
+    const value=record.parse(await call("recall",{entity,limit:100,include_meta:true}));
+    if(value.facts_degraded)throw new Error("gbrain_inventory_degraded");
+    const rows=z.array(record).parse(value.facts);
+    const items=rows.filter(r=>r.entity_slug===entity && r.visibility==="world")
+      .map(r=>hit(r,"fact")).filter(item=>item!==null);
+    return {items,complete:rows.length<100};
+  }
+
   return {
     configured: Boolean(config),
     writable: config?.scope.split(/\s+/).includes("write") === true,
@@ -330,13 +340,12 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         degraded:Boolean(answer.search_degraded||answer.facts_degraded),delivery:answer.delivery };
     },
     // Entity inventories are explicit identity checks, not semantic searches.
+    worldFacts,
     async activeWorldFact(entity:string,id:string) {
-      const value=record.parse(await call("recall",{entity,limit:100,include_meta:true}));
-      if(value.facts_degraded)throw new Error("gbrain_inventory_degraded");
-      const rows=z.array(record).parse(value.facts);
-      const row=rows.find(r=>r.entity_slug===entity && String(r.fact_id??r.id)===id && r.visibility==="world");
-      if(!row && rows.length===100)throw new Error("gbrain_inventory_incomplete");
-      return row?hit(row,"fact"):null;
+      const {items,complete}=await worldFacts(entity);
+      const row=items.find(r=>r.id===id);
+      if(!row && !complete)throw new Error("gbrain_inventory_incomplete");
+      return row??null;
     },
     // Home returns updated_at on list_pages and revision on get_page.
     async pageMetadata(slug:string):Promise<SharedMemoryPageRef | undefined> {

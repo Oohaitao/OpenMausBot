@@ -4,6 +4,7 @@ import {join} from "node:path";
 import {expect,it,vi} from "vitest";
 import type {Mandate,Observation,RecallItem,Report,Work} from "../../shared/agency.ts";
 import {memoryStartMs} from "../memory-epoch.ts";
+import {macroEntity} from "./memory-sources.ts";
 import type {Host} from "./host.ts";
 import {newLedger} from "./ledger.ts";
 import {knowledgeBase} from "./knowledge.ts";
@@ -116,6 +117,30 @@ it("uses only supplied windows in a real packet, excludes private and later sour
     expect(w.recall!.items[1].invalid).toBe("changed");
     expect(original.text).toBe("命中窗口 news");
     expect((await kb.prepare(m,{...w,recall:undefined,revisit:true},obs)).items).toHaveLength(0);
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+it("recalls the published macro lesson once by provenance when search only finds its entity page",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-macro-"));
+  try {
+    const {ledger,m,w,obs}=fixture(root);
+    const event={id:"one",kind:"news" as const,source:"情报负责人",ref:"digest-1",at:at/1000-20,
+      available_at:at/1000-10,products:["BTC"],title:"ETF 资金变化"};
+    w.scanEvents=[event,{...event,id:"two"}];
+    const fact={kind:"fact",visibility:"world",entity:macroEntity,id:"42",provenance:"macro:digest-1",
+      createdAt:new Date(at-5000).toISOString(),text:"核对报价与报道时间",memoryLayer:"MEDIUM_TERM"};
+    const client={configured:true,search:async()=>({budgetUsed:900,items:[
+      {kind:"document",slug:macroEntity,memoryLayer:"MEDIUM_TERM",text:"实体页"}]}),
+      worldFacts:vi.fn(async()=>({complete:true,items:[fact,{...fact,id:"43",provenance:"macro:unrelated"},
+        {...fact,id:"44",visibility:"private"},{...fact,id:"45",createdAt:new Date(at+10000).toISOString()}]}))};
+    const kb=knowledgeBase(ledger,client as never);
+    const recall=await kb.prepare(m,w,obs);
+    expect(client.worldFacts).toHaveBeenCalledExactlyOnceWith(macroEntity);
+    expect(recall.status).toBe("recalled");
+    expect(recall.items.map(i=>i.remote)).toEqual(["42"]);
+    expect(recall.tokens).toBeLessThanOrEqual(3600);
+    kb.ignore(m,recall.items[0].ref);
+    expect((await kb.prepare(m,{...w,recall:undefined},obs)).items).toHaveLength(0);
   } finally {rmSync(root,{recursive:true,force:true});}
 });
 

@@ -5,11 +5,11 @@ import {reserveTaskRecall} from "../tool-usage-learning.ts";
 import {textTokens} from "../drivers/chat-context-room.ts";
 import type {Host} from "./host.ts";
 import {current, receipt, type Ledger} from "./ledger.ts";
-import {sharedSources} from "./memory-sources.ts";
+import {macroEntity, sharedSources} from "./memory-sources.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
 type Ranked=RecallItem & {relevance?:number};
-type Batch={items:Ranked[];remote?:number;dropped?:number;degraded?:boolean;unverified?:number;outside?:number};
+type Batch={items:Ranked[];linked?:Set<string>;remote?:number;dropped?:number;degraded?:boolean;unverified?:number;outside?:number};
 const priority={DISTANT_TERM:0,LONG_TERM:1,MEDIUM_TERM:2};
 const rank=(i:RecallItem)=>priority[i.layer??"MEDIUM_TERM"];
 const same=(a:RecallItem,b:RecallItem)=>a.ref===b.ref || a.domain===b.domain && a.remote===b.remote &&
@@ -49,17 +49,31 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     if(item?.external)return !shared.ignored(m,shared.keyOf(item)!);
     return candidatesFor(m).some(k=>k.id===ref);
   }
-  async function globalSearch(m:Mandate,query:string,tokens:number,until:number):Promise<Batch> {
+  async function globalSearch(m:Mandate,query:string,tokens:number,until:number,events:Work["scanEvents"]):Promise<Batch> {
     const result=await client.search(query,undefined,tokens);
+    // 语义搜索可能被同一账户的旧复盘占满。只沿正式情报原件核对同一版本的共享经验。
+    const reports=new Set(events?.filter(e=>e.kind==="news" && e.source==="情报负责人" && e.ref &&
+      e.available_at*1000<=until).map(e=>"macro:"+e.ref));
+    const matches=(h:typeof result.items[number])=>h.kind==="fact" && h.entity===macroEntity && h.visibility==="world" &&
+      !!h.provenance && reports.has(h.provenance);
+    let unverified=0,outside=0;
+    const linked=result.items.filter(matches);
+    if(reports.size>new Set(linked.map(h=>h.provenance)).size){
+      try {
+        const inventory=await client.worldFacts(macroEntity);
+        for(const h of inventory.items)if(matches(h) && !linked.some(item=>item.id===h.id))linked.push(h);
+        if(!inventory.complete && linked.length<reports.size)unverified++;
+      } catch {unverified++;}
+    }
     // Locally maintained shared facts go through the version/parent checks above.
     // Global search remains open to the other roles, including when our own ledger is empty.
     const managed=new Set(ledger.all().filter(a=>a.owner===m.owner).flatMap(a=>a.knowledge
       .filter(k=>k.evidence?.domain==="shared" && k.remote).map(k=>k.remote)));
-    const hits=result.items.filter(i=>shared.admissible(m,i) && !(i.kind==="fact" && i.id && managed.has(i.id)));
+    const hits=[...linked,...result.items.filter(i=>!matches(i))].filter(i=>shared.admissible(m,i) &&
+      !(i.kind==="fact" && i.id && managed.has(i.id)));
     const docs=hits.filter(h=>h.kind==="document").sort((a,b)=>(b.relevance??0)-(a.relevance??0) ||
       priority[a.memoryLayer!]-priority[b.memoryLayer!]).filter((h,n,all)=>all.findIndex(x=>x.slug===h.slug)===n);
     const items:Ranked[]=[];
-    let unverified=0,outside=0;
     for(const hit of hits.filter(h=>h.kind==="fact")){
       const item=shared.fact(hit,until);
       if(item)items.push({...item,relevance:hit.relevance});
@@ -74,7 +88,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       } catch {unverified++;return undefined;}
     }));
     for(const item of originals)if(item)items.push(item);
-    return {items,remote:result.budgetUsed,dropped:(result.droppedCount??0)+Math.max(0,docs.length-4),
+    return {items,linked:new Set(linked.flatMap(h=>h.id?[h.id]:[])),remote:result.budgetUsed,dropped:(result.droppedCount??0)+Math.max(0,docs.length-4),
       degraded:result.degraded,unverified,outside};
   }
   async function anchored(m:Mandate,query:string,anchor:string,rows:Knowledge[],tokens:number):Promise<Batch> {
@@ -116,7 +130,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       const tokens=Math.floor(call.reserved/pending.length)+(index<call.reserved%pending.length?1:0);
       if(!tokens)return [];
       try {
-        const batch=anchor==="global"?await globalSearch(m,query,tokens,until):await anchored(m,query,anchor,rows,tokens);
+        const batch=anchor==="global"?await globalSearch(m,query,tokens,until,calls.length===1?w?.scanEvents:undefined):await anchored(m,query,anchor,rows,tokens);
         if(batch.degraded)call.status="degraded";
         unverified+=batch.unverified??0;
         outside+=batch.outside??0;
@@ -125,7 +139,8 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
         call.dropped+=batch.dropped??0;
         // Rank within each source first. Across sources prefer durable layers,
         // then interleave equally applicable results without comparing raw scores.
-        return batch.items.sort((a,b)=>(b.relevance??0)-(a.relevance??0) || rank(a)-rank(b))
+        const linked=(item:Ranked)=>batch.linked?.has(item.remote)?1:0;
+        return batch.items.sort((a,b)=>linked(b)-linked(a) || (b.relevance??0)-(a.relevance??0) || rank(a)-rank(b))
           .map((item,index)=>({item,index}));
       } catch {failed++;remoteKnown=false;return [];}
     }));

@@ -185,7 +185,7 @@ export type PoolHit = {
   source:string; recorded_at:number; signals_triggered:SignalMatch[];
 };
 export type DiscoveryEvent = {
-  trigger_value?:PoolHit; symbol?:string;
+  trigger_value?:PoolHit; symbol?:string; interval?:number;
   severity?:string; summary?:string; upcoming?:boolean; invalidation?:string[];
   related?:{ref:string;source:string;url:string;available_at:number;published_at?:number|null}[];
   id:string; kind:"signal"|"market"|"news"|"portfolio"|"coverage"; product?:string; products:string[]; at:number; available_at:number;
@@ -195,10 +195,13 @@ export type DiscoveryEvent = {
 export function newsTriggers(work:Work|undefined,view:Report) {
   const events=work?.scanEvents??[];
   const news=events.filter(e=>e.kind==="news");
-  const vote=view.uses?.find(u=>u.ref==="trigger");
-  const disposition=vote?(events.length>1?"整组线索":"本条线索")+({adopt:"已采纳",reject:"已拒绝",cite:"已引用"})[vote.use]:
-    "未单列情报取舍";
-  return {news,disposition,reason:vote?.reason};
+  const vote=view.uses?.find(u=>u.ref==="trigger.news");
+  const label={adopt:"已采纳",reject:"已拒绝",cite:"已引用"};
+  if(vote)return {news,disposition:(news.length>1?"本组情报":"本条情报")+label[vote.use],reason:vote.reason};
+  // 旧版 trigger 可能混有上一轮信号，只保留原引用，不据此判定已使用情报。
+  const prior=view.uses?.find(u=>u.ref==="trigger");
+  const disposition=prior && events.length>1?"整组线索"+label[prior.use]+" · 未单列情报取舍":"未单列情报取舍";
+  return {news,disposition,reason:prior?"原触发引用 · "+prior.reason:undefined};
 }
 
 export type PublicQuote = {
@@ -404,7 +407,7 @@ export type Mandate = {
   ignoredMemory?:{slug:string;at:number}[];
   signalCursor?:number;
   signalSince?:number;
-  scan?:{at:number;seen:string[];revision:number;error?:string;lastEvent?:number;summary?:string;
+  scan?:{at:number;macroAt?:number;seen:string[];revision:number;error?:string;lastEvent?:number;summary?:string;
     portfolio?:PortfolioState;observed?:string[];retryAfter?:number};
   work: Work[]; views: Report[]; questions: Question[]; studies: Study[];
   receipts: Receipt[]; knowledge: Knowledge[]; attachments: Attachment[];

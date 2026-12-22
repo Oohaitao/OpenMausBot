@@ -2,13 +2,14 @@ import {createHash} from "node:crypto";
 import type {Mandate, MemoryCandidate, MemorySource, RecallItem, WorkRecall} from "../../shared/agency.ts";
 import type {SharedMemoryHit} from "../../shared/shared-memory.ts";
 import type {createSharedMemory} from "../shared-memory.ts";
-import {memoryStartMs} from "../memory-epoch.ts";
+import {memoryEpoch,memoryStartMs} from "../memory-epoch.ts";
 import {id, type Ledger} from "./ledger.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
 const revisionOf=(text:string)=>createHash("sha256").update(text).digest("hex");
 const inTime=(at:number,until:number)=>at>=memoryStartMs && at<=until;
 const windowSize=3200;
+export const macroEntity="openmausbot/memory/medium-term/macro-"+memoryEpoch;
 
 export function sharedSources(ledger:Ledger,client:Client) {
   const keyOf=(item:RecallItem)=>item.external?.kind==="fact"?"fact/"+item.remote:item.external?.slug;
@@ -33,7 +34,8 @@ export function sharedSources(ledger:Ledger,client:Client) {
     const slug=hit.entity??hit.slug;
     if(!slug || hit.visibility==="private" || /\/investment-\d+$/.test(slug))return false;
     if(hit.kind==="fact")return hit.visibility==="world" && !!hit.id && !ignored(m,"fact/"+hit.id);
-    return hit.kind==="document" && !!hit.memoryLayer && slug.startsWith("openmausbot/memory/") && !ignored(m,slug);
+    // 宏观实体页只承载身份，不能当作一篇共享原文；它关联的公开事实单独核对。
+    return hit.kind==="document" && slug!==macroEntity && !!hit.memoryLayer && slug.startsWith("openmausbot/memory/") && !ignored(m,slug);
   }
   function fact(hit:SharedMemoryHit,until:number):RecallItem|undefined {
     const at=Date.parse(hit.createdAt??"");

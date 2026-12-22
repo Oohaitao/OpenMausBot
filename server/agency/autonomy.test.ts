@@ -53,7 +53,12 @@ it("answers a Telegram source question from the original trigger without attribu
   const v={work:w.id,uses:[{ref:"trigger",use:"adopt",reason:"核对持仓变化"}]} as Mandate["views"][number];
   const read=vi.fn();
   const answer=historicalEvidence("当时的情报",m,v,read,clock);
-  expect(answer).toContain("整组线索已采纳");
+  expect(answer).toContain("未单列情报取舍");
+  const separate=historicalEvidence("当时的情报",m,{...v,uses:[...v.uses,
+    {ref:"trigger.news",use:"reject",reason:"报道早于最近收盘"}]},read,clock);
+  expect(separate).toContain("本条情报已拒绝");
+  expect(separate).toContain("报道早于最近收盘");
+  expect(separate).not.toContain("核对持仓变化");
   expect(answer).toContain("已发布事件");
   expect(answer).not.toContain("本条线索已采纳");
   expect(historicalEvidence("当时的情报",m,{...v,uses:[]},read,clock)).toContain("未单列情报取舍");

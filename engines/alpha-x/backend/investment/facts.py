@@ -22,7 +22,8 @@ from services.signal_workbench import signal_exchange
 from services.trading_market_capital import observe_binance
 from services.trading_risk_policy import configured_limits
 from .research import DERIVATIVE_METRICS, observe_conditions, rule_bars, with_metrics
-from .discovery import scan, eligible_products, exposure_products, latest_news, pool_rows, pool_events, research_directory
+from .discovery import (scan, eligible_products, exposure_products, latest_news, macro_rows, macro_events,
+                        pool_rows, pool_events, research_directory)
 from .public_market import public_market, frozen_quote
 
 
@@ -328,16 +329,32 @@ def signal_events(owner, request):
     start = datetime.fromtimestamp(max(request.since, through - 180), timezone.utc).replace(tzinfo=None)
     utc = datetime.fromtimestamp(through, timezone.utc).replace(tzinfo=None)
     with read_engine().connect() as conn:
-        rows = pool_rows(conn, start, utc, request.cursor)
-        if not rows:
+        # 按发布位置只取新版本。情报源故障不阻断盘中信号，常规巡查仍独立补查。
+        releases = []
+        if request.macro_after is not None:
+            try:
+                releases = macro_rows(conn, owner, max(request.since, request.macro_after), through)
+            except SQLAlchemyError:
+                conn.rollback()
+        rows = pool_rows(conn, start, utc, request.cursor) if request.signals else []
+        if not rows and not releases:
             return dict(cursor=request.cursor, events=[], as_of=through)
         group = _group(conn, owner, request.pool)
         fixed, assets = set(request.products), set(request.trade_list)
-        allowed = {key: p for key, p in products(conn).items() if p["market"] in group["markets"]
+        catalog = products(conn)
+        allowed = {key: p for key, p in catalog.items() if p["market"] in group["markets"]
                    and (not fixed or key in fixed)
                    and (not assets or p.get("base") and p["market"] + "/" + p["base"].upper() in assets)}
-        events = pool_events(research_directory(allowed, group.get("venue")), rows, through)
-        return dict(cursor=rows[-1]["id"], events=events, as_of=through)
+        eligible = research_directory(allowed, group.get("venue"))
+        events = pool_events(eligible, rows, through)
+        result = dict(cursor=rows[-1]["id"] if rows else request.cursor, events=events, as_of=through)
+        if releases:
+            # 已有持仓和在途只扩展情报核对范围，不扩大本人名单或新增敞口范围。
+            eligible.update({k: catalog[k] for k in request.held_products
+                             if k in catalog and catalog[k]["market"] in group["markets"]})
+            events.extend(macro_events(releases, eligible, through))
+            result["macro_at"] = releases[-1]["available_at"]
+        return result
 
 
 def discover(owner, request):

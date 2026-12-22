@@ -173,8 +173,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(w.scanEvents?.length){
       // 批量新闻保留每条事实、来源、时点与关联标的。原始网址和事件散列按需展开。
       const sources:{index:number;id:string;url?:string;related?:string[]}[]=[];
-      shown.trigger=w.scanEvents.map((event,index)=>{
-        if(event.kind!=="news" || !event.ref || w.scanEvents!.length<4)return event;
+      const news=w.scanEvents.filter(e=>e.kind==="news");
+      const other=w.scanEvents.filter(e=>e.kind!=="news");
+      if(other.length)shown.trigger=other;
+      if(news.length)shown["trigger.news"]=news.map((event,index)=>{
+        if(!event.ref || news.length<4)return event;
         const {id,url,related,...fact}=event;
         sources.push({index,id,url,related:related?.map(row=>row.url)});
         return {...fact,related:related?.map(({url,...row})=>row)};

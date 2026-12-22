@@ -64,6 +64,9 @@ class SignalPoll(BaseModel):
     trade_list: list[str]
     cursor: int = Field(ge=0)
     since: int = Field(ge=0)
+    signals: bool = True
+    macro_after: int | None = Field(default=None, ge=0)
+    held_products: list[str] = Field(default_factory=list)
 
 
 @router.post("/signal-universe")

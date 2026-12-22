@@ -129,11 +129,31 @@ class SignalMarketTests(unittest.TestCase):
         self.assertEqual(result["items"][-1]["reason"],"upgrade")
         writer.assert_not_called()
 
+    def test_published_macro_uses_its_own_position_including_holdings_outside_the_list(self):
+        req = SimpleNamespace(products=[], trade_list=["CRYPTO/ETH"], pool="one", since=1700, cursor=17,
+                              signals=False, macro_after=1780, held_products=["binance"])
+        row = dict(id="digest", available_at=1802, summary=dict(summary="ETF 变动", source_ids=["9"]),
+                   facts=[dict(id="9", source="news", title="BTC ETF", url="https://example.com/9",
+                               published_at=1540, available_at=1590, symbols=["BTC"])])
+        with patch.object(facts, "read_engine"), patch.object(facts, "time", return_value=1805), \
+             patch.object(facts, "_group", return_value=self.pool), patch.object(facts, "pool_rows") as pools, \
+             patch.object(facts, "products", return_value=self.products) as catalog, \
+             patch.object(facts, "macro_rows", side_effect=[[], [row]]) as releases:
+            self.assertEqual(facts.signal_events(1, req)["events"], [])
+            catalog.assert_not_called()
+            result = facts.signal_events(1, req)
+            self.assertEqual(releases.call_args.args[1:], (1, 1780, 1805))
+            self.assertEqual((result["cursor"], result["macro_at"]), (17, 1802))
+            self.assertEqual(result["events"][0]["products"], ["binance"])
+            self.assertEqual(result["events"][0]["at"], 1540)
+            pools.assert_not_called()
+
     def test_fast_poll_follows_current_list_and_skips_merged_hits(self):
         def row(i,wake):
             return dict(id=i, venue="crypto", symbol="BTC", event_at=1800,title="池",
                         trigger_value=json.dumps(dict(wake=wake,recorded_at=1812,source="binance")))
-        req=SimpleNamespace(products=[],trade_list=["CRYPTO/BTC"],pool="one",since=1700,cursor=0)
+        req=SimpleNamespace(products=[],trade_list=["CRYPTO/BTC"],pool="one",since=1700,cursor=0,
+                            signals=True,macro_after=None,held_products=[])
         with patch.object(facts,"read_engine"),patch.object(facts,"_group",return_value=self.pool), \
              patch.object(facts,"products",return_value=self.products),patch.object(facts,"time",return_value=1815), \
              patch.object(facts,"pool_rows",return_value=[row(1,True),row(2,False)]):
