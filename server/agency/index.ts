@@ -63,7 +63,7 @@ function decisionBrief(m: Mandate, v: Report, symbol: string) {
   const venues=[...new Set(context?.products.map(id=>id.split("/")[1]).filter(Boolean))].join("、");
   const products=symbol || context?.products.map(id=>id.split("/").at(-1)).join("、");
   const code=m.id.slice(0,8)+"/"+(m.views.indexOf(v)+1);
-  const labels:Record<string,string>={bars:"行情",news:"新闻",derivatives:"衍生品",signals:"信号",factors:"因子",book:"盘口",capital:"资金"};
+  const labels:Record<string,string>={bars:"行情",news:"新闻",derivatives:"衍生品",signals:"信号",factors:"因子",focus:"课题因子",trigger:"触发线索",reviewResult:"到期复盘",book:"盘口",capital:"资金"};
   const references=[...new Set(v.uses.filter(u=>u.use!=="reject").map(u=>labels[u.ref.split(".").at(-1)!]??"其他资料"))];
   return [
     [decisionClock.format(v.at),products?.slice(0,100)||"品种未记录",venues,context && context.interval/60+" 分钟"].filter(Boolean).join(" · "),

@@ -191,6 +191,16 @@ export type DiscoveryEvent = {
   id:string; kind:"signal"|"market"|"news"|"portfolio"|"coverage"; product?:string; products:string[]; at:number; available_at:number;
   source:string; title:string; url?:string; observed?:number; unit?:string; metric?:string; ref?:string;
 };
+// 触发可能包含多份报道、信号或账户变化。整组取舍不能当成逐条采纳的证明。
+export function newsTriggers(work:Work|undefined,view:Report) {
+  const events=work?.scanEvents??[];
+  const news=events.filter(e=>e.kind==="news");
+  const vote=view.uses?.find(u=>u.ref==="trigger");
+  const disposition=vote?(events.length>1?"整组线索":"本条线索")+({adopt:"已采纳",reject:"已拒绝",cite:"已引用"})[vote.use]:
+    "未单列情报取舍";
+  return {news,disposition,reason:vote?.reason};
+}
+
 export type PublicQuote = {
   product:string;venue:string;symbol:string;market:string;kind:string;currency:string;
   ticker?:{t:number;available_at:number;last_price:number;change_pct_24h:number;quote_volume_24h:number};

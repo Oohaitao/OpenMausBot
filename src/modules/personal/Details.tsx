@@ -107,7 +107,12 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
         {v.outcome && <OutcomeDetails value={v.outcome}/>}
         {v.corrections?.map(c=><p key={c.evidence}>后到行情 · {c.product} · {stamp(c.close*1000)} 收盘 ·
           {c.effect==="changed"?"原条件不再成立":c.effect==="same"?"原条件仍成立":"需复查原条件"} · 保留当时判断</p>)}
-        {v.assessments?.map(a=><p key={a.ref}>复盘 · {({supported:"支持",refuted:"反驳",inconclusive:"证据不足"})[a.result]} · {a.reason}</p>)}
+        {v.assessments?.map(a=>{
+          const ref=m.questions.find(q=>q.id===a.ref)?.view??a.ref;
+          const prior=m.views.find(item=>item.id===ref);
+          return <p key={a.ref}>复盘 · {({supported:"支持",refuted:"反驳",inconclusive:"证据不足"})[a.result]} · {a.reason}
+            {prior && <>　<a href={detailHref(m.id,prior.id)}>核对 {stamp(prior.at)} 的原判断</a></>}</p>;
+        })}
         <Raw value={v} title="此版观点与完整引用"/>
       </section>:<div className="om-paper"><h3>尚未收到负责人结论</h3><p>可以先查看已取得的工具结果和进度。</p>
         <button onClick={()=>select("log")}>查看回执</button></div>}</div>

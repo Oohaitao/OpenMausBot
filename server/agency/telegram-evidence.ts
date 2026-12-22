@@ -1,17 +1,31 @@
-import type { Mandate, Observation, Report } from "../../shared/agency.ts";
+import { newsTriggers, type Mandate, type Observation, type Report } from "../../shared/agency.ts";
 import { assetKey } from "../../shared/investment-scope.ts";
 import { normalize, productCodes, symbolText, typoHint } from "./telegram-quote.ts";
 
 const detail = /^(?:原件|依据|为什么|证据|当时行情|当时输入|市场上下文|数据来源|哪些数据缺失|缺了哪些数据)$/;
+const newsDetail = /^(?:(?:当时|本次|那次|查看)(?:的)?(?:新闻|情报)(?:来源|依据)?|(?:新闻|情报)来源)$/;
 const historicalList = /^(?:当时|那次|本次)(?:的)?(?:交易)?名单$/;
 
 // 先核对用户引用的那版判断。一次观察即使没有立项，也有自己的取材和处置记录。
 export function historicalEvidence(line: string, m: Mandate, view: Report | undefined,
   read: <T>(key: string) => T, clock: Intl.DateTimeFormat) {
   const why = symbolText(line).match(/^(?:当时)?(?:为什么|为何)(?:没(?:有)?|不)?(?:研究|关注|选了?|看)\s*(它|这个|[a-z0-9:._/-]+)?$/i);
-  if (!why && !detail.test(line) && !historicalList.test(line)) return;
+  if (!why && !detail.test(line) && !historicalList.test(line) && !newsDetail.test(line)) return;
   if (!view) return "这项工作还没有判断原件。";
   const work = m.work.find(row => row.id === view.work);
+  if (newsDetail.test(line)) {
+    const { news, disposition, reason } = newsTriggers(work, view);
+    if (!news.length) return "这版判断没有单列触发报道。其他研究材料可查看「当时输入」。";
+    return [
+      "触发情报 " + news.length + " 条 · " + disposition,
+      reason?.slice(0, 220),
+      ...news.slice(0, 5).map(e => [
+        e.source, e.ref && "#" + e.ref.slice(0, 8), "可见 " + clock.format(e.available_at * 1000) + " UTC+8",
+        e.title.slice(0, 130),
+      ].filter(Boolean).join(" · ")),
+      "完整出处和可见时间见这版判断的「触发情报」。",
+    ].filter(Boolean).join("\n");
+  }
   const list = work?.tradeList;
   const scope = !list ? "当时的交易名单未记录。" : list.length ? "当时名单 · " + list.join("、") : "当时名单留空。";
   if (historicalList.test(line)) return scope;
@@ -49,6 +63,7 @@ export function historicalEvidence(line: string, m: Mandate, view: Report | unde
       if (reasons?.length) lines.push("程序线索 · " + reasons.join("、").slice(0, 180));
       if (!i) {
         refs.add("product" + index);
+        refs.add(index + ".focus");
         for (const name of obs.scope.include) refs.add(index + "." + name);
       }
     }

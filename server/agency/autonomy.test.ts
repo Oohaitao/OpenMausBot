@@ -10,6 +10,7 @@ import {normalizePlan,prepareMonitors,preparePlan} from "./planning.ts";
 import {factorWindows,focusEvidence,parseAction,workContext} from "./reasoning.ts";
 import {reviewRevisions} from "./outcome.ts";
 import {efficiency} from "./efficiency.ts";
+import {historicalEvidence} from "./telegram-evidence.ts";
 
 const grant={enabled:true,supported:true,revision:3,updated:1};
 const scope={pool:"one",products:["BTC"],interval:900,lookback:12,include:["bars"],required:[]};
@@ -42,6 +43,22 @@ it("retains the account grant but excludes read-only, one-off and historical wor
   b.portfolio.orders=[];
   b.portfolio.venue_reported_available=90;
   expect(changedPremise(a,b,["BTC"])).toBe("CAPITAL_CHANGED");
+});
+
+it("answers a Telegram source question from the original trigger without attributing a group vote to an article",()=>{
+  const m=active(),w=m.work[0],clock=new Intl.DateTimeFormat("zh-CN");
+  w.scanEvents=[{id:"headline",kind:"news",ref:"report-1",source:"情报负责人",at:100,available_at:120,
+    title:"已发布事件",products:["BTC"]},{id:"position",kind:"portfolio",source:"账户",at:120,available_at:120,
+    title:"持仓变化",products:["BTC"]}];
+  const v={work:w.id,uses:[{ref:"trigger",use:"adopt",reason:"核对持仓变化"}]} as Mandate["views"][number];
+  const read=vi.fn();
+  const answer=historicalEvidence("当时的情报",m,v,read,clock);
+  expect(answer).toContain("整组线索已采纳");
+  expect(answer).toContain("已发布事件");
+  expect(answer).not.toContain("本条线索已采纳");
+  expect(historicalEvidence("当时的情报",m,{...v,uses:[]},read,clock)).toContain("未单列情报取舍");
+  expect(historicalEvidence("调查新闻来源",m,v,read,clock)).toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
 });
 
 it("keeps an existing watch without creating another job or an owner request when waiting for new facts",()=>{

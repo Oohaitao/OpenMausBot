@@ -2,7 +2,8 @@ import { SignalEvidence } from "./SignalEvidence";
 import { executionReasons, riskLabel } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import type { Collection, Condition, Desk, Mandate, Observation, Outcome, Receipt, Report, Source, Study, Work } from "../../../shared/agency";
-import { sources } from "../../../shared/agency";
+import { newsTriggers, sources } from "../../../shared/agency";
+import { safeHttpUrl } from "@/lib/app-links";
 import { Artifact, detailHref, get, kind, labels, PageList, percent, Raw, stamp, state } from "./common";
 
 const amount=(value:unknown)=>value==null?"未核实":Number(value).toLocaleString("zh-CN",{maximumFractionDigits:8});
@@ -22,6 +23,12 @@ export function OutcomeDetails({value}:{value:Outcome}) {
   </section>;
 }
 
+type Focus = {
+  product:string; interval:number;
+  factors?:Observation["instruments"][number]["recent_factors"];
+  history?:{name:string;source:string;unit:string;series:[number,number|null,number|null][]}[];
+};
+
 function providedRows(value:unknown) {
   if(Array.isArray(value))return value.length;
   if(value && typeof value==="object" && "last" in value && Array.isArray(value.last))return value.last.length;
@@ -34,7 +41,7 @@ const toolName:Record<string,string>={intelligence:"查询公开情报",program:
 
 // 读取这一版实际交给负责人的材料，跨次补查只取同一原件最多提供的行数。
 export function useProvided(m:Mandate,v?:Report) {
-  const [packet,set]=useState<{view:string;counts?:Map<string,number>}>();
+  const [packet,set]=useState<{view:string;counts?:Map<string,{count:number;focus?:Focus}>}>();
   const inputs=[...new Set(m.receipts.filter(r=>r.work===v?.work && ownerRequest(r) && r.status==="received")
     .flatMap(r=>r.input?[r.input]:[]))].join(",");
   const view=v?.id;
@@ -47,8 +54,11 @@ export function useProvided(m:Mandate,v?:Report) {
       return [...Object.entries(packet.shown),...(packet.results??[]).map(row=>[row.ref,row] as const)];
     })).then(items=>{
       if(!live)return;
-      const counts=new Map<string,number>();
-      for(const [ref,value] of items.flat())counts.set(ref,Math.max(counts.get(ref)??0,providedRows(value)));
+      const counts=new Map<string,{count:number;focus?:Focus}>();
+      for(const [ref,value] of items.flat()){
+        const focus=/^\d+\.focus$/.test(ref)?value as Focus:undefined;
+        counts.set(ref,{count:Math.max(counts.get(ref)?.count??0,providedRows(value)),focus});
+      }
       set({view,counts});
     }).catch(()=>{if(live)set({view});});
     return ()=>{live=false;};
@@ -62,6 +72,8 @@ function materialName(m:Mandate,ref:string) {
   if(ref==="collection")return "采集设置与数据覆盖";
   if(ref==="discovery")return "自主发现与覆盖范围";
   if(ref==="trigger")return "触发线索";
+  if(ref==="trigger.sources")return "情报原始链接";
+  if(ref.startsWith("outcome:"))return "原判断与到期问题";
   if(ref==="signalHistory")return "同类信号和反例";
   if(ref==="reviewResult")return "到期复盘";
   if(/^\d+\.focus$/.test(ref))return "课题相关因子";
@@ -124,6 +136,7 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
   const profile=m.revisions.find(c=>c.version===v.revision)?.profile;
   const principal=desk.agents.find(a=>a.id===profile?.agent)?.name??"当时的投资负责人";
   const scope=work?.context??profile?.market;
+  const {news,disposition,reason}=newsTriggers(work,v);
   const materials=provided && [...new Set([...provided.keys()].map(ref=>materialName(m,ref)))];
   const studies=m.studies.filter(s=>s.parent===v.work);
   const research=rows.filter(r=>r.kind==="tool" && r.action==="study");
@@ -150,6 +163,24 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
       {work?.researchMode && " · "+state(work.researchMode)}{work?.tradeListRevision!=null && " · 名单第 "+work.tradeListRevision+" 版"}</p>
     <p>提供给负责人 · {materials?.join("、") || (provided===undefined?"正在读取当时输入…":provided===null?"缺少输入原件":"未列出材料")}</p>
     {work?.hit && <p>本次触发 · {hitDetail(work)}</p>}
+    {!!news.length && <details className="tx-costs">
+      <summary>触发情报 · {news.length} 条 · {disposition}</summary>
+      {reason && <p>{reason}</p>}
+      <PageList items={news} size={4} render={e=>{
+        const refs=e.source==="情报负责人"?e.related??[]:
+          [{ref:e.ref,source:e.source,url:e.url,available_at:e.available_at},...e.related??[]];
+        return <div className="om-mini" key={e.id}>
+          <strong>{e.title}</strong>
+          <p>{e.source}{e.ref && " · #"+e.ref.slice(0,8)} · 可见 {factTime(e.available_at)} {e.upcoming && "· 预期事件"}</p>
+          {e.summary && <p>{e.summary}</p>}
+          {refs.map((source,i)=>{
+            const href=safeHttpUrl(source.url);
+            return <p key={i}>{href?<a href={href} target="_blank" rel="noreferrer">{source.source} · 查看原文</a>:source.source}
+              {" · 可见 "+factTime(source.available_at)}</p>;
+          })}
+        </div>;
+      }}/>
+    </details>}
     {work?.scanEvents?.map(e=>e.kind==="signal" && e.trigger_value && <div key={e.id}>
       <strong>唤醒依据 · {e.symbol} · {e.title}</strong> · {stamp(e.available_at*1000)}
       <small> · 池 #{e.trigger_value.pool_id} · {e.trigger_value.reason==="upgrade"?"强度升级":"首次或冷却后命中"}
@@ -256,6 +287,10 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
       <PageList items={extras} size={4} render={hash=><Supplement key={hash} m={m} hash={hash} asOf={obs.as_of}/>}/>
     </section>}
     <PageList items={obs.instruments} size={4} render={({product:b,data,gaps,closed,requested,missing,units,fx},i)=>{
+      const focusKey=i+".focus";
+      const focus=provided?.get(focusKey)?.focus;
+      const selection=focus?.product===b.id?focus:undefined;
+      const use=v.uses.find(u=>u.ref===focusKey);
       const bars=data.bars??[],prices=bars.map(k=>k.c),lo=Math.min(...prices),hi=Math.max(...prices);
       const line=prices.map((v,j)=>[j/(prices.length-1)*600,104-(v-lo)/(hi-lo||1)*94].join(",")).join(" ");
       return <section key={b.id} className="om-paper">
@@ -269,14 +304,25 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
             <polyline points={line} fill="none" stroke="currentColor" vectorEffect="non-scaling-stroke" strokeWidth="2"/></svg>
           <figcaption>{stamp(bars[0].close_at*1000)}<span>{stamp(bars.at(-1)!.close_at*1000)}</span></figcaption>
         </figure>}
+        {selection && <details className="tx-costs">
+          <summary>实际提供的课题因子 · {selection.interval/60} 分钟 · {use?useName[use.use]:"未单列取舍"}</summary>
+          {use && <p>{use.reason}</p>}
+          {selection.factors?.map(f=><p key={f.factor_name}>{f.factor_name} · {amount(f.value)} {f.unit} · {f.source}
+            {" · 收盘 "+factTime(f.close_at)+" · 可见 "+factTime(f.available_at)}</p>)}
+          {selection.history?.map(row=><details key={row.name}>
+            <summary>{row.name} · {row.source} · 前 {row.series.length} 期</summary>
+            {row.series.map(([close,visible,value])=><p key={close}>收盘 {factTime(close)} · 可见 {factTime(visible)}
+              {" · "}{value==null?"缺口":amount(value)+" "+row.unit}</p>)}
+          </details>)}
+        </details>}
         <div className="om-source-list">
           {sources.filter(s=>s!=="strategies" || data[s]?.length).map(s=>{
             const ref=i+"."+s,seen=provided?.has(ref),usage=v.uses.find(u=>u.ref===ref);
             const policy=!obs.scope.include.includes(s)?"排除":obs.scope.required.includes(s)?"必看":"允许";
             return <div key={s}><strong>{labels[s]}</strong><span>{policy}</span>
               <span>{policy==="排除"?"未读取":missing.includes(s)?"缺失":(data[s]?.length??0)+" 项"}</span>
-              <span>{!provided?"交付未知":seen?"已提供 "+provided.get(ref)+" 项":"未提供"}</span>
-              <span>{usage?useName[usage.use]:seen?"未说明取舍":"—"}</span>
+              <span>{!provided?"交付未知":seen?"已提供 "+provided.get(ref)!.count+" 项":s==="factors" && selection?"已按课题提供":"未提供"}</span>
+              <span>{usage?useName[usage.use]:s==="factors" && selection && use?"课题"+useName[use.use]:seen?"未说明取舍":"—"}</span>
               {usage && <p>{usage.reason}</p>}
               {!!data[s]?.length && <Raw value={data[s]} title={sourceTitle(s,ref)}/>}</div>;
           })}
