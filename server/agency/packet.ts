@@ -163,8 +163,21 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     })):[];
     if(independent && (recall.status==="unavailable" || recall.status==="degraded"))
       shown.memory={status:recall.status,configured:memory.state()!=="unavailable"};
-    if(w.scanEvents?.length)shown.trigger=w.scanEvents;
-    else if(w.hit)shown.trigger=w.hit;
+    if(w.scanEvents?.length){
+      // 批量新闻保留每条事实、来源、时点与关联标的。原始网址和事件散列按需展开。
+      const sources:{index:number;id:string;url?:string;related?:string[]}[]=[];
+      shown.trigger=w.scanEvents.map((event,index)=>{
+        if(event.kind!=="news" || !event.ref || w.scanEvents!.length<4)return event;
+        const {id,url,related,...fact}=event;
+        sources.push({index,id,url,related:related?.map(row=>row.url)});
+        return {...fact,related:related?.map(({url,...row})=>row)};
+      });
+      if(sources.length){
+        available.push("trigger.sources");
+        if(w.activeRead?.includes("trigger.sources"))shown["trigger.sources"]=sources;
+      }
+    }
+    if(w.hit)shown[w.scanEvents?.length?"marketHit":"trigger"]=w.hit;
     if(obs?.collection)shown.collection={source:obs.collection.source,status:obs.collection.status,enabled:obs.collection.enabled,
       symbols:obs.collection.selected_symbols,as_of:obs.collection.as_of,coverage:obs.collection.coverage};
     if(obs?.discovery) {
@@ -186,6 +199,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
       methods:methods.length?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
+      reportRefs:[...Object.keys(memories),...earlier.map(i=>i.ref)],
       candidates:recall.candidates?.filter(c=>c.status==="available" || c.status==="too_large"),
       dropped:lastSearch?.dropped,excluded:recall.items.filter(i=>i.invalid).map(i=>({ref:i.ref,reason:i.invalid})),
       lastRead:m.work.filter(a=>a.parent===w.id && a.stage==="memory_read").map(a=>a.artifact?ledger.read(a.artifact):a.problem),
@@ -283,7 +297,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     };
     const shown={...packet.shown};
     // 升级前的普通行情命中展示在顶层 triggered，仍以当时发送的原件为准。
-    if(packet.triggered)shown.trigger??=packet.triggered;
+    if(packet.triggered)shown[shown.trigger?"marketHit":"trigger"]=packet.triggered;
     // A later tool call may use a reference actually read on a prior turn.
     // Only recover what was sent, never a catalogue entry or an unseen file.
     const earlier=[...w.expanded??[],...w.recall?.items.filter(i=>i.sent && i.original).map(i=>i.ref)??[]]

@@ -59,6 +59,10 @@ export function marketWakes(ledger:Ledger,host:Host){
       if(!available(m,w))continue;
       changed=true;
       retries.delete(w.id);
+      if(w.topic && !w.question){
+        const ref=m.topics?.find(t=>t.id===w.topic)?.questionId;
+        if(ref && m.questions.some(q=>q.id===ref && !q.disposition))w.question=ref;
+      }
       const hit=w.hit;
       const same=hit && m.work.find(a=>a!==w && a.revision===w.revision && a.state==="ready" && !a.snapshot &&
         !a.dependency && !a.dependencies?.length && a.wake && a.hit?.product===hit.product &&

@@ -43,6 +43,7 @@ it("uses only supplied windows in a real packet, excludes private and later sour
       const packet=JSON.parse(input.messages.at(-1)!.content);
       const items=(Object.values(packet.shown) as RecallItem[]).filter(i=>i.external);
       const turn=infer.mock.calls.length;
+      expect(packet.memory.reportRefs.sort()).toEqual([...items,...packet.memory.earlier].map(i=>i.ref).sort());
       const refs=turn===1?[packet.memory.candidates[0].ref]:items.map(i=>i.ref);
       if(turn===2)return {text:"",toolCalls:[{name:"memory_read",arguments:JSON.stringify({ref:items[0].ref})}]};
       if(turn===3)return {text:JSON.stringify({kind:"memory_read",ref:items.find(i=>i.original)!.ref,next:true})};

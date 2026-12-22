@@ -181,6 +181,13 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
       if(item.id)stopBranch(m,m.work.find(a=>a.id===item.id)!,"负责人调整了关注条件");
       const c=item.condition;
       if(!c || c.kind==="none")continue;
+      if(!item.topic && c===plan.next && c.product){
+        // 普通巡查只更新了这一产品的一个课题时，后续条件沿原题继续。
+        const product=obs?.instruments.find(i=>i.product.id===c.product)?.product;
+        const matches=product && m.topics?.filter(t=>t.work===w.id && t.asset===assetKey(product) &&
+          (t.status==="active" || t.status==="waiting"));
+        if(matches?.length===1)item.topic=matches[0].id;
+      }
       if(item.topic && m.topics?.some(t=>t.id===item.topic && ["paused","closed"].includes(t.status)))continue;
       if(m.work.some(a=>a.state==="waiting" && a.topic===item.topic && a.wake && JSON.stringify(a.wake)===JSON.stringify(c) &&
          JSON.stringify(a.wakeScope)===JSON.stringify(item.scope)))continue;

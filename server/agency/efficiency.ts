@@ -83,17 +83,24 @@ export function efficiency(list:Mandate[]):Efficiency {
       if(v.withdrawn || v.scenario || w?.revisit)continue;
       judgments++;
       let outcome:Outcome="unresolved";
-      const answered=m.questions.filter(q=>q.answer===v.id && q.state==="answered" && !q.mergedInto);
+      const before=solved.size;
+      if(v.uses.length && v.action!=="unresolved"){
+        for(const q of m.questions){
+          if(q.answer!==v.id || q.state!=="answered" || q.mergedInto)continue;
+          // 整体继续等待时，只计算有独立依据、明确处置的其他问题。
+          if(v.action==="wait" && (q.id===w?.question || !q.reason?.trim() || !q.refs?.length))continue;
+          solved.add(m.id+"/"+q.id);
+        }
+      }
+      const resolved=solved.size-before;
+      if(resolved)resultCounts.set(v.work,(resultCounts.get(v.work)??0)+resolved);
       if(v.action==="wait" && v.uses.length && v.next.kind!=="none" && v.next.reason?.trim()){
         const key=JSON.stringify([m.id,v.revision,w?.topic,w?.context?.products.toSorted(),v.next.product]);
         const mark=JSON.stringify([v.claim?.trim(),v.counter?.trim(),v.invalidation?.trim(),v.next.kind,v.next.rule,v.next.and,v.next.price,v.next.direction]);
         if(lastWait.get(key)===mark){unchanged++;outcome="unchanged";}
         else {waits++;outcome="wait";}
         lastWait.set(key,mark);
-      } else if(v.action!=="wait" && v.action!=="unresolved" && v.uses.length && answered.length){
-        const before=solved.size;
-        for(const q of answered)solved.add(m.id+"/"+q.id);
-        resultCounts.set(v.work,solved.size-before);
+      } else if(resolved){
         outcome="solved";
       } else if(v.uses.length && (m.topicHistory?.some(t=>t.work===v.work) ||
           m.work.some(a=>a.parent===v.work && a.state==="done" && a.artifact && v.uses.some(u=>u.ref===a.id)))){

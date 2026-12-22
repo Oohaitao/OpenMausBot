@@ -36,10 +36,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>) {
     const action=decision.action;
     checkRefs(decision.uses.map(item=>item.ref),known);
-    for(const item of w.recall?.items??[]){
-      if(known.has(item.ref) && memory.visibleRef(m,item.ref,w) && !decision.uses.some(u=>u.ref===item.ref && u.use!=="cite" && u.reason.trim()))
-        throw new AnswerIssue("reference","请逐条说明对记忆的采纳或拒绝及理由",[item.ref]);
-    }
+    const missing=(w.recall?.items??[]).filter(item=>known.has(item.ref) && memory.visibleRef(m,item.ref,w) &&
+      !decision.uses.some(u=>u.ref===item.ref && u.use!=="cite" && u.reason.trim())).map(item=>item.ref);
+    if(missing.length)throw new AnswerIssue("reference","请在 uses 逐条说明以下记忆的采纳或拒绝及理由："+missing.join("、"),missing);
     if(w.scanEvents?.some(e=>e.kind==="signal" && e.trigger_value?.wake) &&
       !decision.uses.some(u=>u.ref==="trigger" && u.use!=="cite" && u.reason.trim()))
       throw new AnswerIssue("reference","请在 uses 中对 trigger 明确采纳或拒绝，并说明触发窗口与反证",["trigger"]);

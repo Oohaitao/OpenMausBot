@@ -79,6 +79,9 @@ it("resolves only shown evidence and visible topic progress without granting acc
     expect(()=>preparePlan(m,w,invalid,new Set(["trigger"]),obs)).toThrow();
   }
   expect(m.questions[0].disposition).toBeUndefined();
+  plan.next={kind:"price",product:"BTC",direction:"above",price:45100,reason:"跟踪",at:undefined,deadline:undefined};
+  prepareMonitors(m,w,plan,obs)("v",2);
+  expect(m.work.at(-1)).toMatchObject({topic:"t",question:m.topics[0].questionId});
 });
 
 it("batches compatible triggers, preserves unrelated questions and never releases a repair dependency",async()=>{
@@ -131,6 +134,10 @@ it("counts waiting and unknown usage without fabricating a solved problem or sav
   m.views.push({work:"a",action:"wait",uses:[{}],next:{kind:"bar",reason:"核对后续"}} as never);
   m.receipts.push({kind:"model",id:"1",work:"a",status:"received",usage:{input:100,cachedInput:25,output:5}} as never);
   expect(efficiency([m])).toMatchObject({net:80,completed:0,perResult:null,waits:1});
+  m.views[0].id="v";m.work[0].question="main";
+  m.questions=["main","sub","unsubstantiated"].map(id=>({id,answer:"v",event:"review",text:"原假设",at:1,
+    state:"answered",reason:"已对照原始数据",refs:id==="unsubstantiated"?[]:["bars"]}));
+  expect(efficiency([m])).toMatchObject({completed:1,waits:1,perResult:80});
   m.receipts.push({kind:"model",id:"2",work:"a",status:"unknown"} as never);
   expect(efficiency([m])).toMatchObject({net:null,failures:1,perJudgment:null});
 });
