@@ -68,6 +68,8 @@ export interface QuantMacroRead {
     description: string;
     value: number;
     expired: boolean;
+    state: "FRESH" | "STALE";
+    reason: string | null;
     expires_at: number;
   }>;
 }

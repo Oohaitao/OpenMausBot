@@ -21,6 +21,16 @@ def factor_evidence_key(definition, source):
                    source.available_at, 'GLOBAL', definition.algorithm_version])
 
 
+# 实时读取和历史复算都只认当时已经发布且原件仍可核对的快照。
+_PUBLISHED_SNAPSHOTS = '''
+    SELECT s.id, s.value, s.digest_id, s.digest_evidence_hash, s.definition_hash, s.available_at, s.expires_at,
+           d.available_at AS digest_available_at, d.facts AS digest_facts
+    FROM news_factor_snapshots AS s
+    JOIN macro_digest_versions AS d ON d.id = s.digest_id AND d.owner_id = s.owner_id
+        AND d.evidence_hash = s.digest_evidence_hash AND d.available_at <= s.available_at
+'''
+
+
 def news_factor_asof(conn, owner_id, name, asof):
     lookup = {'owner_id': owner_id, 'name': name, 'asof': asof}
     definition = conn.execute(text('''
@@ -35,34 +45,34 @@ def news_factor_asof(conn, owner_id, name, asof):
         FROM macro_digest_versions WHERE owner_id = :owner_id AND available_at <= :asof
         ORDER BY available_at DESC, window_end DESC, id DESC LIMIT 1
     '''), lookup).mappings().one_or_none()
-    row = conn.execute(text('''
-        SELECT id, value, digest_id, digest_evidence_hash, definition_hash, available_at, expires_at
-        FROM news_factor_snapshots
-        WHERE owner_id = :owner_id AND factor_id = :factor_id AND definition_hash = :definition_hash
-            AND available_at <= :asof
-        ORDER BY CASE WHEN digest_evidence_hash = :preferred_hash THEN 0 ELSE 1 END,
-            available_at DESC, id DESC LIMIT 1
+    if latest is None:
+        return None
+    row = conn.execute(text(_PUBLISHED_SNAPSHOTS + '''
+        WHERE s.owner_id = :owner_id AND s.factor_id = :factor_id AND s.definition_hash = :definition_hash
+            AND s.available_at <= :asof
+        ORDER BY CASE WHEN s.digest_evidence_hash = :preferred_hash THEN 0 ELSE 1 END,
+            s.available_at DESC, s.id DESC LIMIT 1
     '''), {**lookup, 'factor_id': definition.id, 'definition_hash': definition.definition_hash,
-           'preferred_hash': latest.evidence_hash if latest is not None else None}).mappings().one_or_none()
+           'preferred_hash': latest.evidence_hash}).mappings().one_or_none()
     if row is None:
         return None
-    source = latest if latest is not None and latest.id == row.digest_id else conn.execute(text('''
-        SELECT id, evidence_hash, available_at, facts
-        FROM macro_digest_versions WHERE owner_id = :owner_id AND available_at <= :asof AND id = :digest_id
-    '''), {**lookup, 'digest_id': row.digest_id}).mappings().one_or_none()
-    return _factor_at(definition, latest, source, row, name, asof)
+    return _factor_at(definition, latest, row, name, asof)
 
 
-def _factor_at(definition, latest, source, row, name, asof):
-    changed = latest is not None and latest.id != row.digest_id and (
-        source is None or factor_evidence_key(definition, latest) != factor_evidence_key(definition, source)
-    )
+def _factor_at(definition, latest, row, name, asof):
+    changed = False
+    if latest is not None and latest.id != row.digest_id:
+        source = SimpleNamespace(facts=row.digest_facts, evidence_hash=row.digest_evidence_hash,
+                                 available_at=row.digest_available_at)
+        changed = factor_evidence_key(definition, latest) != factor_evidence_key(definition, source)
     field = definition.parameters['field']
     value = row.value
     if field in {'age', 'count'}:
-        facts = source.facts if source is not None else []
-        available = [fact['available_at'] for fact in facts if fact.get('available_at') is not None and fact['available_at'] <= asof]
-        value = (asof - max(available)) / 3600 if field == 'age' and available else sum(t > asof - 86400 for t in available)
+        available = [fact['available_at'] for fact in row.digest_facts
+                     if fact.get('available_at') is not None and fact['available_at'] <= asof]
+        if not available:
+            return None
+        value = (asof - max(available)) / 3600 if field == 'age' else sum(t > asof - 86400 for t in available)
     reason = ('SOURCE_CHANGED_CACHE_PENDING' if changed else 'TTL_EXPIRED' if asof >= row.expires_at else None)
     return {'name': name, 'value': value, 'snapshot_id': row.id, 'definition_hash': row.definition_hash,
             'digest_id': row.digest_id, 'evidence_hash': row.digest_evidence_hash,
@@ -84,15 +94,10 @@ def replay_news_factor(conn, owner_id, name, definition_hash, decisions):
         SELECT id, owner_id, evidence_hash, available_at, facts FROM macro_digest_versions
         WHERE owner_id = :owner AND available_at <= :end AND (
             available_at > :start OR id = (SELECT id FROM macro_digest_versions
-                WHERE owner_id = :owner AND available_at <= :start ORDER BY available_at DESC, id DESC LIMIT 1))
-        ORDER BY available_at, id
+                WHERE owner_id = :owner AND available_at <= :start ORDER BY available_at DESC, window_end DESC, id DESC LIMIT 1))
+        ORDER BY available_at, window_end, id
     '''), lookup).mappings().all()
-    snapshots = conn.execute(text('''
-        SELECT s.id, s.value, s.digest_id, s.digest_evidence_hash, s.definition_hash, s.available_at, s.expires_at,
-               d.available_at AS digest_available_at, d.facts AS digest_facts
-        FROM news_factor_snapshots AS s
-        JOIN macro_digest_versions AS d ON d.id = s.digest_id AND d.owner_id = s.owner_id
-            AND d.evidence_hash = s.digest_evidence_hash AND d.available_at <= s.available_at
+    snapshots = conn.execute(text(_PUBLISHED_SNAPSHOTS + '''
         WHERE s.owner_id = :owner AND s.factor_id = :id AND s.definition_hash = :hash AND s.available_at <= :end
         ORDER BY s.available_at, s.id
     '''), {**lookup, 'id': definition.id}).mappings().all()
@@ -112,12 +117,7 @@ def replay_news_factor(conn, owner_id, name, definition_hash, decisions):
         if row is None:
             yield at, None
             continue
-        if latest is not None and latest.id == row.digest_id:
-            source = latest
-        else:
-            source = SimpleNamespace(facts=row.digest_facts, evidence_hash=row.digest_evidence_hash,
-                                     available_at=row.digest_available_at)
-        yield at, _factor_at(definition, latest, source, row, name, at)
+        yield at, _factor_at(definition, latest, row, name, at)
 
 
 def news_factor_history(owner_id, name, cutoff=None):

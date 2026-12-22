@@ -8,6 +8,8 @@ if str(BACKEND_DIR) not in sys.path:
 
 from services.news_publication import _dedupe_source_ids, _schema, _normalize_digest
 from services.news_memory_outbox import _macro_fact
+from services.news_factor_evidence import news_factor_asof
+from types import SimpleNamespace
 from investment.discovery import _macro_events
 from unittest.mock import MagicMock, patch
 from services.news.rss_adapter import FeedIssue, RSSAdapter
@@ -56,6 +58,24 @@ class TestNewsPublicationSchema(unittest.TestCase):
         payload = {"summary": dict(lesson="核对发布时间", account="private")}
         self.assertIsNone(_macro_fact(payload))
         self.assertNotIn("private", _macro_fact(dict(payload, domain="shared")))
+
+    def test_macro_factor_needs_published_evidence_and_visible_facts(self):
+        definition = SimpleNamespace(id="factor", definition_hash="v1", parameters={"field": "age"})
+        digest = SimpleNamespace(id="report", evidence_hash="hash")
+        row = SimpleNamespace(id="snapshot", digest_id="report", digest_evidence_hash="hash",
+                              definition_hash="v1", available_at=3600, expires_at=10800,
+                              value=0, digest_facts=[{"available_at": 3600}])
+
+        def read(report, at):
+            conn = MagicMock()
+            conn.execute.return_value.mappings.return_value.one_or_none.side_effect = [definition, report, row]
+            return news_factor_asof(conn, 1, "NEWS_MACRO_EVENT_AGE_H", at)
+
+        self.assertIsNone(read(None, 7200))
+        self.assertEqual(read(digest, 7200)["value"], 1)
+        self.assertEqual(read(digest, 10800)["reason"], "TTL_EXPIRED")
+        row.digest_facts = []
+        self.assertIsNone(read(digest, 7200))
 
     def test_schema_excludes_unique_items(self):
         schema = _schema([

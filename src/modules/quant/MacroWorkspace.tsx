@@ -85,7 +85,7 @@ type DomainRow = {
 
 type DetailModalState =
   | null
-  | { kind: "digest" }
+  | { kind: "digest"; candidates?: boolean }
   | { kind: "news" }
   | { kind: "event"; event: TimelineCardItem }
   | { kind: "job"; job: MacroJob };
@@ -107,6 +107,18 @@ function objectFields(value: unknown): Record<string, unknown> {
 
 function displayText(value: unknown) {
   return typeof value === "string" ? value : "";
+}
+
+type Digest = QuantMacroRead["items"][number];
+
+function citedFacts(digest: Digest) {
+  const ids = objectFields(digest.summary).source_ids;
+  const cited = new Set(Array.isArray(ids) ? ids.map(String) : []);
+  return digest.facts.filter(fact => cited.has(String(fact.id)));
+}
+
+function activeFactor(factor: QuantMacroRead["factors"][number]) {
+  return factor.state === "FRESH" && !factor.expired && Number.isFinite(factor.value);
 }
 
 function normalizeSeverity(raw: string): "HIGH" | "MEDIUM" | "LOW" | "" {
@@ -451,7 +463,7 @@ function ScheduleStrategyPanel({
               <FileText size={14} aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <span className="block truncate text-[10px] text-ink-secondary">{tr("Latest Published Digest", "最新发布的宏观摘要", "最新發佈的宏觀摘要")}</span>
+              <span className="block truncate text-[10px] text-ink-secondary">{tr("Selected Digest", "当前宏观摘要", "目前宏觀摘要")}</span>
               <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                 {activeDigestVersion}
                 <span className={`text-[10px] font-normal ${activeDigestVersion !== "—" ? "text-success" : "text-ink-tertiary"}`}>
@@ -636,25 +648,24 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
 
   // Real data aggregation for both CRYPTO and US_EQUITY
   const digests = macro?.data?.items ?? [];
-  const activeDigestIndex = Math.max(
-    0,
-    digests.findIndex((d) => String(d.id) === selectedDigestId),
-  );
-  const activeDigest = digests[activeDigestIndex] ?? digests[0];
+  const activeDigest = digests.find(d => d.id === selectedDigestId) ?? digests[0];
   const memoryDelivered = activeDigest?.memory_state === "DELIVERED";
   const memoryStatus = memoryDelivered ? tr("Delivered", "已写入") : activeDigest?.memory_state === "PENDING" ? tr("Pending", "等待写入") : activeDigest?.memory_state === "CANCELLED" ? tr("Cancelled", "写入已取消") : displayText(objectFields(activeDigest?.summary).memory_reason) || tr("Not verified", "未取得写入回执");
-  const activeDigestVersion = activeDigest ? `v${digests.length - activeDigestIndex}.0` : "—";
+  const activeDigestVersion = activeDigest?.id.slice(0, 8) ?? "—";
   const activeDigestTime = activeDigest ? date.format(activeDigest.available_at * 1000) : "—";
   const summaryObj = activeDigest ? objectFields(activeDigest.summary) : {};
-  const factsMap = new Map((activeDigest?.facts ?? []).map((f) => [String(f.id), f]));
+  const citations = activeDigest ? citedFacts(activeDigest) : [];
+  const showCandidates = modal?.kind === "digest" && modal.candidates;
+  const detailFacts = showCandidates && activeDigest ? activeDigest.facts : citations;
+  const factsMap = new Map(citations.map(f => [String(f.id), f]));
 
   const eqSecItems = eqSecQuery?.data?.items ?? [];
   const eqCorpItems = eqCorpQuery?.data?.items ?? [];
   const digestRawEvents = Array.isArray(summaryObj.events) ? summaryObj.events.map(objectFields) : [];
   const digestTimelineCards: TimelineCardItem[] = digestRawEvents.map((ev, idx) => {
     const sourceIds = Array.isArray(ev.source_ids) ? [...new Set(ev.source_ids.map(String))] : [];
-    const firstFact = sourceIds.length ? factsMap.get(sourceIds[0]!) : undefined;
-    const ts = firstFact?.available_at ?? activeDigest?.available_at;
+    const ts = Math.max(typeof ev.available_at === "number" ? ev.available_at : 0,
+      ...sourceIds.map(id => factsMap.get(id)?.available_at ?? 0)) || activeDigest?.available_at;
     return {
       id: `digest-ev-${idx}`,
       at: ts,
@@ -723,16 +734,20 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
   const marketTransmission = dimensionText("crypto") || displayText(summaryObj.crypto_impact);
   const equityTransmission = dimensionText("pressure") || displayText(summaryObj.equity_impact);
 
-  // Source domain breakdown table rows
+  // 同一个版本只统计它冻结的材料。未发布时才看当前页采集结果。
   const domainMap = new Map<string, number>();
-  for (const article of feed?.data?.items ?? []) {
-    if (article.source_domain) domainMap.set(article.source_domain, (domainMap.get(article.source_domain) ?? 0) + 1);
+  const citedByDomain = new Map<string, number>();
+  const sourceFacts = activeDigest?.facts ?? (feed?.data?.items ?? []).map(article => ({
+    id: article.id, source: article.source_domain, url: article.source_url,
+  }));
+  for (const fact of sourceFacts) {
+    const href = urlForArticle(fact.url);
+    const domain = fact.source || (href && new URL(href).hostname.replace(/^www\./, ""));
+    if (!domain) continue;
+    domainMap.set(domain, (domainMap.get(domain) ?? 0) + 1);
+    if (factsMap.has(String(fact.id))) citedByDomain.set(domain, (citedByDomain.get(domain) ?? 0) + 1);
   }
-  for (const fact of activeDigest?.facts ?? []) {
-    const dom = fact.source || (fact.url ? (() => { try { return new URL(fact.url).hostname.replace(/^www\./, ""); } catch { return ""; } })() : "");
-    if (dom) domainMap.set(dom, (domainMap.get(dom) ?? 0) + 1);
-  }
-  if (equity) {
+  if (equity && !activeDigest) {
     if (eqSecItems.length > 0) domainMap.set("sec.gov (EDGAR)", eqSecItems.length);
     if (eqCorpItems.length > 0) domainMap.set("equity-corporate-actions", eqCorpItems.length);
   }
@@ -741,17 +756,17 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
     .map(([domain, count]) => ({
       domain,
       kind: domainKindLabel(domain, tr),
-      status: activeDigest?.facts.some((f) => f.source === domain) ? tr("Cited", "已引用", "已引用") : tr("Collected", "已采集", "已採集"),
+      status: activeDigest ? `${tr("Cited", "引用", "引用")} ${citedByDomain.get(domain) ?? 0}` : tr("Collected", "已采集", "已採集"),
       count,
     }));
 
   const factorRows = macro?.data?.factors ?? [];
   const jobItems = jobs?.data?.items ?? [];
 
-  const newsCount = activeDigest?.facts.length ?? feed?.data?.items.length ?? 0;
+  const newsCount = sourceFacts.length;
   const majorEventCount = allTimelineCards.filter((c) => c.severity === "HIGH" || c.severity === "MEDIUM").length;
-  const factsCount = activeDigest?.facts.length ?? 0;
-  const factorCount = factorRows.length;
+  const factsCount = citations.length;
+  const factorCount = factorRows.filter(activeFactor).length;
   const domainsCount = domainRows.length;
 
   // Paginated slices for bottom 3 tables + scan task strip
@@ -1081,10 +1096,10 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
             {/* 6-Step Horizontal Pipeline Flow matching prototype */}
             <div className="shrink-0 border-t border-hairline bg-panel/35 px-2.5 py-2">
               <div className="mb-1.5 flex items-center justify-between text-[10px] text-ink-tertiary">
-                <span className="font-medium text-ink-secondary">{tr("Intelligence Generation Pipeline", "情报生成流水线", "情報生成流水線")}</span>
+                <span className="font-medium text-ink-secondary">{tr("Digest evidence", "情报依据与发布", "情報依據與發佈")}</span>
                 <span>
                   {activeDigest
-                    ? `${tr("Verified sources", "已核验引用")} ${factsCount} · ${activeDigestTime}`
+                    ? `${tr("Cited articles", "已引用报道")} ${factsCount} · ${activeDigestTime}`
                     : tr("Awaiting next run", "等待下一次扫描入库", "等待下一次掃描入庫")}
                 </span>
               </div>
@@ -1092,26 +1107,26 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
                 {[
                   {
                     icon: Search,
-                    title: tr("News Collect", "新闻采集", "新聞採集"),
+                    title: activeDigest ? tr("Candidates", "候选报道", "候選報導") : tr("Collected", "本页报道", "本頁報導"),
                     stat: `${newsCount} ${tr("items", "条", "條")}`,
                     highlight: false,
                   },
                   {
                     icon: Brain,
                     title: tr("AI Analysis", "AI 分析", "AI 分析"),
-                    stat: `${allTimelineCards.length} ${tr("events", "条事件", "條事件")}`,
+                    stat: `${digestTimelineCards.length} ${tr("events", "条事件", "條事件")}`,
                     highlight: true,
                   },
                   {
                     icon: Filter,
-                    title: tr("Cluster", "去重与聚类", "去重與聚類"),
+                    title: tr("Domains", "来源域名", "來源網域"),
                     stat: `${domainsCount} ${tr("domains", "个域名", "個網域")}`,
                     highlight: false,
                   },
                   {
                     icon: CheckCircle2,
-                    title: tr("Verify", "来源核验", "來源核驗"),
-                    stat: `${factsCount} ${tr("facts", "条核验", "條核驗")}`,
+                    title: tr("Citations", "摘要引用", "摘要引用"),
+                    stat: `${factsCount} ${tr("articles", "条报道", "條報導")}`,
                     highlight: false,
                   },
                   {
@@ -1154,18 +1169,18 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
         <aside className="flex min-h-0 flex-col gap-1.5 overflow-auto pe-0.5">
           {[
             {
-              label: tr("Latest Digest Status", "最新摘要状态", "最新摘要狀態"),
+              label: tr("Selected Digest", "当前摘要状态", "目前摘要狀態"),
               value: activeDigest ? `${tr("Digest", "宏观摘要", "宏觀摘要")} ${activeDigestVersion}` : "—",
               sub: activeDigest ? `• ${tr("Published", "已发布", "已發佈")} ${activeDigestTime}` : tr("Not published", "暂无已发布摘要", "暫無摘要"),
               tone: "text-success",
               action: () => setModal({ kind: "digest" }),
             },
             {
-              label: team ? (activeDigest ? "摘要引用报道" : "本页采集报道") : tr("Scanned News Count", "本轮扫描新闻数", "本輪掃描新聞數"),
+              label: activeDigest ? tr("Frozen candidates", "定稿时的候选报道", "定稿時的候選報導") : tr("Collected on page", "本页采集报道", "本頁採集報導"),
               value: `${newsCount} ${tr("items", "条", "條")}`,
               sub: `${tr("Covering", "覆盖来源", "覆蓋來源")} ${domainsCount} ${tr("domains", "个域名", "個網域")}`,
               tone: "text-ink",
-              action: () => setModal({ kind: "news" }),
+              action: () => setModal(activeDigest ? { kind: "digest", candidates: true } : { kind: "news" }),
             },
             {
               label: tr("Major Events", "重大事件", "重大事件"),
@@ -1179,16 +1194,16 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
               },
             },
             {
-              label: tr("Verified Citations", "已核查来源", "已核查來源"),
+              label: tr("Cited articles", "实际引用报道", "實際引用報導"),
               value: `${factsCount} ${tr("sources", "个", "個")}`,
-              sub: tr("Cited digest evidence", "摘要引用核验证据", "摘要引用核驗證據"),
+              sub: tr("View cited sources", "查看引用原文", "檢視引用原文"),
               tone: "text-accent-text",
-              action: () => setModal({ kind: "news" }),
+              action: () => setModal({ kind: "digest" }),
             },
             {
-              label: tr("Active Factors", "已生成因子"),
+              label: tr("Active Factors", "当前有效因子"),
               value: `${factorCount} ${tr("factors", "个")}`,
-              sub: tr("Shared macro factors", "双市场共享宏观因子"),
+              sub: tr("Latest shared factors", "最新发布，双市场共享"),
               tone: "text-ink",
               action: () => factorTable.current?.scrollIntoView({ block: "center" }),
             },
@@ -1228,7 +1243,7 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
               onClick={() => setModal({ kind: "digest" })}
               className="rounded border border-hairline bg-control px-2 py-0.5 text-[10px] text-ink-secondary hover:bg-raised hover:text-ink"
             >
-              {tr("All Versions", "查看全部版本", "檢視全部版本")}
+              {tr("View selected", "查看所选摘要", "檢視所選摘要")}
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
@@ -1237,27 +1252,27 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
                 <tr>
                   <th className="px-2.5 py-1.5 text-start">{tr("Ver", "版本号", "版本號")}</th>
                   <th className="px-2.5 py-1.5 text-start">{tr("Published", "发布时间", "發佈時間")}</th>
-                  <th className="px-2.5 py-1.5 text-end">{tr("Sources", "来源数", "來源數")}</th>
+                  <th className="px-2.5 py-1.5 text-end">{tr("Cited / frozen", "引用 / 候选", "引用 / 候選")}</th>
                   <th className="px-2.5 py-1.5 text-start">{tr("Status", "状态", "狀態")}</th>
                   <th className="px-2.5 py-1.5 text-end">{tr("Action", "操作", "操作")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline">
                 {pagedDigests.length > 0 ? (
-                  pagedDigests.map((item, idx) => {
-                    const verNum = digests.length - (safeDigestPage * digestPageSize + idx);
+                  pagedDigests.map(item => {
                     const isSel = activeDigest?.id === item.id;
                     return (
                       <tr key={item.id} className={isSel ? "bg-raised/70" : "hover:bg-raised/40"}>
-                        <td className="px-2.5 py-1.5 font-mono font-semibold text-ink">v{verNum}.0</td>
+                        <td className="px-2.5 py-1.5 font-mono font-semibold text-ink" title={item.id}>{item.id.slice(0, 8)}</td>
                         <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-ink-secondary">{date.format(item.available_at * 1000)}</td>
-                        <td className="px-2.5 py-1.5 text-end font-mono text-ink">{item.facts.length}</td>
+                        <td className="px-2.5 py-1.5 text-end font-mono text-ink">{citedFacts(item).length} / {item.facts.length}</td>
                         <td className="px-2.5 py-1.5 text-success">• {tr("Published", "已发布", "已發佈")}</td>
                         <td className="px-2.5 py-1.5 text-end">
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedDigestId(String(item.id));
+                              setSelectedDigestId(item.id);
+                              setModal({ kind: "digest" });
                               setTimelinePage(0);
                             }}
                             className="rounded border border-hairline bg-control px-1.5 py-0.5 text-[10px] text-accent-text hover:bg-raised"
@@ -1296,14 +1311,14 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
           <div className="shrink-0 flex items-center justify-between border-b border-hairline px-3 py-1.5">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
               <ShieldAlert size={13} className="text-accent-text" aria-hidden="true" />
-              {tr("Sources & Credibility", "来源与可信度", "來源與可信度")}
+              {tr("Sources and citations", "来源与引用", "來源與引用")}
             </h3>
             <button
               type="button"
               onClick={() => setModal({ kind: "news" })}
               className="rounded border border-hairline bg-control px-2 py-0.5 text-[10px] text-ink-secondary hover:bg-raised hover:text-ink"
             >
-              {tr("All Sources", "查看全部来源", "檢視全部來源")}
+              {tr("News feed", "查看新闻流", "檢視新聞流")}
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
@@ -1312,7 +1327,7 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
                 <tr>
                   <th className="px-2.5 py-1.5 text-start">{tr("Domain", "来源域名", "來源網域")}</th>
                   <th className="px-2.5 py-1.5 text-start">{tr("Type", "类型", "類型")}</th>
-                  <th className="px-2.5 py-1.5 text-start">{tr("Status", "核验状态", "核驗狀態")}</th>
+                  <th className="px-2.5 py-1.5 text-start">{tr("Usage", "引用情况", "引用情況")}</th>
                   <th className="px-2.5 py-1.5 text-end">{tr("Count", "文章数", "文章數")}</th>
                 </tr>
               </thead>
@@ -1370,7 +1385,7 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
               <thead className="sticky top-0 z-10 bg-panel text-ink-secondary">
                 <tr>
                   <th className="px-2.5 py-1.5 text-start">{tr("Factor", "因子名", "因子名")}</th>
-                  <th className="px-2.5 py-1.5 text-start">{tr("Type", "类型", "類型")}</th>
+                  <th className="px-2.5 py-1.5 text-start">{tr("Status", "状态", "狀態")}</th>
                   <th className="px-2.5 py-1.5 text-end">{tr("Latest", "最新值", "最新值")}</th>
                   <th className="px-2.5 py-1.5 text-start">{tr("Note", "说明", "說明")}</th>
                 </tr>
@@ -1382,10 +1397,14 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
                       <td className="max-w-36 truncate px-2.5 py-1.5 font-mono text-accent-text" title={factor.name} translate="no">
                         {factor.name}
                       </td>
-                      <td className="px-2.5 py-1.5 font-mono text-ink-secondary">float</td>
-                      <td className="px-2.5 py-1.5 text-end font-mono font-semibold text-ink">{number.format(factor.value)}</td>
+                      <td className="whitespace-nowrap px-2.5 py-1.5 text-ink-secondary">
+                        {activeFactor(factor) ? tr("Active", "有效")
+                          : factor.reason === "SOURCE_CHANGED_CACHE_PENDING" ? tr("Updating", "来源已变")
+                          : factor.expired ? tr("Expired", "已过期", "已過期") : tr("Unavailable", "无有效值")}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-end font-mono font-semibold text-ink">{activeFactor(factor) ? number.format(factor.value) : "—"}</td>
                       <td className="max-w-40 truncate px-2.5 py-1.5 text-ink-secondary" title={factor.description}>
-                        {factor.description || (factor.expired ? tr("Expired", "已过期", "已過期") : tr("Active", "有效", "有效"))}
+                        {factor.description || "—"}
                       </td>
                     </tr>
                   ))
@@ -1540,8 +1559,9 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
             <div className="min-h-0 flex-1 overflow-auto p-4 text-xs">
               {modal.kind === "digest" && (
                 <div className="space-y-3">
-                  <p className="font-mono text-ink-tertiary">
-                    {activeDigestVersion} · {activeDigestTime} · {factsCount} {tr("cited sources", "条引用来源", "條引用來源")}
+                  <p className="break-all font-mono text-ink-tertiary">
+                    {activeDigest?.id ?? "—"} · {activeDigestTime} · {factsCount} {tr("cited sources", "条引用来源", "條引用來源")}
+                    {activeDigest && <span className="block">{tr("Memory", "记忆处置")} · {memoryStatus}</span>}
                   </p>
                   <div className="rounded-lg border border-hairline bg-control p-3">
                     <h4 className="mb-1 font-semibold text-success">{tr("Macro Stance", "宏观定调", "宏觀定調")}</h4>
@@ -1563,11 +1583,11 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
                       </ul>
                     </div>
                   )}
-                  {activeDigest?.facts.length ? (
+                  {detailFacts.length ? (
                     <div className="rounded-lg border border-hairline bg-control p-3">
-                      <h4 className="mb-2 font-semibold text-ink">{tr("Cited Evidence Facts", "已引用事实证据", "已引用事實證據")} ({activeDigest.facts.length})</h4>
+                      <h4 className="mb-2 font-semibold text-ink">{showCandidates ? tr("Frozen candidates", "定稿时的候选报道") : tr("Cited evidence", "已引用事实证据", "已引用事實證據")} ({detailFacts.length})</h4>
                       <ul className="divide-y divide-hairline">
-                        {activeDigest.facts.slice(0, 30).map((f) => {
+                        {detailFacts.map((f) => {
                           const href = urlForArticle(f.url);
                           return (
                             <li key={String(f.id)} className="py-1.5">
@@ -1578,7 +1598,11 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
                               ) : (
                                 <span className="font-medium text-ink">{f.title || f.source || String(f.id)}</span>
                               )}
-                              {f.source && <span className="ms-2 font-mono text-[10px] text-ink-tertiary">{f.source}</span>}
+                              <span className="ms-2 font-mono text-[10px] text-ink-tertiary">
+                                {showCandidates && factsMap.has(String(f.id)) && tr("Cited · ", "已引用 · ")}
+                                {f.source} · #{f.id}
+                                {f.available_at ? ` · ${tr("Visible", "可见", "可見")} ${date.format(f.available_at * 1000)}` : ""}
+                              </span>
                             </li>
                           );
                         })}
