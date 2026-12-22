@@ -219,7 +219,7 @@ def _enqueue_classification(connection):
 
 def _schema(facts):
     identifiers = [fact['id'] for fact in facts]
-    references = {'type': 'array', 'minItems': 1, 'maxItems': len(facts), 'uniqueItems': True,
+    references = {'type': 'array', 'minItems': 1, 'maxItems': len(facts),
                   'items': {'type': 'string', 'enum': identifiers}}
     def field(low, high):
         return {'type': 'string', 'minLength': low, 'maxLength': high}
@@ -298,22 +298,31 @@ def _save_factors(connection, job, publication_id, now, output, source, receipt)
             '''), {**values, 'snapshot': snapshot})
 
 
+def _dedupe_source_ids(source_ids):
+    return list(dict.fromkeys(source_ids))
+
+
 def _publish(job, output, receipt):
     payload = job['payload']
     facts = {fact['id']: fact for fact in payload['facts']}
-    refs = set(output['source_ids'])
+    top_source_ids = _dedupe_source_ids(output['source_ids'])
+    if not top_source_ids:
+        raise ValueError('MACRO_SOURCE_REFERENCE_INVALID')
+    refs = set(top_source_ids)
     events = []
     for event in output['events']:
-        refs.update(event['source_ids'])
-        evidence = [facts[key] for key in event['source_ids'] if key in facts]
+        event_source_ids = _dedupe_source_ids(event['source_ids'])
+        refs.update(event_source_ids)
+        evidence = [facts[key] for key in event_source_ids if key in facts]
         if not evidence or any(not any('\u4e00' <= char <= '\u9fff' for char in event[field]) for field in ('title', 'summary')):
             raise ValueError('MACRO_EVENT_EVIDENCE_INVALID')
-        events.append({**event, 'available_at': max(fact['available_at'] for fact in evidence),
+        events.append({**event, 'source_ids': event_source_ids, 'available_at': max(fact['available_at'] for fact in evidence),
                        'published_at': max((fact['published_at'] for fact in evidence if fact['published_at']), default=None),
                        'sources': sorted({fact['source'] for fact in evidence})})
     if not refs <= facts.keys():
         raise ValueError('MACRO_SOURCE_REFERENCE_INVALID')
-    summary = {key: output[key] for key in ('summary', 'risk_outlook', 'uncertainty', 'dimensions', 'source_ids')}
+    normalized_output = {**output, 'source_ids': top_source_ids}
+    summary = {key: normalized_output[key] for key in ('summary', 'risk_outlook', 'uncertainty', 'dimensions', 'source_ids')}
     summary['events'] = events
     persisted_summary = {**summary, 'provenance': {'ecosystem_job_id': job['id'], 'professional': receipt}}
     publication_id = str(uuid4())
@@ -331,7 +340,7 @@ def _publish(job, output, receipt):
         classifications = []
         if result.rowcount == 1:
             source = SimpleNamespace(facts=list(facts.values()), available_at=now, evidence_hash=payload['evidence'])
-            _save_factors(connection, job, publication_id, now, output, source, receipt)
+            _save_factors(connection, job, publication_id, now, normalized_output, source, receipt)
             connection.execute(text('''
                 INSERT INTO ecosystem_memory_outbox (id, owner_id, account_id, fact_key, payload, state,
                     attempts, next_attempt_at, receipt)

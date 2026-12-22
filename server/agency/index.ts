@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { canRun, investmentDestination, investmentHistory, isOneOffQuestion, riskLabel, styles } from "../../shared/agency.ts";
+import { canRun, investmentDestination, investmentHistory, isOneOffQuestion, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
 import { assetKey, researchScope } from "../../shared/investment-scope.ts";
 import type { Catalog, Domain, Mandate, Profile, Report, Topic } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
@@ -302,7 +302,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         w.savedReport=last.id;
       } else delete w.savedReport;
       if(cmd.override)w.override=cmd.override;
-      w.state="ready";delete w.problem;
+      w.state="ready";w.manualRetry=true;delete w.retryAfter;delete w.problem;
       receipt(m,w,{kind:"event",action:"本人要求续做",status:"accepted",ref:cmd.event,
         ...(cmd.replay?{input:ledger.artifact({replay:cmd.replay})}:{})});
       if(cmd.replay)receipt(m,w,{kind:"tool",action:"沿用原答复",status:"reused",ref:cmd.replay,
@@ -341,7 +341,12 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(cmd.action==="revise" || cmd.action==="resume") {
       for(const target of new Set([profile.sharedWith,current(m).profile.sharedWith])) runtime.changedReserve(m,target);
     }
-    return {...result,work:w.id};
+    const activeProfile=current(m).profile;
+    const ownerAgent=host.agents().find(a=>a.id===activeProfile.agent);
+    const warnings=cmd.action==="revise" && m.domain==="investment"
+      ? liveReadOnlyConflicts({ constraints: activeProfile.constraints, soulSnippet: ownerAgent?.readOnlySoulSnippet, goal: activeProfile.goal, assessmentScope: activeProfile.assessmentScope })
+      : [];
+    return {...result,work:w.id,...(warnings.length?{warnings}:{})};
   }
 
   const starting=new Map<string,Promise<{id:string}>>();
@@ -534,11 +539,28 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
           revision:z.number().int().nonnegative().optional(),enabled:z.boolean().optional(),confirmed:z.boolean().optional()}).strict().parse(await readBody(req));
         if(input.action==="save" && input.enabled && (!input.confirmed || !input.pool || input.revision==null))
           throw new Error("请核对当前账户并确认开启实盘");
-        const result=await tool<{error?:string}>("live",input);
-        if(!result.error && input.action==="save" && input.enabled && input.pool)
+        const result=await tool<{error?:string;warnings?:string[]}>("live",input);
+        let warnings:string[]=[];
+        if(!result.error && input.action==="save" && input.enabled && input.pool){
           host.liveNotice?.("live-enable-"+input.pool+"-"+input.revision,"home",
             "资金池 "+input.pool.slice(0,8)+" 已开启实盘。可随时暂停全部资金池，现有保护单保留。");
-        return json(res,result.error?409:200,result);
+          const team=host.agents();
+          for(const m of investments()){
+            if(m.status==="closed")continue;
+            const p=current(m).profile;
+            if(p.market?.pool!==input.pool)continue;
+            const lead=team.find(a=>a.id===p.agent);
+            warnings.push(...liveReadOnlyConflicts({
+              constraints:p.constraints,
+              soulSnippet:lead?.readOnlySoulSnippet,
+              goal:p.goal,
+              liveEnabled:true,
+              assessmentScope:p.assessmentScope,
+            }));
+          }
+          warnings=[...new Set(warnings)];
+        }
+        return json(res,result.error?409:200,{...result,...(warnings.length?{warnings}:{})});
       }
       if(kind==="balance" && method==="POST")
         return json(res,200,await tool("balance",z.object({pool:z.string().min(1)}).parse(await readBody(req))));
@@ -570,9 +592,27 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
           throw new Error("交易名单已更新，请刷新后再保存");
         d.tradeList=ids;
         const changed=added.length>0 || previous.length!==ids.length;
+        const modelChanged=JSON.stringify(old?.model??null)!==JSON.stringify(d.model??null) || old?.agent!==d.agent;
         d.tradeListRevision=(old?.tradeListRevision??0)+(changed?1:0);
         writeFileAtomic(settings,JSON.stringify(d),{mode:0o600});
         lastKnown=d;
+        if(modelChanged){
+          const oldModelKey=old?.model?JSON.stringify(old.model):null;
+          for(const m of investments()){
+            if(m.status==="closed")continue;
+            const agent=current(m).profile.agent;
+            let dirty=false;
+            for(const w of m.work){
+              if(w.stage || !["ready","waiting"].includes(w.state) || w.savedReport)continue;
+              if(m.receipts.some(r=>r.work===w.id && r.kind==="model"))continue;
+              if(oldModelKey && w.override && JSON.stringify(w.override)===oldModelKey){
+                w.override=d.agent===agent && d.model?structuredClone(d.model):undefined;
+                dirty=true;
+              }
+            }
+            if(dirty)ledger.save(m);
+          }
+        }
         if(changed){
           syncSignalList();
           for(const m of investments())runtime.scopeChanged(m,d);

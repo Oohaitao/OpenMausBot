@@ -47,13 +47,14 @@ export function PauseLive({pool}:{pool?:string}){
 
 export function LiveMode({item}:{item:LivePool}){
   const {refresh}=useLive();
-  const [busy,setBusy]=useState(false),[error,fail]=useState("");
+  const [busy,setBusy]=useState(false),[error,fail]=useState(""),[warnings,setWarnings]=useState<string[]>([]);
   async function enable(){
     const accounts=item.accounts.map(id=>"#"+id).join("、");
     if(!window.confirm("为账户 "+accounts+" 所属资金开启实盘？\n仅持续委托可以按当前账户仓位与止损边界向交易所真实下单。"))return;
-    setBusy(true);fail("");
+    setBusy(true);fail("");setWarnings([]);
     try{
-      await get("live",{action:"save",pool:item.pool,enabled:true,confirmed:true,revision:item.revision});
+      const result=await get<{warnings?:string[]}>("live",{action:"save",pool:item.pool,enabled:true,confirmed:true,revision:item.revision});
+      if(result?.warnings?.length)setWarnings(result.warnings);
     }catch(e){fail(e instanceof Error?e.message:"未能确认实盘状态");}
     finally{setBusy(false);refresh();}
   }
@@ -63,6 +64,7 @@ export function LiveMode({item}:{item:LivePool}){
       <button type="button" disabled={busy} onClick={()=>void enable()}>{busy?"核对交易权限…":"开启实盘"}</button>:
       <small>当前连接仅支持观察</small>}
     {item.reason && <small>{executionReasons[item.reason]??item.reason}</small>}
+    {warnings.map((w,i)=><small key={i} role="alert">{w}</small>)}
     {error && <small role="alert">{error}</small>}
   </div>;
 }

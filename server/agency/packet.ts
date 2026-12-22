@@ -6,17 +6,84 @@ import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import { current, receipt, type Ledger } from "./ledger.ts";
+import { InferenceBreakerError, isRetryableInferenceError, type InferenceBreaker } from "./inference-breaker.ts";
 import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
 import { briefing, factsForAgent, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
 
 type Fields=Record<string,unknown>;
-function digestResult(value:Fields) {
-  const {holdout_ranges:ranges,...body}=value;
-  const text=JSON.stringify(body);
-  return text.length>3000?{preview:text.slice(0,3000),partial:true}:{...body,...(Array.isArray(ranges)?{ranges:ranges.length}:{})};
+const FACTOR_ENTRY_KEYS=["factor_name","name","metric","symbol","product","value","unit","period","source","available_at","t"] as const;
+
+function isRecord(v:unknown):v is Fields {
+  return Boolean(v && typeof v==="object" && !Array.isArray(v));
 }
 
-export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) {
+function isNamedMetricRow(v:unknown):v is Fields {
+  if(!isRecord(v))return false;
+  const hasName=typeof v.factor_name==="string" || typeof v.name==="string" || typeof v.metric==="string";
+  return hasName && ("value" in v || "score" in v || "ratio" in v);
+}
+
+function compactStructured(value:unknown,depth:number,limits:{str:number;arrHead:number;arrTail:number},state:{compacted:boolean}):unknown {
+  if(value==null || typeof value==="number" || typeof value==="boolean")return value;
+  if(typeof value==="string"){
+    if(value.length<=limits.str)return value;
+    state.compacted=true;
+    return value.slice(0,limits.str)+"…(共 "+value.length+" 字符，完整原件可通过 read 读取)";
+  }
+  if(Array.isArray(value)){
+    if(value.length>0 && value.every(isNamedMetricRow)){
+      // Preserve every named factor/metric entry so tail fields (e.g. taker/active buy ratio, OI) are never dropped.
+      return value.map(item=>{
+        const slim:Fields={};
+        for(const key of FACTOR_ENTRY_KEYS)if(key in item)slim[key]=item[key];
+        for(const [k,v] of Object.entries(item)){
+          if(k in slim)continue;
+          if(v==null || typeof v==="number" || typeof v==="boolean" || (typeof v==="string" && v.length<=80))slim[k]=v;
+          else state.compacted=true;
+        }
+        return slim;
+      });
+    }
+    const maxKeep=limits.arrHead+limits.arrTail;
+    if(value.length>maxKeep){
+      state.compacted=true;
+      return {
+        total:value.length,
+        omitted:value.length-maxKeep,
+        head:value.slice(0,limits.arrHead).map(v=>compactStructured(v,depth+1,limits,state)),
+        tail:value.slice(-limits.arrTail).map(v=>compactStructured(v,depth+1,limits,state)),
+      };
+    }
+    return value.map(v=>compactStructured(v,depth+1,limits,state));
+  }
+  if(isRecord(value)){
+    const out:Fields={};
+    for(const [k,v] of Object.entries(value)){
+      if(depth>=6 && (Array.isArray(v) || isRecord(v))){
+        state.compacted=true;
+        out[k]=Array.isArray(v)?`[Array(${v.length})]`:`[Object(${Object.keys(v).length} keys)]`;
+      } else {
+        out[k]=compactStructured(v,depth+1,limits,state);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+export function digestResult(value:Fields,maxChars=16_000):Fields {
+  const {holdout_ranges:ranges,...body}=value;
+  const base:Fields={...body,...(Array.isArray(ranges)?{ranges:ranges.length}:{})};
+  if(JSON.stringify(base).length<=maxChars)return base;
+  const state={compacted:false};
+  let compacted=compactStructured(base,0,{str:800,arrHead:2,arrTail:6},state) as Fields;
+  if(JSON.stringify(compacted).length>maxChars){
+    compacted=compactStructured(base,0,{str:240,arrHead:1,arrTail:3},state) as Fields;
+  }
+  return state.compacted?{...compacted,partial:true,availableViaRead:true}:compacted;
+}
+
+export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,breaker?:InferenceBreaker) {
   function outputs(m:Mandate,w:Work,available:string[],shown:Fields) {
     const results:Fields[]=[];
     for(const item of m.work) {
@@ -118,6 +185,21 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     const saved=host.defaults();
     const selection=w.override ?? (saved?.agent===agent.id?saved.model:undefined) ?? agent.model;
     if(!selection)throw new Error("请为负责人配置推理 API，执行工具不提供推理");
+    const manualProbe=Boolean(w.manualRetry);
+    const gate=breaker?.canAttempt(selection,manualProbe);
+    if(gate && !gate.allowed){
+      throw new InferenceBreakerError({
+        reason:gate.reason,
+        model:selection.model,
+        lastError:gate.lastError,
+        failures:gate.failures,
+        retryAfter:gate.retryAfter,
+        trippedAt:gate.trippedAt,
+        shouldNotify:gate.shouldNotify,
+      });
+    }
+    delete w.manualRetry;
+    delete w.retryAfter;
     w.override??=structuredClone(selection);
     const style=p.style??saved?.style??"aggressive";
     const guide=instructions+(obs?investmentGuide+"\n本人投资风格 · "+styleGuide[style]:lifeGuide);
@@ -144,13 +226,30 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     recordUsage(r,result.usage,r.at);
     Object.assign(r,{status:result.error??"received",request:result.requestId,actualModel:result.actualModel,
       result:ledger.artifact({text:result.text,toolCalls:result.toolCalls,finishReason:result.finishReason,error:result.error})});
+    if(!result.error) {
+      breaker?.recordSuccess(selection);
+    }
     if(ready(m,w) && !result.error) {
       w.savedReport=r.id;
       for(const item of w.recall?.items??[])if(Object.hasOwn(memories,item.ref))item.sent??=r.id;
     }
     ledger.save(m);
     if(!ready(m,w))throw new Error("委托已更新");
-    if(result.error)throw new Error(result.error);
+    if(result.error) {
+      if(breaker && isRetryableInferenceError(result.error)) {
+        const recorded=breaker.recordFailure(selection,result.error);
+        throw new InferenceBreakerError({
+          reason:recorded.tripped?"circuit_open":"backoff",
+          model:selection.model,
+          lastError:result.error,
+          failures:recorded.failures,
+          retryAfter:recorded.retryAfter,
+          trippedAt:recorded.trippedAt,
+          shouldNotify:recorded.shouldNotify,
+        });
+      }
+      throw new Error(result.error);
+    }
   }
   // The recorded user packet is the source of truth even on a restarted turn.
   async function recover(m:Mandate,w:Work) {

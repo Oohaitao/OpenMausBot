@@ -64,9 +64,9 @@ export function isPersistentQuestionCard(card?: {
   ));
 }
 
-/** System/provider completion ends the live run, not the human's question. */
+/** System/provider completion ends the live run, not the human's question; an explicit timeout closes it. */
 export function shouldSettleRequestCard(card: Parameters<typeof isPersistentQuestionCard>[0], source: "user" | "auto" | "timeout" | "system" | "unavailable" | "peer"): boolean {
-  return !isPersistentQuestionCard(card) || source === "user";
+  return !isPersistentQuestionCard(card) || source === "user" || source === "timeout";
 }
 
 function text(value: unknown, limit: number): string | undefined {

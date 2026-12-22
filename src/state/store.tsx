@@ -2130,7 +2130,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (threadId) await taskWrites.get(threadId)?.execution;
     };
 
-    const persistTaskPatch = (botId: string, threadId: string, patch: TaskUpdatePatch) => {
+    const persistTaskPatch = (botId: string, threadId: string, patch: TaskUpdatePatch, fallbackBot?: BotAnnouncement) => {
       const previous = taskWrites.get(threadId);
       const defaults = patch.updateBotDefault || patch.approvalMode !== undefined
         ? [...taskWrites.values()].filter((write) => write.botId === botId) : [];
@@ -2150,9 +2150,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (bot) rawDispatch({ type: "botPatched", bot: withTaskWrites(bot) });
       }).catch((error) => {
         showError(error);
-        // Keep blocking sends while reconciliation fails (it is asked again) or a newer write owns this lane.
+        // Roll back the rejected optimistic state immediately, then reconcile with the server's authoritative copy.
         if (taskWrites.get(threadId) === pending) {
           pending.patch = {};
+          if (fallbackBot) rawDispatch({ type: "botPatched", bot: withTaskWrites(fallbackBot) });
           retryRequest(() => taskWrites.get(threadId) === pending, () => readOneBot(botId, MESSAGE_PAGE_SIZE).then((read) => {
             const bot = taskWrites.get(threadId) === pending ? read : null;
             if (bot) {
@@ -2191,7 +2192,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (action.type === "openForkPanel" && !action.loadId) action = { ...action, loadId: randomUuid() };
       if ((action.type === "send" || action.type === "sendGroup" || action.type === "editMessage") && !action.sendId) action = { ...action, sendId: randomUuid() };
       const botBeforeUpdate =
-        action.type === "updateBot" || action.type === "setModel"
+        action.type === "updateBot" || action.type === "setModel" || action.type === "updateTask"
           ? stateRef.current.bots.find((candidate) => candidate.id === action.botId)
           : undefined;
       const botBeforeSend = action.type === "send" ? stateRef.current.bots.find((candidate) => candidate.id === action.botId) : undefined;
@@ -2630,7 +2631,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               modelSelection: action.selection,
               ...(action.updateBotDefault !== undefined ? { updateBotDefault: action.updateBotDefault, ...(action.updateBotDefault ? { orChatAlone: action.orChatAlone } : {}) } : {}),
               ...(action.resetApprovalToAsk ? { resetApprovalToAsk: true } : {}),
-            });
+            }, botBeforeUpdate);
             break;
           }
           if (botBeforeUpdate) {
@@ -2642,7 +2643,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
           break;
         case "updateTask":
-          persistTaskPatch(action.botId, action.threadId, action.patch);
+          persistTaskPatch(action.botId, action.threadId, action.patch, botBeforeUpdate);
           break;
         case "refreshTaskPermissions": {
           const bot = stateRef.current.bots.find((candidate) => candidate.id === action.botId);

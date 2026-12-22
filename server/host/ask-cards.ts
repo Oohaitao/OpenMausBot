@@ -79,7 +79,8 @@ type CardStore = Pick<Store, "messagesFor" | "patchMessage">;
 
 export function resolvedCard(card: OptionCardData, resolved: Resolved): OptionCardData {
   const persistent = isPersistentQuestionCard(card);
-  return { ...card, answered: resolved.behavior, dismissed: persistent ? false : resolved.source !== "user", ...(resolved.source === "timeout" && !persistent ? { expired: true } : {}) };
+  const timedOut = resolved.source === "timeout";
+  return { ...card, answered: resolved.behavior, dismissed: persistent ? timedOut : resolved.source !== "user", ...(timedOut ? { expired: true } : {}) };
 }
 
 /** Settles a card as its request resolved, the moment it resolves. */

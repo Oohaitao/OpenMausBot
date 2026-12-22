@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createBotPatchQueue, type BotUpdatePatch } from "./bot-patch-queue";
+import { ApiError } from "./api";
 import type { Bot, BotAnnouncement } from "./store";
 
 const bot = (overrides: Partial<Bot> = {}): Bot => ({
@@ -498,5 +499,30 @@ describe("bot patch queue", () => {
     await vi.advanceTimersByTimeAsync(400);
     await queue.flush("bot-1");
     expect(sent).toEqual([{ title: "still saves" }]);
+  });
+
+  it("immediately rolls back and surfaces error on HTTP 400/403/409 rejection before reconcile finishes (Bug 2)", async () => {
+    const reconciliation = deferredBot();
+    const authoritative = vi.fn();
+    const onError = vi.fn();
+    const fallbackBot = bot({ modelSelection: { instanceId: "claude", model: "old-model" } });
+    const queue = createBotPatchQueue({
+      send: async () => {
+        throw new ApiError("thread is busy", 409, { error: "thread is busy" });
+      },
+      reconcile: async () => reconciliation.promise,
+      onAuthoritative: authoritative,
+      onError,
+    });
+
+    queue.enqueue("bot-1", { modelSelection: { instanceId: "codex", model: "new-model" } }, fallbackBot);
+    await vi.runAllTicks();
+
+    // Immediate rollback and error notification without waiting for reconcile
+    expect(authoritative).toHaveBeenCalledWith(fallbackBot, {});
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ status: 409, message: "thread is busy" }));
+
+    reconciliation.resolve(fallbackBot);
+    await queue.flush("bot-1");
   });
 });

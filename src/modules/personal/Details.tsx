@@ -40,7 +40,9 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const owner=desk.agents.find(a=>a.id===p.agent);
   const delivery=investmentDestination(desk.channels,p.agent,p.delivery);
   const recipient=desk.channels.find(c=>delivery && c.account===delivery.account && c.chat===delivery.chat && c.topic===delivery.topic);
-  const configured=(desk.defaults?.agent===p.agent?desk.defaults.model:undefined)??owner?.model;
+  const lockedModel=desk.defaults?.agent===p.agent?desk.defaults.model:undefined;
+  const configured=lockedModel??owner?.model;
+  const configuredSource=lockedModel?"交易配置独立锁定模型":owner?.model?"沿用负责人默认模型":"未配置推理 API";
   const tabs:Record<string,string>={report:"判断与证据",work:"研究与执行",versions:"版本与记忆"};
   const target=params.get("tab")??"report";
   const tab=["work","log","topics"].includes(target)?"work":["memory","versions"].includes(target)?"versions":"report";
@@ -74,7 +76,8 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     <h1>{original?subject(original.profile.goal):"原委托版本不可用"}</h1>
     {original && <details><summary>查看此版委托与约束</summary><p>{original.profile.goal}</p>{original.profile.constraints && <p>{original.profile.constraints}</p>}</details>}
     <div className="om-badges"><span>{state(m.status)}</span><span>更新于 {stamp(m.updated)}</span>
-      {m.domain==="investment" && <span>{v?.execution?executionLabels[v.execution.status]:"观察判断"}</span>}{p.due && <span>到期 {stamp(p.due)}</span>}
+      {m.domain==="investment" && <span>{v?.execution?executionLabels[v.execution.status]:"观察判断"}</span>}
+      {configured && <span>{configured.model} · {configuredSource}</span>}{p.due && <span>到期 {stamp(p.due)}</span>}
       {m.delivery?.view===v?.id && m.delivery && <span>Telegram · {m.delivery.state==="sent"?"已送达":state(m.delivery.state)}</span>}</div>
     {waitingRepair && <a className="om-alert" href={"#"+m.id+"?tab=work&work="+waitingRepair.id}>大总管请示 · {waitingRepair.repair?.problem}　查看并决定</a>}
     {onceCompleted && <p className="om-mini">单次观察已完成，委托已暂停。后续建议未启动。点击「继续跟踪」后，负责人会根据当前委托继续跟踪。</p>}

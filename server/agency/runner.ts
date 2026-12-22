@@ -8,19 +8,27 @@ import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
 import { prepareMonitors, preparePlan, stopBranch } from "./planning.ts";
 import { packets } from "./packet.ts";
+import { createInferenceBreaker, InferenceBreakerError, type InferenceBreaker } from "./inference-breaker.ts";
 import { fingerprint, ready, researchJobs, shortError } from "./research-jobs.ts";
 import { AnswerIssue, checkRefs, queueCorrection } from "./correction.ts";
 import { executeProposal, formalWork, liveReceipts } from "./live.ts";
 import { signalWindow } from "./outcome.ts";
 import { observationService } from "./observation.ts";
 
-export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repairs) {
+export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repairs,breaker:InferenceBreaker=createInferenceBreaker()) {
   const active=new Set<string>(),checking=new Set<string>(),probes=new Map<string,number>();
   const jobs=researchJobs(ledger,host,memory);
-  const packet=packets(ledger,host,memory,jobs);
+  const packet=packets(ledger,host,memory,jobs,breaker);
   const checkLive=liveReceipts(ledger,host,memory);
   const observations=observationService(ledger,host,jobs,memory);
   let timer:NodeJS.Timeout|undefined;
+
+  function effectiveSelection(m:Mandate,w?:Work){
+    const p=current(m).profile;
+    const saved=host.defaults?.();
+    const agent=host.agents?.().find(a=>a.id===p.agent);
+    return w?.override ?? (saved?.agent===p.agent?saved.model:undefined) ?? agent?.model;
+  }
 
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>) {
     const action=decision.action;
@@ -140,6 +148,30 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     } catch(error) {
       if(ready(m,w)) {
         if(error instanceof AnswerIssue && queueCorrection(m,w,error,directory,ledger))return;
+        if(error instanceof InferenceBreakerError) {
+          if(error.reason==="backoff" && error.retryAfter) {
+            const waitSec=Math.max(1,Math.ceil((error.retryAfter-Date.now())/1000));
+            w.state="ready";
+            w.retryAfter=error.retryAfter;
+            w.problem=`上游推理 ${error.model} 返回 ${error.lastError}（连续第 ${error.failures} 次），将于 ${waitSec} 秒后退避重试（未切换模型）`;
+            receipt(m,w,{kind:"event",action:w.problem,status:"backoff",ref:m.receipts.findLast(r=>r.work===w.id)?.id});
+            return;
+          }
+          w.state="blocked";
+          delete w.retryAfter;
+          w.problem=`上游推理 API（${error.model}）连续返回 ${error.lastError} 达 ${error.failures} 次，已触发熔断停手并保留未决状态，请核对上游服务后手动续做（未切换模型或降低推理强度）`;
+          receipt(m,w,{kind:"event",action:w.problem,status:"circuit_open",ref:m.receipts.findLast(r=>r.work===w.id)?.id});
+          if(error.shouldNotify) {
+            const alertText=`告警 · 推理服务熔断停手\n模型：${error.model}\n原因：连续返回 ${error.lastError} 达 ${error.failures} 次\n处理：已暂停自动重试并保留未决状态（未切换模型或降低推理强度），请检查上游服务后在 Web 手动续做。`;
+            const key=`inference-breaker-${m.id}-${error.trippedAt??Date.now()}`;
+            const delivered=host.liveNotice?.(key,m.id,alertText);
+            const delivery=current(m).profile.delivery;
+            if(!delivered && delivery) {
+              host.notify?.(delivery,key,m.id,alertText);
+            }
+          }
+          return;
+        }
         const message=error instanceof Error?error.message:"";
         const provider=/^professional_provider_http_50[023]$/.test(message);
         const failedRead=message.match(/投资工具未返回结果 · (snapshot|risk|catalog) · 502$/);
@@ -162,12 +194,13 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     active.add(m.id);
     try {
       while(m.status!=="closed" && timer && host.available()) {
-        const children=m.work.filter(a=>a.state==="ready" && canRun(m,a) && a.stage && a.stage!=="repair");
+        const now=Date.now();
+        const children=m.work.filter(a=>a.state==="ready" && canRun(m,a) && a.stage && a.stage!=="repair" && (a.retryAfter??0)<=now);
         if(children.length) {
           await Promise.all(children.map(w=>step(m,w)));
           continue;
         }
-        const w=m.work.find(a=>a.state==="ready" && canRun(m,a) && !a.stage);
+        const w=m.work.find(a=>a.state==="ready" && canRun(m,a) && !a.stage && (a.retryAfter??0)<=now);
         if(!w)break;
         await step(m,w);
       }
@@ -290,8 +323,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         ledger.save(m);
       }
     }
-    await observations.scan(m,now);
-    await pump(m);
+    const tripped=breaker.isTripped(effectiveSelection(m));
+    if(!tripped) await observations.scan(m,now);
+    if(!tripped || m.work.some(w=>w.state==="ready" && !w.stage && w.manualRetry)) await pump(m);
   }
 
   function start() {

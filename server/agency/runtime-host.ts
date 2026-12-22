@@ -1,9 +1,12 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { createTelegramHost } from "../host/telegram-host.ts";
 import type { createSkillBurgerRuns } from "../skill-burger/runs.ts";
 import type { BotRecord } from "../store.ts";
 import type { UsageRow } from "../usage-ledger.ts";
 import { executionOnly } from "../../shared/agent-cli-config.ts";
+import { findReadOnlyRestriction } from "../../shared/agency.ts";
 import { resolveExecutionPlan, type ExecutionIntent } from "../agent-execution.ts";
 import { requestQuantEngine } from "../routes/quant.ts";
 import type { Host } from "./host.ts";
@@ -89,9 +92,19 @@ export function investmentRuntime(deps:Runtime) {
     },
     repairHost:()=>deps.telegram()?.repairHost,
     available:deps.available,
-    agents: () => store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home).map(b=>
-      ({id:b.id,name:b.name,thread:b.threadId,selectedModel:b.modelSelection.model,
-        model:investmentApi(b)?b.modelSelection:undefined,canDelegate:!!delegatePlan(b)})),
+    agents: () => store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home).map(b=>{
+      let soulText=b.soul??"";
+      if(!findReadOnlyRestriction(soulText)){
+        const soulPath=join(deps.dataDir,"bots",b.id,"SOUL.md");
+        if(existsSync(soulPath)){
+          try{soulText=readFileSync(soulPath,"utf8");}catch{/* ignore unreadable mirror */}
+        }
+      }
+      const readOnlySoulSnippet=findReadOnlyRestriction(soulText);
+      return {id:b.id,name:b.name,thread:b.threadId,selectedModel:b.modelSelection.model,
+        model:investmentApi(b)?b.modelSelection:undefined,canDelegate:!!delegatePlan(b),
+        ...(readOnlySoulSnippet?{readOnlySoulSnippet}:{})};
+    }),
     models: () => registry.instances().filter(i=>i.enabled && i.driverKind==="openai-compat" && i.professionalInference)
       .flatMap(i=>i.models.options.filter(o=>!o.orgBlocked && !nonChatModel.test(o.id))
         .map(o=>({instanceId:i.instanceId,model:o.id,provider:i.displayName}))),

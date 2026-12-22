@@ -34,6 +34,31 @@ describe("independent bot task state", () => {
     expect(bot).toMatchObject({ activity: "idle", busy: false });
     store.setTaskActivity(bot.id, bot.threadId, "working");
     expect(store.busyForRoomThread(bot.id, "room-c")).toBe(true);
+    // A direct thread parked waiting on a human card must not block room turns (Bug 5).
+    store.setTaskActivity(bot.id, bot.threadId, "waiting-on-you");
+    expect(store.busyForRoomThread(bot.id, "room-c")).toBe(false);
+  });
+
+  it("clears stale nativeExecution lock when switching model on an idle historical delegated thread (Bug 1)", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const oldSelection: ModelSelection = { instanceId: "claude", model: "default" };
+    const nextSelection: ModelSelection = { instanceId: "codex", model: "gpt-5.6" };
+    store.patchTask(bot.id, bot.threadId, {
+      nativeExecution: {
+        level: "L1",
+        difficulty: "normal",
+        selection: oldSelection,
+        agentSelection: oldSelection,
+        reason: "delegated",
+      },
+    });
+    expect(store.taskByThread(bot.id, bot.threadId)?.nativeExecution).toBeDefined();
+
+    store.switchTaskModel(bot.id, bot.threadId, nextSelection, false, false);
+    expect(store.taskByThread(bot.id, bot.threadId)?.nativeExecution).toBeUndefined();
+    expect(store.taskByThread(bot.id, bot.threadId)?.modelSelection).toEqual(nextSelection);
+    expect(savedBots().find((b) => b.id === bot.id)?.tasks?.find((t) => t.threadId === bot.threadId)?.nativeExecution).toBeUndefined();
   });
 
   it("applies an explicit bot-wide approval mode without changing history or provider choices", () => {

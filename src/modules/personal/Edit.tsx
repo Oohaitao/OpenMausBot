@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Check, Plus, X } from "lucide-react";
 import type { Catalog, Desk, Domain, Mandate, MarketContext, Profile, Source, Summary } from "../../../shared/agency";
-import { investmentDestination,sources,styles,styleNames,type InvestmentStyle } from "../../../shared/agency";
+import { findReadOnlyRestriction, investmentDestination, liveReadOnlyConflicts, sources, styles, styleNames, type InvestmentStyle } from "../../../shared/agency";
 import { listedProducts, marketDirectory } from "../../../shared/investment-scope";
 import type { ModelSelection } from "../../../shared/wire";
 import { get, labels, PageList } from "./common";
+import { useLive } from "./LiveControls";
 
 import { poolName, productName, TradeList } from "./Universe";
 
@@ -44,6 +45,8 @@ export function Defaults({desk,busy,save}:{desk:Desk;busy:boolean;save:(v:object
   const tradeListRevision=original?.tradeListRevision??0;
   const changed=JSON.stringify(tradeList)!==JSON.stringify(original?.tradeList??[]);
   const owner=desk.agents.find(a=>a.id===agent);
+  const sameModel=(a?:ModelSelection,b?:ModelSelection)=>Boolean(a && b && a.instanceId===b.instanceId && a.model===b.model);
+  const lockedDiffers=Boolean(model && owner?.model && !sameModel(model,owner.model));
   const needsApi=!model && !owner?.model;
   if(desk.settingsError)return <p role="alert">交易配置读取失败，暂不修改。{desk.settingsError}</p>;
   return <form onSubmit={e=>{
@@ -51,16 +54,19 @@ export function Defaults({desk,busy,save}:{desk:Desk;busy:boolean;save:(v:object
     void save({agent,model,style,tradeListRevision,...(changed?{tradeList}:{})});
   }}>
     <TradeList ids={tradeList} saved={original?.tradeList??[]} change={setList}/>
-    <details className="tx-options" open={needsApi || !agent}>
-    <summary>投资偏好与负责人 · {styleNames[style]} · {owner?.name??"未配置"}</summary>
+    <details className="tx-options" open={needsApi || !agent || Boolean(model)}>
+    <summary>投资偏好与负责人 · {styleNames[style]} · {owner?.name??"未配置"} · {model?"交易配置独立锁定模型":"沿用负责人默认模型"}</summary>
     <label>默认投资风格<select value={style} onChange={e=>setStyle(e.target.value as InvestmentStyle)}>
       {styles.map(s=><option key={s} value={s}>{styleNames[s]}</option>)}</select></label>
     <label>投资负责人<select required value={agent} onChange={e=>setAgent(e.target.value)}>
       {!agent && <option value="">未配置投资负责人</option>}
       {desk.agents.map(a=><option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
-    <Model items={desk.models} value={model} set={setModel} label="负责人推理 API" empty="沿用负责人选择"/>
+    <Model items={desk.models} value={model} set={setModel} label="负责人推理 API"
+      empty={owner?.model?"沿用负责人默认模型 · "+owner.model.model:"沿用负责人默认模型"}/>
     {needsApi?<p role="alert">负责人当前选择的 {owner?.selectedModel??"模型"} 暂不能用于投资推理，请选择上方可用的推理 API。</p>:
-      <p>推理使用 {model?.model??owner?.model?.model}，开发任务独立使用 CLI。</p>}
+      model?<p className={lockedDiffers?"om-alert":""}>当前生效：<strong>交易配置独立锁定模型</strong>（{model.model}），聊天页切换负责人默认模型不会覆盖此项。
+        {lockedDiffers && <>负责人聊天默认模型为 {owner?.model?.model}。</>}选择「沿用负责人默认模型」并保存即可同步跟随聊天页切换；开发任务独立使用 CLI。</p>:
+        <p>当前生效：<strong>沿用负责人默认模型</strong>（{owner?.model?.model}），聊天页切换负责人模型后下一次委托推理将同步生效；开发任务独立使用 CLI。</p>}
     <Collaborators desk={desk}/>
     </details>
     <button className="om-primary" disabled={!agent || busy || needsApi}><Check/>{busy?"正在保存…":"保存交易配置"}</button>
@@ -137,6 +143,16 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
   const [market,update]=useState<MarketContext>(draft?.market??prev?.market??newScope(""));
   const patch=(v:Partial<Profile>)=>set({...profile,...v});
   const agent=desk.agents.find(a=>a.id===profile.agent);
+  const live=useLive();
+  const liveEnabled=Boolean(market.pool && live.items?.some(p=>p.pool===market.pool && p.enabled));
+  const readOnlyConflicts=once?[]:liveReadOnlyConflicts({
+    constraints:profile.constraints,
+    soulSnippet:agent?.readOnlySoulSnippet,
+    goal:profile.goal,
+    liveEnabled,
+    assessmentScope:profile.assessmentScope,
+  });
+  const hasConstraintConflict=Boolean(!once && findReadOnlyRestriction(profile.constraints) && (liveEnabled || readOnlyConflicts.length>0));
   const assessment=<>
         <label>风险核算范围<select value={profile.assessmentScope??"ACCOUNT"}
           onChange={e=>patch({assessmentScope:e.target.value as Profile["assessmentScope"]})}>
@@ -145,7 +161,11 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
         </select></label>
         {profile.assessmentScope==="BINANCE_UM" && <small>仅供局部观察。现货及币本位风险不计为零，涉及全账户总敞口时请选择全账户。</small>}
   </>;
-  const personal=(profile.agent===desk.defaults?.agent?desk.defaults?.model:undefined) ?? agent?.model;
+  const lockedModel=profile.agent===desk.defaults?.agent?desk.defaults?.model:undefined;
+  const agentModel=agent?.model;
+  const personal=lockedModel ?? agentModel;
+  const modelSource=override?"本次临时覆盖":lockedModel?"交易配置独立锁定模型":agentModel?"沿用负责人默认模型":"未配置推理 API";
+  const lockedDiffers=Boolean(lockedModel && agentModel && (lockedModel.instanceId!==agentModel.instanceId || lockedModel.model!==agentModel.model));
   const index=channels.findIndex(c=>c.account===profile.delivery?.account && c.chat===profile.delivery.chat && c.topic===profile.delivery.topic);
   return <form onSubmit={e=>{
     e.preventDefault();
@@ -165,18 +185,22 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
       <option value="ongoing">持续跟踪</option><option value="once">单次观察</option>
     </select></label>}
     {single && <small>可按需使用 CLI、协作者与研究技能。完成后不会新增监控或改变原有跟踪。</small>}
-    <details open={!personal}><summary>{agent?.name??"未配置投资负责人"} · {override?.model??personal?.model??"请选择推理 API"}</summary>
+    <details open={!personal || lockedDiffers}><summary>{agent?.name??"未配置投资负责人"} · {override?.model??personal?.model??"请选择推理 API"} · {modelSource}</summary>
       <Model label="仅本次使用的推理 API" value={override} set={select} items={desk.models}
-        empty={personal?"沿用 "+personal.model:"请选择 API 模型"}/>
+        empty={personal?(lockedModel?"沿用交易配置锁定 · ":"沿用负责人默认 · ")+personal.model:"请选择 API 模型"}/>
+      {!override && lockedModel && <p className={lockedDiffers?"om-alert":""}>当前生效：<strong>交易配置独立锁定模型</strong>（{lockedModel.model}）。
+        {lockedDiffers && <>与聊天页负责人默认模型（{agentModel?.model}）不同。</>}如需跟随聊天页切换，请在「交易配置」中改为「沿用负责人默认模型」。</p>}
+      {!override && !lockedModel && agentModel && <p>当前生效：<strong>沿用负责人默认模型</strong>（{agentModel.model}），聊天页切换负责人模型后会同步生效。</p>}
       {!personal && !override && <p>尚未选择推理 API。可指定本次模型，或在交易配置中选择。</p>}
     </details>
     {!evidence && <details open><summary>资金池、市场上下文与成本</summary>
       <Context ids={desk.defaults?.tradeList??[]} data={market} update={update} locked={!!m || !!draft?.existing} once={single}/>
     </details>}
     {!once && <>
-      <details open={!!profile.reserve || !!profile.reserveUsd || !!profile.constraints}><summary>现金底线和其他约束<Chevron/></summary>
+      <details open={!!profile.reserve || !!profile.reserveUsd || !!profile.constraints || hasConstraintConflict}><summary>现金底线和其他约束<Chevron/></summary>
         {assessment}
         <label>其他约束<textarea rows={2} value={profile.constraints} onChange={e=>patch({constraints:e.target.value})}/></label>
+        {hasConstraintConflict && <p role="alert">检测到「其他约束」中残留只读/不下单限制，会与实盘授权或交易目标冲突导致 AI 持续返回 NO_INTENT，请修改或清空。</p>}
         <div className="om-grid"><label>占权益比例 · %<input type="number" min={0} max={100} step="any"
           value={profile.reserve==null?"":Number((profile.reserve*100).toFixed(6))}
           onChange={e=>patch({reserve:e.target.value===""?undefined:Number(e.target.value)/100})}/></label>
@@ -197,6 +221,11 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
       </details>
     </>}
     {m && !once && <label>修订原因<textarea rows={2} value={text} onChange={e=>note(e.target.value)}/></label>}
+    {readOnlyConflicts.length>0 && <div role="alert" className="om-alert">
+      <strong>实盘与约束冲突提醒</strong>
+      {readOnlyConflicts.map((line,i)=><p key={i}>{line}</p>)}
+      {agent?.readOnlySoulSnippet && <p><a href={agent.thread?"/agents?"+new URLSearchParams({thread:agent.thread,bot:agent.id}):"/agents"} target="_blank" rel="noopener noreferrer">前往更新负责人人设（SOUL.md）</a></p>}
+    </div>}
     <button className="om-primary" disabled={busy || !!desk.settingsError || !profile.agent || !market.pool || (!override && !personal) || !(once?text:profile.goal).trim()}>
       <Check/>{busy?"正在保存…":once?evidence?"按原截止补查":"仅核实这次问题":m?m.status==="paused"?"保存并保持暂停":"保存新版本并重新判断":single?"开始单次观察":"交给负责人"}</button>
   </form>;

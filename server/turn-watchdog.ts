@@ -97,6 +97,8 @@ export interface TurnWatchdogOptions {
   toolStallMs: number;
   /** The silence that stops a parked turn whose engine is known to be gone: longer than any wait the harness bounds itself. */
   parkedStallMs: number;
+  /** Hard ceiling for a turn waiting on a human, independent of whether the engine tracks a local PID (e.g., HTTP drivers). */
+  humanWaitStallMs?: number;
   /** The silence that stops a turn whose engine process has exited: its engine can never answer it, so it does not wait
    * for the tool limit, only long enough for the driver to report the turn's own end. */
   engineExitStallMs: number;
@@ -243,7 +245,13 @@ export class TurnWatchdog {
 
   /** null: the turn may wait on, parked while its engine is not known to be gone. */
   private silenceLimit(turn: WatchedTurn): { ms: number; reason: StallReason } | null {
-    if (parked(turn)) return this.opts.engineGone?.(turn) ? { ms: this.opts.parkedStallMs, reason: "silent" } : null;
+    if (parked(turn)) {
+      if (this.opts.engineGone?.(turn)) return { ms: this.opts.parkedStallMs, reason: "silent" };
+      if (turn.waitingOnHuman && this.opts.humanWaitStallMs !== undefined) {
+        return { ms: this.opts.humanWaitStallMs, reason: "silent" };
+      }
+      return null;
+    }
     // The engine's process is gone: nothing can finish this turn, so it waits for the driver's own word, not for a tool's.
     if (this.opts.engineExited?.(turn)) return { ms: this.opts.engineExitStallMs, reason: "engine-exited" };
     return { ms: turn.runningTools.size > 0 ? Math.max(this.opts.stallMs, this.opts.toolStallMs) : this.opts.stallMs, reason: "silent" };

@@ -1,4 +1,5 @@
 import type { Bot, BotAnnouncement } from "./store";
+import { ApiError } from "./api";
 import { relayLink } from "../lib/relay-server";
 
 export type BotUpdatePatch = Partial<
@@ -198,17 +199,29 @@ export function createBotPatchQueue(options: BotPatchQueueOptions): BotPatchQueu
           isAbortError(caught);
         if (supersededApproval) return;
         // A lost HTTP response may still have committed and broadcast: re-read before rolling back.
+        // An explicit 400/403/409 server rejection never wrote to disk: roll back and report immediately.
         entry.inFlight = {};
+        const rejectedByServer = caught instanceof ApiError && (caught.status === 400 || caught.status === 403 || caught.status === 409);
+        const error = caught instanceof Error ? caught : new Error(String(caught));
+        if (rejectedByServer) {
+          options.onAuthoritative(entry.fallback, stateOverlay(entry.pending));
+          options.onError(error);
+        }
         let bot: BotAnnouncement | null = entry.fallback;
         try {
-          bot = await options.reconcile(entry.botId, controller.signal);
-          if (bot) entry.fallback = bot;
+          const reconciled = await options.reconcile(entry.botId, controller.signal);
+          bot = reconciled;
+          if (reconciled) entry.fallback = reconciled;
         } catch {
         }
         // Deletion may cancel this lane mid-read; folding the result back would resurrect the bot.
         if (disposed || entry.cancelled) return;
-        if (bot) options.onAuthoritative(bot, stateOverlay(entry.pending));
-        options.onError(caught instanceof Error ? caught : new Error(String(caught)));
+        if (!rejectedByServer) {
+          if (bot) options.onAuthoritative(bot, stateOverlay(entry.pending));
+          options.onError(error);
+        } else if (bot && bot !== entry.fallback) {
+          options.onAuthoritative(bot, stateOverlay(entry.pending));
+        }
       }
     } finally {
       entry.controller = null;

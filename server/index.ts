@@ -2348,7 +2348,7 @@ async function interruptDirectThread(botId: string, threadId: string, cause?: st
   const requestOwner = directRequestOwners.get(threadId);
   if (requestOwner) {
     requestOwner.stopped = true;
-    if (requestOwner.messageId) store.patchMessage(threadId, requestOwner.messageId, { requestCancelled: true });
+    if (requestOwner.messageId) store.patchMessage(threadId, requestOwner.messageId, { requestCancelled: true, requestPending: false });
   }
   stopParkedCards(threadId);
   coordinator.stopAwaitingDirect(threadId, cause);
@@ -2358,7 +2358,11 @@ async function interruptDirectThread(botId: string, threadId: string, cause?: st
   revokeInternalCapabilitiesForThread(threadId);
   // Keep the generation fence so a replacement turn's approvals are never closed here.
   await (owner ? runningTurnInstance(owner, threadId) : null)?.adapter.interruptTurn(threadId);
-  if (directTurnGenerationByThread.get(threadId) === generation) closeOpenApprovals(threadId, keepSkillBatches);
+  const closeQuestions = cause === SYSTEM_STOP.turn || cause === SYSTEM_STOP.bot;
+  if (directTurnGenerationByThread.get(threadId) === generation) {
+    closeOpenApprovals(threadId, keepSkillBatches, closeQuestions);
+    if (closeQuestions) clearPendingRequests(threadId);
+  }
 }
 
 async function interruptParkedTurn(botId: string, threadId: string): Promise<void> {
@@ -4006,6 +4010,21 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
     },
     report: (child, parent) => {
       askCards.closed(child); if (child.outcome === "expired" && child.cards?.length) stopCards(child.threadId, new Set(child.cards));
+      if (child.outcome === "stalled" || child.outcome === "expired") {
+        const stalledBot = botForThread(child.botId, child.threadId) ?? store.bot(child.botId);
+        void runningTurnInstance(stalledBot, child.threadId)?.adapter.interruptTurn(child.threadId).catch(() => {});
+        closeOpenApprovals(child.threadId, false, true);
+        askCards.settleWaitingOnPersonChips(child.threadId);
+        clearPendingRequests(child.threadId);
+        watchdog.settle(child.threadId);
+        if (!child.groupId && store.taskByThread(child.botId, child.threadId)) {
+          stopScreenPoller(child.botId, child.threadId);
+          vpsThreadEnded(child.botId, child.threadId);
+          store.setTaskActivity(child.botId, child.threadId, "idle");
+          directTurnBots.delete(child.threadId);
+          drainQueuedSends();
+        }
+      }
       if (!parent) {
         endParkedRoot(parkedSeats, child, (botId, threadId) => store.taskByThread(botId, threadId)?.activity, (botId, threadId) => store.setTaskActivity(botId, threadId, "idle"));
         const followupEnded = followupEndedRoots.has(child.id);
@@ -4274,8 +4293,16 @@ function groupMemberBotAvailability(botId: string, operation: GroupTurnOperation
 
 /** One bot's turns in different room threads run at once, within the same per-bot thread limit as its own chats. */
 function roomTurnBlocked(botId: string, threadId: string): boolean {
-  const others = new Set([...roomMemberLock.threads(botId), ...store.roomActivities.busyThreads(botId)]); others.delete(threadId); return store.busyForRoomThread(botId, threadId) || others.size >= maxConcurrentBotThreads(cfg, botThreadsHost(cloudPlanTier.starter()));
+  const others = new Set([...roomMemberLock.threads(botId), ...store.roomActivities.busyThreads(botId)]);
+  others.delete(threadId);
+  if (others.size >= maxConcurrentBotThreads(cfg, botThreadsHost(cloudPlanTier.starter()))) return true;
+  if (store.roomActivities.busyIn(botId, threadId)) return true;
+  const bot = store.bot(botId);
+  if (!bot) return false;
+  return (bot.tasks ?? []).some((task) => task.busy && task.activity !== "waiting-on-you" && !watchdog.waiting(task.threadId));
 }
+
+const CHAT_ROOM_MEMBER_WAIT_MAX_MS = Math.max(1_000, Number(process.env.OMB_ROOM_MEMBER_WAIT_MAX_MS) || 20_000);
 
 /** One synchronous step, so threads woken by the same release cannot all read the member as free. */
 function claimGroupMemberBot(botId: string, operation: GroupTurnOperation): GroupMemberBotAvailability {
@@ -4288,6 +4315,7 @@ async function waitForGroupMemberBot(
   bot: BotRecord,
   operation: GroupTurnOperation,
   onWaiting: (detail: string) => void,
+  maxWaitMs = GROUP_GOAL_WAIT_MAX_MS,
 ): Promise<GroupMemberBotWaitResult> {
   operation.botIds.delete(bot.id);
   const initial = claimGroupMemberBot(bot.id, operation);
@@ -4307,7 +4335,7 @@ async function waitForGroupMemberBot(
       operation.cancellation.signal.removeEventListener("abort", onAbort);
       resolve(availability);
     };
-    const waitCap = setTimeout(() => finish("timed_out"), GROUP_GOAL_WAIT_MAX_MS);
+    const waitCap = setTimeout(() => finish("timed_out"), maxWaitMs);
     waitCap.unref?.();
     const check = () => {
       if (settled) return;
@@ -4455,7 +4483,7 @@ async function waitForChatRoomMember(
       from: { botId: bot.id, name: bot.name, color: bot.color },
       tool: waitTool,
     });
-  });
+  }, CHAT_ROOM_MEMBER_WAIT_MAX_MS);
   switch (availability) {
     case "ready":
       if (waitChip) store.patchMessage(threadId, waitChip.id, { tool: { ...waitTool, ok: true } });
@@ -4472,9 +4500,9 @@ async function waitForChatRoomMember(
       });
       return "skip";
     case "timed_out": {
-      const minutes = Math.max(1, Math.round(GROUP_GOAL_WAIT_MAX_MS / 60_000));
-      const name =
-        serverLine(language, minutes === 1 ? "server.rooms.stayedBusy.one" : "server.rooms.stayedBusy.many", { bot: bot.name, count: minutes });
+      const name = CHAT_ROOM_MEMBER_WAIT_MAX_MS < 60_000
+        ? `${bot.name} is currently busy in another conversation (skipped after ${Math.max(1, Math.round(CHAT_ROOM_MEMBER_WAIT_MAX_MS / 1_000))}s so other teammates are not blocked).`
+        : serverLine(language, Math.max(1, Math.round(CHAT_ROOM_MEMBER_WAIT_MAX_MS / 60_000)) === 1 ? "server.rooms.stayedBusy.one" : "server.rooms.stayedBusy.many", { bot: bot.name, count: Math.max(1, Math.round(CHAT_ROOM_MEMBER_WAIT_MAX_MS / 60_000)) });
       if (waitChip) store.patchMessage(threadId, waitChip.id, { tool: { name, ok: false } });
       else {
         store.appendMessage(threadId, {
@@ -4975,18 +5003,26 @@ async function respondToCard(input: {
   return result;
 }
 
-function closeOpenApprovals(threadId: string, keepSkillBatches = false): void {
+function clearPendingRequests(threadId: string): void {
+  for (const message of store.messagesFor(threadId)) {
+    if (message.role === "user" && message.requestPending === true) {
+      store.patchMessage(threadId, message.id, { requestPending: false });
+    }
+  }
+}
+
+function closeOpenApprovals(threadId: string, keepSkillBatches = false, closeQuestionCards = false): void {
   for (const key of pendingCommandRules.keys()) if (key.startsWith(`${threadId}:`)) pendingCommandRules.delete(key);
   cancelYourComputerAsks(threadId); computerAsks?.asks.cancel(threadId);
   for (const message of store.messagesFor(threadId)) {
     const card = message.card;
     if (!card?.requestId || card.answered || card.dismissed) continue;
     if (card.routineRequest || card.skillRequest || (keepSkillBatches && card.skillBatch) || message.inbox) continue;
-    if (isPersistentQuestionCard(card)) {
+    if (isPersistentQuestionCard(card) && !closeQuestionCards) {
       askMessageByRequest.delete(`${threadId}:${card.requestId}`);
       continue;
     }
-    store.patchMessage(threadId, message.id, { card: { ...card, answered: "unavailable", dismissed: true } }); skillBatchHost.releaseStoppedBatch(threadId, message, card);
+    store.patchMessage(threadId, message.id, { card: { ...card, answered: "unavailable", dismissed: true, ...(isPersistentQuestionCard(card) ? { expired: true } : {}) } }); skillBatchHost.releaseStoppedBatch(threadId, message, card);
     askMessageByRequest.delete(`${threadId}:${card.requestId}`);
   }
 }
@@ -5036,6 +5072,7 @@ const turnContext = new Map<string, { tokens?: number; window?: number }>();
 const TURN_STALL_MS = Math.max(60_000, stallLimitMs(process.env.OMB_TURN_STALL_MS, 20 * 60_000));
 const TOOL_STALL_MS = Math.max(TURN_STALL_MS, stallLimitMs(process.env.OMB_TOOL_STALL_MS, 2 * 60 * 60_000));
 const COMPUTER_WAIT_MAX_MS = Math.max(1_000, Number(process.env.OMB_COMPUTER_WAIT_MAX_MS) || 30 * 60_000);
+const HUMAN_WAIT_STALL_MS = Math.max(TURN_STALL_MS, stallLimitMs(process.env.OMB_HUMAN_WAIT_STALL_MS, 45 * 60_000));
 const roomStallCompletions = new RoomTurnStallRegistry();
 const turnStops = new TurnStops();
 function stoppedTurnText(threadId: string, turnId: string | undefined, cause?: string, stopReason?: string | null): string {
@@ -5049,7 +5086,7 @@ function stoppedTurnText(threadId: string, turnId: string | undefined, cause?: s
   });
 }
 const watchdog = new TurnWatchdog({
-  stallMs: TURN_STALL_MS, toolStallMs: TOOL_STALL_MS, parkedStallMs: COMPUTER_WAIT_MAX_MS + TURN_STALL_MS, engineExitStallMs: ENGINE_EXIT_STALL_MS, commandCpuMs: (turn, since) => engineCommandCpuMs(runningTurnInstance(botForThread(turn.botId, turn.threadId), turn.threadId)?.adapter, turn.threadId, since),
+  stallMs: TURN_STALL_MS, toolStallMs: TOOL_STALL_MS, parkedStallMs: COMPUTER_WAIT_MAX_MS + TURN_STALL_MS, humanWaitStallMs: HUMAN_WAIT_STALL_MS, engineExitStallMs: ENGINE_EXIT_STALL_MS, commandCpuMs: (turn, since) => engineCommandCpuMs(runningTurnInstance(botForThread(turn.botId, turn.threadId), turn.threadId)?.adapter, turn.threadId, since),
   checkMs: 60_000, unheld: { threads: () => idleThreads.unheld(), free: (threadId, botId) => idleThreads.free(botId, threadId) }, engineGone: (turn) => engineProcessGone(runningTurnInstance(botForThread(turn.botId, turn.threadId), turn.threadId)?.adapter, turn.threadId), engineExited: (turn) => engineProcessExited(runningTurnInstance(botForThread(turn.botId, turn.threadId), turn.threadId)?.adapter, turn.threadId),
   onStall: (turn, silentMs, reason) => {
     const stalledResourceOwner = turnResourceOwners.get(turn.threadId);
@@ -5059,9 +5096,12 @@ const watchdog = new TurnWatchdog({
     const stalledVmTarget = localVmThreadTargets.get(turn.threadId);
     revokeInternalCapabilitiesForThread(turn.threadId);
     repeats.settle(turn.threadId);
-    const bot = botForThread(turn.botId, turn.threadId);
+    const bot = botForThread(turn.botId, turn.threadId) ?? store.bot(turn.botId);
     const routineRun = activeRoutineRunForThread(turn.threadId);
     void runningTurnInstance(bot, turn.threadId)?.adapter.interruptTurn(turn.threadId).catch(() => {});
+    closeOpenApprovals(turn.threadId, false, true);
+    askCards.settleWaitingOnPersonChips(turn.threadId);
+    clearPendingRequests(turn.threadId);
     const minutes = Math.round(silentMs / 60_000), notice = stallNotice(turn, silentMs, Date.now(), reason), stallCause = chatNotice(notice.key, notice.params), cause = reason === "server-error" ? SERVER_ERROR_CAUSE : engineMemory.stallCause(turn.threadId, stallCause);
     const stalled = stoppedTurnText(turn.threadId, liveTurnByThread.get(turn.threadId), cause);
     if (routineRun?.target === "bot") {
@@ -5106,10 +5146,11 @@ const watchdog = new TurnWatchdog({
       // A cleared UI busy flag must not strand this finished generation's computer claim.
       releaseTurnResources(stalledResourceOwner);
       const currentBot = store.bot(turn.botId);
-      if (currentBot?.busy && (threadBusy(currentBot.id, turn.threadId) || stalledRoomSpeaker)) {
+      const currentTask = currentBot ? store.taskByThread(currentBot.id, turn.threadId) : undefined;
+      if (currentBot && (currentTask?.busy || (currentTask?.activity && currentTask.activity !== "idle") || currentBot.busy || stalledRoomSpeaker)) {
         stopScreenPoller(currentBot.id, turn.threadId);
         vpsThreadEnded(currentBot.id, turn.threadId);
-        if (store.taskByThread(currentBot.id, turn.threadId)) store.setTaskActivity(currentBot.id, turn.threadId, "idle");
+        if (currentTask) store.setTaskActivity(currentBot.id, turn.threadId, "idle");
         else store.setActivity(currentBot.id, "idle", turn.threadId);
         directTurnBots.delete(turn.threadId);
         // Stands in for the missing turn.completed: release everything queued behind this bot.
@@ -7656,7 +7697,26 @@ async function beginTurn(
   }
   const executionTask = store.taskByThread(botId, threadId);
   const professional = executionTask?.professionalTask?.state === "running" ? executionTask.professionalTask : undefined;
-  const planned = !executionTask?.professionalTask || professional ? executionTask?.nativeExecution : undefined;
+  let planned = !executionTask?.professionalTask || professional ? executionTask?.nativeExecution : undefined;
+  if (planned) {
+    const selected = executionTask?.modelSelection ?? profile.modelSelection;
+    const threadMessages = store.messagesFor(threadId);
+    const delegationFinished = !professional
+      && !executionTask?.busy
+      && !coordinator.activeDirect(threadId)
+      && !opts?.coordination
+      && !opts?.commsDepth
+      && !opts?.cardContinuation
+      && !opts?.continuesRun
+      && opts?.automationSource === undefined
+      && opts?.trigger?.kind !== "bot"
+      && threadMessages.some((message) => message.role === "bot" && (message.turnTerminal || message.turnSucceeded !== undefined));
+    if (delegationFinished && !sameModelSelection(selected, planned.selection)) {
+      // Stale lock left behind on an already-ended historical delegated thread: clear it so manual chat can proceed.
+      store.patchTask(botId, threadId, { nativeExecution: undefined });
+      planned = undefined;
+    }
+  }
   const lockedExecution = Boolean(planned || professional);
   if (planned) {
     // Planned execution uses the stored selection, not ordinary chat model healing or quota failover.
@@ -7715,7 +7775,15 @@ async function beginTurn(
   }
   const policyRefusal = policyModelRefusal(instance) ?? teamConnections.tierModelRefusal(threadId, opts?.sender?.id, { driverKind: instance.driverKind, name: engineName(instance.instanceId) }, turnSelection.model) ?? undefined;
   if (policyRefusal) throw Object.assign(new Error(policyRefusal), { status: 409, code: "managed_policy" });
-  const toolScope = toolScopeForTurn(bot.id);
+  const baseToolScope = toolScopeForTurn(bot.id);
+  const nonInteractiveAskDisabled = Boolean(professional)
+    || Boolean(task.botApi)
+    || Boolean(opts?.unattended)
+    || Boolean(task.creationKey?.startsWith("investment:"))
+    || (quantProfessionalRole(bot.id) === "news" && (opts?.automationSource !== undefined || opts?.trigger?.kind === "bot"));
+  const toolScope = nonInteractiveAskDisabled
+    ? { ...(baseToolScope?.allow ? { allow: baseToolScope.allow } : {}), deny: [...new Set([...(baseToolScope?.deny ?? []), "native:ask_user", "mcp:ogb:ask_user"])] }
+    : baseToolScope;
   guestDrivenTurns.delete(threadId); linkLimits.begin(threadId, linkSays, instance.driverKind);
   const guestConfined = cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(opts?.coordination?.id, opts?.origin) || botApiThread(threadId);
   const professionalFollowUp = botApiThread(threadId) && task.professionalTask?.state === "completed"
@@ -11083,6 +11151,15 @@ function startGroupTurn(
         if (picked.length && route.kind !== "fallback") {
           round = picked;
           routedBy = { provider: route.provider, probability: Math.round(route.probability * 100) / 100 };
+        }
+        // Under auto routing, skip genuinely busy members immediately and hand off to an idle teammate (preferring Chief of Staff).
+        const idleRoutable = routableMembers.filter((member) => !roomTurnBlocked(member.id, threadId));
+        if (idleRoutable.length > 0 && round.every((member) => roomTurnBlocked(member.id, threadId))) {
+          const fallbackIdle = idleRoutable.find((member) => chiefLevel(member)) ?? idleRoutable[0]!;
+          round = [fallbackIdle];
+        } else if (round.length > 1 && idleRoutable.length > 0) {
+          const idleSelected = round.filter((member) => !roomTurnBlocked(member.id, threadId));
+          if (idleSelected.length > 0) round = idleSelected;
         }
         for (const responder of round) operation.botIds.add(responder.id); teamMessages.noteReach(threadId, message.id, round);
         titleBot = round[0];

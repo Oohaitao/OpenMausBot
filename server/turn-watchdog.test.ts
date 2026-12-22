@@ -150,6 +150,23 @@ describe("TurnWatchdog", () => {
     expect(limits).toEqual([PARKED_STALL]);
   });
 
+  it("enforces humanWaitStallMs on a waitingOnHuman turn even when the engine tracks no local PID (openai-compat, Bug 4)", () => {
+    const HUMAN_LIMIT = 45_000;
+    const { dog, stalls, limits, reasons, adapters, tick } = rig({ humanWaitStallMs: HUMAN_LIMIT });
+    adapters.set("t1", {});
+    dog.watch("t1", "bot1");
+    dog.setWaitingOnHuman("t1", true);
+    tick(HUMAN_LIMIT - 1);
+    dog.sweep();
+    expect(stalls).toHaveLength(0);
+    tick(2);
+    dog.sweep();
+    expect(stalls).toEqual([expect.objectContaining({ threadId: "t1", botId: "bot1" })]);
+    expect(limits).toEqual([HUMAN_LIMIT]);
+    expect(reasons).toEqual(["silent"]);
+    expect(dog.watching("t1")).toBe(false);
+  });
+
   it("reads an engine as gone only when its driver tracks a process and that process is not there", () => {
     expect(engineProcessGone(undefined, "t1")).toBe(false);
     expect(engineProcessGone({}, "t1")).toBe(false);
@@ -617,17 +634,21 @@ describe("the stall handler", () => {
       { id: "b", role: "bot", kind: "text", at: 2, turnId: "turn-1", text: "Exporting the second half now." } as Message,
     ];
     const settled: Array<{ generation?: string; text: string }> = [], delegations: string[] = [];
+    const closedApprovals: Array<[string, boolean, boolean]> = [], clearedPending: string[] = [];
     const context = vm.createContext({
       process: { env },
       RoomTurnStallRegistry: class { stall() {} },
       TurnStops, stoppedTurnOutcome, reportsToRequester: () => true, stallLimitMs, ENGINE_EXIT_STALL_MS,
       TurnWatchdog: class { options: unknown; constructor(options: { onStall: (turn: WatchedTurn) => void }) { this.options = options; } },
-      store: { messagesFor: () => messages, activePath: () => messages, appendMessage() {} },
+      store: { bot: () => ({ id: "eli" }), messagesFor: () => messages, activePath: () => messages, appendMessage() {} },
       turnResourceOwners: new Map(), directTurnGenerationByThread: new Map([["t1", "gen-1"]]), directRequestOwners: new Map(),
       localVmThreadTargets: new Map(), liveTurnByThread: new Map([["t1", "turn-1"]]), turnUsage: new Map(), turnContext: new Map(),
       cancelDirectTurnDispatch() {}, revokeInternalCapabilitiesForThread() {}, repeats: { settle() {} },
       botForThread: () => ({ id: "eli" }), activeRoutineRunForThread: () => undefined,
       runningTurnInstance: () => ({ adapter: { interruptTurn: async () => {} } }),
+      closeOpenApprovals: (threadId: string, keepSkillBatches = false, closeQuestionCards = false) => { closedApprovals.push([threadId, keepSkillBatches, closeQuestionCards]); },
+      askCards: { settleWaitingOnPersonChips() {} },
+      clearPendingRequests: (threadId: string) => { clearedPending.push(threadId); },
       failedTurnTool: (name: string) => ({ name, ok: false }), chatNotice, failedNoticeTool, stallNotice, reportIncident() {},
       settleDirectFollowup: (generation: string | undefined, outcome: { text: string }) => settled.push({ generation, text: outcome.text }),
       finalizeDelegationWatch: (_threadId: string, _ok: boolean, _reply: string, why: string) => delegations.push(why),
@@ -635,15 +656,17 @@ describe("the stall handler", () => {
       engineMemory,
     });
     vm.runInContext(code, context, { filename: "index.ts (stall handler fixture)" });
-    return { context, settled, delegations };
+    return { context, settled, delegations, closedApprovals, clearedPending };
   }
 
   it("tells a stalled turn's requester why it stopped and what it did", () => {
-    const { context, settled, delegations } = load();
+    const { context, settled, delegations, closedApprovals, clearedPending } = load();
     context.watchdog.options.onStall({ threadId: "t1", botId: "eli" }, 20 * 60_000, "silent");
     const told = 'No activity for 20 minutes — the turn was stopped. Before it stopped it made 1 tool call: Bash ×1.\nIts last message, quoted: "Exporting the second half now."';
     expect(settled).toEqual([{ generation: "gen-1", text: told }]);
     expect(delegations).toEqual([]);
+    expect(closedApprovals).toEqual([["t1", false, true]]);
+    expect(clearedPending).toEqual(["t1"]);
   });
 
   it("names the silence that stopped a turn whose tool was running", () => {

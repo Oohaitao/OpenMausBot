@@ -1640,10 +1640,12 @@ export class Store {
     bot.busy = legacy.some((activity) => ACTIVITY_BUSY.has(activity)) || (bot.tasks ?? []).some((task) => task.busy);
   }
 
-  /** Busy anywhere except a room turn in another room thread: those run beside this one. */
+  /** Busy anywhere except a room turn in another room thread or a direct thread parked waiting on a human card. */
   busyForRoomThread(botId: string, threadId: string): boolean {
     const bot = this.own(botId);
-    return bot ? this.roomActivities.busyIn(botId, threadId) || (bot.tasks ?? []).some((task) => task.busy) : this.bot(botId)?.busy === true;
+    return bot
+      ? this.roomActivities.busyIn(botId, threadId) || (bot.tasks ?? []).some((task) => task.busy && task.activity !== "waiting-on-you")
+      : this.bot(botId)?.busy === true;
   }
 
   /** Makes `id` its scope's one Chief (its owner's on a Team Cloud, else its department's), or with no `id` leaves
@@ -2065,7 +2067,10 @@ export class Store {
     if (!bot || !task) return null;
     const approval = resetApprovalToAsk ? structuredClone(ASK_NOW) : {};
     const own = sameModelSelection(selection, updateBotDefault ? selection : bot.modelSelection) ? undefined : structuredClone(selection);
+    const clearStaleExecution = task.nativeExecution !== undefined && taskPatch.nativeExecution === undefined
+      && !task.busy && task.professionalTask?.state !== "running";
     const nextTask = persistedPin({ ...task, ...taskPatch, modelSelection: own, ...approval,
+      ...(clearStaleExecution ? { nativeExecution: undefined } : {}),
       ...(typeof taskPatch.title === "string" ? { title: taskPatch.title.trim().slice(0, 80) || UNTITLED_THREAD, titleMode: taskPatch.titleMode ?? "manual" } : {}) });
     const others = updateBotDefault ? this.withDefaultModel(bot, selection)! : bot.tasks!;
     const nextTasks = bot.tasks!.map((candidate, index) => candidate === task ? nextTask : others[index]!);
@@ -2086,6 +2091,7 @@ export class Store {
     const patches = bot.tasks.map((task): Partial<TaskRecord> | null => !listed.has(task.threadId) || task.modelSelection === undefined ? null : {
       ...reset(task.modelSelection, bot.modelSelection),
       modelSelection: undefined,
+      ...(!task.busy && task.professionalTask?.state !== "running" && task.nativeExecution !== undefined ? { nativeExecution: undefined } : {}),
       ...(this.switchNeedsAsk(botId, task.threadId, task.modelSelection, bot.modelSelection) ? botLevelOnItsEngine(bot, this.driverKindOf(bot.modelSelection.instanceId)) ?? structuredClone(ASK_NOW) : {}),
     });
     const moved = bot.tasks.filter((_, index) => patches[index]).map((task) => task.threadId);

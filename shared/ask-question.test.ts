@@ -464,9 +464,9 @@ describe("isPersistentQuestionCard", () => {
     expect(isPersistentQuestionCard({ modelRequest: {} })).toBe(false);
   });
 
-  it("settles a question only for an explicit user answer", () => {
+  it("settles a question for an explicit user answer or timeout, not silent system completion", () => {
     const question = { requestType: "question" as const };
-    expect(shouldSettleRequestCard(question, "timeout")).toBe(false);
+    expect(shouldSettleRequestCard(question, "timeout")).toBe(true);
     expect(shouldSettleRequestCard(question, "system")).toBe(false);
     expect(shouldSettleRequestCard(question, "unavailable")).toBe(false);
     expect(shouldSettleRequestCard(question, "user")).toBe(true);

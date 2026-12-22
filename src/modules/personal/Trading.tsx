@@ -1,4 +1,4 @@
-import { riskLabel,styleNames } from "../../../shared/agency";
+import { liveReadOnlyConflicts, riskLabel, styleNames } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, RefreshCw, ScanLine } from "lucide-react";
 import type { Catalog, Desk, MarketContext, Observation, Pool, Product, Summary } from "../../../shared/agency";
@@ -157,18 +157,21 @@ function Market({pool,product,refresh,active,create,initialPeriod,allowed}:{allo
 function Mission({pool,active,blocked,create,start,busy,desk}:Controls & {pool:Pool;active?:Summary;blocked:boolean}) {
   const [goal,write]=useState("");
   const lead=desk.agents.find(a=>desk.defaults?.agent?desk.defaults.agent===a.id:a.name==="投资负责人");
-  const model=desk.defaults?.model??lead?.model;
+  const lockedModel=lead && desk.defaults?.agent===lead.id?desk.defaults.model:undefined;
+  const model=lockedModel??lead?.model;
+  const modelTag=lockedModel?"交易配置独立锁定模型":lead?.model?"沿用负责人默认模型":"未配置推理 API";
   const scope=newScope(pool.id);
   return <section className="tx-card tx-goal">
     <div className="tx-line"><h3>我的投资目标</h3><small>{poolName(pool)}</small></div>
     {active?<><p>{active.current.profile.goal}</p>
+      <small>{lead?.name??"投资负责人"} · {model?.model??"未配置模型"} · {modelTag}</small>
       <div className="tx-line"><small>{active.onceCompleted?"单次观察已完成":state(active.status)} · 委托第 {active.current.version} 版 · {stamp(active.current.at)}</small>
         <button type="button" disabled={busy || blocked} onClick={()=>create("",active.current.profile.market!,active)}>单次提问</button>
         <a href={"#"+active.id+"?edit=1"}>调整目标与约束 <ArrowUpRight/></a></div></>:
       <form onSubmit={e=>{e.preventDefault();if(model)start(goal.trim(),scope);else create(goal,scope);}}>
         <textarea aria-label="我的投资目标" value={goal} rows={2} required onChange={e=>write(e.target.value)}
           placeholder="希望负责人关注什么？只需说明你的投资目标，具体课题由 AI 跟进。"/>
-        <div className="tx-line"><small>{lead?.name??"未配置投资负责人"} · {model?.model??"提交前需选择推理 API"}</small>
+        <div className="tx-line"><small>{lead?.name??"未配置投资负责人"} · {model?model.model+" · "+modelTag:"提交前需选择推理 API"}</small>
           <div className="om-actions">
             <button type="button" disabled={blocked || busy} onClick={()=>create(goal,scope)}>观察方式与约束</button>
             <button className="om-primary" disabled={busy || blocked || !goal.trim() || !lead}>{busy?"提交中…":model?"开始跟踪":"选择模型"}<ArrowUpRight/></button>
@@ -248,6 +251,14 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
   const info=live.items?.find(p=>p.pool===pool.id);
   const market=active?.current.profile.market??newScope(pool.id);
   const blocked=!!desk.settingsError || (!!ids.length && !listed.length);
+  const activeAgent=active?desk.agents.find(a=>a.id===active.current.profile.agent):undefined;
+  const liveConflicts=info?.enabled && active?liveReadOnlyConflicts({
+    constraints:active.current.profile.constraints,
+    soulSnippet:activeAgent?.readOnlySoulSnippet,
+    goal:active.current.profile.goal,
+    liveEnabled:true,
+    assessmentScope:active.current.profile.assessmentScope,
+  }):[];
   return <>
     <section className="tx-status" data-active={active?.status==="active"}>
       <div><strong>{!active?"待启动":active.status==="paused"?"已暂停":active.active?.state==="blocked"?"巡查受阻":"持续巡查中"}</strong>
@@ -259,6 +270,14 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
         onClick={()=>create("",market)}>开始跟踪</button>}
         <a href={"#settings?section=risk&account_id="+pool.accounts[0]?.id}>账户边界 <ArrowUpRight/></a></div>
     </section>
+    {liveConflicts.length>0 && active && <div role="alert" className="tx-card om-alert">
+      <strong>已开启实盘，但检测到只读/范围冲突</strong>
+      {liveConflicts.map((line,i)=><p key={i}>{line}</p>)}
+      <div className="om-actions">
+        <a href={"#"+active.id+"?edit=1"}>修订委托与约束 <ArrowUpRight/></a>
+        {activeAgent?.readOnlySoulSnippet && <a href={activeAgent.thread?"/agents?"+new URLSearchParams({thread:activeAgent.thread,bot:activeAgent.id}):"/agents"} target="_blank" rel="noopener noreferrer">检查负责人 SOUL.md <ArrowUpRight/></a>}
+      </div>
+    </div>}
     <div className="tx-columns">
     <div className="tx-side">
       {pool.bound?<Account pool={pool} refresh={refresh}/>:<p className="tx-card">未绑定真实资金 · 仅研究行情</p>}

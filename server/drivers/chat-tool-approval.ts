@@ -23,6 +23,8 @@ export function refusal(block: FloorBlock | null, notice: (line: string) => void
   return block.reason;
 }
 
+const DEFAULT_QUESTION_TIMEOUT_MS = Math.max(1_000, Number(process.env.OMB_QUESTION_TIMEOUT_MS) || 30 * 60_000);
+
 export function createChatToolApproval(options: {
   signal: AbortSignal;
   open(ask: Ask): void;
@@ -32,6 +34,7 @@ export function createChatToolApproval(options: {
   /** The conversation's session grants: an ask they cover is allowed without a card. */
   granted?: Set<string>;
   timeoutMs?: number;
+  questionTimeoutMs?: number;
 }) {
   const pending = new Map<string, Card>();
   let closed = false;
@@ -79,11 +82,13 @@ export function createChatToolApproval(options: {
       if (closed || options.signal.aborted) return Promise.resolve(null);
       const ask = { id: newId(), tool, summary };
       return new Promise((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         const card: Card = {
           kind: "question",
           ask,
           finish(source, decision) {
             if (!pending.delete(ask.id)) return;
+            if (timer !== undefined) clearTimeout(timer);
             options.signal.removeEventListener("abort", abort);
             // A timeout or abort resolves null: no system note may occupy the slot the model reads as the person's words.
             const reply = typeof decision?.message === "string" && decision.message.length > 0 ? decision.message : null;
@@ -92,6 +97,11 @@ export function createChatToolApproval(options: {
           },
         };
         const abort = () => card.finish("system");
+        const questionMs = options.questionTimeoutMs ?? DEFAULT_QUESTION_TIMEOUT_MS;
+        if (Number.isFinite(questionMs) && questionMs > 0) {
+          timer = setTimeout(() => card.finish("timeout"), questionMs);
+          timer.unref?.();
+        }
         pending.set(ask.id, card);
         options.signal.addEventListener("abort", abort, { once: true });
         options.openQuestion(ask, questions);

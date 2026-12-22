@@ -277,6 +277,8 @@ export type Work = {
   researchMode?: "list" | "discovery" | "specific";
   wakeScope?: MarketContext;
   wakeAfter?: number;
+  retryAfter?: number;
+  manualRetry?: boolean;
   hit?: MarketHit;
   consultation?: { finding: string; counter: string; unknowns: string };
   snapshot?: string;
@@ -401,7 +403,42 @@ export type Observation = {
       added:number;missing:number;fetched_at:number;status:"COMPLETE"|"PARTIAL"}; closed: number; requested: number; gaps: number; missing: Source[];
     data: Partial<Record<Exclude<Source, "bars">, unknown[]>> & { bars?: Bar[] }; error?: string; fx: unknown; units: unknown }[];
 };
-export type AgentChoice = { id: string; name: string; model?: ModelSelection; thread?: string; selectedModel?: string; canDelegate: boolean };
+export type AgentChoice = { id: string; name: string; model?: ModelSelection; thread?: string; selectedModel?: string; canDelegate: boolean; readOnlySoulSnippet?: string };
+
+const READ_ONLY_RESTRICTION_RE = /(?:本轮)?(?:只读观察|只读模式|仅观察|只做观察|观察模式不提交订单|不提交订单|禁止下单|不下单|不做真实交易|禁止交易|read[\s-]*only|no[\s-]*orders?|do\s+not\s+(?:place|submit)\s+orders?)/i;
+const LIVE_TRADING_GOAL_RE = /(?:实盘|下单|交易员|开仓|调仓|真实交易|激进|积极交易|live\s+trading|execute\s+orders?)/i;
+
+export function findReadOnlyRestriction(text?: string | null): string | undefined {
+  if (!text) return undefined;
+  const match = text.match(READ_ONLY_RESTRICTION_RE);
+  if (!match || match.index === undefined) return undefined;
+  const start = Math.max(0, match.index - 12);
+  const end = Math.min(text.length, match.index + match[0].length + 24);
+  return text.slice(start, end).replace(/\s+/g, " ").trim();
+}
+
+export function liveReadOnlyConflicts(input: {
+  constraints?: string;
+  soulSnippet?: string;
+  goal?: string;
+  liveEnabled?: boolean;
+  assessmentScope?: Profile["assessmentScope"];
+}): string[] {
+  const warnings: string[] = [];
+  const wantsLive = Boolean(input.liveEnabled) || Boolean(input.goal && LIVE_TRADING_GOAL_RE.test(input.goal));
+  if (!wantsLive) return warnings;
+  const constraintHit = findReadOnlyRestriction(input.constraints);
+  if (constraintHit) {
+    warnings.push(`「其他约束」中仍残留只读/不下单限制（“${constraintHit}”），会导致 AI 持续输出无意图（NO_INTENT）而无法执行实盘，请修改或清空后再保存。`);
+  }
+  if (input.soulSnippet) {
+    warnings.push(`负责人常驻人设（SOUL.md）中仍残留只读/不下单限制（“${input.soulSnippet}”），会与实盘授权或投资目标冲突导致实盘死锁，请前往智能体设置同步更新人设。`);
+  }
+  if (input.liveEnabled && (input.assessmentScope ?? "ACCOUNT") === "ACCOUNT") {
+    warnings.push("当前风险核算范围为「全账户（默认）」。若统一账户现货或币本位敞口暂未核对，风控可能因敞口未覆盖而保持拒绝；如仅交易币安 U 本位合约，请核对或调整风险核算范围。");
+  }
+  return warnings;
+}
 export type InferenceChoice = ModelSelection & { provider?: string };
 export type InvestmentDefaults = { style?: InvestmentStyle; agent: string; model?: ModelSelection; tradeListRevision?: number; tradeList?: string[] };
 export type EfficiencyWindow = {
