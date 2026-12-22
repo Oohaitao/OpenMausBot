@@ -22,9 +22,15 @@ export function rememberTopic(m:Mandate,t:ResearchTopic) {
 }
 
 // 仅整理原答复中可唯一还原的写法。原始输入和模型回执照常留存。
-export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unknown>,visible:ResearchTopic[]=[]) {
-  const ref=(key:string)=>key.startsWith("shown.") && !Object.hasOwn(shown,key) &&
-    Object.hasOwn(shown,key.slice(6))?key.slice(6):key;
+export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unknown>,visible:ResearchTopic[]=[],
+    headers?:{prior?:{id:string};cited?:{id:string}}) {
+  const ref=(key:string)=>{
+    if(Object.hasOwn(shown,key))return key;
+    if(key.startsWith("shown.") && Object.hasOwn(shown,key.slice(6)))return key.slice(6);
+    // 只能沿本次请求实际发送的判断解析，不能用恢复时的最新判断替代。
+    const original=(key==="prior" || key==="cited") && headers?.[key]?.id;
+    return original && Object.hasOwn(shown,original)?original:key;
+  };
   if(plan.kind==="report"){
     for(const use of plan.uses)use.ref=ref(use.ref);
     for(const item of plan.assessments??[]){item.ref=ref(item.ref);item.refs=item.refs.map(ref);}
@@ -150,6 +156,18 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   return Object.assign(apply,{bindings});
 }
 
+// 同一课题的触发条件按数值与窗口比较，说明文案留在各自判断。不同问题或未补齐的历史窗口不能合并。
+function sameWatch(prior:Work,topic:string|undefined,question:string|undefined,c:Condition,scope:MarketContext|undefined,at:number){
+  if(!prior.wake || prior.state!=="waiting" || prior.dependency || prior.dependencies?.length ||
+      prior.topic!==topic || prior.question!==question || JSON.stringify(prior.wakeScope)!==JSON.stringify(scope))return false;
+  if(!topic || !scope || !["price","condition","bar"].includes(c.kind))return JSON.stringify(prior.wake)===JSON.stringify(c);
+  const through=Math.max(prior.checkedThrough??0,(prior.wakeAfter??prior.at)/1000);
+  if(Math.floor(through/scope.interval)<Math.floor(at/1000/scope.interval))return false;
+  const key=({kind,product,at,deadline,price,direction,rule,and}:Condition)=>
+    JSON.stringify([kind,product,at,deadline,price,direction,rule,and??[]]);
+  return key(prior.wake)===key(c);
+}
+
 export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,supplements:Observation[]=[],bindings=new Map<string,string>()) {
   const watches:{id?:string;topic?:string;condition?:Condition;scope?:MarketContext}[]=[];
   function scopeFor(c:Condition) {
@@ -189,11 +207,17 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
         if(matches?.length===1)item.topic=matches[0].id;
       }
       if(item.topic && m.topics?.some(t=>t.id===item.topic && ["paused","closed"].includes(t.status)))continue;
-      if(m.work.some(a=>a.state==="waiting" && a.topic===item.topic && a.wake && JSON.stringify(a.wake)===JSON.stringify(c) &&
-         JSON.stringify(a.wakeScope)===JSON.stringify(item.scope)))continue;
+      const question=item.topic?m.topics?.find(t=>t.id===item.topic)?.questionId:undefined;
+      const existing=m.work.find(a=>a.revision===w.revision && !!a.observationOnly===!!w.observationOnly &&
+        sameWatch(a,item.topic,question,c,item.scope,at));
+      if(existing){
+        if(c===plan.next && existing.original!==view)(existing.linkedViews??=[]).push(view);
+        receipt(m,w,{kind:"event",action:"沿用已登记的关注条件",status:"reused",ref:existing.id});
+        continue;
+      }
       const watch=enqueue(m,"follow:"+view+":"+index,(c.kind==="input"?"等待补充 · ":"")+c.reason,
         {state:"waiting",wake:c,original:view,wakeScope:item.scope,wakeAfter:at,topic:item.topic,observationOnly:w.observationOnly,
-          question:item.topic?m.topics?.find(t=>t.id===item.topic)?.questionId:undefined,tradeListRevision:w.tradeListRevision});
+          question,tradeListRevision:w.tradeListRevision});
       receipt(m,watch,{kind:"event",action:c.reason,status:"waiting",ref:view});
     }
   };

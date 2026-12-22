@@ -1,4 +1,5 @@
-import type { Mandate, MarketHit, Work } from "../../shared/agency.ts";
+import { assetKey } from "../../shared/investment-scope.ts";
+import type { Mandate, MarketHit, Observation, Work } from "../../shared/agency.ts";
 import type { Host } from "./host.ts";
 import {current, receipt, type Ledger} from "./ledger.ts";
 
@@ -59,6 +60,17 @@ export function marketWakes(ledger:Ledger,host:Host){
       if(!available(m,w))continue;
       changed=true;
       retries.delete(w.id);
+      // 早期巡查生成的条件可能缺少课题编号。只在原判断更新了该资产的唯一课题时续接。
+      if(w.hit && !w.topic && !w.question && w.original){
+        const prior=m.views.find(v=>v.id===w.original && !v.withdrawn && v.revision===w.revision);
+        const edits=prior && m.topicHistory?.filter(t=>t.work===prior.work);
+        if(prior?.snapshot && edits?.length){
+          const product=ledger.read<Observation>(prior.snapshot).instruments.find(i=>i.product.id===w.hit!.product)?.product;
+          const matches=product && edits.filter(t=>t.asset===assetKey(product));
+          if(matches?.length===1 && m.topics?.some(t=>t.id===matches[0].id && ["active","waiting"].includes(t.status) &&
+             t.questionId===matches[0].questionId))w.topic=matches[0].id;
+        }
+      }
       if(w.topic && !w.question){
         const ref=m.topics?.find(t=>t.id===w.topic)?.questionId;
         if(ref && m.questions.some(q=>q.id===ref && !q.disposition))w.question=ref;

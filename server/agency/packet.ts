@@ -10,7 +10,7 @@ import type { KnowledgeBase } from "./knowledge.ts";
 import { current, receipt, type Ledger } from "./ledger.ts";
 import { InferenceBreakerError, isRetryableInferenceError, type InferenceBreaker } from "./inference-breaker.ts";
 import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
-import { briefing, factsForAgent, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
+import { briefing, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
 
 type Fields=Record<string,unknown>;
 const FACTOR_ENTRY_KEYS=["factor_name","name","metric","symbol","product","value","unit","period","source","available_at","t"] as const;
@@ -139,6 +139,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       }
       memories[item.ref]={...item,sent:undefined};
     }
+    if(obs && !w.revisit && !w.scenario)focusEvidence(m,w,obs,shown);
     const results=outputs(m,w,available,shown);
     const context=workContext(m,w,obs,host.settingsError?.());
     const methods=obs && !w.revisit && !w.scenario?methodCandidates(m,w.id):[];
@@ -151,9 +152,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     }
     for(const row of context.backlog??[])available.push(row.id);
     for(const q of context.pending)if(q.view && !available.includes(q.id))available.push(q.id);
-    for(const q of context.pending)if(q.view && w.activeRead?.includes(q.id)){
+    for(const q of context.pending)if(q.view && (q.id===context.reviewQuestion || w.activeRead?.includes(q.id))){
       const v=m.views.find(item=>item.id===q.view && !item.withdrawn);
-      if(v)shown[q.id]={...q,claim:v.claim,counter:v.counter,invalidation:v.invalidation,outcome:v.outcome,corrections:v.corrections?.map(c=>ledger.read(c.evidence))};
+      if(!v)continue;
+      const review=q.id===context.reviewQuestion;
+      shown[q.id]={...q,action:v.action,claim:v.claim,counter:v.counter,invalidation:v.invalidation,
+        outcome:review?undefined:v.outcome,corrections:v.corrections?.map(c=>ledger.read(c.evidence))};
+      if(review)shown.reviewResult={question:q.id,decisionAt:v.at,outcome:v.outcome,signal:v.signalReview};
     }
     const independent=!!obs && !w.revisit && !w.scenario;
     const collaborators=independent?host.agents().filter(a=>a.id!==p.agent && a.canDelegate).map(({id,name})=>({id,name})):[];
@@ -185,7 +190,15 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       const included=new Set(obs.instruments.filter(i=>i.quote).map(i=>i.product.id));
       const quotes=obs.discovery.quotes?.filter(q=>!included.has(q.product)).map(({product,ticker,premium})=>({product,ticker,premium}));
       const triggered=new Set(w.scanEvents?.map(e=>e.id));
-      shown.discovery={coverage,gaps,events:events.filter(e=>!triggered.has(e.id)),reasons,next_offset,quotes,
+      const remaining=events.filter(e=>!triggered.has(e.id));
+      const prior=new Set(m.views.filter(v=>!v.withdrawn && !v.scenario && v.at<=obs.as_of*1000).map(v=>v.work));
+      const seen=new Set(m.work.flatMap(t=>prior.has(t.id)?t.scanEvents?.map(e=>e.id)??[]:[]));
+      const earlier=remaining.filter(e=>e.kind==="news" && seen.has(e.id) && !w.once && !w.revisit && !w.scenario);
+      if(earlier.length){
+        available.push("discovery.earlierNews");
+        if(w.activeRead?.includes("discovery.earlierNews"))shown["discovery.earlierNews"]=earlier;
+      }
+      shown.discovery={coverage,gaps,events:remaining.filter(e=>!earlier.includes(e)),earlierNews:earlier.length||undefined,reasons,next_offset,quotes,
         universe:universe.map(({id,base,market,venue,currency,kind})=>({id,base,market,venue,currency,kind}))};
     }
     const tools=obs?researchTools.filter(fn=>fn.name.startsWith("memory_")?p.memory && memory.state()!=="unavailable":fn.name==="cli"?cli.length:fn.name==="delegate"?collaborators.length:
@@ -315,7 +328,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     await memory.verify(m,w);
     for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w))delete shown[k.ref];
     const action=modelAction(ledger.read<ProfessionalInferenceResult>(row.result));
-    if(action.kind==="report" || action.kind==="plan")normalizePlan(m,w,action,shown,packet.topics);
+    if(action.kind==="report" || action.kind==="plan")normalizePlan(m,w,action,shown,packet.topics,packet);
     const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.action==="计划变更");
     if(action.kind==="plan") {
       const hash=fingerprint(action);

@@ -7,13 +7,13 @@ import {createInferenceBreaker} from "./inference-breaker.ts";
 import {marketWakes} from "./market-wakes.ts";
 import {changedPremise,formalWork} from "./live.ts";
 import {normalizePlan,prepareMonitors,preparePlan} from "./planning.ts";
-import {parseAction} from "./reasoning.ts";
+import {focusEvidence,parseAction,workContext} from "./reasoning.ts";
 import {reviewRevisions} from "./outcome.ts";
 import {efficiency} from "./efficiency.ts";
 
 const grant={enabled:true,supported:true,revision:3,updated:1};
 const scope={pool:"one",products:["BTC"],interval:900,lookback:12,include:["bars"],required:[]};
-const active=()=>({id:"m",status:"active",domain:"investment",owner:1,questions:[],receipts:[],views:[],knowledge:[],
+const active=()=>({id:"m",status:"active",domain:"investment",owner:1,questions:[],receipts:[],views:[],knowledge:[],attachments:[],
   revisions:[{version:3,profile:{goal:"管理持仓",market:scope}}],work:[{id:"a",event:"scan",at:1,revision:3,
   state:"running",targetMarkets:["CRYPTO"],context:scope}]}) as unknown as Mandate;
 const observed=()=>({scope,accountGrant:grant,as_of:3000,portfolio:{status:"AVAILABLE",accounts:[{id:1}],
@@ -70,6 +70,10 @@ it("resolves only shown evidence and visible topic progress without granting acc
     if(plan.kind!=="report")throw new Error("应解析为投资判断");
     return plan;
   };
+  const cited=progress("waiting","cited");
+  normalizePlan(m,w,cited,{original:{}},m.topics,{cited:{id:"original"}});
+  expect(cited.uses[0].ref).toBe("original");
+  expect(cited.topics[0].refs).toEqual(["original"]);
   const plan=progress("waiting");
   normalizePlan(m,w,plan,{trigger:{}},m.topics);
   expect(plan).toMatchObject({changes:[],uses:[{ref:"trigger"}],topics:[{id:"t",status:"waiting",refs:["trigger"]}]});
@@ -83,6 +87,37 @@ it("resolves only shown evidence and visible topic progress without granting acc
   plan.next={kind:"price",product:"BTC",direction:"above",price:45100,reason:"跟踪",at:undefined,deadline:undefined};
   prepareMonitors(m,w,plan,obs)("v",2);
   expect(m.work.at(-1)).toMatchObject({topic:"t",question:m.topics[0].questionId});
+});
+
+it("keeps each report on a shared monitor and shows only requested factors visible at the snapshot time",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  w.topic="t";w.question="q";
+  m.topics=[{id:"t",asset:"CRYPTO/BTC",status:"active",questionId:"q",question:"主动成交和OI有无确认",
+    updated:1,reason:"确认",work:w.id,refs:[]}];
+  obs.scope={...scope,include:["bars","factors"]};
+  const row={factor_name:"TAKER_BUY_RATIO",close_at:2700,available_at:2710,period:"15m",value:.52,source:"binance"};
+  obs.instruments[0].data.factors=[row,{...row,factor_name:"OTHER"},{...row,available_at:3100}];
+  const shown={};
+  focusEvidence(m,w,obs,shown);
+  expect(shown).toEqual({"0.focus":expect.objectContaining({interval:900,factors:[row]})});
+  m.work.push({...w,id:"old",state:"done"});
+  m.views.push({work:"old",id:"prev",outcome:{status:"MARKET_ONLY",assessedAt:2900000}} as never);
+  m.questions.push({id:"due",event:"outcome:prev",at:2900000,text:"原判断",view:"prev"});
+  expect(workContext(m,w,obs).reviewQuestion).toBe("due");
+  expect(workContext(m,{...w,once:true},obs).reviewQuestion).toBeUndefined();
+  m.work.pop();
+  const watch=(view:string,reason:string,at:number,threshold=45000)=>{
+    const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"观察",next:{
+      kind:"condition",product:"BTC",reason,rule:{metric:"close",operator:"gt",threshold,window:1}}}));
+    if(plan.kind==="report")prepareMonitors(m,w,plan,obs)(view,at);
+  };
+  watch("v1","复核",2701000);
+  watch("v2","复核主动成交",2702000);
+  expect(m.work).toHaveLength(2);
+  expect(m.work[1]).toMatchObject({original:"v1",linkedViews:["v2"],question:"q"});
+  watch("v3","不同价格",2703000,45100);
+  watch("v4","旧窗口未补齐",3601000);
+  expect(m.work).toHaveLength(4);
 });
 
 it("batches compatible triggers, preserves unrelated questions and never releases a repair dependency",async()=>{

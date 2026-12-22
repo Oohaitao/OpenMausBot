@@ -287,6 +287,7 @@ export type Work = {
   researchMode?: "list" | "discovery" | "specific";
   wakeScope?: MarketContext;
   wakeAfter?: number;
+  linkedViews?: string[];
   checkedThrough?:number;
   probeRevision?:string;
   probeGap?:string;

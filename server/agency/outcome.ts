@@ -159,8 +159,8 @@ export function recordReview(m:Mandate, ledger:Ledger, observation:Observation) 
   const replays=new Set(m.work.filter(w=>w.revisit).map(w=>w.id));
   for (const v of m.views) {
     if (replays.has(v.work)) continue;
-    const matchedAt=m.work.find(w=>w.original===v.id && w.hit && w.wake?.kind==="condition" &&
-      JSON.stringify(w.wake)===JSON.stringify(v.next))?.hit?.close_at;
+    const matchedAt=m.work.find(w=>w.hit && w.wake?.kind==="condition" &&
+      (w.linkedViews?.includes(v.id) || w.original===v.id && JSON.stringify(w.wake)===JSON.stringify(v.next)))?.hit?.close_at;
     const outcome=mature(ledger,v,observation,matchedAt);
     if (!outcome) continue;
     v.outcome=outcome;
