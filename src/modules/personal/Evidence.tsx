@@ -209,7 +209,9 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
           <p>没有可评价突破方向的样本</p>}
         {row.counterexample && <a href={detailHref(m.id,row.counterexample.view)}>核对反例 #{row.counterexample.trigger} · {percent(row.counterexample.change)}</a>}
       </div>)}
-      {v.signalReview.lessonPending && <small>反例等待写入记忆</small>}
+      {v.signalReview.lessonError ? <small role="status">反例未写入 · {v.signalReview.lessonError==="gbrain_purged_content"?"原内容已清除，停止重发":v.signalReview.lessonError}
+        {v.signalReview.retryAt ? " · 下次核对 "+stamp(v.signalReview.retryAt) : " · 已停止自动重试"}</small> :
+        v.signalReview.lessonPending && <small>反例等待写入记忆</small>}
       {v.signalReview.lesson && <a href={detailHref(m.id,v.id,"memory")+"&memory="+v.signalReview.lesson}>查看关联经验</a>}
     </div>}
     {work?.revisit && <p>沿用原行情，未重新取价。</p>}

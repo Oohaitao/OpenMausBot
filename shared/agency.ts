@@ -137,6 +137,7 @@ export type SignalReview = {
   rows:{event:string;trigger:string;poolId:number;product:string;direction?:number;change?:number;
     source?:string;quote?:string;observedAt?:number;bar?:Bar}[];
   evidence?:string;lesson?:string;lessonPending?:boolean;retryAt?:number;gap?:string;
+  lessonFailures?:number;lessonError?:string;
 };
 export type Report = {
   id: string;
@@ -385,6 +386,7 @@ export type Knowledge = {
   id: string; epoch: number; at: number; view: string; text: string; entity: string;
   source: string; request: string; remote?: string; state: string; replaces?: string;
   withdrawn?: number; reason?: string; withdrawalRequest?: string;
+  writeError?:string; supersededBy?:string;
   reviewRequired?:string; observations?:{view:string;result:string;reason:string;evidence:string}[];
 };
 export type Attachment = { id: string; at: number; name: string; body: string; sha256: string; original?: string };

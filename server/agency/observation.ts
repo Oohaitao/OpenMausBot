@@ -3,6 +3,7 @@ import { assetKey, researchScope } from "../../shared/investment-scope.ts";
 import type { Host } from "./host.ts";
 import { current, enqueue, latest, question, receipt, type Ledger } from "./ledger.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
+import { memoryFailure } from "../shared-memory.ts";
 import { observeSignals, priorSignals, recordReview } from "./outcome.ts";
 import { factorWindows } from "./reasoning.ts";
 import { CLOSE_RETRY_MS } from "./market-wakes.ts";
@@ -146,8 +147,20 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
         ledger.save(m);
       }
       if(check.lessonPending && profile.memory && memory?.state()==="ready"){
-        try {await memory.learnSignal(m,v);delete check.lessonPending;delete check.retryAt;}
-        catch {check.retryAt=now+300_000;}
+        try {
+          await memory.learnSignal(m,v);
+          delete check.lessonPending;
+          delete check.retryAt;
+          delete check.lessonError;
+          delete check.lessonFailures;
+        } catch(error) {
+          const code=check.lessonError=memoryFailure(error);
+          const failures=check.lessonFailures=(check.lessonFailures??0)+1;
+          if(["gbrain_purged_content","gbrain_content_rejected","gbrain_idempotency_conflict","gbrain_fact_contested","gbrain_receipt_mismatch"].includes(code)){
+            delete check.lessonPending;
+            delete check.retryAt;
+          }else check.retryAt=now+Math.min(6*3600_000,300_000*2**Math.min(failures-1,7));
+        }
         ledger.save(m);
       }
     }

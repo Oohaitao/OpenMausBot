@@ -1,7 +1,7 @@
 import {isEnglishMemory} from "../memory-language.ts";
 import { createHash } from "node:crypto";
 import type { Knowledge, Mandate, MemoryEvidence, Observation, Report, Work } from "../../shared/agency.ts";
-import type { createSharedMemory } from "../shared-memory.ts";
+import {memoryFailure, type createSharedMemory} from "../shared-memory.ts";
 import { memoryEpoch, memoryStartMs } from "../memory-epoch.ts";
 import { current, id, receipt, type Ledger } from "./ledger.ts";
 import {recallService} from "./recall.ts";
@@ -75,7 +75,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     if(evidence?.parents && !evidence.parents.every(ref=>recall.visibleRef(m,ref)))throw new Error("晋升依据已失效");
     if (!current(m).profile.memory || state() !== "ready") throw new Error("未启用记忆写入");
     if (v.at < memoryStartMs || v.withdrawn || (replacing && !owned(m,replacing))) throw new Error("原始来源已失效");
-    const old = m.knowledge.find(k => k.view===v.id && k.text===text && k.evidence?.layer===evidence?.layer &&
+    const old = m.knowledge.find(k => k.epoch===memoryEpoch && k.view===v.id && k.text===text && k.evidence?.layer===evidence?.layer &&
       k.evidence?.domain===evidence?.domain && (!proof || JSON.stringify(k.evidence?.sources)===JSON.stringify(proof.sources)));
     if (old?.withdrawn)throw new Error("已撤回的经验不能自动重发");
     if (old?.state === "committed") return old;
@@ -83,17 +83,21 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
       source:"mandate/"+m.id+"/view/"+v.id+"/revision/"+v.revision, evidence,
       entity:shared?sharedEntity(evidence.layer):entity(m), state:"pending", replaces:replacing?.id };
     if (old?.state==="pending")throw new Error("这条经验正在写入");
+    const reconcile=shared && old?.state==="unconfirmed";
     if (!old) m.knowledge.push(k);
     k.state="pending";
     const w = m.work.find(row => row.id === v.work)!;
     ledger.save(m);
     try {
       const input={requestId:k.request,entity:k.entity,fact:k.text,provenance:k.source};
-      const result=shared?await client.rememberAnchored({...input,provenance:"investment/"+k.id+"/"+evidence.sources.join("/").slice(0,410)},false):
+      const confirmed=reconcile?await client.factReceipt(k.request,k.entity):undefined;
+      const result=confirmed??(shared?await client.rememberAnchored({...input,provenance:"investment/"+k.id+"/"+evidence.sources.join("/").slice(0,410)},false):
         host && evidence?.domain==="account"?await host.tool<{id:string;status:string}>(m.owner!,"memory",{
           action:"remember",pool:current(m).profile.market!.pool,epoch:k.epoch,at:k.at,request:k.request,source:k.source,text:k.text,
           layer:evidence.layer,evidence,
-        }):await client.rememberPrivate(input);
+        }):await client.rememberPrivate(input));
+      if("conflictProposalRef" in result && result.conflictProposalRef)throw new Error("gbrain_fact_contested");
+      delete k.writeError;
       if(replacing && result.id===replacing.remote && replacing.text!==text)
         throw new Error("不同修订返回了同一编号，请核对远端原件");
       k.remote = result.id;
@@ -111,7 +115,8 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
       receipt(m,w,{kind:"memory",action:shared?"存入共享方法":"存入私有经验",status:result.status,ref:k.id,result:ledger.artifact(result)});
     } catch (error) {
       k.state = "unconfirmed";
-      receipt(m,w,{kind:"memory",action:shared?"存入共享方法":"存入私有经验",status:k.state,ref:k.id});
+      k.writeError=memoryFailure(error);
+      receipt(m,w,{kind:"memory",action:shared?"存入共享方法":"存入私有经验",status:k.state,ref:k.id,result:ledger.artifact({code:k.writeError})});
       ledger.save(m);
       throw error;
     }
@@ -190,8 +195,26 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
   async function learnSignal(m:Mandate,v:Report) {
     const lesson=signalLesson(v);
     if(!lesson || !v.signalReview || v.at<memoryStartMs)return;
-    if(m.knowledge.some(k=>k.view===v.id && k.withdrawn && k.evidence?.signals))return;
-    v.signalReview.lesson=(await rememberLesson(m,v,lesson)).id;
+    const same=m.knowledge.filter(k=>k.epoch===memoryEpoch && k.view===v.id && k.evidence?.domain==="shared" &&
+      k.evidence.signals && JSON.stringify(k.evidence.sources)===JSON.stringify(lesson.evidence.sources));
+    if(same.some(k=>k.withdrawn || k.reviewRequired))return;
+    // A change of wording must not turn one observed bar into multiple independent lessons.
+    for(const k of same) {
+      if(k.state==="pending")throw new Error("gbrain_write_pending");
+      if(k.state==="unconfirmed" && k.text!==lesson.text) {
+        const result=await client.factReceipt(k.request,k.entity);
+        if(result?.conflictProposalRef)throw new Error("gbrain_fact_contested");
+        if(result){ k.remote=result.id; k.state="committed"; delete k.writeError; }
+      }
+      if(visible(m,k)){ v.signalReview.lesson=k.id;return; }
+    }
+    const saved=await rememberLesson(m,v,lesson);
+    v.signalReview.lesson=saved.id;
+    for(const k of same)if(k!==saved && k.state==="unconfirmed"){
+      k.state="superseded";
+      k.supersededBy=saved.id;
+    }
+    ledger.save(m);
   }
   async function checkMemory(m:Mandate) {
     if(!client.configured || !current(m).profile.memory)return {ok:false,summary:"个人记忆未连接或已关闭",reading:{configured:client.configured}};

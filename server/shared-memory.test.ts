@@ -31,6 +31,26 @@ function fixture(reply: (name: string, args: Record<string, unknown>) => unknown
 }
 afterEach(() => vi.unstubAllGlobals());
 describe("GBrain native long memory contract", () => {
+  it("creates only scope metadata for absent entities and respects a purge tombstone",async()=>{
+    const {memory,calls}=fixture((name,args)=>name==="get_page"?{isError:true,structuredContent:{code:"page_not_found"}}:
+      name==="put_page"?{structuredContent:args.slug==="openmausbot-self-other"?
+        {state:"failed",write_error:"purged_content"}:{slug:args.slug,source_id:"default",state:"committed"}}:
+      {structuredContent:{state:"committed",status:"inserted",id:71}});
+    const input={requestId,entity:"openmausbot-self-one",fact:"A private observation",provenance:"private"};
+    await memory.rememberPrivate(input);
+    await expect(memory.rememberPrivate({...input,entity:"openmausbot-self-other"})).rejects.toThrow("gbrain_purged_content");
+    const pages=calls.filter(call=>call.name==="put_page");
+    expect(pages[0].args.content).not.toEqual(pages[1].args.content);
+    expect(pages[0].args.content).not.toContain(input.fact);
+    expect(calls.filter(call=>call.name==="remember")).toHaveLength(1);
+  });
+  it("resolves a missing fact response only for the original request and entity",async()=>{
+    const {memory,calls}=fixture(()=>({structuredContent:{operation:"remember",client_request_id:requestId,source_id:"default",
+      state:"committed",outcome:{entity_slug:"research",status:"inserted",id:42}}}));
+    expect(await memory.factReceipt(requestId,"research")).toMatchObject({id:"42"});
+    await expect(memory.factReceipt(requestId,"other")).rejects.toThrow("gbrain_entity_unconfirmed");
+    expect(calls.every(c=>c.name==="get_write_request")).toBe(true);
+  });
   it("attaches investment facts to existing anchors without rewriting evidence",async()=>{
     const entity="openmausbot/memory/long-term/investment-1797686135";
     const {memory,calls}=fixture((name)=>({structuredContent:name==="get_page"?

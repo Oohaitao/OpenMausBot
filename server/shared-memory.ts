@@ -167,7 +167,34 @@ function sourceIds(value: unknown): string[] {
     .filter((id): id is string => Boolean(id));
 }
 
-function unwrapTool(value: unknown, pendingWrite = false): unknown {
+
+/** Errors retained in a ledger must contain no provider text or credentials. */
+export function memoryFailure(error:unknown) {
+  return error instanceof Error && /^gbrain_[a-z0-9_]{1,64}$/.test(error.message) ? error.message : "memory_unconfirmed";
+}
+function writeFailure(row:Record<string,unknown>) {
+  const code=row.write_error??row.code??row.error;
+  if(typeof code==="string" && /^(purged_content|permission_denied|idempotency_conflict|invalid_params|write_gate_rejected|revision_conflict|write_pending|content_rejected)$/.test(code))
+    throw new Error("gbrain_"+code);
+  if(["failed","cancelled","conflict"].includes(String(row.state)))throw new Error("gbrain_write_failed");
+}
+
+function factReceipt(response:Record<string,unknown>):SharedMemoryReceipt {
+  writeFailure(response);
+  if (response.source_id !== undefined || response.sourceId !== undefined) sameSource(response);
+  if (response.state !== "committed") throw new Error("gbrain_write_unconfirmed");
+  const status = z.enum(["inserted", "duplicate", "superseded"]).parse(response.status);
+  const id = String(z.union([z.string().min(1), z.number().int()]).parse(response.id));
+  const replacedId = status === "superseded" && response.superseded_fact_id != null
+    ? String(z.union([z.string().min(1),z.number().int().positive()]).parse(response.superseded_fact_id)) : undefined;
+  const contested = record.safeParse(response.contested);
+  const proposal = contested.success ? text(contested.data.proposal_ref) : null;
+  return { source: SOURCE, id, status, ...(replacedId ? { replacedId } : {}),
+    ...(proposal ? { conflictProposalRef: proposal } : {}),
+    ...(response.degraded_dedup === true ? { degradedDedup: true } : {}) };
+}
+
+function unwrapTool(value: unknown, pendingWrite = false, lookup = false): unknown {
   for (let depth = 0; depth < 5; depth += 1) {
     const answer = record.safeParse(value);
     if (!answer.success) return value;
@@ -180,6 +207,10 @@ function unwrapTool(value: unknown, pendingWrite = false): unknown {
           const receipt=record.safeParse(detail.data.write_request);
           if(receipt.success)return receipt.data;
         }
+      }
+      if(detail.success){
+        if(lookup && detail.data.code==="not_found")return undefined;
+        writeFailure(detail.data);
       }
       throw new Error("gbrain_tool_failed");
     }
@@ -275,7 +306,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
   async function call(name: GBrainTool, args: Record<string, unknown>, includeSource = true): Promise<unknown> {
     return withClient(async (client, signal) => {
       const toolArgs = includeSource ? { ...args, source_id: SOURCE } : args;
-      return unwrapTool(await client.request("tools/call", { name, arguments: toolArgs }, signal),name==="put_page");
+      return unwrapTool(await client.request("tools/call", { name, arguments: toolArgs }, signal),name==="put_page",name==="get_write_request");
     });
   }
 
@@ -451,6 +482,19 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         }
       });
     },
+    async factReceipt(requestId:string,entity:string):Promise<SharedMemoryReceipt|undefined> {
+      const raw=await call("get_write_request",{request_id:requestId},false);
+      if(raw===undefined)return;
+      const row=record.parse(raw);
+      sameSource(row);
+      if((row.client_request_id??row.request_id)!==requestId || row.operation!=="remember")
+        throw new Error("gbrain_receipt_mismatch");
+      writeFailure(row);
+      if(row.state!=="committed")throw new Error("gbrain_write_pending");
+      const outcome=record.parse(row.outcome??row);
+      if(outcome.entity_slug!==entity)throw new Error("gbrain_entity_unconfirmed");
+      return factReceipt({...outcome,state:row.state});
+    },
     async rememberPrivate(input: z.infer<typeof memoryWrite>): Promise<SharedMemoryReceipt> {
       return this.rememberAnchored(input,true);
     },
@@ -463,11 +507,18 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
           if(page.slug!==input.entity)throw new Error("gbrain_entity_unconfirmed");
         } catch(error) {
           if(!(error instanceof Error) || error.message!=="gbrain_page_not_found")throw error;
-          const hash = createHash("sha256").update("entity:"+input.entity).digest("hex");
+          // A directory page describes this scope only. Facts (especially private ones) are never page content.
+          const layer=layerOf(input.entity);
+          const label=privateFact?"Private memory directory":layer?"Investment "+layer.toLowerCase().replaceAll("_"," ")+" directory":"Shared memory directory";
+          const key=createHash("sha256").update(input.entity).digest("hex").slice(0,16);
+          const content="---\ntype: entity\ntitle: "+label+"\n---\n\n# "+label+"\n\nScope reference "+key+". This directory holds no evidence. Read current linked facts with their source records.\n";
+          const hash=createHash("sha256").update(input.entity+"\n"+content).digest("hex");
           const requestId = [hash.slice(0,8),hash.slice(8,12),"5"+hash.slice(13,16),"8"+hash.slice(17,20),hash.slice(20,32)].join("-");
-          const page = record.parse(await call("put_page", { slug: input.entity, request_id: requestId,
-            content: "---\ntype: entity\ntitle: OpenMausBot\n---\n\n# OpenMausBot\n", content_origin: "inferred", wait_ms: 30000 }));
-          if (page.state !== "committed") throw new Error("gbrain_entity_unconfirmed");
+          const page=record.parse(await call("put_page",{slug:input.entity,request_id:requestId,content,
+            content_origin:"inferred",wait_ms:30000}));
+          writeFailure(page);
+          if(page.state!=="committed" || page.slug!==input.entity)throw new Error("gbrain_entity_unconfirmed");
+          sameSource(page);
         }
         anchors.add(input.entity);
       }
@@ -482,17 +533,8 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       if (!privateFact && personalEntity(input.entity)) throw new Error("private_subject");
       if (input.replaces) args.replaces = input.replaces;
       const response = record.parse(await call("remember", args));
-      if (response.source_id !== undefined || response.sourceId !== undefined) sameSource(response);
-      if (response.state !== "committed") throw new Error("gbrain_write_unconfirmed");
-      const status = z.enum(["inserted", "duplicate", "superseded"]).parse(response.status);
-      const id = String(z.union([z.string().min(1), z.number().int()]).parse(response.id));
-      const replacedId = status === "superseded" && response.superseded_fact_id != null
-        ? String(z.union([z.string().min(1),z.number().int().positive()]).parse(response.superseded_fact_id)) : undefined;
-      const contested = record.safeParse(response.contested);
-      const proposal = contested.success ? text(contested.data.proposal_ref) : null;
-      return { source: SOURCE, id, status, ...(replacedId ? { replacedId } : {}),
-        ...(proposal ? { conflictProposalRef: proposal } : {}),
-        ...(response.degraded_dedup === true ? { degradedDedup: true } : {}) };
+      if(response.entity_slug!==undefined && response.entity_slug!==input.entity)throw new Error("gbrain_entity_unconfirmed");
+      return factReceipt(response);
     },
     async forget(input: z.infer<typeof memoryForget>): Promise<SharedMemoryForgetReceipt> {
       return withClient(async (client, signal) => {
