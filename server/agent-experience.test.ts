@@ -2,7 +2,7 @@ import {mkdtempSync, readFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {expect,it,vi} from "vitest";
-import {agentExperience,experienceWindows} from "./agent-experience.ts";
+import {agentExperience,experienceWindows,personalRetention} from "./agent-experience.ts";
 import {memoryStartMs} from "./memory-epoch.ts";
 import {parseCandidates,statedInConversation} from "./memory-capture.ts";
 
@@ -64,6 +64,46 @@ it("reconciles the first request after a lost response and does not replay withd
     await open().flush("a");
     expect(send).toHaveBeenCalledTimes(2);
     expect(receipt).toHaveBeenCalledWith(send.mock.calls[0][0].requestId,send.mock.calls[0][0].entity);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+it("fades routine detail without weakening corrections, exact history or relevant incidents",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"personal-age-"));
+  const facts=new Map<string,object[]>(),day=86400000,at=Date.now()-1000;
+  const client={configured:true,writable:true,rememberPrivate:async(input:Record<string,string>)=>{
+    const rows=facts.get(input.entity)??[];
+    rows.push({id:input.requestId,entity:input.entity,text:input.fact,visibility:"private",provenance:input.provenance});
+    facts.set(input.entity,rows);
+    return {id:input.requestId};
+  },personalFacts:async(entity:string)=>facts.get(entity)??[]};
+  try{
+    const history=agentExperience(client as never,root,()=>true);
+    for(const [category,days] of [["detail",7],["method",90],["incident",365]] as const)
+      expect(personalRetention({kind:"experience",category,at},at+days*day)).toBeCloseTo(.5);
+    const old=await history.add("a",{kind:"experience",at,text:"A temporary directory layout.",source:"chat/1"});
+    const incident=await history.add("a",{kind:"revision",category:"incident",at,source:"work/x/1",
+      text:"After a mirror outage verify the published article, including duplicates."});
+    await history.add("a",{kind:"correction",at,source:"chat/2",text:"Check original sources before citing them."});
+    const method=await history.add("a",{kind:"revision",at,source:"work/one/view/v1/research1",
+      text:"Align the close and availability clocks independently."});
+    const future=at+4*365*day;
+    const read=async(cutoff:number,query?:string,refs?:string[])=>
+      (await history.read("a",1500,{cutoff,query,refs})).items.map(x=>x.ref);
+    expect(await read(future)).toHaveLength(1);
+    expect(await read(future,"mirror outage")).toContain(incident!.ref);
+    expect(await read(future,undefined,[old!.ref])).toEqual([old!.ref]);
+    expect(await read(at+300*day)).not.toContain(method!.ref);
+    const proof={receipt:"verified",at:at+10*day,work:"two",method:"frozen",input:"dataset",window:[(at+day)/1000,(at+day*9)/1000]};
+    history.validateMethod("a","research1",{...proof,work:"one"});
+    expect(await read(at+300*day)).not.toContain(method!.ref);
+    history.validateMethod("a","research1",proof);
+    history.validateMethod("a","research1",{...proof,input:"other",work:"three",receipt:"overlap"});
+    expect(await read(at+300*day)).toContain(method!.ref);
+    expect(await read(at+600*day)).not.toContain(method!.ref);
+    history.revokeValidation("a","verified");
+    expect(await read(at+300*day)).not.toContain(method!.ref);
+    history.retireMethod("a",method!.ref,"counterexample");
+    expect(history.visible("a",method!.ref)).toBe(false);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 

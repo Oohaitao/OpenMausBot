@@ -12,13 +12,18 @@ import {isEnglishMemory} from "./memory-language.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
 type Kind="correction"|"experience"|"revision"|"summary";
+type Validation={receipt:string; work:string; method:string; at:number; window:number[]; input:string};
 type Entry={
+  category?:"detail"|"method"|"incident";
+  retiredBy?:string;
+  validations?:Validation[];
+  effectiveAt?:number;
   ref:string; kind:Kind; source:string; at:number; entity:string; hash:string;
   remote?:string; confirmedAt?:number; pending?:string; withdrawn?:number; expired?:boolean;
   parents?:string[]; replaces?:string; window?:string; reviewed?:string[];
   reviewAt?:number; attempted?:boolean; error?:string; failed?:boolean; attempts?:number; retryAt?:number;
 };
-type Event=Pick<Entry,"kind"|"source"|"at"|"parents"|"replaces"|"window"|"reviewAt"> & {text:string};
+type Event=Pick<Entry,"kind"|"source"|"at"|"parents"|"replaces"|"window"|"reviewAt"|"category"|"effectiveAt"> & {text:string};
 type Episode=Pick<Entry,"ref"|"kind"|"source"|"at"|"parents"|"window"> & {text:string};
 type Subject=(bot:string)=>boolean;
 const hash=(text:string)=>createHash("sha256").update(text).digest("hex");
@@ -31,6 +36,17 @@ function original(value:string,id:string){
   const fence=value.slice(header.length).match(/^(`{3,})text\n/)?.[1];
   return value.startsWith(header) && fence && value.endsWith("\n"+fence)?
     value.slice(header.length+fence.length+5,-fence.length-1):value;
+}
+
+// A ranking hint only. Raw confidence, verification records and the original are never rewritten by recall.
+const halfLifeDays = {detail:7, method:90, incident:365};
+export function personalRetention(row:Pick<Entry,"kind"|"at"|"category"|"validations"|"effectiveAt">, now:number) {
+  if(row.kind==="correction")return 1;
+  const category=row.category??(row.kind==="revision"?"method":"detail");
+  const proofs=row.validations?.filter(v=>v.at<=now)??[];
+  const since=Math.max(row.effectiveAt??row.at,...proofs.map(v=>v.at));
+  const days=halfLifeDays[category]*(1+Math.min(proofs.length,3));
+  return 2**(-Math.max(0,now-since)/(86400000*days));
 }
 
 export function experienceWindows(at:number,zone:string){
@@ -59,7 +75,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
   function visible(bot:string,ref:string):boolean{
     if(!enabled(bot))return false;
     const row=book(bot).find(e=>e.ref===ref);
-    return !!row?.remote && !row.withdrawn && row.at>=memoryStartMs &&
+    return !!row?.remote && !row.withdrawn && !row.retiredBy && row.at>=memoryStartMs &&
       (!row.parents || row.parents.every(p=>visible(bot,p)));
   }
   function retire(bot:string,ref:string){
@@ -150,6 +166,35 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
     if(row.withdrawn)return;
     return {ref,status:row.failed?"failed":row.remote?"committed":"pending",remote:row.remote,error:row.error};
   }
+  // The caller resolves this pair from two independent studies of the same frozen method.
+  // A mention, a model's stated confidence or a second reading of the same event cannot reinforce it.
+  function validateMethod(bot:string,prior:string,proof:Validation){
+    if(!enabled(bot))return;
+    const [start,end]=proof.window;
+    const row=book(bot).find(e=>e.kind==="revision" && e.source.endsWith("/"+prior) && visible(bot,e.ref));
+    if(!row || row.category==="incident" || row.at>start*1000 || !(start<end && end*1000<=proof.at) ||
+       row.source.startsWith("work/"+proof.work+"/") || row.validations?.some(v=>
+         v.receipt===proof.receipt || v.method!==proof.method || v.work===proof.work || v.input===proof.input ||
+         (v.window[0]<end && v.window[1]>start)))return;
+    (row.validations??=[]).push(proof);
+    save(bot);
+  }
+  function retireMethod(bot:string,ref:string,source:string){
+    if(!enabled(bot))return;
+    const row=book(bot).find(r=>r.ref===ref && r.kind==="revision" && !r.withdrawn && !r.retiredBy);
+    if(!row)return;
+    row.retiredBy=source;
+    save(bot);
+  }
+  function revokeValidation(bot:string,receipt:string){
+    if(!enabled(bot))return;
+    let changed=false;
+    for(const row of book(bot))if(row.validations?.some(v=>v.receipt===receipt)){
+      row.validations=row.validations.filter(v=>v.receipt!==receipt);
+      changed=true;
+    }
+    if(changed)save(bot);
+  }
   async function withdraw(bot:string,ref:string){
     if(!enabled(bot) || !book(bot).some(row=>row.ref===ref))throw new Error("unknown_personal_fact");
     retire(bot,ref);
@@ -167,7 +212,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
   }
   function correctionVersion(bot:string){
     if(!enabled(bot))return "";
-    return hash(book(bot).filter(e=>e.kind==="correction" && !e.withdrawn).map(e=>e.ref+":"+!!e.remote).join()).slice(0,20);
+    return hash(book(bot).filter(e=>(e.kind==="correction" || e.retiredBy) && !e.withdrawn).map(e=>e.ref+":"+!!e.remote+":"+(e.retiredBy??"")).join()).slice(0,20);
   }
   async function read(bot:string,budget:number,opts:{refs?:string[];cutoff?:number;query?:string;liveCorrections?:boolean}={}){
     const items:Episode[]=[];
@@ -179,14 +224,21 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
       (opts.liveCorrections && e.kind==="correction")) && visible(bot,e.ref) && (!opts.refs || opts.refs.includes(e.ref)))
       .sort((a,b)=>b.at-a.at);
     const related=new Set<string>();
-    const preferred=opts.refs?rows:[...rows.filter(e=>e.kind==="correction"),...rows.slice(0,20)];
+    const preferred=opts.refs?rows:[...rows.filter(e=>e.kind==="correction"),
+      ...rows.toSorted((a,b)=>personalRetention(b,until)-personalRetention(a,until)).slice(0,20),...rows.slice(0,20)];
+    const alreadyWeighted=new Set<string>();
+    let semanticGap=false;
     // For older experiences use GBrain's semantic ranking. Only resolve IDs owned by this subject.
     if(!opts.refs && opts.query && rows.length>20 && client.personalMatches){
       const entities=new Set(rows.map(e=>e.entity));
-      const earlier=await bounded(client.personalMatches(opts.query,entities)).catch(()=>[]);
+      const earlier=await bounded(client.personalMatches(opts.query,entities)).catch(()=>{semanticGap=true;return []});
       for(const hit of earlier){
         const local=rows.find(e=>e.remote===hit.id && e.entity===hit.entity);
-        if(local){related.add(local.ref);if(!preferred.includes(local))preferred.push(local);}
+        if(local){
+          related.add(local.ref);
+          if(hit.weighted)alreadyWeighted.add(local.ref);
+          if(!preferred.includes(local))preferred.push(local);
+        }
       }
     }
     const entities=[...new Set(preferred.flatMap(e=>[e.entity,...(e.parents??[]).flatMap(p=>{
@@ -195,7 +247,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
     })]))];
     const facts=await bounded(Promise.all(entities.map(entity=>client.personalFacts(entity)))).catch(()=>undefined);
     if(!facts)return {items,used,status:"unavailable"};
-    const words=opts.query?.toLowerCase().match(/[a-z0-9_]{3,}/g)??[];
+    const words=new Set(opts.query?.toLowerCase().match(/[a-z0-9_]{3,}/g)??[]);
     const readFact=(e:Entry)=>{
       const fact=facts[entities.indexOf(e.entity)]?.find(f=>f.id===e.remote && f.entity===e.entity &&
         f.visibility==="private" && f.provenance==="omb-self/"+e.ref+"/"+e.source);
@@ -210,11 +262,16 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
       }))return [];
       const text=readFact(e);
       if(!text)return [];
-      const score=Number(related.has(e.ref))+words.filter(w=>text.toLowerCase().includes(w)).length;
-      return [{e,text,score}];
+      const terms=new Set(text.toLowerCase().match(/[a-z0-9_]{3,}/g)??[]);
+      const overlap=[...words].filter(w=>terms.has(w)).length;
+      const relevance=Number(related.has(e.ref))+overlap;
+      const retention=alreadyWeighted.has(e.ref)?1:personalRetention(e,until);
+      // An explicit reference always retrieves its original. Similar incidents can resurface at any age.
+      const quiet=!opts.refs && !relevance && retention<1/8;
+      return [{e,text,score:relevance*2+retention,quiet}];
     });
     const covered=new Set<string>();
-    for(const {e,text} of matches.sort((a,b)=>Number(b.e.kind==="correction")-Number(a.e.kind==="correction") ||
+    for(const {e,text} of matches.filter(item=>!item.quiet).sort((a,b)=>Number(b.e.kind==="correction")-Number(a.e.kind==="correction") ||
       b.score-a.score || b.e.at-a.e.at)){
       const {ref,kind,source,at,parents,window}=e;
       if(!opts.refs && (covered.has(ref) || parents?.some(p=>covered.has(p))))continue;
@@ -226,7 +283,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
       covered.add(ref);
       parents?.forEach(p=>covered.add(p));
     }
-    const status=book(bot).some(e=>e.failed && !e.withdrawn)?"failed":matches.length<new Set(preferred).size?"degraded":
+    const status=book(bot).some(e=>e.failed && !e.withdrawn)?"failed":semanticGap || matches.length<new Set(preferred).size?"degraded":
       book(bot).some(e=>e.pending && !e.withdrawn)?"pending":"ready";
     return {items,used,status};
   }
@@ -278,6 +335,6 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
       save(bot);
     }
   }
-  return {add,read,visible,withdraw,flush,review,correctionVersion};
+  return {add,read,visible,withdraw,flush,review,correctionVersion,validateMethod,revokeValidation,retireMethod};
 }
 export type AgentExperience=ReturnType<typeof agentExperience>;

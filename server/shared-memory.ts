@@ -360,10 +360,13 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     },
     // Private episodes must never pass through the general knowledge API, even on an exact entity lookup.
     async personalMatches(query:string,entities:Set<string>){
-      const result=record.parse(await call("recall",{query,limit:20,budget_tokens:1200,include_meta:true}));
+      const result=record.parse(await call("recall",{question:query,limit:20,include_meta:true}));
       return z.array(record).parse(result.facts).filter(r=>r.visibility==="private" &&
         typeof r.entity_slug==="string" && personalEntity(r.entity_slug) && entities.has(r.entity_slug))
-        .map(r=>hit(r,"fact")).filter(h=>h!==null).map(h=>({entity:h.entity,id:h.id}));
+        .flatMap(r=>{
+          const item=hit(r,"fact");
+          return item?[{entity:item.entity,id:item.id,weighted:typeof r.confidence_factor==="number"}]:[];
+        });
     },
     async personalFacts(entity:string) {
       if(!personalEntity(entity))throw new Error("invalid_subject");

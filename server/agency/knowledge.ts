@@ -50,6 +50,8 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     k.reason ??= reason;
     k.withdrawalRequest ??= id();
     k.state = "withdrawal_pending";
+    const author=m.revisions.find(r=>r.version===m.views.find(v=>v.id===k.view)?.revision)?.profile.agent;
+    if(author && k.evidence?.layer==="LONG_TERM")host?.experiences?.revokeValidation(author,k.id);
     ledger.save(m);
     for(const other of ledger.all().filter(a=>a.owner===m.owner && a.domain===m.domain)){
       for(const child of other.knowledge.filter(a=>a.state!=="withdrawn" && a.evidence?.parents?.includes(k.id)))
@@ -128,6 +130,18 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
   }
   async function rememberLesson(m:Mandate,v:Report,lesson:Lesson) {
     const k=await publish(m,v,lesson.text,undefined,lesson.evidence);
+    const e=k.evidence;
+    // Only a frozen, independently tested method can extend retention of the author's own prior episode.
+    if(host?.experiences && e?.domain==="shared" && e.layer==="LONG_TERM" && e.method && e.window && visible(m,k)){
+      const prior=m.studies.find(s=>s.id===e.sources[0]);
+      const study=m.studies.find(s=>s.id===e.sources[1] && s.parent===v.work && s.input===e.sources[2]);
+      const author=m.revisions.find(r=>r.version===v.revision)?.profile.agent;
+      const previous=m.work.find(w=>w.id===prior?.parent);
+      if(prior && study && author && previous && m.revisions.find(r=>r.version===previous.revision)?.profile.agent===author){
+        host.experiences.validateMethod(author,prior.work,{receipt:k.id,work:v.work,method:e.method,
+          window:e.window,input:study.input,at:v.at});
+      }
+    }
     const principle=synthesize(k,candidatesFor(m));
     if(principle)await publish(m,v,principle.text,undefined,principle.evidence);
     return k;
