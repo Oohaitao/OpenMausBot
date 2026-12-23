@@ -5232,9 +5232,12 @@ const privateExperiences=agentExperience(sharedTaskMemory,DATA_DIR,id=>{
     !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE;
 });
 function privateOwner(id:string,threadId:string){
-  return !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE && !store.groupByThread(threadId) &&
-    !outsideWorkStaysHere(threadId) && !cloudGuestDriven(threadId) && !threadScoped(id,threadId) &&
-    store.botByThread(threadId)?.id===id && ownersOwnAsk(store.activePath(threadId));
+  const task=store.taskByThread(id,threadId);
+  if(!task || task.botApi || task.professionalTask || task.routineRunId || task.openedBy || task.shareKnowledge || task.shared ||
+    CLOUD_HOME || CLOUD_TEAM || HOSTED_WORKSPACE || store.groupByThread(threadId) ||
+    outsideWorkStaysHere(threadId) || cloudGuestDriven(threadId) || store.botByThread(threadId)?.id!==id)return false;
+  const path=store.activePath(threadId);
+  return ownersOwnAsk(path) && !path.findLast(row=>row.role==="user" && row.kind==="text")?.automated;
 }
 async function personalContext(botId:string,threadId:string,query:string,generation:string){
   const grant=[...internalCapabilities.values()].find(c=>c.threadId===threadId && c.botId===botId &&
@@ -5341,7 +5344,7 @@ function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
     sourceAt: asked.at,
     person: extractTurnImages(asked.text ?? "").text,
     bot: path[replyAt]!.text ?? "",
-    owner: !asked.sender,
+    owner: !asked.sender && !asked.automated,
     turnId,
   };
 }

@@ -102,7 +102,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       return {items:result.ids.flatMap(r=>rows.filter(k=>k.remote===r && (!result.layers || result.layers[r]===k.evidence?.layer)).map(row)),degraded:result.degraded,
         remote:result.budget_used,dropped:result.dropped_count};
     }
-    const found=await client.search(query,anchor,tokens);
+    const found=/^openmausbot-[a-f0-9]{28}$/.test(anchor) && client.mandateFacts?await client.mandateFacts(anchor,tokens):await client.search(query,anchor,tokens);
     const items=found.items.flatMap(hit=>rows.filter(k=>k.remote===hit.id && matchesFact(k,hit.text) &&
       hit.visibility===(k.evidence?.domain==="shared"?"world":"private")).map(k=>({...row(k),relevance:hit.relevance})));
     return {items,remote:found.remoteUsed??(!found.budgetBasis?found.budgetUsed:undefined),dropped:found.droppedCount,degraded:found.degraded};

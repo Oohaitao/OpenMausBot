@@ -524,11 +524,27 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     if (!upkeepEnabled(deps.bot(id))) return off;
     const still = conversations.map((conversation) => allowed(conversation.threadId) && (scoped || !deps.threadScoped?.(id,conversation.threadId)));
     if (!still.some(Boolean)) return refused;
+    const extracted = parseCandidates(answer,today,scoped?undefined:captureItemLimit(conversations.length));
+    const attributed=attribute(extracted,conversations,still);
+    for(const {candidate,at} of attributed){
+      if(share || !candidate.aboutSelf || candidate.aboutUser || candidate.until || !["decision","outcome"].includes(candidate.kind) ||
+        !deps.experiences || isForgotten(candidate.text))continue;
+      const {threadId,turns}=conversations[at]!;
+      if(!deps.privateOwner?.(id,threadId) || (conversations.length>1 && candidate.from!==at+1))continue;
+      const turn=turns.find(t=>t.owner===true && !t.room && t.turnId && t.sourceAt && t.sourceAt>=memoryStartMs &&
+        (candidate.kind==="outcome"?statedInTaskConversation(candidate,[{...t,person:""}]):statedInConversation(candidate,[t],false)) &&
+        (!candidate.replacesSelf || t.person.includes(candidate.replacesSelf)));
+      if(!turn || !candidate.evidence || !upkeepEnabled(deps.bot(id)) || cancelled(started))continue;
+      const proof=createHash("sha256").update(candidate.evidence!).digest("hex").slice(0,16);
+      await deps.experiences.add(id,{kind:candidate.kind==="outcome"?"experience":"correction",text:candidate.text,at:turn.sourceAt!,
+        source:"chat/"+threadId+"/"+turn.turnId+"/"+proof,replaces:candidate.replacesSelf});
+    }
+    if (!upkeepEnabled(deps.bot(id)) || cancelled(started)) return off;
     if (scoped) {
       const conversation = conversations[0]!;
       const threadId = conversation.threadId;
       const source = deps.sourceLabel(id, threadId) + " (task capture)";
-      const candidates = parseCandidates(answer,today).filter(candidate => !candidate.aboutSelf &&
+      const candidates = extracted.filter(candidate => !candidate.aboutSelf &&
         !isForgotten(candidate.text) && statedInTaskConversation(candidate,conversation.turns));
       const known=new Set(conversation.turns.flatMap(turn=>turn.longTermSources??[]));
       const knownRefs=(candidate:Candidate)=>[...new Set((candidate.references??[]).map(ref=>{
@@ -589,20 +605,6 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return report;
     }
     const skillTexts = deps.skillTexts?.(id) ?? [];
-    const attributed=attribute(parseCandidates(answer, today, captureItemLimit(conversations.length)), conversations, still);
-    for(const {candidate,at} of attributed){
-      if(!candidate.aboutSelf || candidate.aboutUser || candidate.until || !["decision","outcome"].includes(candidate.kind) ||
-        !deps.experiences || isForgotten(candidate.text))continue;
-      const {threadId,turns}=conversations[at]!;
-      if(!deps.privateOwner?.(id,threadId) || (conversations.length>1 && candidate.from!==at+1))continue;
-      const turn=turns.find(t=>t.owner===true && !t.room && t.turnId && t.sourceAt && t.sourceAt>=memoryStartMs &&
-        (candidate.kind==="outcome"?statedInTaskConversation(candidate,[{...t,person:""}]):statedInConversation(candidate,[t],false)) &&
-        (!candidate.replacesSelf || t.person.includes(candidate.replacesSelf)));
-      if(!turn || !upkeepEnabled(deps.bot(id)) || cancelled(started))continue;
-      const proof=createHash("sha256").update(candidate.evidence!).digest("hex").slice(0,16);
-      await deps.experiences.add(id,{kind:candidate.kind==="outcome"?"experience":"correction",text:candidate.text,at:turn.sourceAt!,
-        source:"chat/"+threadId+"/"+turn.turnId+"/"+proof,replaces:candidate.replacesSelf});
-    }
     const filed = attributed.filter(item=>!item.candidate.aboutSelf).flatMap((item) => {
       const turns = conversations[item.at]!.turns;
       if (isForgotten(item.candidate.text) || !statedInConversation(item.candidate, turns, false)) return [];

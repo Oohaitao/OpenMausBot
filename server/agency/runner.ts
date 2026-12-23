@@ -93,6 +93,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       view.risk.modeState=investmentMode(current(m).profile,m.status,view.risk.accountGrant,w,host.settingsError?.());
       const checkMemory=()=>{
         const revoked=w.recall?.items.filter(i=>view.uses.some(u=>u.ref===i.ref) && !memory.visibleRef(m,i.ref,w));
+        if(w.correctionVersion && w.correctionVersion!==host.experiences?.correctionVersion?.(current(m).profile.agent))
+          throw new AnswerIssue("reference","本人已更新长期纠正，请重新依据有效经历判断");
         if(revoked?.length || view.uses.some(u=>w.experienceRefs?.includes(u.ref) && !host.experiences?.visible(current(m).profile.agent,u.ref)))throw new AnswerIssue("reference","核算期间记忆已撤回或变更，请依据仍然有效的材料更新判断");
       };
       checkMemory();

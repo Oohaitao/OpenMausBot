@@ -46,6 +46,27 @@ it("links a Chinese owner correction and an independent work receipt to one subj
     expect(facts.size).toBe(1);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
+it("reconciles the first request after a lost response and does not replay withdrawn or purged text",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"subject-receipt-"));
+  try{
+    const send=vi.fn().mockRejectedValueOnce(new Error("timeout")).mockRejectedValueOnce(new Error("gbrain_purged_content"));
+    const receipt=vi.fn().mockResolvedValueOnce({id:"recovered"});
+    const open=()=>agentExperience({configured:true,writable:true,rememberPrivate:send,factReceipt:receipt} as never,root,()=>true);
+    const note={kind:"correction" as const,source:"chat/t/owner/1",at:memoryStartMs+1,text:"Compare observed trades first."};
+    const version=open().correctionVersion("a");
+    const first=await open().add("a",note);
+    expect(first?.status).toBe("pending");
+    await open().flush("a");
+    expect(open().visible("a",first!.ref)).toBe(true);
+    expect(open().correctionVersion("a")).not.toBe(version);
+    const other=await open().add("a",{...note,source:"chat/t/owner/2",text:"A retired instruction."});
+    expect(other?.status).toBe("failed");
+    await open().flush("a");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(receipt).toHaveBeenCalledWith(send.mock.calls[0][0].requestId,send.mock.calls[0][0].entity);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 it("uses local calendar boundaries and retries pending receipts under the same key",async()=>{
   expect(experienceWindows(Date.parse("2026-12-31T16:00:00Z"),"Asia/Singapore"))
     .toEqual(["day/2027-01-01","week/2026-12-28","month/2027-01","quarter/2027-Q1","year/2027"]);

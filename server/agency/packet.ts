@@ -162,14 +162,23 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const privateContext=!!host.experiences && p.memory && !w.revisit && !w.scenario && (!destination || destination.chat>0);
     if(host.experiences && privateContext){
       const budget=w.memoryRecallBudget??{used:recall.tokens??0,ceiling:recall.budget??7000,epoch:w.at};
+      const version=host.experiences.correctionVersion?.(p.agent);
+      if(w.correctionVersion!==version || w.experienceRefs?.some(ref=>!host.experiences?.visible(p.agent,ref))){
+        delete w.experienceRefs;
+        budget.used=Math.max(0,budget.used-(w.experienceTokens??0));
+        delete w.experienceTokens;
+      }
+      w.correctionVersion=version;
       const available=Math.min(1200,budget.ceiling-budget.used);
       const self=await host.experiences.read(p.agent,w.experienceRefs?1200:Math.max(0,available),
-        {cutoff:recall.cutoff,query:w.task,refs:w.experienceRefs}).catch(()=>undefined);
+        {cutoff:recall.cutoff,query:[w.task,w.hit?.product,...w.scanEvents?.map(e=>e.title)??[]].filter(Boolean).join(" "),
+          refs:w.experienceRefs,liveCorrections:true}).catch(()=>undefined);
       if(!ready(m,w))throw new Error("委托已变更");
       personalStatus=self?.status??"unavailable";
       if(self){
         if(!w.experienceRefs){
           w.experienceRefs=self.items.map(item=>item.ref);
+          w.experienceTokens=self.used;
           w.memoryRecallBudget={...budget,used:budget.used+self.used};
           recall.tokens=w.memoryRecallBudget.used;
         }
@@ -383,6 +392,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       for(const ref of w.experienceRefs)if(!original?.items.some(i=>i.ref===ref))delete shown[ref];
     }
     for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w))delete shown[k.ref];
+    if(w.correctionVersion && w.correctionVersion!==host.experiences?.correctionVersion?.(current(m).profile.agent))
+      throw new AnswerIssue("reference","本人近期纠正已变化，请重新依据有效经历判断");
     const action=modelAction(ledger.read<ProfessionalInferenceResult>(row.result));
     if(action.kind==="report" || action.kind==="plan")normalizePlan(m,w,action,shown,packet.topics,packet);
     const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.action==="计划变更");

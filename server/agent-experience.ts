@@ -6,7 +6,7 @@ import {expirePrivateFact} from "./agency/private-facts.ts";
 import {textTokens} from "./drivers/chat-context-room.ts";
 import {memoryEpoch,memoryStartMs} from "./memory-epoch.ts";
 import {redactSecretsInText} from "./redact.ts";
-import type {createSharedMemory} from "./shared-memory.ts";
+import {memoryFailure,type createSharedMemory} from "./shared-memory.ts";
 import {jsonPayload} from "./memory-capture.ts";
 import {isEnglishMemory} from "./memory-language.ts";
 
@@ -16,7 +16,7 @@ type Entry={
   ref:string; kind:Kind; source:string; at:number; entity:string; hash:string;
   remote?:string; confirmedAt?:number; pending?:string; withdrawn?:number; expired?:boolean;
   parents?:string[]; replaces?:string; window?:string; reviewed?:string[];
-  reviewAt?:number;
+  reviewAt?:number; attempted?:boolean; error?:string; failed?:boolean; attempts?:number; retryAt?:number;
 };
 type Event=Pick<Entry,"kind"|"source"|"at"|"parents"|"replaces"|"window"|"reviewAt"> & {text:string};
 type Episode=Pick<Entry,"ref"|"kind"|"source"|"at"|"parents"|"window"> & {text:string};
@@ -68,29 +68,52 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
     if(!row || row.withdrawn)return;
     row.withdrawn=Date.now();
     delete row.pending;
+    delete row.retryAt;
+    delete row.failed;
     for(const item of rows)if(item.parents?.includes(ref))retire(bot,item.ref);
   }
   async function drain(bot:string){
     let incomplete=false;
     for(const row of book(bot)){
       if(!enabled(bot) || !client.writable)return;
+      if(row.expired || row.failed || (row.retryAt??0)>Date.now())continue;
       try{
-        if(row.pending && !row.withdrawn){
-          const result=await client.rememberPrivate({entity:row.entity,requestId:requestId(row.ref),
-            provenance:"omb-self/"+row.ref+"/"+row.source,fact:row.pending});
-          if(result.conflictProposalRef || book(bot).some(e=>e!==row && e.remote===result.id))
-            throw new Error("unverified_personal_fact");
-          row.remote=result.id;
-          row.confirmedAt=Date.now();
-          delete row.pending;
-          save(bot);
+        if(!row.remote && (row.pending || row.withdrawn && row.attempted)){
+          const request=requestId(row.ref);
+          let result=row.attempted && client.factReceipt?await client.factReceipt(request,row.entity):undefined;
+          if(!result && row.pending && !row.withdrawn){
+            row.attempted=true;
+            save(bot);
+            result=await client.rememberPrivate({entity:row.entity,requestId:request,
+              provenance:"omb-self/"+row.ref+"/"+row.source,fact:row.pending});
+          }
+          if(result){
+            if(result.conflictProposalRef || book(bot).some(e=>e!==row && e.remote===result!.id))
+              throw new Error("gbrain_fact_contested");
+            row.remote=result.id;
+            row.confirmedAt=Date.now();
+            delete row.pending;
+          }else if(row.withdrawn)row.expired=true;
         }
-        if(row.withdrawn && row.remote && !row.expired){
-          await expirePrivateFact(client,{id:row.remote,requestId:requestId("withdraw:"+row.ref),reason:"Subject record withdrawn"});
+        if(row.withdrawn && !row.expired){
+          if(row.remote)await expirePrivateFact(client,{id:row.remote,requestId:requestId("withdraw:"+row.ref),reason:"Subject record withdrawn"});
           row.expired=true;
-          save(bot);
-        }
-      }catch{incomplete=true;}
+        }else if(!row.attempted)continue;
+        delete row.error;
+        delete row.attempts;
+        delete row.retryAt;
+        delete row.attempted;
+        save(bot);
+      }catch(error){
+        row.error=memoryFailure(error);
+        row.attempts=(row.attempts??0)+1;
+        if(["gbrain_purged_content","gbrain_content_rejected","gbrain_idempotency_conflict","gbrain_fact_contested","gbrain_receipt_mismatch"].includes(row.error)){
+          row.failed=true;
+          delete row.pending;
+        }else if(row.attempts>1)row.retryAt=Date.now()+Math.min(3600000,30000*2**Math.min(row.attempts-2,7));
+        save(bot);
+        incomplete=true;
+      }
     }
     if(incomplete)throw new Error("pending_personal_receipt");
   }
@@ -124,7 +147,8 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
     }
     if(row.withdrawn)return;
     await flush(bot).catch(()=>undefined);
-    return {ref,status:row.remote?"committed":"pending",remote:row.remote};
+    if(row.withdrawn)return;
+    return {ref,status:row.failed?"failed":row.remote?"committed":"pending",remote:row.remote,error:row.error};
   }
   async function withdraw(bot:string,ref:string){
     if(!enabled(bot) || !book(bot).some(row=>row.ref===ref))throw new Error("unknown_personal_fact");
@@ -141,13 +165,18 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
       })]);
     }finally{clearTimeout(timer);}
   }
-  async function read(bot:string,budget:number,opts:{refs?:string[];cutoff?:number;query?:string}={}){
+  function correctionVersion(bot:string){
+    if(!enabled(bot))return "";
+    return hash(book(bot).filter(e=>e.kind==="correction" && !e.withdrawn).map(e=>e.ref+":"+!!e.remote).join()).slice(0,20);
+  }
+  async function read(bot:string,budget:number,opts:{refs?:string[];cutoff?:number;query?:string;liveCorrections?:boolean}={}){
     const items:Episode[]=[];
     let used=0;
     if(!enabled(bot) || budget<=0)return {items,used,status:"disabled"};
     if(!client.configured)return {items,used,status:"unavailable"};
     const until=opts.cutoff??Date.now();
-    const rows=book(bot).filter(e=>e.at<=until && (e.confirmedAt??e.at)<=until && visible(bot,e.ref) && (!opts.refs || opts.refs.includes(e.ref)))
+    const rows=book(bot).filter(e=>((e.at<=until && (e.confirmedAt??e.at)<=until) ||
+      (opts.liveCorrections && e.kind==="correction")) && visible(bot,e.ref) && (!opts.refs || opts.refs.includes(e.ref)))
       .sort((a,b)=>b.at-a.at);
     const related=new Set<string>();
     const preferred=opts.refs?rows:[...rows.filter(e=>e.kind==="correction"),...rows.slice(0,20)];
@@ -197,7 +226,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
       covered.add(ref);
       parents?.forEach(p=>covered.add(p));
     }
-    const status=matches.length<new Set(preferred).size?"degraded":
+    const status=book(bot).some(e=>e.failed && !e.withdrawn)?"failed":matches.length<new Set(preferred).size?"degraded":
       book(bot).some(e=>e.pending && !e.withdrawn)?"pending":"ready";
     return {items,used,status};
   }
@@ -249,6 +278,6 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
       save(bot);
     }
   }
-  return {add,read,visible,withdraw,flush,review};
+  return {add,read,visible,withdraw,flush,review,correctionVersion};
 }
 export type AgentExperience=ReturnType<typeof agentExperience>;

@@ -23,6 +23,22 @@ const LIMIT = 20;
 // GBrain owns tokenization, chunking, multi-vector retrieval and delivery.
 // This is a transport byte limit, not an embedding or document-token limit.
 export const personalEntity = (value?:string|null) => value?.startsWith("openmausbot-self-") === true;
+// Account and subject inventories have separate readers. A shared index, link or cursor cannot grant access.
+const restrictedSlug=(value?:string|null)=>personalEntity(value) ||
+  /(?:^|[/-])account-\d+(?:\/|$)|^quant\/equity\/owner-|^alpha-x-.*-owner-\d+$|^openmausbot-[a-f0-9]{28}$/i.test(value??"");
+function publicPage(slug:string){
+  if(restrictedSlug(slug))throw new Error("private_subject");
+}
+function publicHistory(value:unknown):unknown{
+  if(typeof value==="string")return restrictedSlug(value)?null:value;
+  if(Array.isArray(value))return value.map(publicHistory).filter(row=>row!==null);
+  if(value && typeof value==="object"){
+    const row=value as Record<string,unknown>;
+    if(row.visibility==="private" || Object.values(row).some(v=>typeof v==="string" && restrictedSlug(v)))return null;
+    return Object.fromEntries(Object.entries(row).map(([key,item])=>[key,publicHistory(item)]));
+  }
+  return value;
+}
 export const MEMORY_BODY_BYTES = 1_000_000;
 export const MEMORY_TIMEOUT_MS = 180_000;
 export const memorySearchInput = z.object({ query: z.string().refine(v=>v.trim().length>0), entity:z.string().trim().min(1).max(160).optional() }).strict();
@@ -338,7 +354,8 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       const value = await call("list_pages", { sort: "updated_desc", limit: LIMIT, ...(layer ? {slug_prefix:layerPrefix(layer)} : {}) });
       const collection = Array.isArray(value) ? value : record.parse(value);
       const rows = Array.isArray(collection) ? collection : collection.pages ?? collection.items ?? collection.results;
-      const pages = z.array(record).parse(rows).map(pageRef).filter(page=>!layer || page.memoryLayer===layer).slice(0,LIMIT);
+      const pages = z.array(record).parse(rows).filter(row=>row.visibility!=="private").map(pageRef)
+        .filter(page=>!restrictedSlug(page.slug) && (!layer || page.memoryLayer===layer)).slice(0,LIMIT);
       return { source: SOURCE, pages };
     },
     // Private episodes must never pass through the general knowledge API, even on an exact entity lookup.
@@ -355,8 +372,16 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       return z.array(record).parse(value.facts).filter(r=>r.entity_slug===entity && r.visibility==="private")
         .map(r=>hit(r,"fact")).filter(item=>item!==null);
     },
+    // Legacy private mandate facts are only accessible through a ledger-derived exact anchor.
+    async mandateFacts(entity:string,tokens:number):Promise<SharedMemorySearch> {
+      if(!/^openmausbot-[a-f0-9]{28}$/.test(entity))throw new Error("private_subject");
+      const value=record.parse(await call("recall",{entity,limit:100,include_meta:true,budget_tokens:tokens}));
+      const items=z.array(record).parse(value.facts).filter(row=>row.entity_slug===entity && row.visibility==="private")
+        .map(row=>hit(row,"fact")).filter(item=>item!==null);
+      return {source:SOURCE,items,degraded:Boolean(value.facts_degraded)};
+    },
     async search(query: string, entity?:string, budgetTokens:number=WINDOW_RECALL.budget_tokens): Promise<SharedMemorySearch> {
-      if(personalEntity(entity))throw new Error("private_subject");
+      if(restrictedSlug(entity))throw new Error("private_subject");
       // GBrain applies entity to facts only. A semantic query also returns unrelated document windows.
       const result = await call("recall", entity && query.trim() === entity
         ? { entity, limit: 20, include_meta: true }
@@ -370,9 +395,9 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         let budgetUsed = 0, droppedCount = answer.dropped_count ?? 0;
         for (const value of answer.facts) {
           const row = record.parse(value);
-          if (row.entity_slug !== entity || row.expired_at != null || row.superseded_by != null) continue;
+          if (row.entity_slug !== entity || row.visibility==="private" || row.expired_at != null || row.superseded_by != null) continue;
           const item = hit(row, "fact");
-          if (!item) continue;
+          if (!item || item.provenance?.startsWith("omb-self/") || restrictedSlug(item.slug)) continue;
           const size = textTokens(JSON.stringify(item));
           if (budgetUsed + size > budgetTokens) { droppedCount++; continue; }
           items.push(item);
@@ -382,7 +407,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
           degraded: Boolean(answer.facts_degraded) };
       }
       const items = [...answer.facts.map(value=>hit(value,"fact")), ...answer.results.map(value=>hit(value,"document"))]
-        .filter(item=>item!==null).filter(item=>!personalEntity(item.entity) && !personalEntity(item.slug) &&
+        .filter(item=>item!==null).filter(item=>item.visibility!=="private" && !restrictedSlug(item.entity) && !restrictedSlug(item.slug) &&
           !item.provenance?.startsWith("omb-self/"));
       return { source: SOURCE, items, ...(answer._meta?.access?.relaxation ? {accessRelaxation:answer._meta.access.relaxation} : {}), budgetTokens:answer.budget_tokens??budgetTokens,
         budgetUsed:answer.budget_used,droppedCount:answer.dropped_count,
@@ -398,12 +423,14 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     },
     // Home returns updated_at on list_pages and revision on get_page.
     async pageMetadata(slug:string):Promise<SharedMemoryPageRef | undefined> {
+      publicPage(slug);
       const value=await call("list_pages",{slug_prefix:slug,limit:LIMIT,sort:"updated_desc"});
       const rows=Array.isArray(value)?value:record.parse(value);
       return z.array(record).parse(Array.isArray(rows)?rows:rows.pages??rows.items??rows.results)
-        .map(pageRef).find(p=>p.slug===slug);
+        .filter(row=>row.visibility!=="private").map(pageRef).find(p=>p.slug===slug);
     },
     async page(slug: string, cursor?: string, windowBytes?:{offset:number;length:number}): Promise<SharedMemoryPage> {
+      publicPage(slug);
       // Native markdown windows work for small and large pages alike, and the
       // opaque GBrain cursor pins source/page/revision. No local text slicing.
       const answer = record.parse(await call("get_page", {slug,body:"window",view:"markdown",
@@ -422,6 +449,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       if ((nextCursor && nextCursor===cursor) || (byteEnd!==undefined && totalBytes!==undefined && byteEnd<totalBytes && !nextCursor))
         throw new Error("gbrain_page_incomplete");
       const frontmatter=record.safeParse(row.frontmatter);
+      if(row.visibility==="private" || frontmatter.success && frontmatter.data.visibility==="private")throw new Error("private_subject");
       return { source:SOURCE,page:{...page,content,tags,nextCursor,type:text(row.type)??undefined,
         visibility:text(row.visibility??(frontmatter.success?frontmatter.data.visibility:undefined))??undefined,
         byteStart:window.success?number(window.data.byte_start):undefined,
@@ -454,6 +482,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       return documentReceipt(response,requestId,documentSlug(requestId,layer));
     },
     async pageHistory(slug: string, kind: "versions" | "links"): Promise<SharedMemoryPageHistory> {
+      publicPage(slug);
       const toolName = kind === "versions" ? "get_versions" : "get_links";
       return withClient(async (client, signal) => {
         const { specs } = await listToolSpecs(client, signal);
@@ -463,11 +492,11 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         }
         if (kind === "links") {
           const result = unwrapTool(await client.request("tools/call", { name: toolName, arguments: { source_id: SOURCE, slug } }, signal));
-          return { source: SOURCE, slug, kind, scopeVerification: "source_qualified", result };
+          return { source: SOURCE, slug, kind, scopeVerification: "source_qualified", result:publicHistory(result) };
         }
         try {
           const result = unwrapTool(await client.request("tools/call", { name: toolName, arguments: { source_id: SOURCE, slug } }, signal));
-          return { source: SOURCE, slug, kind, scopeVerification: "source_qualified", result };
+          return { source: SOURCE, slug, kind, scopeVerification: "source_qualified", result:publicHistory(result) };
         } catch (error) {
           if (!(error instanceof Error) || error.message !== "gbrain_tool_failed") throw error;
           // Older deployments expose source_id on get_versions only with known_as_of.
@@ -478,7 +507,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
             throw new Error("gbrain_version_history_source_scope_unproven");
           }
           const result = unwrapTool(await client.request("tools/call", { name: toolName, arguments: { slug } }, signal));
-          return { source: SOURCE, slug, kind, scopeVerification: "single_source_bearer", result };
+          return { source: SOURCE, slug, kind, scopeVerification: "single_source_bearer", result:publicHistory(result) };
         }
       });
     },
@@ -530,7 +559,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         infer_entity: false, kind: "belief", content_origin: privateFact || inferred ? "inferred" : "user_said",
         ...(privateFact ? {visibility: "private"} : inferred ? {visibility:"world"} : {}),
       };
-      if (!privateFact && personalEntity(input.entity)) throw new Error("private_subject");
+      if (!privateFact && restrictedSlug(input.entity)) throw new Error("private_subject");
       if (input.replaces) args.replaces = input.replaces;
       const response = record.parse(await call("remember", args));
       if(response.entity_slug!==undefined && response.entity_slug!==input.entity)throw new Error("gbrain_entity_unconfirmed");

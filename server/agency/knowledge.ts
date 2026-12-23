@@ -218,7 +218,15 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
   }
   async function checkMemory(m:Mandate) {
     if(!client.configured || !current(m).profile.memory)return {ok:false,summary:"个人记忆未连接或已关闭",reading:{configured:client.configured}};
-    const result=await client.search(entity(m),entity(m),7000);
+    const pool=current(m).profile.market?.pool;
+    if(host && m.owner && pool) {
+      const result=await host.tool<{ids:string[];degraded:boolean}>(m.owner,"memory",{
+        action:"recall",pool,epoch:memoryEpoch,ids:candidatesFor(m).filter(k=>k.evidence?.domain==="account").map(k=>k.remote),
+        query:"Recent account experience",budget:7000});
+      return {ok:!result.degraded,summary:result.degraded?"GBrain 召回降级":"GBrain 当前资金池只读召回正常",
+        reading:{source:"account",count:result.ids.length,degraded:result.degraded}};
+    }
+    const result=await client.mandateFacts(entity(m),7000);
     const ok=!result.degraded;
     return {ok,summary:ok?"GBrain 当前资金池只读召回正常":"GBrain 召回降级",
       reading:{source:result.source,count:result.items.length,degraded:!!result.degraded}};

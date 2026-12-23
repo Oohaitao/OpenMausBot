@@ -24,13 +24,13 @@ export function createGBrainMemoryToolRoute(deps:{
   return async ({path,method,res,json})=>{
     if(path!=="/api/internal/gbrain-memory"||method!=="POST")return PASS;
     deps.active();
-    if(!deps.allowed())return json(res,403,{error:"Shared memory requires an authorized owner conversation."});
+    const subject=deps.personal?.();
+    if(!subject && !deps.allowed())return json(res,403,{error:"Shared memory requires an authorized owner conversation."});
     if(!memory.configured)return json(res,503,{error:"GBrain is not configured."});
     const parsed=input.safeParse(await deps.read());
     if(!parsed.success)return json(res,400,{error:"Invalid GBrain memory arguments: "+parsed.error.issues.map(issue=>`${issue.path.join(".")||"arguments"}: ${issue.message}`).join("; ")+". search uses query and optional entity/budget_tokens; list accepts optional layer; read requires slug.",errorKey:"serverError.memory.arguments"});
     const args=parsed.data;
     if(args.action==="personal_read" || args.action==="personal_withdraw"){
-      const subject=deps.personal?.();
       if(!subject)return json(res,403,{error:"An owner conversation is required."});
       if(args.action==="personal_withdraw"){
         try{return json(res,200,await subject.experiences.withdraw(subject.bot,args.id));}
@@ -43,6 +43,7 @@ export function createGBrainMemoryToolRoute(deps:{
         return json(res,200,{...result,taskRecallBudget:reservation?.settle(result.used)});
       }catch{reservation?.settle(0);return json(res,502,{error:"Personal history unavailable."});}
     }
+    if(!deps.allowed())return json(res,403,{error:"Shared memory requires an authorized owner conversation."});
     const write=args.action==="remember"||args.action==="document"||args.action==="document_receipt"||args.action==="forget";
     if(write&&(!deps.canWrite()||!memory.writable))return json(res,403,{error:"Shared writes are not enabled here. Account-private records belong in quant_memory."});
     deps.active();

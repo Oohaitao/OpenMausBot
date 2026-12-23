@@ -88,7 +88,9 @@ describe("GBrain native long memory contract", () => {
   });
   it("preserves long input and delivered text, with native window defaults and distinct fact identity", async () => {
     const { memory, calls } = fixture(() => ({ structuredContent: {
-      facts: [{ source_id: "default", id: 7, fact: longText, visibility: "private" }],
+      facts: [{ source_id: "default", id: 7, fact: longText, visibility: "world" },
+        {source_id:"default",id:8,entity_slug:"alpha-adaptive-account-1",visibility:"private",fact:"not shared"},
+        {source_id:"default",id:9,entity_slug:"openmausbot-self-example",visibility:"world",fact:"not shared"}],
       _meta: { access: { relaxation: "granted_sources" } },
       results: [{ source_id: "default", id: 8, slug, chunk: longText, delivered: { unit: "window" } }],
       budget_tokens: 8192, budget_used: 8100, dropped_count: 1, search_degraded: true,
@@ -96,8 +98,17 @@ describe("GBrain native long memory contract", () => {
     const result = await memory.search(memorySearchInput.parse({ query: longText }).query);
     expect(calls[0]).toEqual({ name: "recall", args: { source_id: "default", query: longText, limit: 20, return_unit: "window", return_window: 1, budget_tokens: 8192, budget_policy: "query_first", include_meta: true } });
     expect(result.items.map(item => [item.kind, item.id, item.text])).toEqual([["fact", "7", longText], ["document", null, longText]]);
-    expect(result.items[0]?.visibility).toBe("private");
+    expect(result.items[0]?.visibility).toBe("world");
     expect(result).toMatchObject({ accessRelaxation: "granted_sources", budgetTokens: 8192, budgetUsed: 8100, droppedCount: 1, degraded: true });
+  });
+  it("blocks subject and account pages before lookup, including directories and history",async()=>{
+    const {memory,calls}=fixture(()=>({structuredContent:{pages:["openmausbot-self-example","alpha-adaptive-account-2","public"]
+      .map(slug=>({slug,source_id:"default"}))}}));
+    expect((await memory.list()).pages.map(p=>p.slug)).toEqual(["public"]);
+    await expect(memory.page("openmausbot-self-example")).rejects.toThrow("private_subject");
+    await expect(memory.pageHistory("alpha-adaptive-account-2","links")).rejects.toThrow("private_subject");
+    await expect(memory.pageMetadata("quant/equity/owner-1/account-2/evidence")).rejects.toThrow("private_subject");
+    expect(calls).toHaveLength(1);
   });
   it("follows native cursors and preserves complete markdown windows", async () => {
     const total = Buffer.byteLength(longText);
