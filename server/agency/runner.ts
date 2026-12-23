@@ -74,7 +74,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     };
     if(obs) {
       const {pool,interval,products,include}=obs.scope;
-      const bars=decision.reviewBars??(view.next.kind==="scan" || view.next.interval && view.next.interval!==interval?1:undefined);
+      const bars=decision.reviewBars??1;
       if(bars && !w.once && !w.scenario && !w.revisit && products.length && include.includes("bars")){
         const until=(Math.floor(Math.max(obs.as_of,view.at/1000)/interval)+bars)*interval;
         view.reviewWindow={pool,products:[...products],interval,bars,until};

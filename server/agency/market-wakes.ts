@@ -19,6 +19,7 @@ export function marketWakes(ledger:Ledger,host:Host){
     const probes=entries.flatMap(w=>{
       const c=w.wake!,context=w.wakeScope??current(m).profile.market;
       if(c.kind==="time" && c.at && c.at<=now || c.deadline && c.deadline<=now){
+        w.wakeCause=c.kind==="time" && c.at && c.at<=now?"time":"deadline";
         due.push(w);
         return [];
       }
@@ -53,6 +54,7 @@ export function marketWakes(ledger:Ledger,host:Host){
         const {inputs,...hit}=result.hit;
         const evidence=ledger.artifact({request:probes[i],hit,inputs,gaps:result.gaps,observedAt:now});
         w.hit={...hit,evidence};
+        w.wakeCause="market";
         // A delayed or revised hit can start research, never replay stale execution.
         if(hit.close_at+probes[i].context.interval<=now/1000 || problem)w.observationOnly=true;
         due.push(w);
@@ -93,7 +95,7 @@ export function marketWakes(ledger:Ledger,host:Host){
         receipt(m,w,{kind:"event",action:"合并同一问题和时点的唤醒",status:"reused",ref:same.id,result:hit?.evidence});
       } else {
         w.state="ready";
-        receipt(m,w,{kind:"event",action:w.wake!.reason,status:"triggered",ref:w.original,result:hit?.evidence});
+        receipt(m,w,{kind:"event",action:w.wakeCause==="deadline"?"到期复查，未确认命中 · "+w.wake!.reason:w.wake!.reason,status:"triggered",ref:w.original,result:hit?.evidence});
       }
     }
     if(changed)ledger.save(m);

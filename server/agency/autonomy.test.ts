@@ -128,7 +128,8 @@ it("preserves the requested monitor interval and settles a frozen scan window wi
   const view={id:"v",at:3000000,work:w.id,snapshot:"main",next:plan.next,
     reviewWindow:{...scope,bars:2,until:4500}} as unknown as Mandate["views"][number];
   m.views.push(view);
-  const store={read:()=>obs} as never;
+  const artifact=vi.fn((_raw:unknown)=>"settlement");
+  const store={read:()=>obs,artifact} as never;
   const next=observed();
   next.as_of=4500;
   next.instruments[0].data.bars=[3600,4500].map(close_at=>({t:close_at-900,close_at,available_at:close_at,c:45500})) as never;
@@ -137,7 +138,19 @@ it("preserves the requested monitor interval and settles a frozen scan window wi
   recordReview(m,store,next);
   recordReview(m,store,next);
   expect(m.questions.filter(q=>q.view===view.id)).toHaveLength(1);
-  expect(view.outcome?.findings[0]).toMatchObject({state:"MARKET_ONLY",observations:2,realizedReturn:null});
+  expect(view.outcome?.findings[0]).toMatchObject({state:"MARKET_ONLY",observations:2,realizedReturn:null,visible:4500});
+  expect(view.outcome?.evidence).toBe("settlement");
+  expect(artifact).toHaveBeenCalledOnce();
+  const frozen=structuredClone(view.outcome);
+  const source=structuredClone(artifact.mock.calls[0][0]);
+  const corrected={...next,as_of:4600};
+  Object.assign(corrected.instruments[0].data.bars!.at(-1)!,{available_at:4598,c:45400});
+  const revised={read:()=>source,artifact:()=>"correction"} as never;
+  recordReview(m,revised,corrected);
+  recordReview(m,revised,corrected);
+  expect(view.outcome).toEqual(frozen);
+  expect(view.corrections).toHaveLength(1);
+  expect(m.questions.filter(q=>q.event.startsWith("outcome-revision:"))).toHaveLength(1);
 });
 
 it("links a new topic, its conditions and an independent research-only review on the first turn",()=>{
@@ -223,6 +236,18 @@ it("keeps each report on a shared monitor and shows only requested factors visib
   watch("v3","不同价格",2703000,45100);
   watch("v4","旧窗口未补齐",3601000);
   expect(m.work).toHaveLength(4);
+});
+
+it("separates deadline expiry from a price hit and will not ignore an unknown timeframe",async()=>{
+  const m=active(),w=m.work[0];
+  const price={kind:"price" as const,product:"BTC",price:50000,direction:"above" as const,reason:"Recheck"};
+  expect(()=>parseAction(JSON.stringify({kind:"report",action:"wait",claim:"Observe",next:{...price,timeframe:"3m"}}))).toThrow();
+  w.state="waiting";w.wake={...price,deadline:3000};w.wakeScope=observed().scope;
+  const tool=vi.fn();
+  await marketWakes({save:vi.fn()} as never,{tool} as never)(m,3100);
+  expect(w.wakeCause).toBe("deadline");
+  expect(w.hit).toBeUndefined();
+  expect(tool).not.toHaveBeenCalled();
 });
 
 it("batches compatible triggers, preserves unrelated questions and never releases a repair dependency",async()=>{

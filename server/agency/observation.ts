@@ -94,7 +94,7 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     const fetched=new Set<string>();
     for(const v of m.views){
       const check=v.reviewWindow;
-      if(!check || check.pool!==revision.profile.market?.pool || v.withdrawn || v.scenario ||
+      if(!check || check.gap==="NO_BASELINE" || check.pool!==revision.profile.market?.pool || v.withdrawn || v.scenario ||
          v.outcome?.status==="MARKET_ONLY" || now<check.until*1000 || now<(check.retryAt??0))continue;
       const lookback=check.bars+2+Math.floor((now/1000-check.until)/check.interval);
       if(lookback>2000){
@@ -109,9 +109,13 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
           interval:check.interval,lookback,include:["bars"],required:["bars"]});
         if(m.status!=="active" || current(m)!==revision)return;
         recordReview(m,ledger,market);
-        if(!v.outcome || v.outcome.status==="INCOMPLETE")check.gap="MISSING_CLOSED_BARS";
+        if(!v.outcome || v.outcome.status==="INCOMPLETE"){
+          const gaps=v.outcome?.findings.filter(f=>f.state==="INCOMPLETE").map(f=>f.reason);
+          check.gap=gaps?.length && gaps.every(g=>g==="NO_BASELINE")?"NO_BASELINE":
+            gaps?.includes("QUOTE_UNIT_CHANGED")?"QUOTE_UNIT_CHANGED":"MISSING_CLOSED_BARS";
+        }
       }catch{check.gap="MARKET_READ_FAILED";}
-      if(check.gap)check.retryAt=now+Math.min(check.interval,300)*1000;
+      if(check.gap && check.gap!=="NO_BASELINE")check.retryAt=now+Math.min(check.interval,300)*1000;
       ledger.save(m);
     }
   }
@@ -221,11 +225,12 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
       if(history.length)w.signalHistory=history;
     }
     if(!w.once && w.wake && context.required.includes("bars") && !obs.instruments.some(i=>i.data.bars?.length)){
-      w.state="waiting";
-      w.wake={kind:"time",at:(Math.floor(Date.now()/1000/context.interval)+1)*context.interval*1000+60000,
-        reason:"必看行情为空，下一周期再检查"};
-      w.wakeScope=obs.scope;w.wakeAfter=Date.now();delete w.snapshot;delete w.context;
-      receipt(m,w,{kind:"event",action:w.wake.reason,status:"waiting"});
+      // Keep the actual trigger and its clock. This is a retry of the read, not a new time-based mandate.
+      w.state="ready";
+      w.retryAfter=(Math.floor(Date.now()/1000/context.interval)+1)*context.interval*1000+60000;
+      w.observationOnly=true;
+      delete w.snapshot;delete w.context;
+      receipt(m,w,{kind:"event",action:"必看行情为空，保留原条件，下一周期补查",status:"waiting",ref:w.hit?.evidence});
     }
     ledger.save(m);
     return obs;

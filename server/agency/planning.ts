@@ -228,7 +228,9 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
       const watch=enqueue(m,"follow:"+view+":"+index,(c.kind==="input"?"等待补充 · ":"")+c.reason,
         {state:"waiting",wake:c,original:view,wakeScope:item.scope,wakeAfter:at,topic:item.topic,observationOnly:w.observationOnly,
           question,tradeListRevision:w.tradeListRevision});
-      receipt(m,watch,{kind:"event",action:c.reason,status:"waiting",ref:view});
+      const window=item.scope && ["bar","price","condition"].includes(c.kind)?
+        (c.product??item.scope.products.join("、"))+" · "+item.scope.interval+" 秒收盘 · ":"";
+      receipt(m,watch,{kind:"event",action:window+c.reason,status:"waiting",ref:view});
     }
   };
 }

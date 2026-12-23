@@ -9,7 +9,9 @@ function observed(b:Bar, cutoff:number, width:number) {
 
 /** A change in a quoted price can test a claim. It is never an account return. */
 export function mature(ledger:Ledger, v:Report, next:Observation, matchedAt?:number):Outcome|undefined {
-  if (!v.snapshot || v.scenario || v.withdrawn || (v.outcome && v.outcome.status!=="INCOMPLETE")) return;
+  if (!v.snapshot || v.scenario || v.withdrawn || v.reviewWindow?.gap==="NO_BASELINE" ||
+      (v.outcome && (v.outcome.status!=="INCOMPLETE" || v.outcome.findings.every(f=>
+        f.state==="MARKET_ONLY" || f.reason==="NO_BASELINE" || f.reason==="NO_CLOSE_BEFORE_DUE"))))return;
   const c=v.next, now=next.as_of, width=next.scope.interval;
   // Wake times are milliseconds. Market evidence uses UTC seconds.
   const due=v.reviewWindow?.until??Math.min(c.kind==="time" ? c.at??Infinity : Infinity, c.deadline??Infinity, c.kind==="condition" && matchedAt?matchedAt*1000:Infinity)/1000;
@@ -32,24 +34,32 @@ export function mature(ledger:Ledger, v:Report, next:Observation, matchedAt?:num
   const until=Math.floor(end/width)*width;
   const expected=Math.max(0,1+(until-first)/width);
   const findings:Record<string,unknown>[]=[];
+  const samples:{product:string;baseline?:Bar;closes:Bar[]}[]=[];
   for (const prev of prior.instruments) {
     const product=prev.product.id;
     const last=prev.data.bars?.findLast(b=>observed(b,prior.as_of,width));
     const rows=series.get(product)?.filter(b=>b.close_at<=until)??[];
+    samples.push({product,baseline:last,closes:rows});
+    if(last?.quote_unit && rows.some(b=>b.quote_unit && b.quote_unit!==last.quote_unit)){
+      findings.push({product,state:"INCOMPLETE",expected,observed:rows.length,first,until,reason:"QUOTE_UNIT_CHANGED"});
+      continue;
+    }
     if (!last || !expected || rows.length!==expected || rows.some((b,i)=>b.close_at!==first+i*width)) {
       findings.push({product,state:"INCOMPLETE",expected,observed:rows.length,first,until,
         reason:!last?"NO_BASELINE":!expected?"NO_CLOSE_BEFORE_DUE":"MISSING_CLOSED_BARS"});
       continue;
     }
     const pct=rows.map(b=>b.c/last.c-1);
-    findings.push({product,from:last.close_at,to:until,observations:rows.length,
+    findings.push({product,from:last.close_at,to:until,observations:rows.length,interval:width,
+      source:rows.at(-1)?.source,unit:rows.at(-1)?.quote_unit,visible:Math.max(...rows.map(row=>row.available_at)),
       marketChange:pct.at(-1),lowestClose:Math.min(...pct),highestClose:Math.max(...pct),
       realizedReturn:null,state:"MARKET_ONLY",costs:"NO_EXECUTION",actualFill:null});
   }
   const complete=findings.length>0 && findings.every(f=>f.state==="MARKET_ONLY");
-  if (!complete && v.outcome && v.outcome.findings.filter(f=>f.state==="MARKET_ONLY").length>=
-      findings.filter(f=>f.state==="MARKET_ONLY").length) return;
-  return {assessedAt:now*1000,baseline:"以原快照最后可见收盘价为基准，仅比较后续收盘价变化。未核算账户收益。",
+  if (!complete && v.outcome && (JSON.stringify(v.outcome.findings)===JSON.stringify(findings) ||
+      v.outcome.findings.some(f=>f.state==="MARKET_ONLY" && !findings.some(n=>n.product===f.product && n.state==="MARKET_ONLY"))))return;
+  const evidence=ledger.artifact({snapshot:v.snapshot,decision:v.id,observedThrough:now,interval:width,first,until,samples});
+  return {evidence,assessedAt:now*1000,baseline:"以原快照最后可见收盘价为基准，仅比较后续收盘价变化。未核算账户收益。",
     findings,status:complete?"MARKET_ONLY":"INCOMPLETE"};
 }
 
@@ -169,9 +179,46 @@ export function signalLesson(v:Report):Lesson|undefined {
     sources:[...signals.map(ref=>"signal-"+ref),check.evidence,v.id]}};
 }
 
+// Preserve the original settlement. A later version of a close is separate evidence, never a new sample.
+function revisedOutcome(m:Mandate,ledger:Ledger,v:Report,obs:Observation,series:Map<string,Map<number,Bar>>){
+  const settled=v.outcome,window=v.reviewWindow;
+  if(!window || !settled?.evidence || settled.status!=="MARKET_ONLY" || window.pool!==obs.scope.pool ||
+      window.interval!==obs.scope.interval || settled.assessedAt>=obs.as_of*1000 || v.withdrawn)return;
+  const late=window.products.some(product=>{
+    const bars=series.get(product);
+    if(!bars)return false;
+    for(let i=0;i<window.bars;i++){
+      const updated=bars.get(window.until-i*window.interval);
+      if(updated && updated.available_at*1000>=settled.assessedAt)return true;
+    }
+    return false;
+  });
+  if(!late)return;
+  let basis:{samples:{product:string;closes:Bar[]}[]};
+  try{basis=ledger.read<typeof basis>(settled.evidence);}
+  catch{window.gap="SETTLEMENT_EVIDENCE_UNAVAILABLE";return;}
+  for(const {product,closes} of basis.samples){
+    for(const original of closes){
+      const later=series.get(product)?.get(original.close_at);
+      if(!later || later.available_at<original.available_at || !observed(later,obs.as_of,window.interval) ||
+          later.c===original.c && later.source===original.source && later.quote_unit===original.quote_unit)continue;
+      const event=["outcome-revision",v.id,product,later.close_at,later.available_at,later.c,later.source,later.quote_unit].join(":");
+      if(m.questions.some(q=>q.event===event))continue;
+      const evidence=ledger.artifact({basis:settled.evidence,product,original,later,asOf:obs.as_of,interval:window.interval});
+      (v.corrections??=[]).push({product,close:later.close_at,at:obs.as_of,evidence,effect:"changed"});
+      m.questions.push({id:event,event,view:v.id,state:"investigating",at:Date.now(),
+        text:"复盘所用行情已修订。对照原件复核结论，不重复计入独立样本。"});
+      for(const k of m.knowledge)if(!k.withdrawn && (k.view===v.id || k.evidence?.sources.includes(v.id)))k.reviewRequired=evidence;
+      const w=m.work.find(item=>item.id===v.work);
+      if(w)receipt(m,w,{kind:"event",action:"复盘行情更正",ref:v.id,status:"changed",result:evidence});
+    }
+  }
+}
+
 // Compare only the actual close used for that trigger. Never replace a historical observation.
 export function reviewRevisions(m:Mandate,ledger:Ledger,observation:Observation) {
   const series=new Map(observation.instruments.map(i=>[i.product.id,new Map(i.data.bars?.map(b=>[b.close_at,b]))]));
+  for(const v of m.views)revisedOutcome(m,ledger,v,observation,series);
   for(const w of m.work) {
     const {hit,wake,wakeScope}=w;
     if(!hit || !wake || !wakeScope || w.once || w.revisit || w.scenario ||
@@ -222,7 +269,13 @@ export function recordReview(m:Mandate, ledger:Ledger, observation:Observation) 
     if (!outcome) continue;
     v.outcome=outcome;
     // A delayed candle may complete a later snapshot. Ask once, only with a complete window.
-    if (outcome.status==="INCOMPLETE") continue;
+    if (outcome.status==="INCOMPLETE") {
+      if(v.reviewWindow && outcome.findings.length && outcome.findings.every(f=>f.state==="MARKET_ONLY" || f.reason==="NO_BASELINE")){
+        v.reviewWindow.gap="NO_BASELINE";
+        delete v.reviewWindow.retryAt;
+      }
+      continue;
+    }
     if(v.reviewWindow){delete v.reviewWindow.gap;delete v.reviewWindow.retryAt;}
     const event="outcome:"+v.id;
     if (!m.questions.some(q=>q.event===event)) m.questions.push({

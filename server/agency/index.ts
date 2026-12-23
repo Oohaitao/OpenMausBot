@@ -683,7 +683,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(sub==="action" && method==="POST")return json(res,200,await change(m,await readBody(req,2_000_000)));
       if(sub==="artifacts" && ref && method==="GET"){
         const known=m.work.some(w=>w.artifact===ref || w.snapshot===ref || w.evidence?.includes(ref)) || m.skills?.some(s=>s.sample===ref) ||
-          m.receipts.some(r=>r.input===ref || r.result===ref) || m.studies.some(s=>s.review===ref);
+          m.receipts.some(r=>r.input===ref || r.result===ref) || m.views.some(v=>v.outcome?.evidence===ref) || m.studies.some(s=>s.review===ref);
         if(known)return json(res,200,ledger.read(ref));
       }
       return json(res,404,{error:"未找到原件"});

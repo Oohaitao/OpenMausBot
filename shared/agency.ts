@@ -77,7 +77,7 @@ export type Condition = {
   direction?: "above" | "below";
   product?: string;
 };
-export type Outcome = { assessedAt: number; baseline: string; findings: Record<string, unknown>[]; status: string };
+export type Outcome = { evidence?:string; assessedAt: number; baseline: string; findings: Record<string, unknown>[]; status: string };
 export const riskLabels = {
   NO_INTENT:"无调仓意图", RECONSIDER:"触及硬性风控，需重议",
   INSUFFICIENT_DATA:"关键数据不足，暂无法核算",
@@ -317,6 +317,7 @@ export type Work = {
   memoryRecallBudget?: {epoch:number;used:number;ceiling:number};
   researchMode?: "list" | "discovery" | "specific";
   wakeScope?: MarketContext;
+  wakeCause?:"time"|"deadline"|"market";
   wakeAfter?: number;
   linkedViews?: string[];
   checkedThrough?:number;
