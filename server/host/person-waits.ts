@@ -2,6 +2,7 @@
 // The state follows the card rows, so every way a card opens or closes (saved, declined, replaced, stopped, answered in
 // the chat, a restart, another branch) reads the same. A card a person isn't looking at reaches them by notification,
 // and a turn that ends resting on them says so instead of "finished".
+import { isPersistentQuestionCard } from "../../shared/ask-question.ts";
 import { openPersonWait, personWait, personWrote, restingOnPerson, type PersonWait } from "../../shared/person-wait.ts";
 import { isHandoff } from "../../shared/sign-in-request.ts";
 import type { Notification } from "../../shared/notification.ts";
@@ -11,7 +12,7 @@ import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 
 export interface PersonWaitsDeps {
-  store: Pick<Store, "activePath" | "bot" | "botByThread" | "groups" | "groupByThread" | "groupTaskByThread" | "patchGroupTask" | "setTaskActivity" | "taskByThread" | "onChange">;
+  store: Pick<Store, "activePath" | "bot" | "botByThread" | "groups" | "groupByThread" | "groupTaskByThread" | "patchGroupTask" | "patchMessage" | "setTaskActivity" | "taskByThread" | "onChange">;
   notify(notification: Notification | null): void;
   /** The conversations that may hold an open card asked since then. */
   threadsWithCards(since: number): readonly string[];
@@ -63,6 +64,26 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
   const askerOf = (threadId: string, wait: Pick<PersonWait, "botId">): BotRecord | null => (wait.botId ? store.bot(wait.botId) : null) ?? store.botByThread(threadId);
 
   const pastWindow = (wait: PersonWait): boolean => now() - wait.at >= NEEDS_YOU_WINDOW_MS;
+
+  // Older versions could accept a personal turn in an already failed professional thread.
+  // Only a terminal failure for this exact request proves its question cannot be continued.
+  function settleFailedExternalQuestion(threadId: string) {
+    const bot = store.botByThread(threadId);
+    const task = bot && store.taskByThread(bot.id, threadId);
+    if (!task?.botApi || task.professionalTask?.state !== "failed" || task.busy || deps.heldElsewhere?.(threadId)) return;
+    const path = store.activePath(threadId);
+    const terminal = path.at(-1);
+    if (terminal?.kind !== "digest" || terminal.turnSucceeded !== false || !terminal.requestMessageId) return;
+    const request = path.find((row) => row.role === "user" && row.id === terminal.requestMessageId);
+    if (!request?.requestPending) return;
+    const questions = path.filter((row) => row.requestMessageId === request.id && row.kind === "options" &&
+      !row.inbox && !row.automation && row.card?.requestId && !row.card.answered && !row.card.dismissed && isPersistentQuestionCard(row.card));
+    if (!questions.length) return;
+    for (const question of questions) {
+      store.patchMessage(threadId, question.id, { card: { ...question.card!, answered: "unavailable", dismissed: true, expired: true } });
+    }
+    store.patchMessage(threadId, request.id, { requestPending: false });
+  }
 
   /** What this conversation rests on: a card older than the Needs you window has been left, and no longer asks. */
   const restsOn = (threadId: string): PersonWait | undefined => {
@@ -183,6 +204,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     boot(): void {
       for (const group of store.groups) for (const task of group.tasks ?? []) if (task.activity) store.patchGroupTask(group.id, task.threadId, { activity: null });
       for (const threadId of deps.threadsWithCards(now() - NEEDS_YOU_WINDOW_MS)) {
+        settleFailedExternalQuestion(threadId);
         withCards.add(threadId);
         refresh(threadId);
         const bot = store.botByThread(threadId);

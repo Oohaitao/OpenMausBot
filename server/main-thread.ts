@@ -7,13 +7,17 @@ interface MainThreadCandidate {
   createdAt: number;
   archivedAt?: number;
   routineRunId?: string;
+  botApi?: boolean;
   askedAt?: number;
   /** Set when a bot opened the thread: a hand-off, a burst lane, its own side job. */
   openedBy?: object;
 }
 
+// External and professional work keeps its own transcript and tool scope.
+const conversation = (task: MainThreadCandidate) => !task.routineRunId && !task.botApi;
+
 export function oldestThread(tasks: readonly MainThreadCandidate[]): string | undefined {
-  const visible = tasks.filter((task) => !task.routineRunId);
+  const visible = tasks.filter(conversation);
   const open = visible.filter((task) => task.archivedAt === undefined);
   return (open.length ? open : visible).reduce<MainThreadCandidate | undefined>(
     (oldest, task) => (!oldest || task.createdAt < oldest.createdAt ? task : oldest), undefined,
@@ -21,11 +25,11 @@ export function oldestThread(tasks: readonly MainThreadCandidate[]): string | un
 }
 
 export function wasOldestThread(tasks: readonly MainThreadCandidate[], threadId: string): boolean {
-  const saved = tasks.find((task) => task.threadId === threadId && !task.routineRunId);
-  return saved !== undefined && !tasks.some((task) => !task.routineRunId && task.archivedAt === undefined && task.createdAt < saved.createdAt);
+  const saved = tasks.find((task) => task.threadId === threadId && conversation(task));
+  return saved !== undefined && !tasks.some((task) => conversation(task) && task.archivedAt === undefined && task.createdAt < saved.createdAt);
 }
 
-const open = (task: MainThreadCandidate) => !task.routineRunId && task.archivedAt === undefined;
+const open = (task: MainThreadCandidate) => conversation(task) && task.archivedAt === undefined;
 
 /** A bot's main thread, where it opens to with threads hidden and where its routines and briefs report: the one saved as
  * its choice (while it is open), else the oldest open conversation a person started, else the oldest open one. */
@@ -59,7 +63,7 @@ export function mainThreadToKeep(tasks: readonly MainThreadCandidate[], chosenId
  * oldest, archived or not. Unlike mainThread it does not follow where the person last wrote, so a conversation's notes
  * keep their scope. */
 export function memoryHomeThread(tasks: readonly MainThreadCandidate[], chosenId?: string): string | undefined {
-  const conversations = tasks.filter((task) => !task.routineRunId);
+  const conversations = tasks.filter(conversation);
   if (chosenId && conversations.some((task) => task.threadId === chosenId && task.archivedAt === undefined)) return chosenId;
   return conversations.reduce<MainThreadCandidate | undefined>((oldest, task) => (!oldest || task.createdAt < oldest.createdAt ? task : oldest), undefined)?.threadId;
 }

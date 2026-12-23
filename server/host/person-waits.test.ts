@@ -45,6 +45,20 @@ function savedBeforeRestart() {
 describe("a conversation resting on the person", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
+  it.each(["failed", "unrelated", "ordinary", "held"] as const)("recovers only a failed API question with its exact receipt (%s)", (kind) => {
+    const { store, bot, thread, restart } = savedBeforeRestart();
+    if (kind !== "ordinary") store.patchTask(bot.id, thread, { botApi: true, professionalTask: { state: "failed" } as never });
+    const request = store.appendMessage(thread, { role: "user", kind: "text", text: "report", requestPending: true });
+    const asked = store.appendMessage(thread, { role: "bot", kind: "options", requestMessageId: request.id,
+      card: { title: "Which?", subtitle: "", options: [], requestId: "report", requestType: "question" } });
+    store.appendMessage(thread, { role: "bot", kind: "digest", requestMessageId: kind === "unrelated" ? "another" : request.id, turnSucceeded: false });
+    restart(kind === "held");
+    restart(kind === "held");
+    const path = store.activePath(thread);
+    expect(path.find((row) => row.id === request.id)?.requestPending).toBe(kind !== "failed");
+    expect(Boolean(path.find((row) => row.id === asked.id)?.card?.expired)).toBe(kind === "failed");
+  });
+
   it("waits on the person with no turn running, while the card is open", () => {
     const { store, bot, thread, task, card } = fixture();
     const asked = card();

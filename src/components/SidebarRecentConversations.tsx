@@ -35,7 +35,7 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
     const botEntries = bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && bot.id !== welcoming && !hiddenFromSidebar(bot, viewerEmail))
       .flatMap((owner) => (owner.tasks ?? [{ threadId: owner.threadId, title: owner.title, createdAt: 0, updatedAt: owner.messages.at(-1)?.at,
         busy: owner.busy, activity: owner.activity, waitingForTeammates: owner.waitingForTeammates }])
-        .filter((task) => !task.routineRunId).map((task) => ({ owner, task })));
+        .filter((task) => !task.routineRunId && !task.botApi).map((task) => ({ owner, task })));
     const roomEntries = groups.flatMap((owner) => (owner.tasks ?? [{ threadId: owner.threadId, title: owner.name, createdAt: owner.createdAt, updatedAt: owner.messages.at(-1)?.at }])
       .map((task) => ({ owner, task: { ...task, ...roomThreadActivity(owner, task, bots), closedBy: threadRowCloser(task) } })));
     const sorted = [...botEntries, ...roomEntries]

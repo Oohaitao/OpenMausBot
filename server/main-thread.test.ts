@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import { mainThread, mainThreadToKeep, oldestThread, wasOldestThread, withMainThreadTitle } from "./main-thread.ts";
+import { mainThread, mainThreadChoicePatch, memoryHomeThread, mainThreadToKeep, oldestThread, wasOldestThread, withMainThreadTitle } from "./main-thread.ts";
 
 const first = { threadId: "first", createdAt: 1 };
 const later = { threadId: "later", createdAt: 2 };
 const latest = { threadId: "latest", createdAt: 3 };
 
 describe("a bot's main thread", () => {
+  it("keeps an API transcript out of the main chat and personal memory even if previously selected", () => {
+    const tasks = [{ ...first, askedAt: 99, botApi: true }, later];
+    expect(mainThread(tasks, first.threadId)).toBe(later.threadId);
+    expect(memoryHomeThread(tasks, first.threadId)).toBe(later.threadId);
+    expect(mainThreadToKeep(tasks, first.threadId, first.threadId)).toBe(later.threadId);
+    expect(mainThreadChoicePatch(tasks, first.threadId)).toBeNull();
+    expect(mainThread([tasks[0]!])).toBeUndefined();
+  });
+
   it("is the oldest open conversation, wherever a person last wrote and whichever is selected", () => {
     const tasks = [{ ...latest, askedAt: 10 }, { ...later, askedAt: 30 }, { ...first, askedAt: 20 }];
     expect(mainThread(tasks)).toBe("first");

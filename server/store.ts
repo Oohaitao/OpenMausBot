@@ -269,8 +269,8 @@ export function pruneRoomHolds(group: Pick<GroupRecord, "memberIds" | "holds" | 
   }
 }
 
-function taskCountsAsBotUnread(task: { unread?: boolean; routineRunId?: string; archivedAt?: number }): boolean {
-  return Boolean(task.unread) && !task.routineRunId && task.archivedAt === undefined;
+function taskCountsAsBotUnread(task: { unread?: boolean; botApi?: boolean; routineRunId?: string; archivedAt?: number }): boolean {
+  return Boolean(task.unread) && !task.botApi && !task.routineRunId && task.archivedAt === undefined;
 }
 
 export class Store {
@@ -534,6 +534,16 @@ export class Store {
         task.busy = false;
         task.activity = "idle";
         task.turnStartedAt = undefined;
+      }
+      // Older registries could leave only API work after the last personal chat was removed.
+      // Keep every external transcript intact and open an ordinary conversation once.
+      if (active.botApi || (b.tasks.some((task) => task.botApi) && !b.tasks.some((task) => !task.routineRunId && !task.botApi && task.archivedAt === undefined))) {
+        const available = b.tasks.filter((task) => !task.botApi && !task.routineRunId && task.archivedAt === undefined);
+        const saved = b.mainThreadKept?.under === b.mainThreadChoice ? b.mainThreadKept?.id ?? b.mainThreadChoice : b.mainThreadChoice;
+        const chat = available.find((task) => task.threadId === saved) ?? nextOpenThread(available);
+        active = chat ?? buildTask(b);
+        if (!chat) b.tasks.unshift(active);
+        botsMigrated = true;
       }
       this.mirrorActiveTask(b, active);
       b.unread = b.tasks.some(taskCountsAsBotUnread);
@@ -2251,9 +2261,10 @@ export class Store {
     const doomed = new Set(deleted); this.threadsGoing(deleted);
     mdb.deleteThreads(deleted, () => this.commitBotChange(bot, "the thread deletion", threadsGone(deleted), () => {
       const kept = bot.tasks!.filter((t) => !doomed.has(t.threadId));
-      const visible = nextOpenThread(kept) ?? buildTask(bot); // a fresh one is named with the deletion: it goes in the same write
+      const visible = nextOpenThread(kept.filter((task) => !task.botApi)) ?? buildTask(bot); // a fresh one is named with the deletion: it goes in the same write
       if (kept.includes(visible)) bot.tasks = kept; else { bot.tasks = [visible, ...kept]; this.registry.changedInPlace({ kind: "bot", id: botId }, visible.threadId); }
-      if (doomed.has(bot.threadId) || this.taskByThread(botId, bot.threadId)?.routineRunId) this.mirrorActiveTask(bot, visible);
+      const selected = kept.find((task) => task.threadId === bot.threadId);
+      if (!selected || selected.routineRunId || selected.botApi) this.mirrorActiveTask(bot, visible);
       bot.unread = bot.tasks.some(taskCountsAsBotUnread);
       this.refreshBotActivity(bot);
     }));

@@ -24,6 +24,23 @@ afterEach(async () => {
 });
 
 describe("patchBot unread targeting", () => {
+  it("repairs an API-only registry once and never adopts a professional transcript after deletion", async () => {
+    const { store } = await freshStore();
+    const bot = store.createBot();
+    const receipt = bot.threadId;
+    store.patchTask(bot.id, receipt, { botApi: true, outside: true });
+    const { Store } = await import("./store.ts");
+    const load = () => new Store(() => ({ instanceId: "claude", model: "m" }));
+    const chat = load().bot(bot.id)!.threadId;
+    expect(chat).not.toBe(receipt);
+    const reopened = load();
+    expect(reopened.bot(bot.id)!.threadId).toBe(chat);
+    expect(reopened.tasks(bot.id)).toHaveLength(2);
+    reopened.deleteTask(bot.id, chat);
+    expect(reopened.taskByThread(bot.id, receipt)).toMatchObject({ botApi: true, outside: true });
+    expect([receipt, chat]).not.toContain(reopened.bot(bot.id)!.threadId);
+  });
+
   it("marks the open main conversation unread when activeTask is a routine run, without dirtying the routine run", async () => {
     const { store } = await freshStore();
     const bot = store.createBot();

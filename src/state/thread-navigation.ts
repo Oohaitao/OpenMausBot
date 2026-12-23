@@ -14,7 +14,7 @@ interface NotificationThreadOwner extends Partial<FeedRoom> {
   tasks?: Array<RowThread>;
 }
 
-type RowThread = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: unknown; archivedAt?: unknown; updatedAt?: number; createdAt?: number };
+type RowThread = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: unknown; botApi?: boolean; archivedAt?: unknown; updatedAt?: number; createdAt?: number };
 
 interface NotificationRoutingState {
   bots: NotificationThreadOwner[];
@@ -33,7 +33,8 @@ export function visibleNotificationThread(
 }
 
 export function botOpensTo(bot: Pick<NotificationThreadOwner, "threadId" | "mainThreadId" | "tasks">, threadsShown: boolean): string {
-  return !threadsShown && bot.mainThreadId && bot.tasks?.some((task) => task.threadId === bot.mainThreadId)
+  const external = bot.tasks?.some((task) => task.threadId === bot.threadId && task.botApi);
+  return (!threadsShown || external) && bot.mainThreadId && bot.tasks?.some((task) => task.threadId === bot.mainThreadId && !task.botApi)
     ? bot.mainThreadId : bot.threadId;
 }
 
@@ -71,7 +72,7 @@ function openBotDestination(
 }
 
 const markRank = (task: RowThread): number | null => {
-  if (task.routineRunId) return null;
+  if (task.routineRunId || task.botApi) return null;
   if (task.activity === "waiting-on-you") return 0;
   if (task.archivedAt !== undefined) return null;
   if (task.unread) return 1;
