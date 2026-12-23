@@ -2,6 +2,8 @@
 
 **统一架构设计与开发文档**　2026-12-20 · 新加坡时间　｜　[开发约定](../AGENTS.md) · [实施清单](#s22) · [集中验收](#s23)
 
+**当前开发入口**　[终版架构提升开发方案](AGENT_MEMORY_AND_EVOLUTION.md)统一身份、GBrain 长期人格记忆与现实反馈。先看[施工顺序](AGENT_MEMORY_AND_EVOLUTION.md#delivery)，再查对应专业细则。
+
 **2026-12-22 投资实施定稿**　[自主化与智能化架构升级开发文档](INVESTMENT_AUTONOMY_UPGRADE.md) · [29 项任务](INVESTMENT_AUTONOMY_UPGRADE.md#delivery) · [七个场景](INVESTMENT_AUTONOMY_UPGRADE.md#acceptance) · [验收记录](AUTONOMY_ACCEPTANCE.md)。实施基线 `b19c62ec4f`。文档定稿不启动开发、部署或交易。
 
 **AI 原生 · 自主发现 · 自主研究 · 自主决策 · 自主执行 · 持续进化**
@@ -17,7 +19,7 @@ OpenMausBot 是个人自用的 AI 智能体系统。**简单易用是唯一的�
 | 继续复用 | OpenMausBot 原生协作与技能、投资账本和快照、GBrain、Blueprint 方法、quant-trading-math、现有采集与独立核算。无需先重写宿主 |
 | 观察版历史基线 | [仓库 54b0e794d](https://github.com/Oohaitao/OpenMausBot/commit/54b0e794dc90c0608d648e60a182e2538f8c3dad) · [方向审查](AI_NATIVE_INVESTMENT_ARCHITECTURE_REVIEW_2026-12-19.md) · [上版文档与历史核查记录](https://github.com/Oohaitao/OpenMausBot/blob/54b0e794dc90c0608d648e60a182e2538f8c3dad/docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)。代码基线、未提交草稿、部署版本和实际业务结果分开记录 |
 
-本文定义统一架构。以用户最新决定和[根目录开发约定](../AGENTS.md)为准。当前投资实施以[第 22 节](#s22)所引的升级定稿为准，实际进度看[验收记录](AUTONOMY_ACCEPTANCE.md)。第 02 节与[观察版实现](#investment-release)用于追溯历史，开工前只复核当前任务的相关差异。
+本文定义统一架构。以用户最新决定和[根目录开发约定](../AGENTS.md)为准。投资专业细则见[第 22 节](#s22)，跨域身份与记忆按终版方案执行，实际进度看[验收记录](AUTONOMY_ACCEPTANCE.md)。第 02 节与[观察版实现](#investment-release)用于追溯历史，开工前只复核当前任务的相关差异。
 
 ### 快速定位
 
@@ -734,7 +736,7 @@ sequenceDiagram
 
 ## 22　开发任务、依赖与交付顺序
 
-**当前实施清单**　[投资升级定稿](INVESTMENT_AUTONOMY_UPGRADE.md) · [五个阶段与 29 项任务](INVESTMENT_AUTONOMY_UPGRADE.md#delivery) · [接续位置](INVESTMENT_AUTONOMY_UPGRADE.md#handover)。恢复开发后先解决运行状态冲突，随即交付一项跨判断的自主研究。当前编号使用 `INV-P0-01` 至 `INV-P0-13`、`INV-P1-01` 至 `INV-P1-16`。下文旧版任务编号、投入权重和三次交付顺序只用于追溯。
+**投资任务对照**　[投资升级定稿](INVESTMENT_AUTONOMY_UPGRADE.md) · [五个阶段与 29 项任务](INVESTMENT_AUTONOMY_UPGRADE.md#delivery) · [接续位置](INVESTMENT_AUTONOMY_UPGRADE.md#handover)。现行接手顺序见[终版清单](AGENT_MEMORY_AND_EVOLUTION.md#delivery)。投资编号使用 `INV-P0-01` 至 `INV-P0-13`、`INV-P1-01` 至 `INV-P1-16`。下文旧版任务编号、投入权重和三次交付顺序只用于追溯。
 
 **此前已交付的专项 P0**　[投资专业记忆、账户边界与交易配置](INVESTMENT_P0.md) · 基线 `41e67bb` · 已实现并在 Home 隔离验收，真实业务效果按自然回执核对。保留投资业务独立的记忆访问路径与判断账本，接通共享文档和账户私有经验晋升。账户风控只维护一套仓位与止损边界。
 

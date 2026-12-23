@@ -1,5 +1,7 @@
 # OpenMausBot 自主化与智能化架构升级开发文档
 
+**当前开发入口**　[终版架构提升开发方案](AGENT_MEMORY_AND_EVOLUTION.md)规定身份、GBrain、监控语义、独立复盘与后续验收。下列投资编号按[对应关系](AGENT_MEMORY_AND_EVOLUTION.md#delivery)接续，保留现有硬风控与执行边界。
+
 **投资业务实施定稿**　｜　研究日期 2026-12-22（新加坡时间）　｜　[实现基线 b19c62ec4f](https://github.com/Oohaitao/OpenMausBot/commit/b19c62ec4fd57c9852c181611cdc6f9969268cf2)
 
 [开发约定](../AGENTS.md) · [统一架构](AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md) · [29 项任务](#delivery) · [七个验收场景](#acceptance) · [证据与完成状态](AUTONOMY_ACCEPTANCE.md) · [交接](#handover)
