@@ -4,6 +4,8 @@
 
 定稿日期 2026-12-24（新加坡时间） · [讨论原件](system-soul-evolution.md) · [开发约定](../AGENTS.md) · [业务架构](AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md) · [投资细则](INVESTMENT_AUTONOMY_UPGRADE.md) · [事实验收](AUTONOMY_ACCEPTANCE.md)
 
+[逐项诊断、勾选与接续入口](AGENT_MEMORY_AND_EVOLUTION_TRACKER.md)
+
 **交付状态**　本文定稿的是下一阶段开发要求。发布文档、更新 SOUL、接通服务、AI 自主采用、独立验证改善，分别记账。本文中的接口、路径示例与验收情景均为设计，未附运行证据的能力一律视为待验证。当前只推进共用能力和投资业务，工作、生活、学习暂缓。
 
 [01 最终决定](#target) · [02 现场基线](#baseline) · [03 统一架构](#architecture) · [04 记忆读写](#memory) · [05 摘要与遗忘](#time) · [06 自主工作](#agency) · [07 投资反馈](#investment) · [08 数学与实验](#research) · [09 角色](#roles) · [10 开发清单](#delivery) · [11 验收与交接](#acceptance)
