@@ -9,7 +9,7 @@ import { AnswerIssue } from "./correction.ts";
 import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
-import { current, receipt, type Ledger } from "./ledger.ts";
+import { current, receipt, topicFocus, type Ledger } from "./ledger.ts";
 import { InferenceBreakerError, isRetryableInferenceError, type InferenceBreaker } from "./inference-breaker.ts";
 import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
 import { briefing, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
@@ -170,8 +170,9 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       }
       w.correctionVersion=version;
       const available=Math.min(1200,budget.ceiling-budget.used);
+      const {topic}=topicFocus(m,w,obs);
       const self=await host.experiences.read(p.agent,w.experienceRefs?1200:Math.max(0,available),
-        {cutoff:recall.cutoff,query:[w.task,w.hit?.product,...w.scanEvents?.map(e=>e.title)??[]].filter(Boolean).join(" "),
+        {cutoff:recall.cutoff,query:[w.task,topic?.question,topic?.hypothesis,w.hit?.product,...w.scanEvents?.map(e=>e.title)??[]].filter(Boolean).join(" "),
           refs:w.experienceRefs,liveCorrections:true}).catch(()=>undefined);
       if(!ready(m,w))throw new Error("委托已变更");
       personalStatus=self?.status??"unavailable";
@@ -214,7 +215,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       const review=q.id===context.reviewQuestion;
       shown[q.id]={...q,action:v.action,claim:v.claim,counter:v.counter,invalidation:v.invalidation,
         outcome:review?undefined:v.outcome,corrections:v.corrections?.map(c=>ledger.read(c.evidence))};
-      if(review)shown.reviewResult={question:q.id,decisionAt:v.at,outcome:v.outcome,signal:v.signalReview};
+      if(review)shown.reviewResult={question:q.id,decisionAt:v.at,outcome:v.outcome,signal:v.signalReview,
+        originalSubjects:v.subjects?.map(s=>{
+          const old=m.topicHistory?.findLast(t=>t.work===s.work && s.id===t.id && t.version===s.version);
+          return {...s,hypothesis:old?.hypothesis,counter:old?.counter,invalidation:old?.invalidation};
+        })};
     }
     const independent=!!obs && !w.revisit && !w.scenario;
     const collaborators=independent?host.agents().filter(a=>a.id!==p.agent && a.canDelegate).map(({id,name})=>({id,name})):[];

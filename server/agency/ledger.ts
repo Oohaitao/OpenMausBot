@@ -1,3 +1,5 @@
+import {assetKey} from "../../shared/investment-scope.ts";
+import type {Observation} from "../../shared/agency.ts";
 import { randomUUID, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,6 +36,15 @@ export const creation = z.object({
 }).refine(input => Boolean(input.profile.market) === (input.domain === "investment"), "投资委托必须指定资金池");
 export const current = (m: Mandate) => m.revisions.at(-1)!;
 export const latest = currentDecision;
+
+// A scan may concern several subjects. Only an unambiguous match supplies the current hypothesis.
+export function topicFocus(m:Mandate,w:Work,obs?:Observation) {
+  const events=new Set(w.hit?[w.hit.product]:w.scanEvents?.flatMap(e=>e.products));
+  const assets=new Set(obs?.instruments.filter(i=>!events.size || events.has(i.product.id)).map(i=>assetKey(i.product)));
+  const candidates=w.once || w.revisit || w.scenario?[]:(m.topics??[]).filter(t=>
+    ["active","waiting"].includes(t.status) && (w.topic?t.id===w.topic:assets.has(t.asset)));
+  return {candidates,topic:candidates.length===1?candidates[0]:undefined};
+}
 export const unresolved = (w: Work) => !["done","cancelled"].includes(w.state);
 
 export function receipt(m: Pick<Mandate,"receipts">, w: Work, row: Omit<Receipt,"id"|"at"|"work">) {

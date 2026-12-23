@@ -64,7 +64,7 @@ export type MarketRule = {
   operator: "gt" | "gte" | "lt" | "lte";
   threshold: number;
 };
-export type MarketHit = { product: string; close_at: number; available_at: number; observed: number; version?:string; evidence?:string; observations?:number[]; source?:string };
+export type MarketHit = { product: string; close_at: number; available_at: number; observed: number; version?:string; evidence?:string; observations?:number[]; units?:(string|null)[]; source?:string };
 export type Condition = {
   kind: "time" | "bar" | "price" | "condition" | "scan" | "input" | "none";
   interval?: number;
@@ -159,6 +159,7 @@ export type Report = {
   action: "wait" | "hold" | "propose" | "deliver" | "learn" | "unresolved";
   uses: EvidenceUse[];
   next: Condition;
+  subjects?:Pick<ResearchTopic,"id"|"version"|"work"|"owner"|"questionId">[];
   reviewWindow?: {pool:string;products:string[];interval:number;bars:number;until:number;retryAt?:number;gap?:string};
   snapshot?: string;
   intent?: { id: string; pool: string; expiresAt: number; targets: Holding[]; accounts: number[] };
@@ -177,6 +178,7 @@ export type Report = {
   withdrawn?: number;
 };
 export type ResearchTopic = {
+  version?:number; owner?:string;
   id:string; asset:string; question:string; reason:string; priority?:string; condition?:string;
   status:"active"|"waiting"|"paused"|"closed"; updated:number; refs:string[]; work:string;
   hypothesis?:string; counter?:string; created?:number; source?:string;
@@ -294,8 +296,9 @@ export type Work = {
   wake?: Condition;
   repair?: import("./telegram.ts").RepairChange;
   topic?: string;
+  topicVersion?:number;
   anchors?: string[];
-  alsoTriggered?:{work:string;topic?:string;question?:string;reason:string;hit?:MarketHit}[];
+  alsoTriggered?:{work:string;topic?:string;topicVersion?:number;question?:string;reason:string;hit?:MarketHit}[];
   trigger?: string;
   observationOnly?:boolean;
   requestScope?:MarketContext;

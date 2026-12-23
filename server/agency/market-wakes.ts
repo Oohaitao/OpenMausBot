@@ -89,7 +89,7 @@ export function marketWakes(ledger:Ledger,host:Host){
         JSON.stringify(a.wakeScope?.products)===JSON.stringify(w.wakeScope?.products) &&
         a.wakeScope?.interval===w.wakeScope?.interval);
       if(same){
-        (same.alsoTriggered??=[]).push({work:w.id,topic:w.topic,question:w.question,reason:w.task,hit});
+        (same.alsoTriggered??=[]).push({work:w.id,topic:w.topic,topicVersion:w.topicVersion,question:w.question,reason:w.task,hit});
         w.state="done";w.finished=now;
         receipt(m,same,{kind:"event",action:w.wake!.reason,status:"triggered",ref:w.id,result:hit?.evidence});
         receipt(m,w,{kind:"event",action:"合并同一问题和时点的唤醒",status:"reused",ref:same.id,result:hit?.evidence});

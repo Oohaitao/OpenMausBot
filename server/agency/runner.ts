@@ -5,7 +5,7 @@ import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts"
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
-import { cancelActive, current, enqueue, id, latest, question, receipt, type Ledger } from "./ledger.ts";
+import { cancelActive, current, enqueue, id, latest, question, receipt, topicFocus, type Ledger } from "./ledger.ts";
 import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
 import { prepareMonitors, preparePlan, stopBranch } from "./planning.ts";
@@ -113,6 +113,11 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       !previous?.risk?.conflicts?.includes(k) && !previous?.risk?.missing?.includes(k));
     const formal=formalWork(m,w);
     applyPlan(view.id);
+    if(!w.once && !w.revisit && !w.scenario){
+      const focus=topicFocus(m,w,obs).topic;
+      const subjects=m.topics?.filter(t=>t.work===w.id || t.id===focus?.id);
+      if(subjects?.length)view.subjects=subjects.map(({id,version,work,owner,questionId})=>({id,version,work,owner,questionId}));
+    }
     for(const {skill,owner,item} of retired??[]){
       skill.status="suspended";skill.lastFailure=item.reason;
       for(const k of owner.knowledge)if(k.evidence?.sources.includes(skill.work))k.reviewRequired=view.id;

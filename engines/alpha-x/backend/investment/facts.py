@@ -675,7 +675,9 @@ def _evaluate(bars, key, width, rules, after, now):
             through = hit["close_at"]
         latest = dict(product=key, source=rows[-1].get("source"), **hit)
         if hit["matched"]:
-            first = dict(latest, version=digest(clean(rows[-1])), inputs=clean(rows))
+            units = [(rows[-1].get("quote_unit") if not r or r.metric == "close" else
+                      "ratio" if r.metric == "volume_ratio" else "percent") for r in rules]
+            first = dict(latest, version=digest(clean(rows[-1])), inputs=clean(rows), units=units)
             break
     return first, latest, through
 

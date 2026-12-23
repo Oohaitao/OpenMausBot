@@ -6,7 +6,7 @@ import {repairOutcome,type HostIssues} from "../host/repair-coordination.ts";
 import {createInferenceBreaker} from "./inference-breaker.ts";
 import {marketWakes} from "./market-wakes.ts";
 import {changedPremise,formalWork} from "./live.ts";
-import {normalizePlan,prepareMonitors,preparePlan} from "./planning.ts";
+import {normalizePlan,prepareMonitors,preparePlan,rememberTopic} from "./planning.ts";
 import {factorWindows,focusEvidence,parseAction,workContext} from "./reasoning.ts";
 import {reviewRevisions,recordReview} from "./outcome.ts";
 import {efficiency,efficiencyAdvice} from "./efficiency.ts";
@@ -236,6 +236,24 @@ it("keeps each report on a shared monitor and shows only requested factors visib
   watch("v3","不同价格",2703000,45100);
   watch("v4","旧窗口未补齐",3601000);
   expect(m.work).toHaveLength(4);
+});
+
+it("resumes the same research subject by version and keeps ambiguous scans unassigned",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  const base={id:"t",asset:"CRYPTO/BTC",status:"active" as const,questionId:"q",question:"Will liquidity improve?",
+    updated:1,reason:"Compare depth",hypothesis:"Increasing depth",work:w.id,refs:[]};
+  rememberTopic(m,base);
+  rememberTopic(m,{...base,condition:"Close above 45000",updated:2});
+  expect(workContext(m,w,obs).focus).toBe("t");
+  rememberTopic(m,{...base,hypothesis:"Falling spread",updated:3});
+  expect(m.topicHistory?.map(t=>t.version)).toEqual([1,1,2]);
+  expect(m.topicHistory?.[0].hypothesis).toBe("Increasing depth");
+  rememberTopic(m,{...base,id:"u",questionId:"other",question:"Will volume persist?"});
+  expect(workContext(m,w,obs).focus).toBeUndefined();
+  expect(workContext(m,w,obs).topicCandidates).toEqual(["t","u"]);
+  const resumed=workContext(m,{...w,topic:"t",topicVersion:1,wake:{kind:"price",price:45000,
+    product:"BTC",direction:"above",reason:"test"}},obs);
+  expect(resumed.triggeredBy).toMatchObject({topicVersion:1,currentVersion:2,scope:"price_only"});
 });
 
 it("separates deadline expiry from a price hit and will not ignore an unknown timeframe",async()=>{

@@ -11,7 +11,9 @@ import { signalLesson } from "./outcome.ts";
 import { expirePrivateFact } from "./private-facts.ts";
 
 export function capitalGap(v:Report) {
-  return [...v.risk?.blockers??[],...v.risk?.missing??[],...v.preflight?.original.blockers??[]].some(code=>code.startsWith("CAPITAL_"));
+  return [...v.risk?.blockers??[],...v.risk?.missing??[],...v.preflight?.original.blockers??[],
+    ...v.preflight?.original.missing??[]].some(code=>code.startsWith("CAPITAL_") || code==="EQUITY_UNAVAILABLE" ||
+      code==="EXPOSURE_READ_INCOMPLETE");
 }
 
 type Memory = ReturnType<typeof createSharedMemory>;
@@ -187,7 +189,8 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
   }
   async function finding(m:Mandate,w:Work,v:Report,obs:Observation) {
     if(!v.finding)return;
-    const topic=m.topics?.find(t=>t.id===w.topic)??m.topics?.find(t=>t.work===w.id && t.hypothesis);
+    const ref=w.topic??(v.subjects?.length===1?v.subjects[0].id:undefined);
+    const topic=ref?m.topics?.find(t=>t.id===ref):undefined;
     const normalized=(s:string)=>s.trim().toLowerCase().replace(/[\s，。；、？！,.]+/g,"");
     const method=createHash("sha256").update(JSON.stringify([obs.scope.pool,obs.scope.interval,topic?.asset,
       topic?.id,normalized(topic?.hypothesis || v.finding),topic?.invalidation,obs.scope.products.toSorted()])).digest("hex");

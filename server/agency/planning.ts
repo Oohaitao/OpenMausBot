@@ -16,6 +16,12 @@ export function stopBranch(m:Mandate,w:Work,reason:string) {
 export function rememberTopic(m:Mandate,t:ResearchTopic) {
   const list=m.topics??=[];
   const prior=list.findIndex(a=>a.id===t.id);
+  const old=list[prior];
+  const changed=old && (old.hypothesis!==t.hypothesis || old.counter!==t.counter || old.invalidation!==t.invalidation ||
+    old.question!==t.question || old.asset!==t.asset);
+  t.version=old?(old.version??1)+Number(changed):1;
+  const revision=m.work.find(w=>w.id===t.work)?.revision;
+  t.owner=m.revisions.find(r=>r.version===revision)?.profile.agent??old?.owner;
   if(prior<0)list.push(t);
   else list[prior]=t;
   (m.topicHistory??=[]).push({...t});
@@ -137,16 +143,16 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(q && topic.status==="closed"){
         q.state="abandoned";q.disposition=topic.reason;q.reason=topic.reason;
       }
-      if(q && topic.reviewAt && topic.reviewAt!==previous?.reviewAt){
+      rememberTopic(m,topic);
+      if(q && topic.reviewAt && (topic.reviewAt!==previous?.reviewAt || topic.version!==previous?.version)){
         for(const prior of m.work)if(prior!==w && prior.topic===topic.id && prior.trigger==="review" &&
           prior.state==="waiting" && !prior.dependency && !prior.dependencies?.length)stopBranch(m,prior,"复审时间已调整");
         const event="review:"+topic.id+":"+topic.reviewAt+":"+w.id;
-        const next=enqueue(m,event,topic.question,{trigger:"review",question:q.id,topic:topic.id,original:view,
+        const next=enqueue(m,event,topic.question,{trigger:"review",question:q.id,topic:topic.id,topicVersion:topic.version,original:view,
           state:"waiting",observationOnly:true,tradeListRevision:w.tradeListRevision,
           wake:{kind:"time",at:topic.reviewAt,reason:topic.condition??topic.question}});
         receipt(m,next,{kind:"event",action:"课题复审",status:"waiting",ref:topic.id});
       }
-      rememberTopic(m,topic);
       if(["paused","closed"].includes(topic.status))
         for(const row of m.work)if(row!==w && row.topic===topic.id)stopBranch(m,row,topic.reason);
     }
@@ -217,9 +223,11 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
         if(matches?.length===1)item.topic=matches[0].id;
       }
       if(item.topic && m.topics?.some(t=>t.id===item.topic && ["paused","closed"].includes(t.status)))continue;
-      const question=item.topic?m.topics?.find(t=>t.id===item.topic)?.questionId:undefined;
+      const subject=item.topic?m.topics?.find(t=>t.id===item.topic):undefined;
+      const question=subject?.questionId;
+      const topicVersion=subject?.version;
       const existing=m.work.find(a=>a.revision===w.revision && !!a.observationOnly===!!w.observationOnly &&
-        sameWatch(a,item.topic,question,c,item.scope,at));
+        a.topicVersion===topicVersion && sameWatch(a,item.topic,question,c,item.scope,at));
       if(existing){
         if(c===plan.next && existing.original!==view)(existing.linkedViews??=[]).push(view);
         receipt(m,w,{kind:"event",action:"沿用已登记的关注条件",status:"reused",ref:existing.id});
@@ -227,7 +235,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
       }
       const watch=enqueue(m,"follow:"+view+":"+index,(c.kind==="input"?"等待补充 · ":"")+c.reason,
         {state:"waiting",wake:c,original:view,wakeScope:item.scope,wakeAfter:at,topic:item.topic,observationOnly:w.observationOnly,
-          question,tradeListRevision:w.tradeListRevision});
+          question,topicVersion,tradeListRevision:w.tradeListRevision});
       const window=item.scope && ["bar","price","condition"].includes(c.kind)?
         (c.product??item.scope.products.join("、"))+" · "+item.scope.interval+" 秒收盘 · ":"";
       receipt(m,watch,{kind:"event",action:window+c.reason,status:"waiting",ref:view});

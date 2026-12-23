@@ -5,7 +5,7 @@ import { repairAction } from "./repair.ts";
 import { assetKey } from "../../shared/investment-scope.ts";
 import { investmentMode } from "../../shared/agency.ts";
 import type { Condition, Mandate, Observation, Source, Work } from "../../shared/agency.ts";
-import { current, latest } from "./ledger.ts";
+import { current, latest, topicFocus } from "./ledger.ts";
 
 const optionalTime = z.string().nullish().transform(value => {
   if (!value) return undefined;
@@ -264,7 +264,8 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
   const p = current(m).profile, v = w.revisit?undefined:latest(m);
   const sideQuestions=new Set(m.work.filter(a=>a.once && a.trigger==="ask").map(a=>a.question));
   const original=w.original?m.views.find(x=>x.id===w.original):undefined;
-  const focus=new Set([w.question,...w.alsoTriggered?.map(t=>t.question)??[],...w.anchors??[]]);
+  const {topic,candidates}=topicFocus(m,w,obs);
+  const focus=new Set([w.question,topic?.questionId,...w.alsoTriggered?.map(t=>t.question)??[],...w.anchors??[]]);
   const questions=m.questions.filter(q=>q.id===w.question || !w.revisit && !w.once && !q.disposition && !sideQuestions.has(q.id));
   // 借自然判断带回一项同题或同产品的已到期反例，不另起模型任务或强行结题。
   const reviewed=new Set(m.views.flatMap(row=>row.withdrawn?[]:row.assessments?.filter(r=>{
@@ -275,12 +276,15 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
       (prior.signalReview?.status==="observed"?prior.signalReview.to:0)*1000)<=row.at;
   }).map(r=>r.ref)??[]));
   const due=obs && !w.revisit && !w.scenario && !w.once ? questions.findLast(q=>{
-    if(!q.event.startsWith("outcome:") || !q.view || q.disposition || reviewed.has(q.id) || reviewed.has(q.view))return false;
+    const correction=q.event.startsWith("revision:") || q.event.startsWith("outcome-revision:");
+    if(!q.event.startsWith("outcome:") && !correction || !q.view || q.disposition || reviewed.has(q.id) ||
+      !correction && reviewed.has(q.view))return false;
     const prior=m.views.find(row=>row.id===q.view && !row.withdrawn && !row.scenario);
-    if(!prior?.outcome || prior.outcome.status!=="MARKET_ONLY" || prior.outcome.assessedAt>obs.as_of*1000)return false;
+    if(!prior || (correction ? !prior.corrections?.some(c=>c.at<=obs.as_of) :
+      prior.outcome?.status!=="MARKET_ONLY" || prior.outcome.assessedAt>obs.as_of*1000))return false;
     const source=m.work.find(a=>a.id===prior.work);
     return source && !source.once && !source.revisit && source.context?.pool===obs.scope.pool &&
-      source.context.interval===obs.scope.interval && (!w.topic || w.topic===source.topic) &&
+      source.context.interval===obs.scope.interval && (!w.topic || w.topic===source.topic || prior.subjects?.some(t=>t.id===w.topic)) &&
       source.context.products.some(product=>obs.scope.products.includes(product));
   }):undefined;
   if(due)focus.add(due.id);
@@ -302,17 +306,20 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
     ...(w.revisit?{review:"冻结的历史样本，只复核当时判断，不能据此提出新敞口。"}:{}),
     ...(w.scenario?{scenario:"只测算现金下限变化的影响，不改变长期授权与本人实际偏好。"}:{}),
     reviewQuestion:due?.id,
-    prior:v && { id:v.id, claim:v.claim, counter:v.counter, action:v.action, invalidation:v.invalidation,
+    prior:v && { id:v.id,subjects:v.subjects,reviewWindow:v.reviewWindow,claim:v.claim, counter:v.counter, action:v.action, invalidation:v.invalidation,
       outcome:v.outcome, corrections:v.corrections?.slice(-1), next:v.next, learning:v.learning, execution:v.execution && {status:v.execution.status,reason:v.execution.reason},risk:v.risk && {status:v.risk.status,conflicts:v.risk.conflicts,missing:v.risk.missing??v.risk.blockers,warnings:v.risk.warnings} },
     cited: original && original!==v && {id: original.id, at:original.at, claim:original.claim, counter:original.counter},
     files:m.attachments.filter(f=>!w.revisit || f.at<=(original?original.at:0)).map(({id,name,body,at})=>({id,name,at,size:body.length})),
     // 原课题的 refs 是原请求内的局部键，不能放到新一轮冒充已读引用。
     topics:w.revisit?undefined:topics.map(({refs,...topic})=>topic),unattended:w.once || w.revisit?undefined:unattended,
-    focus:w.topic, question:w.question, alsoTriggered:w.alsoTriggered, targetMarkets:w.targetMarkets,
-    triggeredBy:w.wake && {condition:w.wake,interval:w.wakeScope?.interval,cause:w.wakeCause,
+    focus:topic?.id, topicCandidates:candidates.length>1?candidates.map(t=>t.id):undefined,question:w.question, alsoTriggered:w.alsoTriggered, targetMarkets:w.targetMarkets,
+    triggeredBy:w.wake && {condition:w.wake,topicVersion:w.topicVersion,currentVersion:topic?.version,
+      scope:w.wake.kind==="price"?"price_only":w.wake.kind==="condition"?"listed_rules_only":w.wake.kind,
+      units:w.hit?.units,
+      interval:w.wakeScope?.interval,cause:w.wakeCause,
       gap:w.probeGap,product:w.hit?.product,source:w.hit?.source,closed:w.hit?.close_at,visible:w.hit?.available_at,
       timeUnit:"UTC seconds",evidence:w.hit?.evidence},
-    monitors:w.once || w.revisit?[]:open.map(item=>({id:item.id,topic:item.topic,condition:item.wake,
+    monitors:w.once || w.revisit?[]:open.map(item=>({id:item.id,topic:item.topic,topicVersion:item.topicVersion,condition:item.wake,
       interval:item.wakeScope?.interval,gap:item.probeGap,through:item.checkedThrough})),
     ...(w.once?{duration:"仅观察这一次。可按需研究及临时交办，只处置本次问题。下一步仅作建议，不订阅、不修改其他课题或监控。"}:{}),
   };
