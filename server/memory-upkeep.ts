@@ -1034,16 +1034,22 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         if (due(bot.id)) {
           try {
             await tidy(bot.id);
-            if(deps.experiences && !cancelled(started) && !deps.busy(bot.id)){
-              await deps.experiences.review(bot.id,now().getTime(),deps.timeZone?.()??"Asia/Singapore",async prompt=>{
-                const engine=deps.engine(bot.id);
-                if(!engine?.generateText || cancelled(started))return null;
-                const answer=await ask(bot.id,engine,prompt,DREAM_TIMEOUT_MS);
-                return cancelled(started) || !upkeepEnabled(deps.bot(bot.id))?null:answer;
-              });
-            }
           } catch (error) {
             log(`memory upkeep: tidy failed for ${bot.id}: ${(error as Error).message}`);
+          }
+        }
+        // Calendar recall uses its own per-source progress and skips empty windows.
+        // A skipped or failed tidy must not postpone a correction or an outstanding review.
+        if(deps.experiences && !cancelled(started) && !deps.busy(bot.id)){
+          try {
+            await deps.experiences.review(bot.id,now().getTime(),deps.timeZone?.()??"Asia/Singapore",async prompt=>{
+              const engine=deps.engine(bot.id);
+              if(!engine?.generateText || cancelled(started))return null;
+              const answer=await ask(bot.id,engine,prompt,DREAM_TIMEOUT_MS);
+              return cancelled(started) || !upkeepEnabled(deps.bot(bot.id))?null:answer;
+            });
+          } catch {
+            log("Personal review deferred for "+bot.id);
           }
         }
         if (cancelled(started)) return;

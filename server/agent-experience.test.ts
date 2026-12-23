@@ -67,6 +67,44 @@ it("reconciles the first request after a lost response and does not replay withd
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+it("keeps independent calendar sections traceable through restart, selective correction and annual recall",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"personal-review-"));
+  const facts:Record<string,string>[]=[];
+  const client={configured:true,writable:true,rememberPrivate:async(input:Record<string,string>)=>{
+    facts.push({entity:input.entity,id:input.requestId,visibility:"private",text:input.fact,provenance:input.provenance});
+    return {id:input.requestId};
+  },personalFacts:async()=>facts};
+  try{
+    const open=()=>agentExperience(client as never,root,()=>true);
+    const start=Date.now()-100,now=start+370*86400000,zone="Asia/Singapore";
+    const history=open(),keys=experienceWindows(start,zone);
+    const a=await history.add("a",{kind:"revision",at:start,source:"work/a",text:"Count publications at the destination."});
+    const b=await history.add("a",{kind:"revision",at:start,source:"work/b",text:"Compare timestamps before interpreting a quote."});
+    const ask=vi.fn(async(prompt:string)=>{
+      expect(prompt).toContain("Year: trace");
+      expect(prompt).toContain("Week: look");
+      return JSON.stringify(keys.map(key=>({key,parts:[
+        {refs:[a!.ref],summary:"Check the delivery receipt."},{refs:[b!.ref],summary:"Compare timestamps."}]})));
+    });
+    await history.review("a",now,zone,ask);
+    expect(facts).toHaveLength(12);
+    const annual=facts.filter(f=>f.text.startsWith("Review year/")).map(f=>f.provenance.split("/")[1]);
+    const reload=open();
+    await reload.review("a",now,zone,ask);
+    expect(ask).toHaveBeenCalledOnce();
+    const {items}=await reload.read("a",3000,{cutoff:now+1,refs:annual});
+    expect(items).toHaveLength(2);
+    expect(items[0].links).toHaveLength(4);
+    expect(items[0].links![0].version).toMatch(/^[0-9a-f]{64}$/);
+    await reload.add("a",{kind:"correction",at:start+10,source:"chat/fix",replaces:a!.ref,text:"The mirror must also have a receipt."});
+    expect(reload.visible("a",annual[0])).toBe(false);
+    expect(reload.visible("a",annual[1])).toBe(true);
+    const remaining=await reload.read("a",3000,{cutoff:now+1,window:keys[4],zone});
+    expect(remaining.items.some(i=>i.ref===annual[1])).toBe(true);
+    expect(remaining.items.some(i=>i.ref===annual[0])).toBe(false);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 it("fades routine detail without weakening corrections, exact history or relevant incidents",async()=>{
   const root=mkdtempSync(join(tmpdir(),"personal-age-"));
   const facts=new Map<string,object[]>(),day=86400000,at=Date.now()-1000;

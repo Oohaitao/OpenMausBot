@@ -5,7 +5,8 @@ import type { RecallReservation } from "../tool-usage-learning.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
 const input=z.discriminatedUnion("action",[
-  z.object({action:z.literal("personal_read"),query:z.string().optional(),id:z.string().optional(),budget_tokens:z.number().int().positive().max(9000).optional()}).strict(),
+  z.object({action:z.literal("personal_read"),query:z.string().optional(),id:z.string().optional(),
+    window:z.string().regex(/^(?:(?:day|week)\/\d{4}-\d{2}-\d{2}|month\/\d{4}-\d{2}|quarter\/\d{4}-Q[1-4]|year\/\d{4})$/).optional(),budget_tokens:z.number().int().positive().max(9000).optional()}).strict(),
   z.object({action:z.literal("personal_withdraw"),id:z.string().regex(/^self-[a-f0-9]{32}$/)}).strict(),
   memorySearchInput.extend({action:z.literal("search"),budget_tokens:z.number().int().min(1).max(9000).optional()}),
   z.object({action:z.literal("list"),layer:durableMemoryLayer.optional()}).strict(),
@@ -18,7 +19,7 @@ const input=z.discriminatedUnion("action",[
 type Memory = ReturnType<typeof createSharedMemory>;
 
 export function createGBrainMemoryToolRoute(deps:{
-  personal?:()=>{bot:string;experiences:import("../agent-experience.ts").AgentExperience}|undefined;
+  personal?:()=>{bot:string;zone?:string;experiences:import("../agent-experience.ts").AgentExperience}|undefined;
   active:()=>void;allowed:()=>boolean;canWrite:()=>boolean;read:()=>Promise<unknown>;origin?:string; reserveRecall?:(requested:number)=>RecallReservation;
 },memory:Memory=createSharedMemory()):RouteHandler {
   return async ({path,method,res,json})=>{
@@ -39,7 +40,7 @@ export function createGBrainMemoryToolRoute(deps:{
       const reservation=deps.reserveRecall?.(args.budget_tokens??1200);
       try{
         const result=await subject.experiences.read(subject.bot,reservation?.tokens??1200,
-          {refs:args.id?[args.id]:undefined,query:args.query});
+          {refs:args.id?[args.id]:undefined,query:args.query,window:args.window,zone:subject.zone});
         return json(res,200,{...result,taskRecallBudget:reservation?.settle(result.used)});
       }catch{reservation?.settle(0);return json(res,502,{error:"Personal history unavailable."});}
     }

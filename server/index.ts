@@ -13526,7 +13526,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (await dispatchRoutes([
         createGBrainMemoryToolRoute({
           personal:()=>privateOwner(internalSender.id,internalCapability.threadId)?
-            {bot:internalSender.id,experiences:privateExperiences}:undefined,
+            {bot:internalSender.id,experiences:privateExperiences,zone:proactive.brief.timeZone() || "Asia/Singapore"}:undefined,
           active:requireActiveInternalCapability,
           read:readInternalBody,
           allowed:()=>internalSender.memoryEnabled!==false && !store.groupByThread(internalCapability.threadId) &&
