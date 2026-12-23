@@ -13,12 +13,20 @@ def available_entry_margin(*, equity, cash, margin_used, entry_limit, total_rati
     return max(decimal(0),min(cash,entry,equity*total-used-reserved))
 
 
-def check_limits(policy, *, equity, margin_used, positions, reservations, proposed):
+def check_limits(policy, *, equity, margin_used, positions, reservations, proposed, spot_usd=None):
     equity = decimal(equity)
     if equity <= 0:
         raise ValueError('ACCOUNT_EQUITY_UNAVAILABLE')
     gross, risk = decimal(0), decimal(0)
     by_symbol = {}
+    # Fully paid spot can lose its full value. Do not invent a stop or credit the wallet as cash.
+    for symbol, value in (spot_usd or {}).items():
+        amount = decimal(value)
+        if amount <= 0:
+            raise ValueError('SPOT_VALUATION_UNAVAILABLE')
+        gross += amount
+        risk += amount
+        by_symbol[symbol] = amount
     for fact in [*positions, *reservations, proposed]:
         size = abs(decimal(fact['quantity']))
         if not size:

@@ -88,7 +88,7 @@ class LiveExecution(unittest.TestCase):
                             expires_at=now+60, snapshot=observation)
         self.account = self.req.snapshot["portfolio"]
         for name, value in dict(read_engine=MagicMock(), _group=dict(id="pool", venue="binance", bound=True),
-                                binding=({}, "binding"), capital=self.account, products=catalog, client_for=self.venue,
+                                binding=({}, "binding"), binance_other_exposure={}, capital=self.account, products=catalog, client_for=self.venue,
                                 account_limits=account["limits"], venue_terms=(3, D(".0004"))).items():
             ctx.enter_context(patch.object(ex, name, return_value=value))
 
@@ -138,6 +138,42 @@ class LiveExecution(unittest.TestCase):
         self.req.reserve = 0
         self.assertFalse(self.venue.sent)
 
+    def test_spot_exposure_rechecks_before_opening_without_blocking_a_close(self):
+        self.enable()
+        ex.binance_other_exposure.return_value = {"ETHUSDT": D(120)}
+        self.assertEqual(self.run_order()["reason"], "ACCOUNT_STOP_RISK_LIMIT")
+        ex.binance_other_exposure.side_effect = TimeoutError()
+        self.assertEqual(self.run_order()["reason"], "CROSS_MARKET_READ_INCOMPLETE")
+        self.assertFalse(self.venue.sent)
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", mark_price=100)]
+        self.req.targets[0].weight = 0
+        self.req.targets[0].stop = None
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        self.assertEqual(ex.binance_other_exposure.call_count, 2)
+
+    def test_spot_valuation_and_conditional_scope(self):
+        from services import trading_market_capital as cap
+        def read(url, **_):
+            if url.endswith("/algo/openAlgoOrders"):
+                raise ValueError("EXCHANGE_HTTP_405:code=-4084 not available")
+            if url.endswith("/balance"):
+                return [dict(asset="USDT", totalWalletBalance="10", crossMarginBorrowed="0",
+                             crossMarginInterest="0", negativeBalance="0")]
+            if url.endswith("/account"):
+                return dict(balances=[dict(asset="BTC", free=".1", locked=".2")])
+            return []
+
+        with patch.object(cap, "_binance_reader") as reader, patch.object(cap.requests, "get") as quote:
+            reader.return_value.side_effect = read
+            quote.return_value.status_code = 200
+            tick = dict(symbol="BTCUSDT", closeTime=int(time.time()*1000), lastPrice="100")
+            quote.return_value.json.return_value = tick
+            self.assertEqual(cap.binance_other_exposure({}, D(".99")), {"BTCUSDT": D("29.7")})
+            self.assertTrue(any(c.args[0].endswith("/cm/conditional/openOrders") for c in reader.return_value.call_args_list))
+            tick["closeTime"] -= 180000
+            with self.assertRaisesRegex(ValueError, "SPOT_VALUATION_UNAVAILABLE"):
+                cap.binance_other_exposure({}, D(1))
+
     def test_legacy_limits_are_history_only(self):
         from investment.facts import account_limits
         self.enable()
@@ -181,6 +217,7 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(result["orders"][1]["fees"], {"USDT":"0.04"})
         self.assertEqual(result["orders"][1]["stopOrder"], "42")
         self.assertEqual(self.j.usage()["count"], 2)
+        self.assertEqual(ex.binance_other_exposure.call_count, 2)
         with patch("investment.live_ledger.business_day", return_value="2099-01-01"):
             self.assertEqual(self.j.usage()["count"], 0)
         self.assertEqual(len(self.venue.sent), 2)

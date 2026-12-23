@@ -8,6 +8,7 @@ from time import time
 from database.connection import read_engine
 from services.trading_engines.binance_trading_client import BinanceTradingClient
 from services.trading_plans.portfolio_risk import check_limits
+from services.trading_market_capital import binance_other_exposure
 from services.trading_risk_policy import RiskLimits, runtime_policy
 from .authorization import binding, client_for
 from .facts import _group, account_limits, capital, products
@@ -57,7 +58,7 @@ def venue_terms(client, symbol):
     return leverage, dec(fee["takerCommissionRate"])
 
 
-def build_orders(j, work, snapshot, report, client, *, original_equity=None):
+def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=None):
     """Validate the whole basket before reserving the first leg. Never scale to a risk limit."""
     account = snapshot["portfolio"]
     limits = RiskLimits.model_validate(account["limits"])
@@ -73,6 +74,7 @@ def build_orders(j, work, snapshot, report, client, *, original_equity=None):
     targeted = set()
     plans, reservations = [], []
     costs = D(0)
+    usdt_usd = None
     for row in report["adjustments"]:
         item = assets[row["product"]]
         product = item["product"]
@@ -91,6 +93,8 @@ def build_orders(j, work, snapshot, report, client, *, original_equity=None):
         mark = dec(client.get_mark_price(symbol))
         deviation = dec(limits.entry_deviation)
         rate = dec(item["fx"]["quote_to_usd"])
+        require(rate > 0 and product["currency"] == "USDT", "FX_CHANGED")
+        usdt_usd = max(usdt_usd or rate, rate)
         require(mark > 0 and abs(mark-price) <= price*deviation, "ENTRY_DEVIATION_LIMIT")
         precision = client._get_precision(symbol)
         if original_equity is not None and original_equity != equity and target:
@@ -166,9 +170,18 @@ def build_orders(j, work, snapshot, report, client, *, original_equity=None):
                               stop_loss=stop))
     require(plans and reservations, "NO_ADJUSTMENT")
     require(cash >= sum(r["margin"] for r in reservations)+costs, "CASH_AFTER_COSTS")
+    spot = {}
+    if any(not p["reduce"] for p in plans):
+        try:
+            spot = binance_other_exposure(wallet, usdt_usd)
+        except Exception as exc:
+            # No exchange error body, signed URL or credential is persisted in a receipt.
+            known = {"CROSS_MARKET_PENDING_ORDER", "COIN_M_PROTECTION_UNCONFIRMED",
+                     "MARGIN_LIABILITY_UNCONFIRMED", "SPOT_VALUATION_UNAVAILABLE"}
+            raise Refused(str(exc) if str(exc) in known else "CROSS_MARKET_READ_INCOMPLETE") from exc
     try:
         check_limits(policy, equity=equity, margin_used=margin, positions=remaining,
-                     reservations=reservations[:-1], proposed=reservations[-1])
+                     reservations=reservations[:-1], proposed=reservations[-1], spot_usd=spot)
     except ValueError as exc:
         raise Refused(str(exc)) from exc
     return sorted(plans, key=lambda p: not p["reduce"])
@@ -329,7 +342,7 @@ def order_terms(account):
                   for order in account["orders"])
 
 
-def verify_next_leg(j, request, client, snapshot, report, plans, group):
+def verify_next_leg(j, request, client, snapshot, report, plans, group, wallet):
     """Revalue pending legs against confirmed fills. Never replace the reserved order parameters."""
     with read_engine().connect() as conn:
         account = capital(conn, j.key[0], group)
@@ -343,7 +356,7 @@ def verify_next_leg(j, request, client, snapshot, report, plans, group):
                  for row in report["adjustments"] if symbols[row["product"]] in pending]
     reserve = max(dec(account["venue_reported_equity"]) * dec(request.reserve), dec(request.reserve_usd))
     recalculated = build_orders(j, request.work, dict(snapshot, portfolio=account),
-                                dict(report, adjustments=remaining, reserve_usd=str(reserve)), client)
+                                dict(report, adjustments=remaining, reserve_usd=str(reserve)), client, wallet=wallet)
     def terms(p):
         return (p["symbol"], p.get("side"), p["reduce"], p.get("stop"), p.get("leverage"),
                 p.get("params", {}).get("quantity"), p.get("params", {}).get("price"))
@@ -396,7 +409,7 @@ def dispatch(j, grant, request):
                     account_limits(conn, group_now) == account["limits"], "RISK_OR_BINDING_CHANGED")
 
     client = client_for(group, wallet, guard)
-    plans = build_orders(j, request.work, fresh, report, client,
+    plans = build_orders(j, request.work, fresh, report, client, wallet=wallet,
                          original_equity=dec(frozen["portfolio"]["venue_reported_equity"]))
     with j.locked():
         guard()
@@ -407,7 +420,7 @@ def dispatch(j, grant, request):
     for index, plan in enumerate(plans):
         if index and not plan["reduce"]:
             guard()
-            verify_next_leg(j, request, client, fresh, report, plans[index:], group)
+            verify_next_leg(j, request, client, fresh, report, plans[index:], group, wallet)
         if not send(j, client, plan, guard, gate):
             with j.locked():
                 return j.finish(request.work, "PARTIAL", "IOC_NOT_FULLY_FILLED")

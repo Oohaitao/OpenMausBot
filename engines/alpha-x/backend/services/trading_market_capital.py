@@ -16,7 +16,7 @@ from services.account_scope import require_owned_account
 from services.trading_execution_identity import _wallet
 from services.trading_venue_positions import (
     _binance_reader, _hyperliquid_info, _hyperliquid_address, _payload,
-    BINANCE_PORTFOLIO_URL, BINANCE_POSITION_RISK, HYPERLIQUID_INFO,
+    BINANCE_PORTFOLIO_URL, BINANCE_POSITION_RISK, BINANCE_SPOT_URL, HYPERLIQUID_INFO,
     REQUEST_TIMEOUT, canonical_identity,
 )
 from services.trading_plans.position_kernel import decimal
@@ -251,6 +251,57 @@ def _um_pnl_by_currency(positions):
             return None
         totals[currency]=totals.get(currency,decimal(0))+decimal(pnl)
     return {currency:str(value) for currency,value in totals.items()} or None
+
+
+def binance_other_exposure(wallet, usdt_usd):
+    """Read only before a risk increase. Spot is not spendable UM margin."""
+    get = _binance_reader(wallet, synchronize=True)
+    papi = BINANCE_PORTFOLIO_URL + '/papi/v1/'
+    if any(decimal(row['positionAmt']) for row in get(papi+'cm/positionRisk')):
+        raise ValueError('COIN_M_PROTECTION_UNCONFIRMED')
+    try:
+        conditional = get(papi+'cm/algo/openAlgoOrders')
+    except ValueError as exc:
+        # Some portfolio accounts still expose only the legacy COIN-M endpoint.
+        if not str(exc).startswith('EXCHANGE_HTTP_405:code=-4084 '):
+            raise
+        conditional = get(papi+'cm/conditional/openOrders')
+    if isinstance(conditional, dict):
+        conditional = conditional['orders']
+    for orders in (conditional, get(papi+'cm/openOrders'), get(papi+'margin/openOrders'),
+                   get(BINANCE_SPOT_URL+'/api/v3/openOrders')):
+        if not isinstance(orders, list):
+            raise ValueError('CROSS_MARKET_READ_INCOMPLETE')
+        if orders:
+            raise ValueError('CROSS_MARKET_PENDING_ORDER')
+
+    quantities = {}
+    def add(asset, amount):
+        if amount < 0:
+            raise ValueError('MARGIN_LIABILITY_UNCONFIRMED')
+        if amount and asset not in ('USD', 'USDT', 'USDC'):
+            quantities[asset] = quantities.get(asset, 0) + amount
+
+    balances = get(papi+'balance')
+    if not isinstance(balances, list) or not balances:
+        raise ValueError('CROSS_MARKET_READ_INCOMPLETE')
+    for row in balances:
+        if any(decimal(row[k]) for k in ('crossMarginBorrowed', 'crossMarginInterest', 'negativeBalance')):
+            raise ValueError('MARGIN_LIABILITY_UNCONFIRMED')
+        add(row['asset'], decimal(row['totalWalletBalance']))
+    for row in get(BINANCE_SPOT_URL+'/api/v3/account', omitZeroBalances='true')['balances']:
+        add(row['asset'], decimal(row['free']) + decimal(row['locked']))
+
+    holdings = {}
+    for asset, amount in quantities.items():
+        symbol = asset+'USDT'
+        ticker = _payload(requests.get(BINANCE_SPOT_URL+'/api/v3/ticker/24hr',
+            params={'symbol': symbol, 'type': 'MINI'}, timeout=REQUEST_TIMEOUT, allow_redirects=False))
+        price = decimal(ticker['lastPrice'])
+        if ticker['symbol'] != symbol or price <= 0 or not -2 <= time()-int(ticker['closeTime'])/1000 <= 120:
+            raise ValueError('SPOT_VALUATION_UNAVAILABLE')
+        holdings[symbol] = amount * price * usdt_usd
+    return holdings
 
 
 def observe_binance(wallet):
