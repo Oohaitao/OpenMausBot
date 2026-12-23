@@ -27,6 +27,8 @@ OpenMausBot 是个人自用的 AI 原生投资与生活助手。**简单易用�
 
 ## 共用宿主、记忆与专业能力
 
+- Write SOUL profiles, new durable memories, internal knowledge and derived summaries in English. Use Chinese for UI, communication and conversation. Preserve original source evidence, quotations, identifiers and user constraints verbatim.
+
 - **OpenMausBot** 负责会话、工具、工作、事件、协作与交付。投资域保留委托、判断、专业记忆入口与证据账本。逐题维护优先级、未知、假设、下一条件和失效边界。一次判断结束不能关闭其他问题。跨会话和重启只补缺件，过期或取消的动作不复活。
 - **GBrain** 沿用[专用 GPU 与清库边界](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s09)。共享知识与账户私有经验隔离。投资可直接取用适用的跨角色共享原文。短期原件留在工作，中期记录可检验经验，长期需独立验证或有效复用，远期需至少两个独立任务和不重叠窗口。保留双向引用，支持纠正、撤回和停止派生引用。个人经历按主体私有，用户事实、共享知识和账户私有经验分别归属。日、周、月、季、年按增量整合，摘要追溯原件。遗忘主要淡化日常召回，不让旧摘要复活已撤回认识，不淡化授权、硬风控或未完成承诺。按[分层预算](docs/INVESTMENT_AUTONOMY_UPGRADE.md#s12)取用完整依据与反例，不按引用次数晋升。
 - **Blueprint** 提供工作拆解、交接与能力复用方法。区分临时取数、一次性探索和可复用技能。按实际输入、单位与版本复用。AI 可以验证、修订或停止使用错误方法。
@@ -45,7 +47,7 @@ OpenMausBot 是个人自用的 AI 原生投资与生活助手。**简单易用�
 
 ## 推理、CLI 与持续降低重复消耗
 
-- GPT、Grok 的对话、规划、判断和后台推理使用本人选择的 sub2api 等 API 实例、模型与强度。显式覆盖只对指定范围有效。Codex CLI、Grok Build CLI 接具体执行任务，分别管理配置、凭据、执行模型、会话和额度。通过任务输入、成果与回执交接。不得相互决定路由、硬编码模型或静默切换。
+- GPT、Grok 的对话、规划、判断和后台推理使用本人选择的 sub2api 等 API 实例、模型与强度。显式覆盖只对指定范围有效。Codex、Grok Build、Antigravity（agy）及后续接入的 CLI 按共享引擎目录和实际能力接具体执行任务，分别管理配置、凭据、执行模型、会话和额度。通过任务输入、成果与回执交接。不得相互决定路由、硬编码模型或静默切换。
 - 程序直接读取事实，按需提供冻结字段、原件和反例。稳定可复用输入，增量补充变化。无状态或上下文失效时恢复必要资料。一次判断保留一份语义结果，展示和格式转换由程序完成。
 - [用量账本](server/usage-ledger.ts)区分 API、CLI、触发源、重试、缓存与未知用量。按[同类工作口径](docs/INVESTMENT_AUTONOMY_UPGRADE.md#s09)分列解决、实质进展、合理等待、未决和失败。计入无成果开销。允许 AI 自查重复劳动并改变方法。用后续任务验证，不为统计额外唤醒模型。
 - “100 倍”只在可对照的重复开销上验证。保留研究质量、真实来源、事件覆盖、硬风控、稳定性与可维护性。禁止以丢证据、跳研究、削弱保护或改用户模型换取数字。每批写清替代和退场条件，不按体积、行数或进程数强行删减。

@@ -1,3 +1,4 @@
+import {soulSystemPrompt} from "../bot-folder.ts";
 import { z } from "zod";
 import { assetKey } from "../../shared/investment-scope.ts";
 import { disciplines, investmentHistory, sources, type Catalog, type Mandate, type MarketContext, type Topic } from "../../shared/agency.ts";
@@ -188,7 +189,7 @@ export async function understand(host:Host,ledger:Ledger,input:z.infer<typeof re
   } else {
     const payload={model:model.model,actionStep:true,responseSchema:{},outputReserveTokens:1500,
       outputTokenParameter:"max_completion_tokens" as const,reasoningEffort:model.effort??model.variant,
-      messages:[{role:"system" as const,content:guide},{role:"user" as const,
+      messages:[{role:"system" as const,content:guide+soulSystemPrompt(host.identity?.(d.agent)?.soul??"")},{role:"user" as const,
         content:JSON.stringify({goal,now:new Date().toISOString(),timezone:"Asia/Singapore"})}]};
     const result=await host.infer(d.agent,model,payload,{event:input.event,trigger:"intake",receipt:input.event});
     if(result.error)throw new Error("暂时无法理解委托 · "+result.error);

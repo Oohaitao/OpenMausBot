@@ -38,7 +38,7 @@ export function synthesize(k:Knowledge,all:Knowledge[]):Lesson|undefined {
     a.evidence.market===e.market && a.evidence.interval===e.interval && a.evidence.domain===e.domain);
   if(!candidate || all.some(a=>sameScope(a) && a.evidence?.layer==="DISTANT_TERM" && a.evidence.method===e.method &&
     a.evidence.interval===e.interval && a.evidence.market===e.market && a.evidence.domain===e.domain))return;
-  return {text:"跨任务复验成立 · "+k.text+"。仅在原市场和周期内作为优先参考，证据失效即停用。",
+  return {text:"Replicated across independent tasks. "+k.text+" Apply only to the original market and interval while evidence remains valid.",
     evidence:{...e,layer:"DISTANT_TERM",parents:[candidate.id,k.id],sources:[candidate.source,k.source]}};
 }
 
@@ -94,12 +94,13 @@ export function executionLessons(ledger:Ledger,m:Mandate,v:Report,event:number,v
     if(!last || last.event!==event || last.work!==v.work || independent.length%6)continue;
     const batch=independent.slice(-6),holdout=batch.slice(1);
     if(!batch.every(r=>Number.isFinite(r.slip) && r.slip>r.benchmark))continue;
-    const boundary="仅用于同产品同方向的退出成本评估。流动性、下单方式或滑点基准变化时重新检验。";
+    const boundary="Recheck exit costs if liquidity, execution or the slippage baseline changes. Same instrument and direction only.";
     const costs={fees:holdout.map(r=>r.fees),adverseBps:holdout.map(r=>r.slip),benchmarkBps:last.benchmark};
     const validation={method:"exit-slippage/sign-v1",sample:5,probability:1/32};
-    const text=last.product+" · "+last.interval+" 秒 · "+last.side+" "+last.kind+"。首次不利滑点后，随后五个独立窗口的滑点均超过 "+
-      last.benchmark+" bp，均值 "+(costs.adverseBps.reduce((a,b)=>a+b,0)/5).toFixed(2)+" bp。手续费按成交原件另计。"+
-      "截至 "+new Date(last.to*1000).toISOString()+"。"+boundary;
+    const text=last.product+" · "+last.interval+"s · "+last.side+" "+(last.kind==="止损"?"stop":"reduction")+
+      ". After adverse slippage the next five independent windows exceeded "+last.benchmark+" bp. Mean "+
+      (costs.adverseBps.reduce((a,b)=>a+b,0)/5).toFixed(2)+" bp. Fees recorded separately. Through "+
+      new Date(last.to*1000).toISOString()+". "+boundary;
     results.push({text,evidence:{domain:"account",layer:"LONG_TERM",method:last.key,work:v.work,market:last.market,
       product:last.product,interval:last.interval,boundary,costs,validation,window:[holdout[0].from,last.to],
       sources:batch.map(r=>"live-"+m.owner+"-"+r.event),parents:batch.map(r=>r.parent.id)}});
@@ -117,10 +118,10 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
     const prior=independentStudy(s,studies);
     if(!prior)continue;
     const market=s.product.market;
-    const boundary="成本变化、资金费率未覆盖或样本外优势消失时重新检验";
-    result.push({text:market+" · "+s.product.symbol+" · "+s.interval+" 秒 · "+s.method+" "+s.method_version+
-      "，持有 "+s.horizon_bars+" 根。独立留出 "+s.holdout.n+" 个样本，扣费与滑点后均值 "+s.holdout.after_fee_slippage+
-      "，规则 "+JSON.stringify(s.experiment??s.method)+"。留出截止 "+new Date(s.holdout_ranges.at(-1)![1]*1000).toISOString()+"。"+boundary,
+    const boundary="Revalidate if costs change, funding is missing or the holdout edge disappears.";
+    result.push({text:market+" · "+s.product.symbol+" · "+s.interval+"s · "+s.method+" "+s.method_version+
+      ". Horizon "+s.horizon_bars+" bars. Independent holdout n="+s.holdout.n+", mean net of fees and slippage "+s.holdout.after_fee_slippage+
+      ". Rule "+JSON.stringify(s.experiment??s.method)+". Through "+new Date(s.holdout_ranges.at(-1)![1]*1000).toISOString()+". "+boundary,
       evidence:{domain:"shared",layer:"LONG_TERM",work:v.work,method:method(s),market,interval:s.interval,boundary,
         sources:[prior.id,s.id,s.input],window:[s.holdout_ranges[0][0],s.holdout_ranges.at(-1)![1]]}});
   }
@@ -128,8 +129,8 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
     if(w.stage==="intelligence"){
       const info=ledger.read<import("../../shared/agency.ts").Intelligence>(w.artifact!);
       const corrected=info.items.find(i=>i.correction || i.correction_of);
-      if(corrected)result.push({text:"宏观情报 · "+corrected.source_domain+" 已更正「"+corrected.title+
-        "」。按首次可见时间复核原结论，不能把更正后的内容前移到原判断。",
+      if(corrected)result.push({text:"Source correction at "+corrected.source_domain+" ("+corrected.id+
+        "). Reassess the original conclusion using first-visible timestamps. Never backdate the correction.",
         evidence:{domain:"shared",layer:"MEDIUM_TERM",sources:[corrected.source_url,corrected.id,w.artifact!],work:v.work}});
     }
     if(w.stage!=="skill")continue;
@@ -147,10 +148,10 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
     const bars=rows.flatMap(i=>i.data.bars??[]);
     if(!bars.length)continue;
     const market=[...new Set(rows.map(i=>i.product.market))].sort().join("/");
-    const boundary="输入字段、单位、代码版本或运行环境变化即重新验证";
-    result.push({text:market+" · "+inputs.scope.interval+" 秒 · 技能版本 "+skill.source.slice(0,12)+
-      " 在不同数据集完成计算并获采纳，依赖 "+skill.inputs.requiredFields.join("、")+
-      "。样本截止 "+new Date(Math.max(...bars.map(b=>b.close_at))*1000).toISOString()+"。仅验证计算可用性，不代表盈利。"+boundary,
+    const boundary="Revalidate on field, unit, code or environment changes.";
+    result.push({text:market+" · "+inputs.scope.interval+"s · skill version "+skill.source.slice(0,12)+
+      " ran on distinct datasets and was adopted. Required fields "+skill.inputs.requiredFields.join(", ")+
+      ". Data through "+new Date(Math.max(...bars.map(b=>b.close_at))*1000).toISOString()+". Computational evidence only. Profitability unknown. "+boundary,
       evidence:{domain:"shared",layer:"LONG_TERM",method:hash([skill.source,skill.runtime,skill.signature]),work:v.work,
         market,interval:inputs.scope.interval,boundary,sources:[skill.work,prior[0].id,w.id],
         window:[Math.min(...bars.map(b=>b.t)),Math.max(...bars.map(b=>b.close_at))]}});
@@ -158,7 +159,7 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
   const repeats=m.receipts.filter(r=>r.work===v.work && r.kind==="tool" && r.status==="reused" &&
     r.result && m.work.some(w=>w.parent===v.work && w.id===r.ref && w.state==="done" && w.artifact===r.result));
   if(repeats.length && m.receipts.some(r=>r.work===v.work && r.kind==="model" && r.action.startsWith("负责人自纠"))) {
-    result.push({text:"研究复盘 · "+interval+" 秒窗口内，重复请求了已有回执的研究并触发自纠。先核对原件，输入或问题变化时再补查。",
+    result.push({text:"Repeated an already completed request in a "+interval+"s research window and had to self-correct. Check receipts before repeating research with unchanged inputs.",
       evidence:{domain:"account",layer:"MEDIUM_TERM",work:v.work,interval,sources:[v.id,...repeats.map(r=>r.id)]}});
   }
   return result;

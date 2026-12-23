@@ -83,7 +83,8 @@ export function marketWakes(ledger:Ledger,host:Host){
         a.hit.close_at===hit.close_at && a.hit.version===hit.version && a.hit.available_at===hit.available_at &&
         !!a.observationOnly===!!w.observationOnly && a.topic===w.topic && a.question===w.question &&
         (a.topic || a.question || a.original && a.original===w.original) &&
-        a.wakeScope?.pool===w.wakeScope?.pool &&
+        a.hit.source===hit.source && a.wakeScope?.pool===w.wakeScope?.pool &&
+        JSON.stringify(a.wakeScope?.products)===JSON.stringify(w.wakeScope?.products) &&
         a.wakeScope?.interval===w.wakeScope?.interval);
       if(same){
         (same.alsoTriggered??=[]).push({work:w.id,topic:w.topic,question:w.question,reason:w.task,hit});

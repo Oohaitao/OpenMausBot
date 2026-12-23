@@ -1,3 +1,5 @@
+import {statedInConversation} from "../memory-capture.ts";
+import {isEnglishMemory} from "../memory-language.ts";
 import { investmentMode, canRun, investmentDestination, type Delivery } from "../../shared/agency.ts";
 import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts";
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
@@ -36,9 +38,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>) {
     const action=decision.action;
     checkRefs(decision.uses.map(item=>item.ref),known);
-    const missing=(w.recall?.items??[]).filter(item=>known.has(item.ref) && memory.visibleRef(m,item.ref,w) &&
-      !decision.uses.some(u=>u.ref===item.ref && u.use!=="cite" && u.reason.trim())).map(item=>item.ref);
-    if(missing.length)throw new AnswerIssue("reference","请在 uses 逐条说明以下记忆的采纳或拒绝及理由："+missing.join("、"),missing);
+    for(const u of decision.uses)if((w.experienceRefs?.includes(u.ref) || w.recall?.items.some(i=>i.ref===u.ref)) && (u.use==="cite" || !u.reason.trim()))
+      throw new AnswerIssue("reference","请说明影响判断的记忆为何采纳或拒绝，纯背景无需列出",[u.ref]);
     if(w.scanEvents?.some(e=>e.kind==="signal" && e.trigger_value?.wake) &&
       !decision.uses.some(u=>u.ref==="trigger" && u.use!=="cite" && u.reason.trim()))
       throw new AnswerIssue("reference","请在 uses 中对 trigger 明确采纳或拒绝，并说明触发窗口与反证",["trigger"]);
@@ -72,6 +73,12 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       uses:decision.uses,action,next:decision.next,learning:decision.learning,finding:decision.finding,notify:decision.notify,assessments:decision.assessments,
     };
     if(obs) {
+      const {pool,interval,products,include}=obs.scope;
+      const bars=decision.reviewBars??(view.next.kind==="scan" || view.next.interval && view.next.interval!==interval?1:undefined);
+      if(bars && !w.once && !w.scenario && !w.revisit && products.length && include.includes("bars")){
+        const until=(Math.floor(Math.max(obs.as_of,view.at/1000)/interval)+bars)*interval;
+        view.reviewWindow={pool,products:[...products],interval,bars,until};
+      }
       view.signalReview=signalWindow(w,view,obs);
       if(["deliver","learn"].includes(action))throw new AnswerIssue("format","等待明确的投资判断");
       if(!decision.uses.length && action!=="unresolved")throw new AnswerIssue("format","缺少可追溯的投资依据");
@@ -86,7 +93,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       view.risk.modeState=investmentMode(current(m).profile,m.status,view.risk.accountGrant,w,host.settingsError?.());
       const checkMemory=()=>{
         const revoked=w.recall?.items.filter(i=>view.uses.some(u=>u.ref===i.ref) && !memory.visibleRef(m,i.ref,w));
-        if(revoked?.length)throw new AnswerIssue("reference","核算期间记忆已撤回或变更，请依据仍然有效的材料更新判断");
+        if(revoked?.length || view.uses.some(u=>w.experienceRefs?.includes(u.ref) && !host.experiences?.visible(current(m).profile.agent,u.ref)))throw new AnswerIssue("reference","核算期间记忆已撤回或变更，请依据仍然有效的材料更新判断");
       };
       checkMemory();
       if(view.intent)await executeProposal(m,w,view,obs,jobs,host,ledger,checkMemory);
@@ -134,6 +141,31 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     }
     ledger.save(m);
     if(view.execution)void checkLive().catch(()=>{});
+    const change=decision.experience,correction=decision.ownerCorrection;
+    const destination=w.replyTo??p.delivery;
+    const personal=host.experiences && p.memory && !w.once && !w.revisit && !w.scenario &&
+      (!destination || destination.chat>0)?host.experiences:undefined;
+    if(correction && personal && w.trigger==="ask" &&
+       (!correction.replaces || w.experienceRefs?.includes(correction.replaces) && known.has(correction.replaces)) &&
+       statedInConversation({kind:"decision",aboutUser:false,text:correction.lesson,evidence:correction.quote},
+         [{person:w.task,bot:""}],false)){
+      const result=await personal.add(p.agent,{kind:"correction",at:w.at,text:correction.lesson,replaces:correction.replaces,
+        source:"work/"+w.id+"/owner/v"+w.revision}).catch(()=>undefined);
+      receipt(m,w,{kind:"memory",action:"本人纠正",ref:result?.ref??view.id,status:result?.status??"unverified"});
+      ledger.save(m);
+    }
+    if(change && personal && obs && !capitalGap(view)){
+      const source=change.refs.find(ref=>known.has(ref) && (
+        decision.assessments?.some(a=>a.ref===ref && a.result==="refuted") ||
+        m.work.some(job=>job.parent===w.id && job.id===ref && job.state==="done" && job.artifact &&
+          ["research","skill","program","intelligence"].includes(job.stage??""))));
+      const text="Previous view: "+change.before+"\nRevised view: "+change.after+"\nScope: "+change.boundary;
+      const result=source && change.refs.every(ref=>known.has(ref)) && isEnglishMemory(text) &&
+        await personal.add(p.agent,{kind:"revision",at:view.at,text,
+          source:"work/"+w.id+"/view/"+view.id+"/v"+w.revision+"/"+source}).catch(()=>undefined);
+      receipt(m,w,{kind:"memory",action:"个人认识修订",ref:result?result.ref:view.id,status:result?result.status:"unverified"});
+      ledger.save(m);
+    }
     if(obs && p.memory && !w.revisit && !w.scenario && memory.state()==="ready")
       await memory.learn(m,view,obs).catch(()=>undefined);
     if(view.finding && obs && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&

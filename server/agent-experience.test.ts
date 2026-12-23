@@ -1,0 +1,63 @@
+import {mkdtempSync, readFileSync,rmSync} from "node:fs";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {expect,it,vi} from "vitest";
+import {agentExperience,experienceWindows} from "./agent-experience.ts";
+import {memoryStartMs} from "./memory-epoch.ts";
+import {parseCandidates,statedInConversation} from "./memory-capture.ts";
+
+it("links a Chinese owner correction and an independent work receipt to one subject, never a colleague", async()=>{
+  const root=mkdtempSync(join(tmpdir(),"subject-"));
+  const facts=new Map<string,object[]>();
+  const client={configured:true,writable:true,rememberPrivate:vi.fn(async(input:Record<string,string>)=>{
+    const list=facts.get(input.entity)??[];
+    list.push({entity:input.entity,id:input.requestId,visibility:"private",text:input.fact,provenance:input.provenance});
+    facts.set(input.entity,list);
+    return {id:input.requestId};
+  }),personalFacts:async(entity:string)=>facts.get(entity)??[],forget:vi.fn(async()=>({state:"committed"}))};
+  const open=()=>agentExperience(client as never,root,()=>true);
+  try{
+    const history=open(),at=Math.max(memoryStartMs,Date.now())-1;
+    const evidence="以后判断方向要核对成交证据。";
+    const note={aboutSelf:true,text:"Check trades before inferring direction.",kind:"decision",evidence};
+    const parsed=parseCandidates(JSON.stringify([note,{...note,text:evidence}]),"2026-12-25");
+    expect(parsed).toHaveLength(1);
+    expect(statedInConversation(parsed[0],[{person:evidence,bot:""}],false)).toBe(true);
+    const correction={kind:"correction" as const,at,source:"chat/t/1",text:parsed[0].text};
+    const [first,next]=await Promise.all([history.add("a",correction),
+      history.add("a",{kind:"revision",at,source:"work/w/2",text:"Price and OI alone cannot identify order flow."})]);
+    await history.add("a",correction);
+    expect(client.rememberPrivate).toHaveBeenCalledTimes(2);
+    expect(await open().read("a",1200,{cutoff:Date.now()})).toMatchObject({status:"ready",items:[{ref:first!.ref},{ref:next!.ref}]});
+    expect((await open().read("b",1200)).items).toEqual([]);
+    expect((await open().read("a",1200,{cutoff:at-1})).items).toEqual([]);
+    expect((await open().read("a",1200,{cutoff:at})).items).toEqual([]);
+    expect((await open().read("a",1)).items).toEqual([]);
+    const tomorrow=at+86400000;
+    const ask=vi.fn(async()=>JSON.stringify([{key:experienceWindows(at,"Asia/Singapore")[0],summary:"Verify trade direction independently."}]));
+    await history.review("a",tomorrow,"Asia/Singapore",ask);
+    expect(ask).toHaveBeenCalledOnce();
+    const ref=client.rememberPrivate.mock.calls[2][0].provenance.split("/")[1];
+    const summary=(await history.read("a",3000,{cutoff:tomorrow+1,refs:[ref]})).items[0];
+    expect(summary?.parents).toContain(first!.ref);
+    await history.withdraw("a",first!.ref);
+    expect(open().visible("a",summary!.ref)).toBe(false);
+    expect(open().visible("a",next!.ref)).toBe(true);
+    expect(facts.size).toBe(1);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+it("uses local calendar boundaries and retries pending receipts under the same key",async()=>{
+  expect(experienceWindows(Date.parse("2026-12-31T16:00:00Z"),"Asia/Singapore"))
+    .toEqual(["day/2027-01-01","week/2026-12-28","month/2027-01","quarter/2027-Q1","year/2027"]);
+  const root=mkdtempSync(join(tmpdir(),"retry-"));
+  try{
+    const send=vi.fn().mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({id:"123"});
+    const open=()=>agentExperience({configured:true,writable:true,rememberPrivate:send} as never,root,()=>true);
+    const event={kind:"revision" as const,at:memoryStartMs+1,source:"work/1",text:"Inspect first-visible timestamps."};
+    const first=await open().add("a",event);
+    expect(first?.status).toBe("pending");
+    expect((await open().add("a",event))?.status).toBe("committed");
+    expect(send.mock.calls[0]).toEqual(send.mock.calls[1]);
+    expect(readFileSync(join(root,"bots","a","experience-"+memoryStartMs/1000+".json"),"utf8")).not.toContain(event.text);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});

@@ -1,9 +1,12 @@
+import {isEnglishMemory} from "../memory-language.ts";
 import { z } from "zod";
 import { createSharedMemory, memorySlug, memoryDocument, memorySearchInput, memoryWrite, memoryForget, durableMemoryLayer } from "../shared-memory.ts";
 import type { RecallReservation } from "../tool-usage-learning.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
 const input=z.discriminatedUnion("action",[
+  z.object({action:z.literal("personal_read"),query:z.string().optional(),id:z.string().optional(),budget_tokens:z.number().int().positive().max(9000).optional()}).strict(),
+  z.object({action:z.literal("personal_withdraw"),id:z.string().regex(/^self-[a-f0-9]{32}$/)}).strict(),
   memorySearchInput.extend({action:z.literal("search"),budget_tokens:z.number().int().min(1).max(9000).optional()}),
   z.object({action:z.literal("list"),layer:durableMemoryLayer.optional()}).strict(),
   z.object({action:z.literal("read"),slug:memorySlug,cursor:z.string().min(1).optional()}).strict(),
@@ -15,6 +18,7 @@ const input=z.discriminatedUnion("action",[
 type Memory = ReturnType<typeof createSharedMemory>;
 
 export function createGBrainMemoryToolRoute(deps:{
+  personal?:()=>{bot:string;experiences:import("../agent-experience.ts").AgentExperience}|undefined;
   active:()=>void;allowed:()=>boolean;canWrite:()=>boolean;read:()=>Promise<unknown>;origin?:string; reserveRecall?:(requested:number)=>RecallReservation;
 },memory:Memory=createSharedMemory()):RouteHandler {
   return async ({path,method,res,json})=>{
@@ -25,9 +29,25 @@ export function createGBrainMemoryToolRoute(deps:{
     const parsed=input.safeParse(await deps.read());
     if(!parsed.success)return json(res,400,{error:"Invalid GBrain memory arguments: "+parsed.error.issues.map(issue=>`${issue.path.join(".")||"arguments"}: ${issue.message}`).join("; ")+". search uses query and optional entity/budget_tokens; list accepts optional layer; read requires slug.",errorKey:"serverError.memory.arguments"});
     const args=parsed.data;
+    if(args.action==="personal_read" || args.action==="personal_withdraw"){
+      const subject=deps.personal?.();
+      if(!subject)return json(res,403,{error:"An owner conversation is required."});
+      if(args.action==="personal_withdraw"){
+        try{return json(res,200,await subject.experiences.withdraw(subject.bot,args.id));}
+        catch{return json(res,404,{error:"No personal receipt for that reference."});}
+      }
+      const reservation=deps.reserveRecall?.(args.budget_tokens??1200);
+      try{
+        const result=await subject.experiences.read(subject.bot,reservation?.tokens??1200,
+          {refs:args.id?[args.id]:undefined,query:args.query});
+        return json(res,200,{...result,taskRecallBudget:reservation?.settle(result.used)});
+      }catch{reservation?.settle(0);return json(res,502,{error:"Personal history unavailable."});}
+    }
     const write=args.action==="remember"||args.action==="document"||args.action==="document_receipt"||args.action==="forget";
     if(write&&(!deps.canWrite()||!memory.writable))return json(res,403,{error:"Shared writes are not enabled here. Account-private records belong in quant_memory."});
     deps.active();
+    if(args.action==="remember" && !isEnglishMemory(args.fact) || args.action==="document" && !isEnglishMemory(args.content))
+      return json(res,400,{error:"Write memory in English and reference originals by ID."});
     const reservation=args.action==="search"?deps.reserveRecall?.(args.budget_tokens??7000):undefined;
     if(reservation && reservation.tokens<1)return json(res,200,{source:"default",items:[],status:"BUDGET_EXHAUSTED",taskRecallBudget:reservation.settle(0),note:"Reuse recalled evidence; original documents remain accessible by slug."});
     try{

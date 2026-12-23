@@ -8,7 +8,7 @@ import type { RouteContext } from "./pass.ts";
 import { availableTools,catalogProfileFromEnv } from "../drivers/agents-catalog.ts";
 
 const requestId="afac4aa0-470b-4211-8a61-ad353c302a04";
-const content="完整研究文档。".repeat(4000);
+const content="Complete research record. ".repeat(4000);
 function fixture(allowed=true,canWrite=true){
   const memory=createSharedMemory({});
   const search=vi.fn(async()=>({source:"default" as const,items:[],budgetTokens:8192}));
@@ -37,6 +37,8 @@ describe("GBrain memory agents",()=>{
     expect(f.search).toHaveBeenCalledWith(content,undefined,7000);
     expect((await f.call({action:"document",requestId,content})).status).toBe(200);
     expect(f.document).toHaveBeenCalledWith({requestId,content});
+    expect((await f.call({action:"document",requestId,content:"只写中文的记忆"})).status).toBe(400);
+    expect(f.document).toHaveBeenCalledOnce();
   });
   it("links the actual originating task to layered writes",async()=>{
     const f=fixture();

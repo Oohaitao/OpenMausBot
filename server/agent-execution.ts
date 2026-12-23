@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CLI_DIFFICULTIES, CLI_ENGINES, CLI_TASK_TYPES, cliEngineForDriver, type CliDifficulty, type CliEngine, type CliExecutionConfig } from "../shared/agent-cli-config.ts";
+import { CLI_PLATFORMS, CLI_DIFFICULTIES, CLI_ENGINES, CLI_TASK_TYPES, cliEngineForDriver, type CliDifficulty, type CliEngine, type CliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { offeredEffortLevels } from "../shared/wire.ts";
 import { listWorkflowSkills, findWorkflowSkill } from "./skill-burger/store.ts";
 import { librarySkillOptOuts } from "./skill-library.ts";
@@ -68,7 +68,7 @@ function cliUnavailable(engine: CliEngine, selection: ModelSelection | null, dep
   const snapshot = deps.snapshot(selection.instanceId);
   if (!snapshot || snapshot.unverified || snapshot.busy) return "cli_status_unknown";
   if (snapshot.state !== "available" || snapshot.authenticated === false || snapshot.installing) return "cli_account_unavailable";
-  if (engine === "agy" && snapshot.nativeCli !== true) return "cli_native_runtime_required";
+  if (CLI_PLATFORMS[engine].requireNativeProbe && snapshot.nativeCli !== true) return "cli_native_runtime_required";
   return deps.unavailable?.(selection);
 }
 

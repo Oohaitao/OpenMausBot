@@ -1,3 +1,4 @@
+import {assetKey} from "../../shared/investment-scope.ts";
 import type {Knowledge, Mandate, Observation, RecallCall, RecallItem, Work, WorkRecall} from "../../shared/agency.ts";
 import type {createSharedMemory} from "../shared-memory.ts";
 import {memoryEpoch} from "../memory-epoch.ts";
@@ -32,7 +33,10 @@ function question(m:Mandate,w:Work,obs?:Observation) {
     return [product.market,product.venue,product.symbol,product.kind,move==null?"":move>0?"上涨":move<0?"回落":"横盘"].join(" ");
   });
   const held=obs?.portfolio.positions?.map(p=>String((p as {venue_symbol?:string}).venue_symbol??"")).filter(Boolean);
-  const topic=m.topics?.find(t=>t.id===w.topic);
+  const events=new Set(w.hit?[w.hit.product]:w.scanEvents?.flatMap(e=>e.products));
+  const assets=new Set(obs?.instruments.filter(i=>!events.size || events.has(i.product.id)).map(i=>assetKey(i.product)));
+  const matches=m.topics?.filter(t=>["active","waiting"].includes(t.status) && assets.has(t.asset));
+  const topic=w.topic?m.topics?.find(t=>t.id===w.topic):!w.once && !w.revisit && matches?.length===1?matches[0]:undefined;
   const counter=topic?.counter??m.views.find(v=>v.id===w.original)?.counter;
   return [profile.goal,topic?.question,topic?.hypothesis,w.task,counter && '反例与失效条件 '+counter,w.hit?.product,...w.scanEvents?.map(e=>e.title)??[],...market??[],
     obs && obs.scope.interval+" 秒",held?.length?"已有持仓 "+held.join(" "):"",obs?.portfolio.orders?.length?"存在挂单":""]

@@ -1,3 +1,4 @@
+import {soulSystemPrompt} from "../bot-folder.ts";
 import type { DiscoveryEvent, Mandate, Observation, ResearchTopic, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
@@ -156,6 +157,25 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const recall=await memory.prepare(m,w,obs);
     if(!ready(m,w))throw new Error("委托已变更");
     const memories:Fields={};
+    let personalStatus:string|undefined;
+    const destination=w.replyTo??p.delivery;
+    const privateContext=!!host.experiences && p.memory && !w.revisit && !w.scenario && (!destination || destination.chat>0);
+    if(host.experiences && privateContext){
+      const budget=w.memoryRecallBudget??{used:recall.tokens??0,ceiling:recall.budget??7000,epoch:w.at};
+      const available=Math.min(1200,budget.ceiling-budget.used);
+      const self=await host.experiences.read(p.agent,w.experienceRefs?1200:Math.max(0,available),
+        {cutoff:recall.cutoff,query:w.task,refs:w.experienceRefs}).catch(()=>undefined);
+      if(!ready(m,w))throw new Error("委托已变更");
+      personalStatus=self?.status??"unavailable";
+      if(self){
+        if(!w.experienceRefs){
+          w.experienceRefs=self.items.map(item=>item.ref);
+          w.memoryRecallBudget={...budget,used:budget.used+self.used};
+          recall.tokens=w.memoryRecallBudget.used;
+        }
+        for(const item of self.items)memories[item.ref]=item;
+      }
+    }
     const earlier:{ref:string;text:string;title:string;start?:number;end?:number;more?:boolean}[]=[];
     for(const item of recall.items) {
       if(!memory.visibleRef(m,item.ref,w))continue;
@@ -236,11 +256,12 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const original=correcting && m.receipts.find(r=>r.id===correcting.original && r.work===w.id);
     const lastSearch=recall.calls?.at(-1);
     // This endpoint is stateless. Keep required facts in the prefix and append the changing turn last.
-    const packet={...context,...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
+    const packet={...context,privateCorrection:privateContext && w.trigger==="ask" && !w.once,
+      ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
       methods:methods.length?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
-      status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
+      personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
       reportRefs:[...Object.keys(memories),...earlier.map(i=>i.ref)],
       candidates:recall.candidates?.filter(c=>c.status==="available" || c.status==="too_large"),
       dropped:lastSearch?.dropped,excluded:recall.items.filter(i=>i.invalid).map(i=>({ref:i.ref,reason:i.invalid})),
@@ -275,9 +296,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     delete w.manualRetry;
     delete w.retryAfter;
     w.override??=structuredClone(selection);
-    const packet={...context,efficiency:obs?efficiencyAdvice(m,w):undefined};
+    const identity=host.identity?.(agent.id);
+    const packet={...context,identity:identity && {botId:identity.botId,version:identity.version},efficiency:obs?efficiencyAdvice(m,w):undefined};
     const style=p.style??saved?.style??"aggressive";
-    const guide=instructions+(obs?investmentGuide+"\n本人投资风格 · "+styleGuide[style]:lifeGuide);
+    const guide=instructions+(obs?investmentGuide+"\n本人投资风格 · "+styleGuide[style]:lifeGuide)+soulSystemPrompt(identity?.soul??"");
     const request={model:selection.model,actionStep:true,responseSchema:{},outputReserveTokens:6000,tools,
       outputTokenParameter:"max_completion_tokens" as const,reasoningEffort:selection.effort??selection.variant,
       messages:[{role:"system" as const,content:guide},{role:"user" as const,content:JSON.stringify(packet)}]};
@@ -355,6 +377,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(packet.prior)shown[packet.prior.id]=packet.prior;
     if(packet.cited)shown[packet.cited.id]=packet.cited;
     await memory.verify(m,w);
+    if(w.experienceRefs?.some(ref=>Object.hasOwn(shown,ref)) && host.experiences){
+      const agent=current(m).profile.agent;
+      const original=await host.experiences.read(agent,1200,{refs:w.experienceRefs}).catch(()=>undefined);
+      for(const ref of w.experienceRefs)if(!original?.items.some(i=>i.ref===ref))delete shown[ref];
+    }
     for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w))delete shown[k.ref];
     const action=modelAction(ledger.read<ProfessionalInferenceResult>(row.result));
     if(action.kind==="report" || action.kind==="plan")normalizePlan(m,w,action,shown,packet.topics,packet);

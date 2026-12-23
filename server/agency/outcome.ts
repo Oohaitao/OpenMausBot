@@ -12,7 +12,7 @@ export function mature(ledger:Ledger, v:Report, next:Observation, matchedAt?:num
   if (!v.snapshot || v.scenario || v.withdrawn || (v.outcome && v.outcome.status!=="INCOMPLETE")) return;
   const c=v.next, now=next.as_of, width=next.scope.interval;
   // Wake times are milliseconds. Market evidence uses UTC seconds.
-  const due=Math.min(c.kind==="time" ? c.at??Infinity : Infinity, c.deadline??Infinity, c.kind==="condition" && matchedAt?matchedAt*1000:Infinity)/1000;
+  const due=v.reviewWindow?.until??Math.min(c.kind==="time" ? c.at??Infinity : Infinity, c.deadline??Infinity, c.kind==="condition" && matchedAt?matchedAt*1000:Infinity)/1000;
   if (now<due && c.kind!=="bar" && c.kind!=="price") return;
   const prior=ledger.read<Observation>(v.snapshot);
   if (prior.scope.pool!==next.scope.pool || prior.scope.interval!==width || !prior.scope.include.includes("bars")) return;
@@ -23,8 +23,8 @@ export function mature(ledger:Ledger, v:Report, next:Observation, matchedAt?:num
   const series=new Map(next.instruments.map(item=>[item.product.id,
     (item.data.bars??[]).filter(b=>b.close_at>=first && observed(b,now,width))]));
   let end=due;
-  if (c.kind==="bar") end=Math.min(end,first);
-  if (c.kind==="price" && c.product && c.price!=null && c.direction) {
+  if (!v.reviewWindow && c.kind==="bar") end=Math.min(end,first);
+  if (!v.reviewWindow && c.kind==="price" && c.product && c.price!=null && c.direction) {
     const hit=series.get(c.product)?.find(b=>c.direction==="above"?b.c>=c.price!:b.c<=c.price!);
     if (hit) end=Math.min(end,hit.close_at);
   }
@@ -161,9 +161,9 @@ export function signalLesson(v:Report):Lesson|undefined {
   const reversal=check.rows.find(r=>r.direction && r.change!=null && r.direction*r.change<0);
   if(!reversal)return;
   const signals=[...new Set(check.rows.filter(r=>r.product===reversal.product && r.direction===reversal.direction).map(r=>r.trigger))];
-  const text=reversal.product+" · 放量"+(reversal.direction!>0?"向上":"向下")+"突破后，观察窗 "+
-    new Date(check.from*1000).toISOString()+" 起 "+check.interval+" 秒，开收变化 "+
-    (reversal.change!*100).toFixed(3)+"%。方向未延续，复用前核对量价与反例。单次市场现象，不代表成交收益。";
+  const text=reversal.product+" · high-volume "+(reversal.direction!>0?"upside":"downside")+
+    " breakout reversed. From "+new Date(check.from*1000).toISOString()+" over "+check.interval+"s, open-to-close change "+
+    (reversal.change!*100).toFixed(3)+"%. Check volume, price and counterexamples before reuse. Single market event only, no realized return.";
   return {text,evidence:{domain:"shared",layer:"MEDIUM_TERM",work:v.work,signals,
     product:reversal.product,interval:check.interval,window:[check.from,check.to],
     sources:[...signals.map(ref=>"signal-"+ref),check.evidence,v.id]}};
@@ -214,7 +214,8 @@ export function recordReview(m:Mandate, ledger:Ledger, observation:Observation) 
   observeSignals(m,ledger,observation);
   const replays=new Set(m.work.filter(w=>w.revisit).map(w=>w.id));
   for (const v of m.views) {
-    if (replays.has(v.work)) continue;
+    if (replays.has(v.work) || v.reviewWindow && (v.reviewWindow.interval!==observation.scope.interval ||
+      !v.reviewWindow.products.every(p=>observation.scope.products.includes(p)))) continue;
     const matchedAt=m.work.find(w=>w.hit && w.wake?.kind==="condition" &&
       (w.linkedViews?.includes(v.id) || w.original===v.id && JSON.stringify(w.wake)===JSON.stringify(v.next)))?.hit?.close_at;
     const outcome=mature(ledger,v,observation,matchedAt);
@@ -222,6 +223,7 @@ export function recordReview(m:Mandate, ledger:Ledger, observation:Observation) 
     v.outcome=outcome;
     // A delayed candle may complete a later snapshot. Ask once, only with a complete window.
     if (outcome.status==="INCOMPLETE") continue;
+    if(v.reviewWindow){delete v.reviewWindow.gap;delete v.reviewWindow.retryAt;}
     const event="outcome:"+v.id;
     if (!m.questions.some(q=>q.event===event)) m.questions.push({
       id:event,event,view:v.id,at:Date.now(),text:"到期复盘 · 原判断与失效条件是否仍成立？核对当时可见证据与后来结果。",

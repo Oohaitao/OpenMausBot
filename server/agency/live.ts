@@ -141,12 +141,12 @@ export function liveReceipts(ledger:Ledger,host:Host,memory:KnowledgeBase) {
       const summary=closingFills(event.result).map(o=>{
         const fill=o.stopFill??o;
         const ref=Number(o.stopFill?o.stop:o.reference);
-        const slippage=ref && fill.average?((Number(fill.average)/ref-1)*10000).toFixed(2)+" bp":"待核对";
-        return o.symbol+" "+(o.stopFill?"止损":"减仓或平仓")+"，均价 "+fill.average+"，相对参考价偏差 "+slippage+
-          "，已实现损益 "+(fill.realized??"待核对")+"，手续费 "+(fill.fees?JSON.stringify(fill.fees):"待核对");
-      }).join("。");
+        const slippage=ref && fill.average?((Number(fill.average)/ref-1)*10000).toFixed(2)+" bp":"unverified";
+        return o.symbol+" "+(o.stopFill?"stop":"reduce or close")+", average price "+fill.average+", deviation from reference "+slippage+
+          ", realized P&L "+(fill.realized??"unverified")+", fees "+(fill.fees?JSON.stringify(fill.fees):"unverified");
+      }).join(". ");
       const key="live-"+m.owner+"-"+event.event;
-      const item=await memory.publish(m,v,"成交复盘 · "+summary+"。复核原判断的证伪线 · "+v.invalidation,
+      const item=await memory.publish(m,v,"Execution review. "+summary+". Recheck the original invalidation criteria in view "+v.id,
         undefined,{domain:"account",layer:"MEDIUM_TERM",work:v.work,sources:[v.id,key]}).catch(()=>undefined);
       if(!item)return;
       if(v.snapshot)await memory.learnExecution(m,v,event.event);

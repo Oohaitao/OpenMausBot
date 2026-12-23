@@ -10,7 +10,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from services.news_publication import _dedupe_source_ids, _schema, _normalize_digest
+from services.news_publication import _dedupe_source_ids, _schema, _normalize_digest, _memory_lesson
 from services.news_memory_outbox import _macro_fact
 from services.news_factor_evidence import news_factor_asof
 from investment.discovery import macro_events, macro_rows
@@ -83,7 +83,10 @@ class TestNewsPublicationSchema(unittest.TestCase):
         item, = macro_events(macro_rows(conn, 1, 200, 400), {"BTCUSDT": {"base": "BTC"}}, 400)
         self.assertEqual((item["at"], item["available_at"], item["products"]), (125, 333, ["BTCUSDT"]))
         self.assertEqual(item["related"][0]["available_at"], 167)
-        payload = {"summary": dict(lesson="核对发布时间", account="private")}
+        self.assertIsNone(_memory_lesson({"lesson": "核对发布时间"}))
+        lesson = "Verify publication timestamps before comparing sources."
+        self.assertEqual(_memory_lesson({"lesson": lesson}), lesson)
+        payload = {"summary": dict(lesson=lesson, account="private")}
         self.assertIsNone(_macro_fact(payload))
         self.assertNotIn("private", _macro_fact(dict(payload, domain="shared")))
 

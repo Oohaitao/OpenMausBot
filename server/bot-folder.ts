@@ -72,6 +72,11 @@ export function removeBotFolder(botId: string): void {
 }
 
 /** An empty soul gives an empty block, so the prompt stays byte for byte. */
+export function standingIdentity(bot: {id:string;soul?:string|null}) {
+  const soul=bot.soul?.trim()??"";
+  return {botId:bot.id,version:soulHash(soul),soul};
+}
+
 export function soulSystemPrompt(soul: string): string {
   const text = soul.trim();
   if (!text) return "";

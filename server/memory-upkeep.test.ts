@@ -1,3 +1,4 @@
+import {memoryStartMs} from "./memory-epoch.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -391,7 +392,7 @@ describe("the upkeep loop", () => {
       return texts.length;
     },
     sourceLabel: () => 'chat "Plans"',
-    restoreTurn: (_botId, _threadId, turnId) => transcript.get(turnId) ?? null,
+    restoreTurn: (_botId, _threadId, turnId) => transcript.has(turnId) ? {...transcript.get(turnId)!,sourceAt:memoryStartMs} : null,
     quietMs: () => 60_000,
     tidyHour: () => 3,
     now: () => clock,
@@ -489,7 +490,7 @@ describe("the upkeep loop", () => {
       }});
     const a="openmausbot/memory/long-term/11111111-1111-4111-8111-111111111111",b="openmausbot/memory/long-term/22222222-2222-4222-8222-222222222222";
     const statement="The verified procedure uses three checks.";
-    const capture=(threadId:string,person:string,longTermSources:string[]=[])=>loop.capture({botId:BOT.id,threadId,turns:[{person,bot:"Confirmed.",longTermSources}]});
+    const capture=(threadId:string,person:string,longTermSources:string[]=[])=>loop.capture({botId:BOT.id,threadId,turns:[{person,bot:"Confirmed.",longTermSources,sourceAt:memoryStartMs}]});
     const proposal={text:"The procedure uses three checks",kind:"fact",evidence:statement,publication:"LONG_TERM"};
     answers.push(JSON.stringify([proposal]));
     expect(await capture("private",statement)).toMatchObject({threadNotes:1});
@@ -508,6 +509,22 @@ describe("the upkeep loop", () => {
     expect(await capture("shared","A separate synthesis needs verification.",[a])).toMatchObject({taskKnowledge:[{state:"committed",layer:"MEDIUM_TERM"}]});
   });
 
+  it("files an evidenced personal correction for the owner only, outside shared and user notes",async()=>{
+    ensureWorkspace(BOT.id);
+    const items:unknown[]=[];
+    const loop=upkeep(()=>false,{privateOwner:(_id,thread)=>thread==="owner",
+      experiences:{add:async(bot:string,event:unknown)=>{items.push({bot,event});}} as never});
+    const evidence="今后不要只凭持仓量推断多空方向。";
+    const entry={text:"Require trade evidence to interpret OI changes.",kind:"decision",evidence,aboutSelf:true};
+    for(const threadId of ["guest","owner"]){
+      answers.push(JSON.stringify([entry,{...entry,evidence:"A fabricated correction."}]));
+      await loop.capture({botId:BOT.id,threadId,turns:[{owner:true,turnId:"turn",sourceAt:memoryStartMs,person:evidence,bot:"收到"}]});
+    }
+    expect(items).toEqual([{bot:BOT.id,event:expect.objectContaining({kind:"correction",text:entry.text})}]);
+    expect(aboutMeAdded).toEqual([]);
+    expect(memory()).not.toContain(entry.text);
+  });
+
   it("keeps local notes without republishing a turn that submitted a shared document",async()=>{
     ensureWorkspace(BOT.id);
     const docs:Parameters<NonNullable<UpkeepDeps["publishTask"]>>[0][]=[];
@@ -517,8 +534,8 @@ describe("the upkeep loop", () => {
       {text:"New finding in another turn",kind:"fact",evidence:"New finding in another turn",publication:"MEDIUM_TERM"}
     ]));
     const report=await loop.capture({botId:BOT.id,threadId:"shared",turns:[
-      {person:"First method already documented",bot:"Committed.",sharedDocumentSubmitted:true},
-      {person:"New finding in another turn",bot:"Noted."}
+      {sourceAt:memoryStartMs,person:"First method already documented",bot:"Committed.",sharedDocumentSubmitted:true},
+      {sourceAt:memoryStartMs,person:"New finding in another turn",bot:"Noted."}
     ]});
     expect(report.threadNotes).toBe(2);
     expect(docs).toHaveLength(1);
@@ -534,7 +551,7 @@ describe("the upkeep loop", () => {
     const loop=upkeep(()=>true,{mayPublishTask:()=>true,
       publishTask:async input=>{docs.push(input);return {source:"default",state:docs.length===1?"pending":"committed",requestId:input.requestId,slug:slug(input.requestId)};},
       publicationReceipt:async requestId=>({source:"default",state:settled?"committed":"pending",requestId,slug:slug(requestId)})});
-    const capture=(person:string)=>loop.capture({botId:BOT.id,threadId:"shared",turns:[{person,bot:"Confirmed."}]});
+    const capture=(person:string)=>loop.capture({botId:BOT.id,threadId:"shared",turns:[{person,bot:"Confirmed.",sourceAt:memoryStartMs}]});
     answers.push(JSON.stringify([{text:"The procedure uses three checks",kind:"fact",evidence:"The procedure uses three checks.",publication:"LONG_TERM"}]));
     expect(await capture("The procedure uses three checks.")).toMatchObject({taskKnowledge:[{state:"pending"}]});
     settled=true; await loop.tick(); await loop.idle();

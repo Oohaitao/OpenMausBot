@@ -106,8 +106,8 @@ export function nativeExecution(deps:Dependencies) {
       const plan=cli?deps.plan(bot,{needsCode:true,taskType:"quantitative_research",
         engine:request.engine,difficulty:request.difficulty}):deps.delegatePlan(bot);
       if(!plan)throw new Error(bot.name+" 当前无法接收委派，请核对暂停状态与原会话模型");
-      if(plan.blocked || !plan.selection || (cli && plan.engine!=="codex" && plan.engine!=="grokBuild"))
-        throw new Error("所选研究 CLI 当前不可用 · "+(plan.blocked??"请指定已配置的 Codex 或 Grok Build"));
+      if(plan.blocked || !plan.selection || (cli && !plan.engine))
+        throw new Error("所选研究 CLI 当前不可用 · "+(plan.blocked??"请指定已配置且可用的执行引擎"));
       const created=store.createTask(bot.id,request.title,false,undefined,
         {botId:owner.id,name:owner.name,at:Date.now(),kind:"work"},undefined,plan.selection,
         undefined,undefined,key);

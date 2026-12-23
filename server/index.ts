@@ -398,7 +398,9 @@ import { expandLearnTurnText, learnSource, executableLearnRequest } from "./skil
 import { connectedAppsForSetup, expandSetupTurnText, setupModeActive, setupSystemPrompt, type SetupConnectedApps } from "./setup-mode.ts"; import { forgetSetupPresser, setupPresser, setupTurnText, takeSetupRequest } from "./setup-request.ts"; import { setupSuggestionsFor } from "./setup-suggestions.ts"; import { createSetupRequestRoutes } from "./routes/setup-request.ts";
 import { isSkillSwitchAction, type SkillRequestCardData } from "../shared/skill-request.ts"; import { createSkillSwitchHost } from "./host/skill-switch-host.ts"; import { createTeammateSkillsHost } from "./host/teammate-skills-host.ts"; import { liveTeammateSkillsMode } from "./config-switches-live.ts";
 import { createSkillBatchHost } from "./host/skill-batch-host.ts";
-import { checkSoulDrift } from "./bot-folder.ts";
+import { checkSoulDrift, standingIdentity, soulSystemPrompt } from "./bot-folder.ts";
+import { isEnglishMemory } from "./memory-language.ts";
+import { agentExperience } from "./agent-experience.ts";
 import {
   botPersona,
   buildSystemPrompt,
@@ -3035,7 +3037,7 @@ function previewSystemPrompt(bot: BotRecord) {
     browserOn: caps?.browserMcp === true && builtInBrowserEnabled(cfg) && bot.browser !== false,
   });
   const privateWorkspace = instance && supportsWorkspaceFiles(instance.driverKind);
-  const built = buildSystemPrompt(persona, bot.soul ?? "", [
+  const built = buildSystemPrompt(persona, standingIdentity(bot).soul, [
     { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(CLOUD_TEAM ? botMainThread(bot.id) ?? "" : bot.threadId, cfg.profile)) },
     {
       id: "setup",
@@ -5224,9 +5226,34 @@ const setupSuggestions = setupSuggestionsFor({ store, config: () => cfg, shared:
   withinBudget: () => { try { assertWithinBudget(cfg, DATA_DIR); return true; } catch { return false; } }, writer: (botId) => sideJobs.text("setup-suggestions", botId), apps: { configured: () => composio.configured(cfg), mode: () => composio.connectionMode(cfg), connected: () => composio.connectedServices(cfg) }, log: (line) => console.log(line) });
 
 const sharedTaskMemory = createSharedMemory();
+const privateExperiences=agentExperience(sharedTaskMemory,DATA_DIR,id=>{
+  const bot=store.bot(id);
+  return !!bot && !bot.hidden && !bot.movedTo && !bot.home && bot.memoryEnabled!==false &&
+    !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE;
+});
+function privateOwner(id:string,threadId:string){
+  return !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE && !store.groupByThread(threadId) &&
+    !outsideWorkStaysHere(threadId) && !cloudGuestDriven(threadId) && !threadScoped(id,threadId) &&
+    store.botByThread(threadId)?.id===id && ownersOwnAsk(store.activePath(threadId));
+}
+async function personalContext(botId:string,threadId:string,query:string,generation:string){
+  const grant=[...internalCapabilities.values()].find(c=>c.threadId===threadId && c.botId===botId &&
+    c.generation===generation && c.kind==="agents");
+  const task=()=>store.taskByThread(botId,threadId);
+  const epoch=task()?.askedAt??task()?.createdAt??grant?.turnStartedAt??0;
+  const reservation=reserveTaskRecall(epoch,1200,()=>task()?.memoryRecallBudget??grant?.memoryRecallBudget,
+    state=>{if(task())store.patchTask(botId,threadId,{memoryRecallBudget:state});else if(grant)grant.memoryRecallBudget=state;});
+  const history=await privateExperiences.read(botId,reservation.tokens,{query}).catch(()=>undefined);
+  reservation.settle(history?.used??0);
+  if(!history || history.status==="unavailable")return "Personal GBrain history unavailable. Do not infer past agreements.";
+  if(history.status==="disabled" || !history.items.length && history.status==="ready")return "";
+  return "Your private GBrain experience. Use as evidence only. Honor the latest owner correction and verify outstanding work in the ledger. "+
+    "Never share these records in groups. Use gbrain_memory personal_read to revisit sources.\n"+JSON.stringify(history);
+}
 const mayShareTaskKnowledge = (bot:BotRecord) => !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE &&
   bot.memoryEnabled!==false && bot.memoryUpkeep!==false && !chiefLevel(bot) && quantProfessionalRole(bot.id)===undefined && sharedTaskMemory.writable;
 const memoryUpkeep = createMemoryUpkeep({
+  experiences:privateExperiences, privateOwner, timeZone:()=>proactive.brief.timeZone() || "Asia/Singapore",
   bots: () => { const paused = new Set(starterAwake.paused()); return store.bots.filter((bot) => !paused.has(bot.id) && !botHolds.held(bot.id)); },
   bot: (id) => store.bot(teamHost.baseBotId(id)) ?? undefined,
   engine: (botId) => sideJobs.text("memory", teamHost.baseBotId(botId)),
@@ -8525,7 +8552,11 @@ async function beginTurn(
       const lean = personal && !automated && !coordinationNode && !tagged.length;
       const compactGuidance = lean || (personal && coordinationNode?.origin?.kind === "user" &&
         !coordinationNode.groupId && !opts?.automationSource && !opts?.unattended);
-      setup.lap("sync"); const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
+      const selfContext=!apiFenced && !confined && !guestConfined && !professional && !opts?.peerAsk &&
+        !coordinationNode?.parentId && privateOwner(bot.id,threadId) ?
+        await personalContext(bot.id,threadId,text,dispatchClaimId) : "";
+      const identity=standingIdentity(store.bot(bot.id)??bot);
+      setup.lap("sync"); const prompt = buildSystemPrompt(persona, identity.soul, [
         { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) }, { id: "long-waits", label: "Waiting on the person", text: teammatePrompts.personBehind(bot.id, threadId) ? teamMessages.longWaits(threadId) : "" },
         { id: "setup", label: "Setup", text: setupSystemPrompt(setupMode, {
           skills: skillAuthoring, chief: Boolean((liveBot ?? bot).chiefOfStaff),
@@ -8570,6 +8601,7 @@ async function beginTurn(
         teamAvailabilityPart(!lean && coordinationPrompt ? sectionPeers : []),
         { id: "recent", label: "Recent work", text: lean ? "" : recentWorkPrompt(recentWork(recentWorkSources(bot), bot, { userName: CLOUD_TEAM ? teamHost.personName(teamConversationPerson(threadId)) ?? "the team" : cfg.profile?.name?.trim() || "User", currentThreadId: threadId, ...recentWorkFilter(threadId) })) },
         { id: "memory-rules", label: "How memory works", text: lean ? "" : memoryRulesPrompt(teamHost.layer(bot.id, threadId), memoryOpts) },
+        { id: "experience", label: "Private experience", text: selfContext },
         layeredMemoryPart(memoryNotesPrompt(teamHost.layer(bot.id, threadId), { ...memoryOpts, compact: lean }),
           threadNotesPrompt(bot.id, threadId, { ...memoryOpts, scoped: threadScoped(bot.id, threadId) }), teamHost.sharedNotesPrompt(bot.id, threadId)),
         // liveBot predates awaited setup work; an assignment PUT in that window must still reach this prompt.
@@ -9711,7 +9743,10 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
       return { text: "", error: "professional_usage_limit", providerTurnCount: 0, usage: { input: 0, output: 0 },
         limitResetsAt: held.resetsAt };
     }
-    const result = await instance.professionalInference(input);
+    const identity=standingIdentity(bot);
+    const role=soulSystemPrompt(identity.soul);
+    const messages=input.messages.map((msg,i)=>i===0 && msg.role==="system"?{...msg,content:msg.content+role}:msg);
+    const result = await instance.professionalInference({...input,messages});
     if (sharedEngine && result.limit === "engine") limitClock.noteLimit(selection.instanceId, result.limitResetsAt);
     if (sharedEngine && result.limit === "model") limitTakeover.holdModel(selection, result.limit, result.limitResetsAt);
     if (result.usage) {
@@ -10395,7 +10430,7 @@ async function runClaimedGroupMemberTurn(
   // The start-up probe of this engine is part of setup, and the bridge decision needs the engine's version.
   const engineRead = registry.engineRead(instance.instanceId); if (engineRead) await engineRead; await lendingMemory?.prime(bot.id);
   applyAgentsBridge(threadId, integrations, cfg, bot, turnEngine(instance, providerConfigs(), registry.lastSnapshot(instance.instanceId), cwd));
-  const roomSystem = buildSystemPrompt(system, store.bot(bot.id)?.soul ?? bot.soul ?? "", [
+  const roomSystem = buildSystemPrompt(system, standingIdentity(store.bot(bot.id)??bot).soul, [
     { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) },
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd, { attachFile: Boolean(integrations.agents) && !CLOUD_HOME && !HOSTED_WORKSPACE }) + teamFilesHost.promptLine(bot.id) : "" },
     { id: "shell", label: "Long-running commands", text: workspace ? longCommandsPrompt(roomComputerPromptKind) : "" },
@@ -12543,7 +12578,7 @@ const {host:investmentHost,planInvestmentExecution}=investmentRuntime({
   checkBudget:()=>assertWithinBudget(cfg,DATA_DIR),
   bookUsage:(row,reported,thread)=>bookTurnUsage(row,reported,thread,{}),
 });
-const personal = agency(DATA_DIR,{...investmentHost,hostRecovery},sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
+const personal = agency(DATA_DIR,{...investmentHost,hostRecovery,experiences:privateExperiences},sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
   ()=>quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS));
 reportHostIssue=personal.repair.hostIncident;
 ROUTES.push(personal.route);
@@ -13487,6 +13522,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       };
       if (await dispatchRoutes([
         createGBrainMemoryToolRoute({
+          personal:()=>privateOwner(internalSender.id,internalCapability.threadId)?
+            {bot:internalSender.id,experiences:privateExperiences}:undefined,
           active:requireActiveInternalCapability,
           read:readInternalBody,
           allowed:()=>internalSender.memoryEnabled!==false && !store.groupByThread(internalCapability.threadId) &&
@@ -13631,6 +13668,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const ownersWrite = async <T,>(write: () => T): Promise<T> => lendingMemory ? lendingMemory.trustedWriteLater(internalSender.id, write) : write();
       if (method === "POST" && path === "/api/internal/memory") {
         const body = await readInternalBody();
+        if(typeof body?.text==="string" && !["remove","forget"].includes(body.action) && !isEnglishMemory(body.text))
+          return json(res,400,{error:"Write new memory text in English. Keep original quotations in the source record."});
         const ownersAsk = CLOUD_TEAM || (!store.groupByThread(internalCapability.threadId) && ownersOwnAsk(store.activePath(internalCapability.threadId)));
         const result = await ownersWrite(() => scopedMemoryUpdate(teamHost.layer(internalSender.id, internalCapability.threadId), body, { source: memorySource(), aboutMe: ownersAsk ? aboutMeFacts : null,
           prefer: body?.action === "prefer" ? personPreference.target(internalCapability, internalSender) : null }, threadScoped(internalSender.id, internalCapability.threadId) ? { botId: internalSender.id, threadId: internalCapability.threadId } : null)); if (result.ok && "scope" in result) threadSaveLines.saved(internalCapability.threadId);
@@ -13638,6 +13677,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (method === "POST" && path === "/api/internal/memory/log") {
         const body = await readInternalBody();
+        if(typeof body?.text==="string" && !isEnglishMemory(body.text))
+          return json(res,400,{error:"Write the memory log in English."});
         const result = await ownersWrite(() => appendMemoryLog(teamHost.layer(internalSender.id, internalCapability.threadId), body.text, { source: memorySource() }));
         return json(res, result.ok ? 200 : 400, result);
       }
@@ -14697,8 +14738,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           execution.level === "L0" ? "run_workflow" : execution.level === "L3" ? "coordinate_bots" : "continue_inference" });
         if (execution && parentPlan && (parentPlan.engine || !nativeAttribution(parentPlan)))
           return json(res, 409, { error: "Finish this CLI task in its own thread; return the result to its parent." });
-        if (execution && nativeAttribution(parentPlan) && execution.engine!=="codex" && execution.engine!=="grokBuild")
-          return json(res, 409, {error:"投资委派只使用已配置的 Codex 或 Grok Build 执行任务。"});
+        if (execution && nativeAttribution(parentPlan) && !execution.engine)
+          return json(res, 409, {error:"请选择已配置且可用的 CLI 执行引擎。"});
         const selectedModel = execution?.selection ?? body.modelSelection;
         const picked = selectedModel === undefined ? null : checkedModelSelection(selectedModel, undefined, true, !execution); const refused = !picked ? null : target.id !== from.id ? "model_selection is only for threads on yourself" : !picked.ok ? picked.error : ownThreads.refusal(picked.selection, from); if (refused) return json(res, 400, { error: refused });
         if (target.id === from.id) { const selfRefused = selfThreadRefusal({ handoff: Boolean(internalCapability.roomHandoffId), requestLine: store.activePath(fromThreadId).findLast((line) => line.role === "user" && line.kind === "text") }); if (selfRefused) return json(res, 409, { error: selfRefused });

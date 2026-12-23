@@ -1,3 +1,4 @@
+import { type CliEngine } from "../../shared/agent-cli-config.ts";
 import type { AgentChoice, InferenceChoice, InvestmentDefaults, Topic, NativeJob, Receipt } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
@@ -10,14 +11,16 @@ export type Attribution = {
 export type NativeRequest = {
   id:string; agent:string; executor:string; kind:"cli"|"delegate"; text:string; title:string;
   attribution?:Attribution;
-  difficulty?:"normal"|"medium"|"complex"; engine?:"codex"|"grokBuild"; data?:object;
+  difficulty?:"normal"|"medium"|"complex"; engine?:CliEngine; data?:object;
 };
 export type NativeOutput = {
   job:NativeJob; text?:string; artifacts?:{name:string;body:string}[]; usage?:Receipt["usage"]; error?:string;
   usageStatus?:"complete"|"partial"|"unavailable";
 };
 export interface Host {
-  checkExecution?(agent:string,source:"inference"|"cli",since:number,selection?:ModelSelection,engine?:"codex"|"grokBuild",difficulty?:NativeRequest["difficulty"]):
+  identity?(id:string):ReturnType<typeof import("../bot-folder.ts").standingIdentity>|undefined;
+  experiences?:import("../agent-experience.ts").AgentExperience;
+  checkExecution?(agent:string,source:"inference"|"cli",since:number,selection?:ModelSelection,engine?:CliEngine,difficulty?:NativeRequest["difficulty"]):
     Promise<{ok:boolean;summary:string;reading:object}>;
   checkMemory?(m:import("../../shared/agency.ts").Mandate):Promise<{ok:boolean;summary:string;reading:object}>;
   hostRecovery?:import("../host/repair-coordination.ts").HostRecovery;

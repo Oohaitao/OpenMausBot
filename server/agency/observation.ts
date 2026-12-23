@@ -88,6 +88,32 @@ function changedFacts(d:Discovery,prev?:Mandate["scan"]){
 export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:KnowledgeBase) {
   // A quiet market may never wake the model. Read only the due candles and
   // finish the existing review without creating a new decision or subscription.
+  async function reviewWindows(m:Mandate,now:number) {
+    const revision=current(m);
+    const fetched=new Set<string>();
+    for(const v of m.views){
+      const check=v.reviewWindow;
+      if(!check || check.pool!==revision.profile.market?.pool || v.withdrawn || v.scenario ||
+         v.outcome?.status==="MARKET_ONLY" || now<check.until*1000 || now<(check.retryAt??0))continue;
+      const lookback=check.bars+2+Math.floor((now/1000-check.until)/check.interval);
+      if(lookback>2000){
+        if(!check.gap || check.retryAt){check.gap="WINDOW_EXPIRED";delete check.retryAt;ledger.save(m);}
+        continue;
+      }
+      const key=JSON.stringify([check.pool,check.interval,check.products]);
+      if(fetched.has(key))continue;
+      fetched.add(key);
+      try{
+        const market=await host.tool<Observation>(m.owner!,"market",{pool:check.pool,products:check.products,
+          interval:check.interval,lookback,include:["bars"],required:["bars"]});
+        if(m.status!=="active" || current(m)!==revision)return;
+        recordReview(m,ledger,market);
+        if(!v.outcome || v.outcome.status==="INCOMPLETE")check.gap="MISSING_CLOSED_BARS";
+      }catch{check.gap="MARKET_READ_FAILED";}
+      if(check.gap)check.retryAt=now+Math.min(check.interval,300)*1000;
+      ledger.save(m);
+    }
+  }
   async function reviewSignals(m:Mandate,now:number) {
     const profile=current(m).profile;
     for(const v of m.views) {
@@ -241,7 +267,11 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
       w.state==="ready" && (w.retryAfter??0)<=now && (!w.wake || w.once || w.revisit || w.scenario) ||
       w.once && w.trigger!=="ask" && w.state==="blocked"));
     if(busy())return;
-    if(!signalsOnly)await reviewSignals(m,now);
+    if(!signalsOnly){
+      await reviewWindows(m,now);
+      if(m.status!=="active" || current(m)!==revision || busy())return;
+      await reviewSignals(m,now);
+    }
     if(m.status!=="active" || current(m)!==revision || busy())return;
     const prior=m.scan,last=prior?.at??view.at;
     const seconds=Math.max(300,context.interval);

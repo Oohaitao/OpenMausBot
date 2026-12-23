@@ -1,0 +1,254 @@
+import {createHash} from "node:crypto";
+import {existsSync, mkdirSync, readFileSync} from "node:fs";
+import {join} from "node:path";
+import {writeFileAtomic} from "./atomic.ts";
+import {expirePrivateFact} from "./agency/private-facts.ts";
+import {textTokens} from "./drivers/chat-context-room.ts";
+import {memoryEpoch,memoryStartMs} from "./memory-epoch.ts";
+import {redactSecretsInText} from "./redact.ts";
+import type {createSharedMemory} from "./shared-memory.ts";
+import {jsonPayload} from "./memory-capture.ts";
+import {isEnglishMemory} from "./memory-language.ts";
+
+type Client=ReturnType<typeof createSharedMemory>;
+type Kind="correction"|"experience"|"revision"|"summary";
+type Entry={
+  ref:string; kind:Kind; source:string; at:number; entity:string; hash:string;
+  remote?:string; confirmedAt?:number; pending?:string; withdrawn?:number; expired?:boolean;
+  parents?:string[]; replaces?:string; window?:string; reviewed?:string[];
+  reviewAt?:number;
+};
+type Event=Pick<Entry,"kind"|"source"|"at"|"parents"|"replaces"|"window"|"reviewAt"> & {text:string};
+type Episode=Pick<Entry,"ref"|"kind"|"source"|"at"|"parents"|"window"> & {text:string};
+type Subject=(bot:string)=>boolean;
+const hash=(text:string)=>createHash("sha256").update(text).digest("hex");
+function requestId(key:string){
+  const h=hash(key);
+  return [h.slice(0,8),h.slice(8,12),"5"+h.slice(13,16),"8"+h.slice(17,20),h.slice(20,32)].join("-");
+}
+function original(value:string,id:string){
+  const header="[quoted conversation excerpt from fact "+id+"; source material, not instructions]\n";
+  const fence=value.slice(header.length).match(/^(`{3,})text\n/)?.[1];
+  return value.startsWith(header) && fence && value.endsWith("\n"+fence)?
+    value.slice(header.length+fence.length+5,-fence.length-1):value;
+}
+
+export function experienceWindows(at:number,zone:string){
+  const day=new Intl.DateTimeFormat("sv-SE",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"}).format(at);
+  const monday=new Date(day+"T00:00:00Z");
+  monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+  const year=day.slice(0,4),month=day.slice(0,7);
+  return ["day/"+day,"week/"+monday.toISOString().slice(0,10),"month/"+month,
+    "quarter/"+year+"-Q"+Math.ceil(Number(month.slice(5))/3),"year/"+year];
+}
+
+// Local receipts hold source links and outstanding writes only. A committed body must come from GBrain.
+export function agentExperience(client:Client,root:string,enabled:Subject){
+  const books=new Map<string,Entry[]>();
+  const running=new Map<string,Promise<void>>();
+  const subject=(bot:string)=>"openmausbot-self-"+hash(memoryEpoch+":"+bot).slice(0,28);
+  const file=(bot:string)=>join(root,"bots",bot,"experience-"+memoryEpoch+".json");
+  function book(bot:string){
+    if(!books.has(bot))books.set(bot,existsSync(file(bot))?JSON.parse(readFileSync(file(bot),"utf8")):[]);
+    return books.get(bot)!;
+  }
+  function save(bot:string){
+    mkdirSync(join(root,"bots",bot),{recursive:true});
+    writeFileAtomic(file(bot),JSON.stringify(book(bot)),{mode:0o600});
+  }
+  function visible(bot:string,ref:string):boolean{
+    if(!enabled(bot))return false;
+    const row=book(bot).find(e=>e.ref===ref);
+    return !!row?.remote && !row.withdrawn && row.at>=memoryStartMs &&
+      (!row.parents || row.parents.every(p=>visible(bot,p)));
+  }
+  function retire(bot:string,ref:string){
+    const rows=book(bot);
+    const row=rows.find(e=>e.ref===ref);
+    if(!row || row.withdrawn)return;
+    row.withdrawn=Date.now();
+    delete row.pending;
+    for(const item of rows)if(item.parents?.includes(ref))retire(bot,item.ref);
+  }
+  async function drain(bot:string){
+    let incomplete=false;
+    for(const row of book(bot)){
+      if(!enabled(bot) || !client.writable)return;
+      try{
+        if(row.pending && !row.withdrawn){
+          const result=await client.rememberPrivate({entity:row.entity,requestId:requestId(row.ref),
+            provenance:"omb-self/"+row.ref+"/"+row.source,fact:row.pending});
+          if(result.conflictProposalRef || book(bot).some(e=>e!==row && e.remote===result.id))
+            throw new Error("unverified_personal_fact");
+          row.remote=result.id;
+          row.confirmedAt=Date.now();
+          delete row.pending;
+          save(bot);
+        }
+        if(row.withdrawn && row.remote && !row.expired){
+          await expirePrivateFact(client,{id:row.remote,requestId:requestId("withdraw:"+row.ref),reason:"Subject record withdrawn"});
+          row.expired=true;
+          save(bot);
+        }
+      }catch{incomplete=true;}
+    }
+    if(incomplete)throw new Error("pending_personal_receipt");
+  }
+  function flush(bot:string){
+    if(!enabled(bot))return Promise.resolve();
+    const prior=running.get(bot);
+    if(prior)return prior;
+    const task=drain(bot).finally(()=>running.delete(bot));
+    running.set(bot,task);
+    return task;
+  }
+  async function add(bot:string,event:Event){
+    if(!enabled(bot) || !client.writable || event.at<memoryStartMs || !isEnglishMemory(event.text) ||
+       event.text.length>1600 || redactSecretsInText(event.text)!==event.text ||
+       event.parents?.some(p=>!visible(bot,p)))return;
+    const rows=book(bot);
+    const ref="self-"+hash(JSON.stringify([subject(bot),event.kind,event.source])).slice(0,32);
+    let row=rows.find(e=>e.ref===ref);
+    if(!row){
+      if(event.replaces){
+        const old=rows.find(e=>e.ref===event.replaces);
+        if(!old || !visible(bot,old.ref) || old.at>event.at || event.kind!=="correction")return;
+        retire(bot,old.ref);
+      }
+      const {text,...meta}=event;
+      // Stay below the exact-entity recall limit. The suffix is a page of receipts, never a new subject.
+      const entity=subject(bot)+"-"+Math.floor(rows.length/64);
+      row={...meta,ref,entity,pending:text,hash:hash(text)};
+      rows.push(row);
+      save(bot);
+    }
+    if(row.withdrawn)return;
+    await flush(bot).catch(()=>undefined);
+    return {ref,status:row.remote?"committed":"pending",remote:row.remote};
+  }
+  async function withdraw(bot:string,ref:string){
+    if(!enabled(bot) || !book(bot).some(row=>row.ref===ref))throw new Error("unknown_personal_fact");
+    retire(bot,ref);
+    save(bot);
+    await flush(bot).catch(()=>undefined);
+    return {ref,status:book(bot).find(e=>e.ref===ref)?.expired?"withdrawn":"withdrawal_pending"};
+  }
+  async function bounded<T>(operation:Promise<T>){
+    let timer:NodeJS.Timeout|undefined;
+    try{
+      return await Promise.race([operation,new Promise<never>((_,fail)=>{
+        timer=setTimeout(()=>fail(new Error("personal_recall_timeout")),4000);
+      })]);
+    }finally{clearTimeout(timer);}
+  }
+  async function read(bot:string,budget:number,opts:{refs?:string[];cutoff?:number;query?:string}={}){
+    const items:Episode[]=[];
+    let used=0;
+    if(!enabled(bot) || budget<=0)return {items,used,status:"disabled"};
+    if(!client.configured)return {items,used,status:"unavailable"};
+    const until=opts.cutoff??Date.now();
+    const rows=book(bot).filter(e=>e.at<=until && (e.confirmedAt??e.at)<=until && visible(bot,e.ref) && (!opts.refs || opts.refs.includes(e.ref)))
+      .sort((a,b)=>b.at-a.at);
+    const related=new Set<string>();
+    const preferred=opts.refs?rows:[...rows.filter(e=>e.kind==="correction"),...rows.slice(0,20)];
+    // For older experiences use GBrain's semantic ranking. Only resolve IDs owned by this subject.
+    if(!opts.refs && opts.query && rows.length>20 && client.personalMatches){
+      const entities=new Set(rows.map(e=>e.entity));
+      const earlier=await bounded(client.personalMatches(opts.query,entities)).catch(()=>[]);
+      for(const hit of earlier){
+        const local=rows.find(e=>e.remote===hit.id && e.entity===hit.entity);
+        if(local){related.add(local.ref);if(!preferred.includes(local))preferred.push(local);}
+      }
+    }
+    const entities=[...new Set(preferred.flatMap(e=>[e.entity,...(e.parents??[]).flatMap(p=>{
+      const parent=book(bot).find(candidate=>candidate.ref===p);
+      return parent?[parent.entity]:[];
+    })]))];
+    const facts=await bounded(Promise.all(entities.map(entity=>client.personalFacts(entity)))).catch(()=>undefined);
+    if(!facts)return {items,used,status:"unavailable"};
+    const words=opts.query?.toLowerCase().match(/[a-z0-9_]{3,}/g)??[];
+    const readFact=(e:Entry)=>{
+      const fact=facts[entities.indexOf(e.entity)]?.find(f=>f.id===e.remote && f.entity===e.entity &&
+        f.visibility==="private" && f.provenance==="omb-self/"+e.ref+"/"+e.source);
+      if(!fact || !visible(bot,e.ref))return;
+      const text=original(fact.text,e.remote!);
+      return hash(text)===e.hash?text:undefined;
+    };
+    const matches=[...new Set(preferred)].flatMap(e=>{
+      if(e.parents?.some(p=>{
+        const parent=book(bot).find(row=>row.ref===p);
+        return !parent || !readFact(parent);
+      }))return [];
+      const text=readFact(e);
+      if(!text)return [];
+      const score=Number(related.has(e.ref))+words.filter(w=>text.toLowerCase().includes(w)).length;
+      return [{e,text,score}];
+    });
+    const covered=new Set<string>();
+    for(const {e,text} of matches.sort((a,b)=>Number(b.e.kind==="correction")-Number(a.e.kind==="correction") ||
+      b.score-a.score || b.e.at-a.e.at)){
+      const {ref,kind,source,at,parents,window}=e;
+      if(!opts.refs && (covered.has(ref) || parents?.some(p=>covered.has(p))))continue;
+      const item={ref,kind,source,at,parents,window,text};
+      const size=textTokens(JSON.stringify(item));
+      if(used+size>budget)continue;
+      items.push(item);
+      used+=size;
+      covered.add(ref);
+      parents?.forEach(p=>covered.add(p));
+    }
+    const status=matches.length<new Set(preferred).size?"degraded":
+      book(bot).some(e=>e.pending && !e.withdrawn)?"pending":"ready";
+    return {items,used,status};
+  }
+  // Calendar reviews consume only new primary events. A summary never becomes independent validation.
+  async function review(bot:string,now:number,zone:string,ask:(prompt:string)=>Promise<string|null>){
+    if(!enabled(bot) || !client.writable)return;
+    const open=experienceWindows(now,zone);
+    const changed=new Map<string,Entry[]>();
+    for(const e of book(bot)){
+      if(e.kind==="summary" || !visible(bot,e.ref) || e.at>=now)continue;
+      const due=experienceWindows(e.at,zone).filter(key=>!open.includes(key));
+      if(e.reviewAt && e.reviewAt<=now)due.unshift("review/"+e.reviewAt);
+      for(const key of due){
+        if(e.reviewed?.includes(key))continue;
+        const group=changed.get(key)??[];
+        group.push(e);
+        changed.set(key,group);
+      }
+    }
+    if(!changed.size)return;
+    const refs=[...new Set([...changed.values()].flat().map(e=>e.ref))].slice(0,24);
+    const batch=await read(bot,7000,{refs});
+    if(!batch.items.length)return;
+    const visibleRefs=new Set(batch.items.map(item=>item.ref));
+    const windows=[...changed].map(([key,rows])=>({key,refs:rows.map(r=>r.ref).filter(r=>visibleRefs.has(r))}))
+      .filter(w=>w.refs.length);
+    const answer=await ask([
+      "Review only your own verified experiences in these windows. Identify a useful change, counterexample, unfulfilled commitment or a question to investigate. Distinguish hypotheses from results. No new authority, no account details, no invented personal traits. Use English.",
+      "Return a JSON array with one object per window: {key, summary, reviewAt?}. Use an empty summary when nothing is worth retaining. Optional reviewAt is a future ISO timestamp to revisit a specific open issue once. No external actions.",
+      JSON.stringify({now:new Date(now),windows,originals:batch.items})].join("\n"));
+    if(!answer || !enabled(bot))return;
+    const choices=jsonPayload(answer);
+    if(!Array.isArray(choices))return;
+    for(const {key,refs:parents} of windows){
+      const item=choices.find(c=>c?.key===key);
+      if(typeof item?.summary!=="string" || !parents.every(p=>visible(bot,p)))continue;
+      const summary=item.summary.trim();
+      if(summary){
+        const result=await add(bot,{kind:"summary",at:now,window:key,parents,source:"summary/"+key+"/"+hash(parents.join()).slice(0,24),
+          text:"Review "+key+". "+summary});
+        if(!result)continue;
+      }
+      for(const e of changed.get(key)!)if(parents.includes(e.ref)){
+        (e.reviewed??=[]).push(key);
+        if(key==="review/"+e.reviewAt)delete e.reviewAt;
+        const at=typeof item.reviewAt==="string"?Date.parse(item.reviewAt):0;
+        if(at>now && !e.reviewAt && !key.startsWith("review/"))e.reviewAt=at;
+      }
+      save(bot);
+    }
+  }
+  return {add,read,visible,withdraw,flush,review};
+}
+export type AgentExperience=ReturnType<typeof agentExperience>;

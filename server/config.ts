@@ -18,7 +18,7 @@ import { anthropicKeyEnv } from "./anthropic-key-env.ts";
 import { withoutComputerEngine } from "./computer-engine-removal.ts";
 import { newBotDefaultsSchema, type NewBotDefaults } from "./new-bot-defaults.ts";
 import { replaySettings } from "./replay-settings.ts";
-import { CLI_ENGINES, type CliExecutionConfig } from "../shared/agent-cli-config.ts";
+import { CLI_ENGINES, type CliEngine, type CliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { EFFORT_LEVELS, type EffortLevel } from "../shared/wire.ts";
 import { isModelVariant, type InstanceConfigMap, type McpServerSpec, type ModelSelection } from "./contracts.ts";
 import { API_KEY_FLEET, DEFAULT_FLEET, OPENAI_API_INSTANCE, OPENROUTER_API_INSTANCE, CLAUDE_API_INSTANCE, PRODUCT_FLEET_ADDITIONS, withChatGptPlanDefaults } from "./instance-fleets.ts";
@@ -250,7 +250,8 @@ const cliTierSchema = z.strictObject({
 });
 // Preserve existing CLI tiers while ignoring obsolete provider affinity.
 const cliExecutionSchema = z.object({
-  engines: z.strictObject({ codex: cliTierSchema, agy: cliTierSchema, grokBuild: cliTierSchema.default({ normal: null, medium: null, complex: null }) }),
+  engines: z.strictObject(Object.fromEntries(CLI_ENGINES.map(engine => [engine,
+    cliTierSchema.default({normal:null, medium:null, complex:null})])) as Record<CliEngine, z.ZodDefault<typeof cliTierSchema>>),
   defaultEngine: z.enum(CLI_ENGINES).nullable().default(null),
   escalation: z.boolean(),
 });

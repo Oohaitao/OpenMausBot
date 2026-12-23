@@ -1,3 +1,4 @@
+import { isCliEngine } from "../../shared/agent-cli-config.ts";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { execFile } from "node:child_process";
@@ -55,7 +56,7 @@ export async function checkComponent(host:Host,m:Mandate,w:Work,c:RepairChange,l
     case "cli": {
       const job=m.work.findLast(a=>a.parent===parent.id && a.stage==="cli" && c.refs.includes(a.id));
       const engine=job?.native?.engine??job?.inputs?.engine??c.check.field;
-      if(engine!=="codex" && engine!=="grokBuild")return {...absent,summary:"未能核实原 CLI 引擎"};
+      if(!isCliEngine(engine))return {...absent,summary:"未能核实原 CLI 引擎"};
       const level=job?.inputs?.difficulty;
       return host.checkExecution?.(profile.agent,source,since,job?.native?.selection,engine,
         level==="medium" || level==="complex"?level:"normal")??absent;

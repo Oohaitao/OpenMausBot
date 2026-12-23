@@ -22,6 +22,7 @@ const SOURCE = "default" as const;
 const LIMIT = 20;
 // GBrain owns tokenization, chunking, multi-vector retrieval and delivery.
 // This is a transport byte limit, not an embedding or document-token limit.
+export const personalEntity = (value?:string|null) => value?.startsWith("openmausbot-self-") === true;
 export const MEMORY_BODY_BYTES = 1_000_000;
 export const MEMORY_TIMEOUT_MS = 180_000;
 export const memorySearchInput = z.object({ query: z.string().refine(v=>v.trim().length>0), entity:z.string().trim().min(1).max(160).optional() }).strict();
@@ -309,7 +310,22 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       const pages = z.array(record).parse(rows).map(pageRef).filter(page=>!layer || page.memoryLayer===layer).slice(0,LIMIT);
       return { source: SOURCE, pages };
     },
+    // Private episodes must never pass through the general knowledge API, even on an exact entity lookup.
+    async personalMatches(query:string,entities:Set<string>){
+      const result=record.parse(await call("recall",{query,limit:20,budget_tokens:1200,include_meta:true}));
+      return z.array(record).parse(result.facts).filter(r=>r.visibility==="private" &&
+        typeof r.entity_slug==="string" && personalEntity(r.entity_slug) && entities.has(r.entity_slug))
+        .map(r=>hit(r,"fact")).filter(h=>h!==null).map(h=>({entity:h.entity,id:h.id}));
+    },
+    async personalFacts(entity:string) {
+      if(!personalEntity(entity))throw new Error("invalid_subject");
+      const value=record.parse(await call("recall",{entity,limit:100,include_meta:true}));
+      if(value.facts_degraded)throw new Error("gbrain_inventory_degraded");
+      return z.array(record).parse(value.facts).filter(r=>r.entity_slug===entity && r.visibility==="private")
+        .map(r=>hit(r,"fact")).filter(item=>item!==null);
+    },
     async search(query: string, entity?:string, budgetTokens:number=WINDOW_RECALL.budget_tokens): Promise<SharedMemorySearch> {
+      if(personalEntity(entity))throw new Error("private_subject");
       // GBrain applies entity to facts only. A semantic query also returns unrelated document windows.
       const result = await call("recall", entity && query.trim() === entity
         ? { entity, limit: 20, include_meta: true }
@@ -334,7 +350,9 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         return { source: SOURCE, items, budgetTokens, budgetUsed, remoteUsed:answer.budget_used, droppedCount, budgetBasis: "TEXT_TOKENS_ESTIMATE",
           degraded: Boolean(answer.facts_degraded) };
       }
-      const items = [...answer.facts.map(value=>hit(value,"fact")), ...answer.results.map(value=>hit(value,"document"))].filter(item=>item!==null);
+      const items = [...answer.facts.map(value=>hit(value,"fact")), ...answer.results.map(value=>hit(value,"document"))]
+        .filter(item=>item!==null).filter(item=>!personalEntity(item.entity) && !personalEntity(item.slug) &&
+          !item.provenance?.startsWith("omb-self/"));
       return { source: SOURCE, items, ...(answer._meta?.access?.relaxation ? {accessRelaxation:answer._meta.access.relaxation} : {}), budgetTokens:answer.budget_tokens??budgetTokens,
         budgetUsed:answer.budget_used,droppedCount:answer.dropped_count,
         degraded:Boolean(answer.search_degraded||answer.facts_degraded),delivery:answer.delivery };
@@ -461,6 +479,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         infer_entity: false, kind: "belief", content_origin: privateFact || inferred ? "inferred" : "user_said",
         ...(privateFact ? {visibility: "private"} : inferred ? {visibility:"world"} : {}),
       };
+      if (!privateFact && personalEntity(input.entity)) throw new Error("private_subject");
       if (input.replaces) args.replaces = input.replaces;
       const response = record.parse(await call("remember", args));
       if (response.source_id !== undefined || response.sourceId !== undefined) sameSource(response);

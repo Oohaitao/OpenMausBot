@@ -34,14 +34,14 @@ it("keeps a later refutation on the reviewed hypothesis without counting it twic
     const kb=knowledgeBase(ledger,{configured:true,writable:true} as never,{tool} as unknown as Host);
     const prior={id:"first",at,work:w.id,snapshot:w.snapshot,claim:"待验证假设",uses:[],
       outcome:{status:"MARKET_ONLY",assessedAt:at+1}} as unknown as Report;
-    const review={ref:"due",result:"refuted" as const,refs:["0.focus"],reason:"新证据否定原假设"};
+    const review={ref:"due",result:"refuted" as const,refs:["0.focus"],reason:"新证据否定原假设",lesson:"The reversal invalidated the original hypothesis."};
     const v={id:"current",previous:"second",work:"next",at:at+3,snapshot:w.snapshot,
       uses:[{ref:"due",use:"adopt",reason:"对照原假设"}],assessments:[review]} as unknown as Report;
     m.work.push({...w,id:v.work,once:false});
     m.views.push(prior,{...prior,id:"second",at:at+2},v);
     m.questions.push({id:"due",event:"outcome:first",view:prior.id,text:"检查假设",at:at+1});
-    const hypothesis=await kb.publish(m,prior,"原假设");
-    const fill=await kb.publish(m,prior,"实际成交",undefined,{domain:"account",layer:"MEDIUM_TERM",sources:[prior.id,"live-1-1"]});
+    const hypothesis=await kb.publish(m,prior,"Original hypothesis");
+    const fill=await kb.publish(m,prior,"Actual fill",undefined,{domain:"account",layer:"MEDIUM_TERM",sources:[prior.id,"live-1-1"]});
     tool.mockClear();
     await kb.learn(m,{...v,assessments:[{...review,result:"inconclusive"}]},obs);
     await kb.learn(m,v,{...obs,scope:{...obs.scope,pool:"another"}});
@@ -55,8 +55,36 @@ it("keeps a later refutation on the reviewed hypothesis without counting it twic
     expect(tool).toHaveBeenCalledOnce();
     const fact=m.knowledge.at(-1)!;
     expect(fact.evidence).toMatchObject({domain:"account",layer:"MEDIUM_TERM",sources:expect.arrayContaining([prior.id,v.id,"0.focus"])});
-    expect(fact.text).toContain(review.reason);
+    expect(fact.text).toContain(review.lesson);
+    expect(fact.text).not.toContain(review.reason);
   } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+it("shares private corrections with the next agency request, excluding group destinations",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-subject-"));
+  try{
+    const {ledger,m,w,obs}=fixture(root);
+    const personal={ref:"self-1",text:"Check original timestamps.",source:"chat/turn/1",kind:"correction",at:at-10};
+    const read=vi.fn(async()=>({items:[personal],used:45,status:"ready"}));
+    const seen:Record<string,unknown>[]=[];
+    const host={experiences:{read,visible:()=>true},defaults:()=>undefined,agents:()=>[{id:"i",model:{model:"fixture"}}],
+      cli:()=>[],infer:async(_agent:string,_model:unknown,input:{messages:{content:string}[]})=>{
+        seen.push(JSON.parse(input.messages.at(-1)!.content).shown);
+        return {text:"{}"};
+      }} as unknown as Host;
+    const kb=knowledgeBase(ledger,{configured:false} as never,host);
+    const {packets}=await import("./packet.ts");
+    const {researchJobs}=await import("./research-jobs.ts");
+    const packet=packets(ledger,host,kb,researchJobs(ledger,host,kb));
+    w.state="running";
+    await packet.ask(m,w,obs);
+    expect(seen[0][personal.ref]).toEqual(personal);
+    expect(w.memoryRecallBudget?.used).toBe(45);
+    w.replyTo={account:1,chat:-1,title:"Group"};
+    await packet.ask(m,w,obs);
+    expect(seen[1][personal.ref]).toBeUndefined();
+    expect(read).toHaveBeenCalledOnce();
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
 it("uses only supplied windows in a real packet, excludes private and later sources, and rechecks a pinned revision",async()=>{
@@ -74,7 +102,9 @@ it("uses only supplied windows in a real packet, excludes private and later sour
       pageMetadata:async(path:string)=>({slug:path,updatedAt:new Date(path.endsWith("future")?at+10000:at-10000).toISOString()})};
     const kb=knowledgeBase(ledger,client as never);
     const infer=vi.fn(async(_agent:string,_model:unknown,input:{messages:{content:string}[]})=>{
+      expect(input.messages[0].content).toContain("Test role");
       const packet=JSON.parse(input.messages.at(-1)!.content);
+      expect(packet.identity).toEqual({botId:"i",version:"one"});
       const items=(Object.values(packet.shown) as RecallItem[]).filter(i=>i.external);
       const turn=infer.mock.calls.length;
       expect(packet.memory.reportRefs.sort()).toEqual([...items,...packet.memory.earlier].map(i=>i.ref).sort());
@@ -83,13 +113,13 @@ it("uses only supplied windows in a real packet, excludes private and later sour
       if(turn===3)return {text:JSON.stringify({kind:"memory_read",ref:items.find(i=>i.original)!.ref,next:true})};
       if(turn===4){
         expect(packet.memory.earlier[0].text).toBe("第一段");
-        refs.push(packet.memory.earlier[0].ref);
+        refs.splice(0,refs.length,packet.memory.earlier[0].ref);
       }
       return {text:JSON.stringify({kind:"report",action:"wait",claim:"环境不符",next:{kind:"none",reason:"单次"},
         uses:refs.map(ref=>({ref,use:"reject",reason:"流动性条件有别"}))})};
     });
     const tool=vi.fn(async()=>({status:"NO_INTENT",orders_sent:0,blockers:[]}));
-    const host={available:()=>running,defaults:()=>undefined,agents:()=>[{id:"i",model:{model:"fixture"}}],infer,tool};
+    const host={identity:()=>({botId:"i",version:"one",soul:"Test role"}),available:()=>running,defaults:()=>undefined,agents:()=>[{id:"i",model:{model:"fixture"}}],infer,tool};
     const runtime=runner(ledger,host as unknown as Host,kb,{tick:()=>{}} as never);
     runtime.start();running=true;
     try {await runtime.pump(m);}finally{runtime.stop();}
@@ -97,7 +127,7 @@ it("uses only supplied windows in a real packet, excludes private and later sour
     expect(w.state).toBe("done");
     expect(m.receipts.filter(r=>r.status==="correcting")).toHaveLength(1);
     expect(w.recall?.items.map(i=>i.text)).toEqual(["命中窗口 news","命中窗口 macro","第一段","第二段"]);
-    expect(m.views[0].uses.map(u=>u.ref).sort()).toEqual(w.recall!.items.map(i=>i.ref).sort());
+    expect(m.views[0].uses.map(u=>u.ref)).toEqual([w.recall!.items[2].ref]);
     expect(client.search).toHaveBeenCalledTimes(1);
     expect(m.knowledge).toHaveLength(0);
     const original=w.recall!.items[0];
@@ -249,7 +279,7 @@ it("promotes verified independent exit samples only within the account and inval
         executions:[{event:n,at:ms+2000,result:{status:"EXECUTED",orders:[{symbol:"BTCUSDT",side:"SELL",order:String(n),
           client:"order"+n,state:"FILLED",amount:"99",reduce:true,quantity:"1",reference:"100",average:"99",fees:{USDT:"0.1"}}]}}]};
       m.views.push(v);
-      await kb.publish(m,v,"减仓复盘 "+n,undefined,{domain:"account",layer:"MEDIUM_TERM",sources:["live-1-"+n],work:w.id});
+      await kb.publish(m,v,"Exit review "+n,undefined,{domain:"account",layer:"MEDIUM_TERM",sources:["live-1-"+n],work:w.id});
       await kb.learnExecution(m,v,n);
     }
     const longs=m.knowledge.filter(k=>k.evidence?.layer==="LONG_TERM");

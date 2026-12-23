@@ -65,6 +65,7 @@ export type MarketRule = {
 export type MarketHit = { product: string; close_at: number; available_at: number; observed: number; version?:string; evidence?:string; observations?:number[]; source?:string };
 export type Condition = {
   kind: "time" | "bar" | "price" | "condition" | "scan" | "input" | "none";
+  interval?: number;
   rule?: MarketRule;
   and?: MarketRule[];
   reason: string;
@@ -152,6 +153,7 @@ export type Report = {
   action: "wait" | "hold" | "propose" | "deliver" | "learn" | "unresolved";
   uses: EvidenceUse[];
   next: Condition;
+  reviewWindow?: {pool:string;products:string[];interval:number;bars:number;until:number;retryAt?:number;gap?:string};
   snapshot?: string;
   intent?: { id: string; pool: string; expiresAt: number; targets: Holding[]; accounts: number[] };
   risk?: Risk;
@@ -160,7 +162,7 @@ export type Report = {
   executions?: {at:number; event:number; result:Execution; reviewPending?:boolean}[];
   outcome?: Outcome;
   corrections?: {product:string;close:number;at:number;evidence:string;effect:"changed"|"same"|"unknown"}[];
-  assessments?: {ref:string;result:"supported"|"refuted"|"inconclusive";reason:string;refs:string[]}[];
+  assessments?: {ref:string;result:"supported"|"refuted"|"inconclusive";reason:string;lesson?:string;refs:string[]}[];
   signalReview?: SignalReview;
   knowledge?: string;
   learning?: {exercise:string; feedback:string; issue:string};
@@ -303,6 +305,7 @@ export type Work = {
   native?: NativeJob;
   dependencies?: string[];
   recall?: WorkRecall;
+  experienceRefs?:string[];
   memoryRecallBudget?: {epoch:number;used:number;ceiling:number};
   researchMode?: "list" | "discovery" | "specific";
   wakeScope?: MarketContext;

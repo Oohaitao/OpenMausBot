@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CLI_ENGINES, CLI_DIFFICULTIES, cliEngineForDriver, normalizeCliExecutionConfig, type CliExecutionConfig, type CliEngine, type CliDifficulty } from "../../shared/agent-cli-config";
+import { CLI_PLATFORMS, CLI_ENGINES, CLI_DIFFICULTIES, cliEngineForDriver, normalizeCliExecutionConfig, type CliExecutionConfig, type CliEngine, type CliDifficulty } from "../../shared/agent-cli-config";
 import { offeredEffortLevels, type ModelSelection } from "../../shared/wire";
 import { api, type ConfigStatus } from "@/state/store";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -7,7 +7,6 @@ import { SettingsGroup, SettingsRows, SettingRow, Switch } from "./SettingsPrimi
 import { Select } from "./Select";
 import { effortLabel } from "./ModelPicker";
 
-const names = { codex: "Codex CLI", agy: "Antigravity CLI", grokBuild: "Grok Build" };
 const tiers = { normal: "普通任务", medium: "中等任务", complex: "复杂任务" };
 
 export function CliExecutionSettings() {
@@ -42,7 +41,7 @@ export function CliExecutionSettings() {
       const choices = instances.flatMap(instance => instance.models.options.filter(m => !m.orgBlocked && !m.needsCliUpdate && !instance.policy && !instance.modelsUnconfirmed && !instance.modelsUnreadable && instance.snapshot.state === "available" && instance.snapshot.authenticated !== false)
         .map(model => ({ instance, model, key: JSON.stringify([instance.instanceId, model.id]) })));
       return <SettingsRows key={engine}>
-        <SettingRow title={names[engine]} subtitle={instances.map(i => i.displayName + (i.snapshot.version ? " · " + i.snapshot.version : "") + (i.snapshot.state !== "available" ? " · 不可用" : i.modelsUnconfirmed || i.modelsUnreadable ? " · 目录待确认" : i.snapshot.authenticated === false ? " · 未登录" : "")).join(" / ") || "未接入"}>
+        <SettingRow title={CLI_PLATFORMS[engine].label} subtitle={instances.map(i => i.displayName + (i.snapshot.version ? " · " + i.snapshot.version : "") + (i.snapshot.state !== "available" ? " · 不可用" : i.modelsUnconfirmed || i.modelsUnreadable ? " · 目录待确认" : i.snapshot.authenticated === false ? " · 未登录" : "")).join(" / ") || "未接入"}>
           <button type="button" className="text-[13px] text-ink-secondary hover:text-ink" disabled={busy || !instances.length} onClick={() => void refresh(engine)}>刷新模型</button>
         </SettingRow>
         {CLI_DIFFICULTIES.map(tier => {
@@ -60,7 +59,7 @@ export function CliExecutionSettings() {
           const strengths = [...variants.map(v => ({ key: "v:" + v.id, label: v.label })), ...efforts.map(e => ({ key: "e:" + e, label: effortLabel(e) }))];
           return <SettingRow key={tier} title={tiers[tier]} subtitle={selection && !selected ? awaitingCatalog ? "正在确认模型目录，保留已保存配置" : "所保存模型当前不可用，请重新选择" : undefined}>
             <div className="flex min-w-0 max-w-full flex-wrap justify-end gap-1">
-              <Select size="sm" aria-label={names[engine] + tiers[tier] + "模型"} value={key} disabled={busy} onChange={e => {
+              <Select size="sm" aria-label={CLI_PLATFORMS[engine].label + tiers[tier] + "模型"} value={key} disabled={busy} onChange={e => {
                 const next = choices.find(c => c.key === e.target.value);
                 update(engine, tier, next ? { instanceId: next.instance.instanceId, model: next.model.id } : null);
               }}>
@@ -68,7 +67,7 @@ export function CliExecutionSettings() {
                 {selection && !selected && <option value={key} disabled>{selection.model}（{unavailableLabel}）</option>}
                 {choices.map(c => <option key={c.key} value={c.key}>{c.model.label}{instances.length > 1 ? " · " + c.instance.displayName : ""}</option>)}
               </Select>
-              <Select size="sm" aria-label={names[engine] + tiers[tier] + "思考强度"} value={strength} disabled={busy || !selected} onChange={e => {
+              <Select size="sm" aria-label={CLI_PLATFORMS[engine].label + tiers[tier] + "思考强度"} value={strength} disabled={busy || !selected} onChange={e => {
                 if (!selection) return;
                 const next: ModelSelection = { instanceId: selection.instanceId, model: selection.model };
                 const variant = variants.find(v => "v:" + v.id === e.target.value);
@@ -91,7 +90,7 @@ export function CliExecutionSettings() {
         <Select aria-label="默认执行工具" size="sm" value={value.defaultEngine ?? ""} disabled={busy}
           onChange={event => change({ ...value, defaultEngine: (event.target.value as CliEngine) || null })}>
           <option value="">每次由任务指定</option>
-          {CLI_ENGINES.map(e => <option key={e} value={e}>{names[e]}</option>)}
+          {CLI_ENGINES.map(e => <option key={e} value={e}>{CLI_PLATFORMS[e].label}</option>)}
         </Select>
       </SettingRow>
       <SettingRow title="允许同一工具按难度升级"><Switch checked={value.escalation} disabled={busy} onClick={() => change({ ...value, escalation: !value.escalation })} /></SettingRow>

@@ -1,3 +1,4 @@
+import {isEnglishMemory} from "../memory-language.ts";
 import { createHash } from "node:crypto";
 import type { Knowledge, Mandate, MemoryEvidence, Observation, Report, Work } from "../../shared/agency.ts";
 import type { createSharedMemory } from "../shared-memory.ts";
@@ -63,6 +64,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
   }
 
   async function publish(m: Mandate, v: Report, text: string, replacing?: Knowledge, proof?:MemoryEvidence) {
+    if(!isEnglishMemory(text))throw new Error("请将新增记忆正文整理成英文，原始证据保持原文");
     const evidence=proof??(m.domain==="investment" && host?{domain:"account" as const,layer:"MEDIUM_TERM" as const,
       sources:[v.id,...v.uses.map(u=>u.ref)],work:v.work}:undefined);
     const shared=evidence?.domain==="shared";
@@ -157,7 +159,8 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
         !review.refs.some(r=>r!==ref && r!==review.ref))continue;
       const method="refuted:"+ref;
       if(m.knowledge.some(k=>k.evidence?.method===method || k.id===prior.knowledge && k.withdrawn))continue;
-      await rememberLesson(m,v,{text:"原假设被证伪 · "+prior.claim+"。反证 · "+review.reason,
+      await rememberLesson(m,v,{text:"Hypothesis "+ref+" was refuted by assessment "+v.id+". Check the original claim and counterevidence before reuse. "+
+          (review.lesson && isEnglishMemory(review.lesson)?review.lesson:"Evidence "+evidence),
         evidence:{domain:"account",layer:"MEDIUM_TERM",work:v.work,method,interval:original.scope.interval,
           sources:[ref,v.id,evidence,...review.refs],signals:prior.signalReview?.rows.map(r=>r.trigger)}}).catch(()=>undefined);
     }
@@ -179,7 +182,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     }
     await publish(m,v,v.finding,undefined,{domain:"account",layer:"MEDIUM_TERM",work:w.id,method,
       market:topic?.asset.split("/")[0]??obs.instruments[0]?.product.market,interval:obs.scope.interval,
-      sources:[v.id,...v.uses.map(u=>u.ref)],boundary:topic?.invalidation??v.invalidation});
+      sources:[v.id,...v.uses.map(u=>u.ref)],boundary:"See the original invalidation criteria in view "+v.id});
   }
   async function learnExecution(m:Mandate,v:Report,event:number) {
     for(const lesson of executionLessons(ledger,m,v,event,candidatesFor(m)))await rememberLesson(m,v,lesson);

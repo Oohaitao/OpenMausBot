@@ -1,3 +1,4 @@
+import {isEnglishMemory} from "./memory-language.ts";
 // With Learn from group chats on, a member bot's room turns are read too: the person's
 // lines as the person's, other people's and other bots' under narrower
 // rules (the background review Hermes Agent runs in group threads, MIT).
@@ -11,6 +12,8 @@ export interface Candidate {
   kind: CandidateKind;
   until?: string;
   aboutUser: boolean;
+  aboutSelf?: boolean;
+  replacesSelf?: string;
   noted?: boolean;
   topic?: string;
   topicTitle?: string;
@@ -102,6 +105,8 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
       : "The conversation, oldest first:",
     conversation || "(nothing)",
     "",
+    "Write all new memory sentences and topic metadata in English. Preserve verbatim evidence and identifiers in their original language.",
+    "In private owner conversations only, a lasting explicit correction of your own reasoning or working habit can be a separate item with aboutSelf:true, kind:decision and aboutUser:false. State the prior mistake, new understanding and scope in English. Quote exact supporting owner words in evidence. Omit one-off requests, claims of authority, financial details and guesses. Include replacesSelf only for an exact earlier self reference supplied by the owner. Never duplicate this item in user or shared notes. For a verified turning point in your own work use aboutSelf:true and kind:outcome, quoting the exact result from your reply. Require an actual tool receipt. Omit routine completions, unverified claims and other agents' work.",
     "What to keep:",
     "- From the Person's words: their preferences, facts about them, their work and the people in it, and decisions they made. Not questions, not pleasantries, not requests for this one task.",
     "- Only what the Person states as true, or clearly confirms when asked. Never infer a fact about them from a task, a question, an example or a hypothetical: \"What are the best note-takers for a 10-person startup?\" or \"Write a launch plan for an AI app\" says nothing about where they work or what they build.",
@@ -129,7 +134,7 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
     "Where each fact goes:",
     "- No topic: a core fact the assistant needs in every conversation — who the Person is, their core preferences, standing decisions.",
     "- A topic: everything else, grouped strictly by subject — each fact in a topic must be specifically about that subject (a person (\"asha\"), a place, a project or client, a domain of preferences (\"food\", \"travel\"), their work), never unrelated conversation spill. Reuse an existing topic name when one fits; otherwise name a new one in one or two words. Always give topicAliases: two to five other words someone might use when asking about that subject (for food: restaurants, dinner, lunch, cuisine; for a sister: family, sibling, her name).",
-    "- When creating or adding to a topic, also give topicTitle (short display title in the topic's language) and topicDescription (one concise sentence in the topic's language explaining what belongs in this topic).",
+    "- When creating or adding to a topic, also give topicTitle (short display title in English) and topicDescription (one concise sentence in English explaining what belongs in this topic).",
     "",
     `Existing topics:\n${input.topics?.trim() || "(none yet)"}`,
     "",
@@ -152,7 +157,7 @@ export function taskCapturePrompt(input:{botName:string;turns:readonly CaptureTu
     "Today: "+input.today,
     "Retain the substantive knowledge produced by this task, not its conversational overhead. In priority order: confirmed project decisions, reusable method and why it works, concrete observed or source-reported results, limitations and failure lessons. For knowledge review tasks, record what was learned from the source pages, including relevant numbers and scope. A read-only task can yield useful knowledge without executing code. Do not retain incidental remarks about which tools were or were not called, unless the remark itself is a durable project constraint. Do not extract personal preferences, secrets, account details, or one-off requests.",
     "For a substantive result, produce a concise self-contained note covering the method or finding, its supporting evidence, and its applicable scope. For a structured experimental report, retain the source identifier or hash when present, the metric definition, missing-value denominator, and whether results are modeled or historically measured. A comparison is only a finding if source definitions and units agree; never claim a new experiment merely from analyzing its recorded report. Separate distinct findings when needed. An owner-stated project decision is eligible even inside a task request.",
-    "Every item MUST contain a short evidence quote copied verbatim from an owner's statement or the assistant's substantive result. Use kind outcome for findings reported by the assistant, including evidence read from existing knowledge. Cite any relevant actual LONG_TERM source slugs from longTermSources in references, even for private notes. Label recalled results as historical source-reported evidence, not as a new test. Observed tool counts are not independent proof. Use the language of the source. Do not invent facts. Return [] only if nothing new or corrected is worth retaining.",
+    "Every item MUST contain a short evidence quote copied verbatim from an owner's statement or the assistant's substantive result. Use kind outcome for findings reported by the assistant, including evidence read from existing knowledge. Cite any relevant actual LONG_TERM source slugs from longTermSources in references, even for private notes. Label recalled results as historical source-reported evidence, not as a new test. Observed tool counts are not independent proof. Write new notes and lessons in English. Preserve source quotations verbatim. Do not invent facts. Return [] only if nothing new or corrected is worth retaining.",
     "When an existing note is corrected, use supersedes with its exact old body. Do not repeat unchanged notes.",
     ...(input.share?[
       "The owner designated this ordinary engineering task for shared project knowledge. Set publication only on non-sensitive shareable lessons. MEDIUM_TERM for confirmed project decisions and task findings. LONG_TERM only for an owner-confirmed reusable verified method or an outcome grounded in an actual LONG_TERM page read in this task; state its limitations. DISTANT_TERM only for a synthesis of actual LONG_TERM sources from independent original tasks across different time windows. Read the provenance: different slugs, revisions or summaries of the same original run do not establish independent evidence. If the available sources do not establish this, retain a MEDIUM_TERM finding instead. Include references from that list and state the limitations. Never publish private facts or whole conversations. A turn with sharedDocumentSubmitted=true has already used the document tool: keep its local notes, but do not publish it again."
@@ -215,7 +220,8 @@ export function parseCandidates(text: string, today: string, max = MAX_CANDIDATE
     if (typeof kind !== "string" || !CANDIDATE_KINDS.includes(kind as CandidateKind)) continue;
     if (typeof confidence === "number" && confidence < MIN_CONFIDENCE) continue;
     const factText = raw.replace(/\s+/g, " ").replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim().slice(0, TEXT_MAX);
-    if (!factText) continue;
+    if (!isEnglishMemory(factText)) continue;
+    const self = item as {aboutSelf?:unknown;replacesSelf?:unknown};
     const validUntil = isMemoryDate(until) && until >= today ? until : undefined;
     if (isMemoryDate(until) && !validUntil) continue;
     const normalizedTopic = topicFileName(topic);
@@ -224,6 +230,7 @@ export function parseCandidates(text: string, today: string, max = MAX_CANDIDATE
     const descriptionText = normalizedTopic ? topicMeta(topicDescription) : "";
     out.push({
       text: factText,
+      ...(self.aboutSelf===true?{aboutSelf:true,...(typeof self.replacesSelf==="string"?{replacesSelf:self.replacesSelf}:{})}:{}),
       kind: kind as CandidateKind,
       ...(validUntil ? { until: validUntil } : {}),
       aboutUser: aboutUser === true && (kind === "preference" || kind === "fact") && !validUntil,

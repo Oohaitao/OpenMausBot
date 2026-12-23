@@ -2,7 +2,7 @@
 
 [接手约定](../AGENTS.md) · [历史基线](INVESTMENT_AUTONOMY_UPGRADE.md#s03) · [实施清单](INVESTMENT_AUTONOMY_UPGRADE.md#delivery) · [验收标准](INVESTMENT_AUTONOMY_UPGRADE.md#acceptance)
 
-**[最新实施及业务证据见第 4 至 6 节](#current)**
+**[Home delivery and remaining evidence, 24 December 2026](#subject-release)**
 
 **截至 2026-12-22 的升级前记录**　以下取自两次 Home 审查及仓库历史交付记录。此次发布只整理文档，新一轮代码、部署、自然业务和跨任务效果均未验收。表中数字只描述对应样本，不能推断当前账户状态。
 
@@ -213,3 +213,20 @@
 | 07 跨任务改善 | **未达 L4**。已经在真实判断里使用其他角色的共享教训，并有可复核的开销对照。本次召回和引用修正由开发完成，不能归功于 AI 自主进化 | 后续独立工作比较证据质量、工具往返、错误复发、总成本及本人干预。没有完整用量时不推断费用节省 |
 
 接手时先核对 [当前任务](INVESTMENT_AUTONOMY_UPGRADE.md#handover)、运行版本和本页尚缺的证据。临时方法、核验样本与真实业务分开，本人无需为验收反复手动触发任务。
+
+<a id="subject-release"></a>
+
+## 7  Agent identity and feedback on Home · 2026-12-24 Singapore time
+
+Baseline `f9168095f8`. P0-01 through P0-05 and the initial calendar review path in P1-01. Development, verification and release were performed in `/agent/OpenMausBot`. The active investment mandate stayed at revision 3 with its explicit observation restriction. At the deployment boundary there were 115 decisions. No historical replay, production model probe, real order or test memory write was used.
+
+| Change | Evidence and limits |
+|---|---|
+| Same agent across entry points | The four English profiles updated four existing records with zero creations and deletions. The live records and SOUL mirrors matched the repository. Hash checks preserved the original IDs, threads, selected models, settings and mandate revisions. Agency requests record the bot ID, SOUL version and actual prompt. |
+| Private experiences | GBrain holds confirmed English bodies. Local receipts identify the subject, epoch, source, content hash, pending requests and withdrawals. Owner statements stay verbatim in the source. Native capture, agency recall, restricted group access, reference validation and withdrawal propagation were exercised with isolated records. Home returned four successful private inventory queries with zero current-epoch self episodes. Production write and recall across two real conversations remain unverified. |
+| Feedback | A frozen scan horizon can settle from closed market data without a model request. A default scan records the first later close as market evidence. No retrospective forecast or fill is inferred. Separate 180 s and 900 s monitors, missing secondary evidence and repeated settlement were checked in isolation. Background memories may be omitted. Material decisions still require their source and reason. |
+| Personal review | Existing upkeep offers changed primary experiences to the selected memory engine by local day, Monday week, month, quarter and year. A review may request one later reconsideration. Empty windows need no model. A calendar test covers the Singapore year boundary. Independent behavioral improvement, real calendar summaries and the effect of decay remain unmeasured. No global GBrain decay setting was changed. |
+| Execution | The shared CLI directory drives configuration, selection, dispatch and recovery. Codex, Antigravity and Grok Build each had three configured tiers. The Antigravity native capability condition was tested with controlled snapshots. No CLI task was launched to claim end-to-end readiness. |
+| Home release | 178 Vitest checks across 12 files and seven news publication checks passed. `pnpm build` and `pnpm build:server` succeeded. The host restarted at 03:13:04 SGT and the news worker at 03:13:03 SGT. Release trees and the worker module matched the build. Local HTTP responses were 200 for `/`, `/agents` and `/trade`. The existing automatic computer selection was left intact. |
+
+Next evidence should come from a natural owner correction and an independent subsequent task. Verify the exact source, retrieval after restart, applicability, a reasoned refusal when out of scope, revocation and measurable differences in behavior. Keep confidential records on Home. P1 cross-model transfer, independent method gains, incident recovery and P2 efficiency claims remain open.

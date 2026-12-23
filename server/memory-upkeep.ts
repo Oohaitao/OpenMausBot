@@ -62,6 +62,9 @@ export function upkeepEnabled(bot: Pick<UpkeepBot, "memoryUpkeep" | "memoryEnabl
 }
 
 export interface UpkeepDeps {
+  experiences?:import("./agent-experience.ts").AgentExperience;
+  timeZone?:()=>string;
+  privateOwner?:(botId:string,threadId:string)=>boolean;
   bots: () => readonly UpkeepBot[];
   bot: (id: string) => UpkeepBot | undefined;
   engine: (botId: string) => UpkeepEngine | null;
@@ -525,7 +528,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       const conversation = conversations[0]!;
       const threadId = conversation.threadId;
       const source = deps.sourceLabel(id, threadId) + " (task capture)";
-      const candidates = parseCandidates(answer,today).filter(candidate =>
+      const candidates = parseCandidates(answer,today).filter(candidate => !candidate.aboutSelf &&
         !isForgotten(candidate.text) && statedInTaskConversation(candidate,conversation.turns));
       const known=new Set(conversation.turns.flatMap(turn=>turn.longTermSources??[]));
       const knownRefs=(candidate:Candidate)=>[...new Set((candidate.references??[]).map(ref=>{
@@ -586,7 +589,21 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return report;
     }
     const skillTexts = deps.skillTexts?.(id) ?? [];
-    const filed = attribute(parseCandidates(answer, today, captureItemLimit(conversations.length)), conversations, still).flatMap((item) => {
+    const attributed=attribute(parseCandidates(answer, today, captureItemLimit(conversations.length)), conversations, still);
+    for(const {candidate,at} of attributed){
+      if(!candidate.aboutSelf || candidate.aboutUser || candidate.until || !["decision","outcome"].includes(candidate.kind) ||
+        !deps.experiences || isForgotten(candidate.text))continue;
+      const {threadId,turns}=conversations[at]!;
+      if(!deps.privateOwner?.(id,threadId) || (conversations.length>1 && candidate.from!==at+1))continue;
+      const turn=turns.find(t=>t.owner===true && !t.room && t.turnId && t.sourceAt && t.sourceAt>=memoryStartMs &&
+        (candidate.kind==="outcome"?statedInTaskConversation(candidate,[{...t,person:""}]):statedInConversation(candidate,[t],false)) &&
+        (!candidate.replacesSelf || t.person.includes(candidate.replacesSelf)));
+      if(!turn || !upkeepEnabled(deps.bot(id)) || cancelled(started))continue;
+      const proof=createHash("sha256").update(candidate.evidence!).digest("hex").slice(0,16);
+      await deps.experiences.add(id,{kind:candidate.kind==="outcome"?"experience":"correction",text:candidate.text,at:turn.sourceAt!,
+        source:"chat/"+threadId+"/"+turn.turnId+"/"+proof,replaces:candidate.replacesSelf});
+    }
+    const filed = attributed.filter(item=>!item.candidate.aboutSelf).flatMap((item) => {
       const turns = conversations[item.at]!.turns;
       if (isForgotten(item.candidate.text) || !statedInConversation(item.candidate, turns, false)) return [];
       if (item.candidate.kind === "preference" && heldBySkill([item.candidate.evidence ?? "", item.candidate.text], skillTexts)) return [];
@@ -994,6 +1011,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       for (const bot of deps.bots()) {
         if (cancelled(started)) return;
         if (!upkeepEnabled(bot) || deps.busy(bot.id)) continue;
+        if(deps.experiences)await deps.experiences.flush(bot.id).catch(()=>log("Pending personal memory receipt for "+bot.id));
         const pending=loaded().bots[bot.id]?.pendingKnowledge;
         if(pending?.length && deps.publicationReceipt){
           const remaining:typeof pending=[];
@@ -1014,6 +1032,14 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         if (due(bot.id)) {
           try {
             await tidy(bot.id);
+            if(deps.experiences && !cancelled(started) && !deps.busy(bot.id)){
+              await deps.experiences.review(bot.id,now().getTime(),deps.timeZone?.()??"Asia/Singapore",async prompt=>{
+                const engine=deps.engine(bot.id);
+                if(!engine?.generateText || cancelled(started))return null;
+                const answer=await ask(bot.id,engine,prompt,DREAM_TIMEOUT_MS);
+                return cancelled(started) || !upkeepEnabled(deps.bot(bot.id))?null:answer;
+              });
+            }
           } catch (error) {
             log(`memory upkeep: tidy failed for ${bot.id}: ${(error as Error).message}`);
           }

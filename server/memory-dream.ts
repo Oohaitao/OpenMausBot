@@ -1,3 +1,4 @@
+import {isEnglishMemory} from "./memory-language.ts";
 // The DREAM step: one call that reads a bot's recent chats together, so it can notice what only shows across them
 // (after the Dreams of Claude Managed Agents, which does the same over hosted sessions). Capture reads one chat at a
 // time and tidy reads only the notebook; a dream keeps nothing a single chat could have told it.
@@ -126,6 +127,7 @@ export function dreamPrompt(input: {
     "",
     "Your job is to notice what only shows when the conversations are read together. Another step already keeps single facts from one conversation, so never repeat that work.",
     "",
+    "Write all new facts, ideas and summaries in English. Copy evidence verbatim in its source language.",
     "learned: a lasting pattern about the Person that shows in at least two conversations:",
     "- how they like answers in general, across their tasks (length, tone), shown by what they asked for, accepted or kept correcting; never the format, sections, order or required fields of one kind of task (a recap's layout, a report's sections): those are task rules the assistant keeps in that task's skill;",
     "- how they work: when and on what, recurring tasks and requests, the people and projects that keep coming up;",
@@ -195,7 +197,7 @@ export function parseDream(text: string, conversations: number, notebookLines: n
     const { text: raw, from, evidence, aboutUser, topic, topicAliases, confidence } = item as Record<string, unknown>;
     const body = sentence(raw);
     const sources = cited(from, conversations, DREAM_MIN_CONVERSATIONS);
-    if (!body || !sources || typeof confidence !== "number" || !(confidence >= DREAM_MIN_CONFIDENCE)) continue;
+    if (!body || !isEnglishMemory(body) || !sources || typeof confidence !== "number" || !(confidence >= DREAM_MIN_CONFIDENCE)) continue;
     const file = topicFileName(topic);
     const aliases = Array.isArray(topicAliases)
       ? topicAliases.filter((a): a is string => typeof a === "string").map((a) => a.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 40)).filter(Boolean).slice(0, 8)
@@ -209,7 +211,7 @@ export function parseDream(text: string, conversations: number, notebookLines: n
     const { line, now, from, evidence } = item as Record<string, unknown>;
     const body = sentence(now);
     const sources = cited(from, conversations, 1);
-    if (!Number.isInteger(line) || (line as number) < 0 || (line as number) >= Math.min(notebookLines, NOTEBOOK_LINES) || lines.has(line as number) || !body || !sources) continue;
+    if (!Number.isInteger(line) || (line as number) < 0 || (line as number) >= Math.min(notebookLines, NOTEBOOK_LINES) || lines.has(line as number) || !body || !isEnglishMemory(body) || !sources) continue;
     lines.add(line as number);
     outdated.push({ line: line as number, now: body, from: sources, ...(Array.isArray(evidence) && evidence.every((q) => typeof q === "string") ? { evidence } : {}) });
   }
@@ -219,7 +221,7 @@ export function parseDream(text: string, conversations: number, notebookLines: n
     const { text: raw, from } = item as Record<string, unknown>;
     const body = sentence(raw);
     const sources = cited(from, conversations, DREAM_MIN_CONVERSATIONS);
-    if (body && sources) ideas.push({ text: body, from: sources });
+    if (body && isEnglishMemory(body) && sources) ideas.push({ text: body, from: sources });
   }
   return { learned, outdated, ideas };
 }

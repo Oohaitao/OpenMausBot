@@ -1,10 +1,11 @@
+import {standingIdentity} from "../bot-folder.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import { professionalFailure } from "../drivers/openai-professional.ts";
 import type { createTelegramHost } from "../host/telegram-host.ts";
 import type { createSkillBurgerRuns } from "../skill-burger/runs.ts";
 import type { BotRecord } from "../store.ts";
 import type { UsageRow } from "../usage-ledger.ts";
-import { executionOnly } from "../../shared/agent-cli-config.ts";
+import { CLI_ENGINES, CLI_DIFFICULTIES, executionOnly } from "../../shared/agent-cli-config.ts";
 
 import { resolveExecutionPlan, type ExecutionIntent } from "../agent-execution.ts";
 import { requestQuantEngine } from "../routes/quant.ts";
@@ -52,12 +53,16 @@ export function investmentRuntime(deps:Runtime) {
     return plan;
   }
   const host:Omit<Host,"defaults">={
+    identity(id) {
+      const bot=store.bot(id);
+      return bot && !bot.hidden && !bot.movedTo?standingIdentity(bot):undefined;
+    },
     native: nativeExecution({...deps,plan:planInvestmentExecution,delegatePlan}),
     cli:(agent,difficulty)=> {
       const bot=agent?store.bot(agent):store.bots.find(b=>!b.hidden && !b.movedTo && !b.home);
       if(!bot)return [];
-      const tiers=difficulty?[difficulty]:["normal","medium","complex"] as const;
-      return (["codex","grokBuild"] as const).filter(engine=>tiers.some(level=>
+      const tiers=difficulty?[difficulty]:CLI_DIFFICULTIES;
+      return CLI_ENGINES.filter(engine=>tiers.some(level=>
         planInvestmentExecution(bot,{needsCode:true,taskType:"quantitative_research",engine,difficulty:level}).engine===engine));
     },
     async checkExecution(agent,source,_since,selection,engine,difficulty="normal") {

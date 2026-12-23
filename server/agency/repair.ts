@@ -1,3 +1,4 @@
+import { isCliEngine } from "../../shared/agent-cli-config.ts";
 import { z } from "zod";
 import { faultKey, hostScope, incidentKey, noteIncident, repairOutcome, threadIssue, threadOutcome,
   type HostIncident, type HostIssues } from "../host/repair-coordination.ts";
@@ -117,9 +118,9 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
     if(source==="strategies")throw new Error("策略库为空不能证明系统发生故障，请引用可核实的业务原件");
     if(isComponent(source)){
       if(!componentServices[source].includes(spec.service))throw new Error("修复范围与受管组件不匹配");
-      if(source==="cli" && !["codex","grokBuild"].includes(spec.check.field??"") &&
+      if(source==="cli" && !isCliEngine(spec.check.field) &&
         !m.work.some(a=>a.parent===parent.id && a.stage==="cli" && spec.refs.includes(a.id) && (a.native?.engine || a.inputs?.engine)))
-        throw new Error("请引用原 CLI 工作，或说明需要核实的 codex / grokBuild");
+        throw new Error("请引用原 CLI 工作，或说明需要核实的 CLI 引擎标识");
     } else if(spec.service==="gbrain" || source!=="catalog" && source!=="capital" && (!product || !scope.products.includes(product) || !scope.include.includes(source)))
       throw new Error("请给出原委托已观察的产品和数据源作为修复依据");
     // 同一修复可以影响多个问题。各自保留原件，只有首次发现的工作可以请示和委派。

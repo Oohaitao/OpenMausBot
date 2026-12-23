@@ -8,7 +8,7 @@ import {marketWakes} from "./market-wakes.ts";
 import {changedPremise,formalWork} from "./live.ts";
 import {normalizePlan,prepareMonitors,preparePlan} from "./planning.ts";
 import {factorWindows,focusEvidence,parseAction,workContext} from "./reasoning.ts";
-import {reviewRevisions} from "./outcome.ts";
+import {reviewRevisions,recordReview} from "./outcome.ts";
 import {efficiency,efficiencyAdvice} from "./efficiency.ts";
 import {historicalEvidence} from "./telegram-evidence.ts";
 import {discoveryEvents} from "./packet.ts";
@@ -97,6 +97,31 @@ it("keeps an existing watch without creating another job or an owner request whe
   expect(m.work).toHaveLength(2);
   expect(m.work[1].state).toBe("waiting");
   expect(()=>prepareMonitors(m,w,{...plan,next:{...plan.next,deadline:Date.now()+60000}},obs)).toThrow(/指定时点/);
+});
+
+it("preserves the requested monitor interval and settles a frozen scan window without another model call",()=>{
+  const m=active(),w=m.work[0],obs={...observed(),id:"main"};
+  const extra={...obs,id:"fast",origin:obs.id,scope:{...scope,interval:180}} as Observation;
+  const price={kind:"price",product:"BTC",price:45000,direction:"above",reason:"Test close"};
+  const plan=parseAction(JSON.stringify({kind:"report",claim:"Test a close",action:"wait",reviewBars:2,
+    next:{kind:"scan",reason:"Market context"},monitors:[{condition:price},{condition:{...price,interval:180}}]}));
+  if(plan.kind!=="report")throw new Error("expected report");
+  expect(()=>prepareMonitors(m,w,plan,obs)).toThrow(/180/);
+  prepareMonitors(m,w,plan,obs,[extra])("v",3000000);
+  expect(m.work.slice(1).map(item=>item.wakeScope?.interval)).toEqual([900,180]);
+  const view={id:"v",at:3000000,work:w.id,snapshot:"main",next:plan.next,
+    reviewWindow:{...scope,bars:2,until:4500}} as unknown as Mandate["views"][number];
+  m.views.push(view);
+  const store={read:()=>obs} as never;
+  const next=observed();
+  next.as_of=4500;
+  next.instruments[0].data.bars=[3600,4500].map(close_at=>({t:close_at-900,close_at,available_at:close_at,c:45500})) as never;
+  recordReview(m,store,{...next,as_of:4499});
+  expect(view.outcome).toBeUndefined();
+  recordReview(m,store,next);
+  recordReview(m,store,next);
+  expect(m.questions.filter(q=>q.view===view.id)).toHaveLength(1);
+  expect(view.outcome?.findings[0]).toMatchObject({state:"MARKET_ONLY",observations:2,realizedReturn:null});
 });
 
 it("links a new topic, its conditions and an independent research-only review on the first turn",()=>{

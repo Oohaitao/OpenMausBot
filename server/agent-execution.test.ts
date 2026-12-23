@@ -63,6 +63,10 @@ it("keeps investment API selection separate from delegation through the assistan
   expect(host.models().map(m => m.model)).toEqual([grok.model, gpt.model, gemini.model]);
   const [owner, news, code, paused] = host.agents();
   expect(owner.model).toEqual(gpt);
+  expect(host.cli!(owner.id,"normal")).toEqual(["codex","agy"]);
+  deps.snapshots.set("agy",{state:"available",authenticated:true});
+  expect(host.cli!(owner.id,"normal")).toEqual(["codex"]);
+  deps.snapshots.set("agy",{state:"available",authenticated:true,nativeCli:true});
   expect(news.model).toBeUndefined();
   expect([news.canDelegate, code.canDelegate, paused.canDelegate]).toEqual([true, false, false]);
   const input = { model: gpt.model, messages: [], responseSchema: {}, outputReserveTokens: 50, outputTokenParameter: "max_tokens" as const };
