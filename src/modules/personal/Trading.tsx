@@ -290,10 +290,10 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
       <a href={"#"+active.id+"?tab=work"}>待处理 {health?.pending??0} · 未决问题 {active.questions}</a>
     </div>}
     {info?.enabled && liveConflicts.length>0 && active && <div role="alert" className="tx-card om-alert">
-      <strong>账户已授权，本委托仍只观察</strong>
+      <strong>第 {active.current.version} 版仅观察 · 修改目标不会解除原限制</strong>
       {liveConflicts.map((line,i)=><p key={i}>{line}</p>)}
       <div className="om-actions">
-        <a href={"#"+active.id+"?edit=1"}>修订委托与约束 <ArrowUpRight/></a>
+        <a href={"#"+active.id+"?edit=1"}>查看限制并修订 <ArrowUpRight/></a>
 
       </div>
     </div>}

@@ -134,7 +134,7 @@ export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
     {errorBox}
     {sheet==="settings"?<>
       <Defaults desk={desk} busy={busy} save={async data=>{await send("defaults",data);}}/></>:
-      <Edit desk={desk} draft={draft} m={record} once={sheet==="once"} busy={busy} save={async data=>{
+      <Edit key={sheet+(record?.id??"")} desk={desk} draft={draft} m={record} once={sheet==="once"} busy={busy} save={async data=>{
         if(sheet==="create"){
           const result=await send<{id:string}>("mandates",data);
           if(result)location.hash=result.id;
@@ -146,7 +146,7 @@ export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
             context:draft?.evidenceProducts?undefined:data.profile.market,evidenceProducts:draft?.evidenceProducts,
             view:draft?.existing?.latest?.id??view,override:data.override});
           if(result)location.hash=target.id+"?tab=work&work="+result.work;
-        } else await act({action:"revise",text:data.text,profile:data.profile,override:data.override});
+        } else await act({action:"revise",text:data.text,profile:data.profile,override:data.override,version:data.version,useAccount:data.useAccount});
       }}/>}
   </Sheet>}</div></LiveProvider>;
 }

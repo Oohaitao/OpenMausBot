@@ -36,6 +36,8 @@ export const styles = ["steady","balanced","aggressive"] as const;
 export type InvestmentStyle = typeof styles[number];
 export const styleNames = {steady:"稳健", balanced:"平衡", aggressive:"激进"} as const;
 export type Profile = {
+  /** Derived when the owner creates or revises a mandate. Never accepted from a model. */
+  executionPolicy?: "observe"|"account";
   style?: InvestmentStyle;
   goal: string;
   agent: string;
@@ -451,13 +453,40 @@ export type Observation = {
 export type AgentChoice = { id: string; name: string; model?: ModelSelection; thread?: string; selectedModel?: string; canDelegate: boolean };
 
 // 只从本人目标和约束识别限制。角色里的条件说明不能授予或取消账户权限。
-const READ_ONLY_RESTRICTION_RE = /只读(?:观察|模式)?|(?:只|仅)(?:做|作|进行)?(?:模拟|观察|研究(?!\s*[a-zA-Z0-9])|分析(?!\s*[a-zA-Z0-9]))|仅限观察|观察模式|不(?:得|要|允许|能|可|做|进行|再)?(?:真实|实际|自动|实盘)?(?:下单|交易|开仓|提交订单|执行订单|派单|实盘)|禁止(?:自动|实盘|真实)?(?:下单|交易|开仓|派单|实盘)|read[\s-]*only|no[\s-]*orders?|do\s+not\s+(?:place|submit)\s+orders?|observation[\s-]*only/i;
+const READ_ONLY_RESTRICTION_RE = /只读(?:观察|模式)?|(?:只|仅)(?:做|作|进行)?(?:模拟|观察|研究(?!\s*[a-zA-Z0-9])|分析(?!\s*[a-zA-Z0-9]))|仅限观察|观察模式|(?:不(?:得|要|允许|能|可|做|进行|再|准|许)?|禁止|严禁|不得|勿|切勿|暂停)(?:自动|真实|实际|实盘|任何|进行|向交易所|\s)*(?:下单|交易|开仓|提交订单|执行订单|派单|发单|实盘)|read[\s-]*only|no[\s-]*(?:live\s+)?(?:orders?|trading)|(?:do\s+not|don't|never)\s+(?:trade|(?:place|send|submit|execute)\s+(?:any\s+|live\s+)?(?:orders?|trades?))|(?:observ(?:e|ation)|research|paper[\s-]+trading)[\s-]*only/i;
 
 export function findReadOnlyRestriction(text?: string | null): string | undefined {
   if(!text)return;
-  const match=text.match(READ_ONLY_RESTRICTION_RE);
+  // A request to remove a restriction is not itself a new restriction. It cannot lift a saved one.
+  const plain=text.replace(/(?:取消|解除|撤销|去掉|不要|不再)(?:原有|之前的|原)?[「“"]?(?:只读观察|只观察|仅观察|观察模式|只读|不下单)[」”"]?(?:限制|约束)?/g,"");
+  const match=plain.match(READ_ONLY_RESTRICTION_RE);
   if(!match || match.index==null)return;
-  return text.slice(Math.max(0,match.index-12),match.index+match[0].length+24).replace(/\s+/g," ").trim();
+  return plain.slice(Math.max(0,match.index-12),match.index+match[0].length+24).replace(/\s+/g," ").trim();
+}
+
+type Instructions=Partial<Pick<Profile,"goal"|"constraints"|"executionPolicy">>;
+export const restrictionText=(p:Instructions)=>findReadOnlyRestriction(p.constraints)??findReadOnlyRestriction(p.goal);
+export const observationMandate=(p:Instructions)=>p.executionPolicy==="observe" || !!restrictionText(p) ||
+  // Legacy text may be ambiguous. A parser upgrade alone must not lift an existing veto.
+  !p.executionPolicy && [p.constraints,p.goal].some(value=>value && READ_ONLY_RESTRICTION_RE.test(value));
+
+export function restrictionSince(changes:Change[]){
+  let since:number|undefined;
+  for(const change of changes)since=observationMandate(change.profile)?since??change.version:undefined;
+  return since;
+}
+
+// Only whole, standalone observation clauses can be offered for removal. Conditional limits stay verbatim.
+export function withoutObservationClauses(text:string) {
+  return (text.match(/[^，,。；;\n]+[，,。；;\n]*/g)??[]).filter(part=>
+    !/^(?:本轮|本次|当前|本委托|此次)?(?:只读(?:观察)?|只观察|仅观察|仅限观察|观察模式|不下单|不可下单|禁止下单|只做观察|禁止交易|不交易|不做实盘)[，,。；;]*$/u.test(part.trim())
+  ).join("").replace(/[，,；;]\s*$/u,"").trim();
+}
+
+export function revisionPolicy(previous:Instructions|undefined, next:Instructions, useAccount=false):Profile["executionPolicy"] {
+  if(restrictionText(next))return "observe";
+  if(previous && observationMandate(previous) && !useAccount)return "observe";
+  return "account";
 }
 
 export type AccountGrant = Pick<LivePool,"enabled"|"supported"|"revision"|"updated">;
@@ -469,7 +498,7 @@ export type InvestmentMode = {
 // “具备执行核验资格”只表明可向独立风险与执行器提交意图。调用模型不能改变资格。
 export function investmentMode(profile:Profile, tracking:Mandate["status"], grant?:AccountGrant,
     work?:Partial<Work>, settingsError?:string, now=Date.now()):InvestmentMode {
-  const restricted=!!(findReadOnlyRestriction(profile.constraints) || findReadOnlyRestriction(profile.goal));
+  const restricted=observationMandate(profile);
   const reason=work?.revisit?"历史复看":work?.scenario?"现金情景":
     work?.once || work?.trigger==="ask"?"单次提问或观察":
     work?.stage || work?.parent || work?.observationOnly?"仅供研究":
@@ -489,11 +518,11 @@ export function modeText(mode:InvestmentMode){
 
 export function liveReadOnlyConflicts(input: {
   constraints?: string; soulSnippet?: string; goal?: string; liveEnabled?: boolean;
-  assessmentScope?: Profile["assessmentScope"];
+  assessmentScope?: Profile["assessmentScope"]; executionPolicy?:Profile["executionPolicy"];
 }): string[] {
-  const hit=findReadOnlyRestriction(input.constraints) ?? findReadOnlyRestriction(input.goal);
-  if(!hit)return [];
-  return ["本人目标或约束中有观察限制（“"+hit+"”）。保留原文和账户授权，本委托只研究和测算。需要变更时请本人修订委托。"];
+  if(!observationMandate(input))return [];
+  const hit=restrictionText(input);
+  return [hit?"观察限制来自"+(findReadOnlyRestriction(input.constraints)?"其他约束":"投资目标")+"「"+hit+"」。":"本委托保留原观察限制。"];
 }
 export type InferenceChoice = ModelSelection & { provider?: string };
 export type InvestmentDefaults = { style?: InvestmentStyle; agent: string; model?: ModelSelection; tradeListRevision?: number; tradeList?: string[] };

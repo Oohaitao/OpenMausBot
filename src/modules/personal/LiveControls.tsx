@@ -88,7 +88,7 @@ export function ProbeConnection({account}:{account?:number}){
   </div>;
 }
 
-export const executionLabels={OBSERVATION:"未获授权，观察",REJECTED:"已拒单",EXECUTED:"已成交",PARTIAL:"未全部成交",
+export const executionLabels={OBSERVATION:"观察，未派单",REJECTED:"执行核验未通过",EXECUTED:"已成交",PARTIAL:"未全部成交",
   TRIPPED:"紧急熔断",PENDING:"核对中",STOPPED:"止损成交",RECONCILED:"对账更新"};
 export function ExecutionRows({result}:{result:Execution}){
   return <section className="tx-executions">

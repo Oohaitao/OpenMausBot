@@ -1,4 +1,4 @@
-import { executionReasons, findReadOnlyRestriction, investmentMode, type Execution, type Mandate, type Observation, type Report, type Work } from "../../shared/agency.ts";
+import { executionReasons, observationMandate, investmentMode, type Execution, type Mandate, type Observation, type Report, type Work } from "../../shared/agency.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import { current, receipt, type Ledger } from "./ledger.ts";
@@ -7,7 +7,7 @@ import { ready, type Jobs } from "./research-jobs.ts";
 export function formalWork(m:Mandate,w:Work) {
   const p=current(m).profile;
   return m.domain==="investment" && !!m.owner && m.status==="active" && !!p.market && ready(m,w) &&
-    !findReadOnlyRestriction(p.goal) && !findReadOnlyRestriction(p.constraints) &&
+    !observationMandate(p) &&
     !w.once && !w.parent && !w.stage && !w.revisit && !w.scenario && !w.observationOnly && w.trigger!=="ask" &&
     (!p.until || p.until>Date.now());
 }

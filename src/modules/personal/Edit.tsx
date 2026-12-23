@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { Check, Plus, X } from "lucide-react";
 import type { Catalog, Desk, Domain, Mandate, MarketContext, Profile, Source, Summary } from "../../../shared/agency";
-import { findReadOnlyRestriction, investmentDestination, liveReadOnlyConflicts, sources, styles, styleNames, type InvestmentStyle } from "../../../shared/agency";
-import { listedProducts, marketDirectory } from "../../../shared/investment-scope";
+import { findReadOnlyRestriction, investmentDestination, liveReadOnlyConflicts, observationMandate, revisionPolicy, restrictionSince, restrictionText, withoutObservationClauses, sources, styles, styleNames, type InvestmentStyle } from "../../../shared/agency";
+import { assetKey, listedProducts } from "../../../shared/investment-scope";
 import type { ModelSelection } from "../../../shared/wire";
 import { get, labels, PageList } from "./common";
 import { useLive } from "./LiveControls";
 
-import { poolName, productName, TradeList } from "./Universe";
+import { assetName, poolName, productName, TradeList } from "./Universe";
 
 const investmentAgent=(desk:Desk)=>desk.defaults?.agent??desk.agents.find(a=>a.name==="投资负责人")?.id??"";
 export const newScope=(pool:string):MarketContext=>({pool,products:[],interval:900,lookback:120,include:sources.filter(s=>s!=="strategies"),required:[]});
@@ -84,7 +84,8 @@ function Context({data,update,locked,ids,once}:{once:boolean;ids:string[];data:M
   const available=catalog && pool && ids.length?listedProducts(catalog,pool,ids):catalog?.products??[];
   const matches=available.filter(p=>pool?.markets.includes(p.market) &&
     (p.symbol+" "+p.venue+" "+p.kind).toLowerCase().includes(search.toLowerCase()) && !data.products.includes(p.id))??[];
-  const choices=pool?marketDirectory(matches,pool):[];
+  const choices=pool?matches:[];
+  const assets=[...new Set(available.filter(p=>pool?.markets.includes(p.market)).map(assetKey).filter(Boolean))];
   function inclusion(source:Source,how:string) {
     const include=data.include.filter(i=>i!==source), required=data.required.filter(i=>i!==source);
     if(how!=="no")include.push(source);
@@ -97,14 +98,14 @@ function Context({data,update,locked,ids,once}:{once:boolean;ids:string[];data:M
       <option value="">选择要观察的资金</option>{catalog?.pools.map(p=><option key={p.id} value={p.id}>{poolName(p)}</option>)}</select></label>
     {pool && <>
       <p>{data.products.length?"已指定范围，移除全部后跟随交易配置。":
-        ids.length?(available.length?"跟随交易名单 · 本资金池 "+available.length+" 项产品。":"交易名单在本资金池没有可用产品，请调整名单或切换资金池。"):
+        ids.length?(available.length?"跟随交易名单 · "+assets.length+" 个标的（"+assets.map(assetName).join("、")+"） · "+available.length+" 个交易所产品。":"交易名单在本资金池没有可用产品，请调整名单或切换资金池。"):
           "自主选题 · 无需手选产品。"}</p>
       <div className="om-picks">{data.products.map(id=>{
         const p=catalog?.products.find(item=>item.id===id);
         return <button type="button" key={id} onClick={()=>patch({products:data.products.filter(s=>s!==id)})}>{p?productName(p):id}<X/></button>;
       })}</div>
-      <details open={once || data.products.length>0}>
-        <summary>{once?"本次限定产品":"指定跟踪产品"} · {choices.length} 项可选</summary>
+      <details open={once || data.products.length>0 || !!ids.length}>
+        <summary>{once?"本次限定产品":"指定跟踪产品"} · {choices.length} 个产品可选</summary>
         <label>搜索产品<input type="search" value={search} placeholder="输入标的或交易场所" onChange={e=>find(e.target.value)}/></label>
         <div className="om-options"><PageList key={search} items={choices} size={4}
           render={p=><button type="button" key={p.id} onClick={()=>patch({products:[...data.products,p.id]})}>
@@ -128,8 +129,12 @@ function Context({data,update,locked,ids,once}:{once:boolean;ids:string[];data:M
 }
 
 export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?:Domain;market?:MarketContext;existing?:Summary;evidenceProducts?:string[];evidenceTitle?:string};desk:Desk;m?:Mandate;once?:boolean;busy:boolean;
-  save:(data:{profile:Profile;domain:Domain;once:boolean;override?:ModelSelection;text:string})=>Promise<void>}) {
-  const prev=m?.revisions.at(-1)?.profile??draft?.existing?.current.profile;
+  save:(data:{profile:Profile;domain:Domain;once:boolean;override?:ModelSelection;text:string;version?:number;useAccount?:boolean})=>Promise<void>}) {
+  const [initial]=useState(()=>m?.revisions.at(-1)??draft?.existing?.current);
+  const prev=initial?.profile;
+  const [beforeRemoval,restoreText]=useState<string>();
+  const useAccount=beforeRemoval!==undefined;
+  const stale=!!m && !once && initial?.version!==m.revisions.at(-1)?.version;
   const evidence=draft?.evidenceProducts?.length;
   const owner=investmentAgent(desk);
   const channels=desk.channels.filter(c=>investmentDestination(desk.channels,owner,c)===c);
@@ -144,8 +149,13 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
   const patch=(v:Partial<Profile>)=>set({...profile,...v});
   const agent=desk.agents.find(a=>a.id===profile.agent);
   const live=useLive();
-  const liveEnabled=Boolean(market.pool && live.items?.some(p=>p.pool===market.pool && p.enabled));
-  const readOnlyConflicts=once?[]:liveReadOnlyConflicts(profile);
+  const grant=live.items?.find(p=>p.pool===market.pool);
+  const liveEnabled=grant?.enabled;
+  const policy=revisionPolicy(prev,profile,useAccount);
+  const readOnlyConflicts=single?[]:liveReadOnlyConflicts({...profile,executionPolicy:policy});
+  const retained=!!prev && observationMandate(prev);
+  const trimmed=withoutObservationClauses(profile.constraints);
+  const allowRemoval=!restrictionText({...profile,constraints:trimmed});
   const hasConstraintConflict=Boolean(!once && findReadOnlyRestriction(profile.constraints) && (liveEnabled || readOnlyConflicts.length>0));
   const assessment=<>
         <label>风险核算范围<select value={profile.assessmentScope??"ACCOUNT"}
@@ -163,7 +173,9 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
   const index=channels.findIndex(c=>c.account===profile.delivery?.account && c.chat===profile.delivery.chat && c.topic===profile.delivery.topic);
   return <form onSubmit={e=>{
     e.preventDefault();
-    void save({profile:{...profile,goal:profile.goal.trim(),market,due:single?undefined:profile.due},domain:"investment",once:single,override,text:text.trim()});
+    if(stale)return;
+    void save({profile:{...profile,goal:profile.goal.trim(),market,due:single?undefined:profile.due},domain:"investment",once:single,override,text:text.trim(),
+      ...(m && !once?{version:initial?.version,useAccount:useAccount && policy==="account"}:{})});
   }}>
     {desk.settingsError && <p role="alert">交易配置暂不可读。{desk.settingsError}</p>}
     {once?<><label>{evidence?"与当前课题有什么关联？":"这次想核实什么？"}<textarea required autoFocus rows={3} value={text} onChange={e=>note(e.target.value)}/></label>
@@ -215,12 +227,17 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
       </details>
     </>}
     {m && !once && <label>修订原因<textarea rows={2} value={text} onChange={e=>note(e.target.value)}/></label>}
-    {readOnlyConflicts.length>0 && <div role="alert" className="om-alert">
-      <strong>{liveEnabled?"账户已授权，本委托仍只观察":"当前委托限制"}</strong>
-      {readOnlyConflicts.map((line,i)=><p key={i}>{line}</p>)}
-
+    {stale && <p className="om-alert" role="alert">委托已从第 {initial?.version} 版更新，请关闭后重新打开。当前草稿不会覆盖新版本。</p>}
+    {!single && <div role="status" className={readOnlyConflicts.length?"om-alert":"tx-costs"}>
+      <strong>{policy==="observe"?"仅观察，不下单":!grant?"账户状态待核实":liveEnabled?"按账户仓位与止损边界执行":"账户未开启实盘，仅观察"}</strong>
+      {readOnlyConflicts.map((line,i)=><p key={i}>{m && retained?"自第 "+restrictionSince(m.revisions)+" 版起 · ":""}{line}</p>)}
+      {retained && !useAccount && (allowRemoval?<button type="button" disabled={busy || stale} onClick={()=>{
+        restoreText(profile.constraints);patch({constraints:trimmed});
+      }}>移除观察限制，按账户边界执行</button>:<p>请核对目标和约束中的限制。带条件的内容需自行修订。</p>)}
+      {beforeRemoval!==undefined && <><p>保存后仅影响新工作。{grant && !liveEnabled?"现有账户开关保持关闭。":"账户允许且通过硬风控的正式提案可真实下单。"}其他约束以输入框内容为准。</p>
+        <button type="button" onClick={()=>{if(profile.constraints===withoutObservationClauses(beforeRemoval))patch({constraints:beforeRemoval});restoreText(undefined);}}>保留仅观察模式</button></>}
     </div>}
-    <button className="om-primary" disabled={busy || !!desk.settingsError || !profile.agent || !market.pool || (!override && !personal) || !(once?text:profile.goal).trim()}>
+    <button className="om-primary" disabled={stale || busy || !!desk.settingsError || !profile.agent || !market.pool || (!override && !personal) || !(once?text:profile.goal).trim()}>
       <Check/>{busy?"正在保存…":once?evidence?"按原截止补查":"仅核实这次问题":m?m.status==="paused"?"保存并保持暂停":"保存新版本并重新判断":single?"开始单次观察":"交给负责人"}</button>
   </form>;
 }

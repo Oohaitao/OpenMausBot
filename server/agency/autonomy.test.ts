@@ -1,5 +1,5 @@
 import {expect,it,vi} from "vitest";
-import {investmentMode,type Mandate,type Observation,type Work} from "../../shared/agency.ts";
+import {investmentMode,revisionPolicy,withoutObservationClauses,restrictionSince,findReadOnlyRestriction,type Mandate,type Observation,type Work} from "../../shared/agency.ts";
 import {professionalFailure} from "../drivers/openai-professional.ts";
 import {createRepairs} from "./repair.ts";
 import {repairOutcome,type HostIssues} from "../host/repair-coordination.ts";
@@ -22,6 +22,22 @@ const observed=()=>({scope,accountGrant:grant,as_of:3000,portfolio:{status:"AVAI
   positions:[],orders:[],limits:{},venue_reported_equity:100,venue_reported_available:100,venue_reported_margin:0},
   instruments:[{product:{id:"BTC",base:"BTC",market:"CRYPTO",venue:"BINANCE"},fx:{quote_to_usd:1},
     data:{bars:[{t:1800,close_at:2700,available_at:2992,c:45062.3,source:"BINANCE"}]}}]}) as unknown as Observation;
+
+it("preserves legacy observation on ordinary edits, lifting only standalone clauses with an explicit revision",()=>{
+  const profile=active().revisions[0].profile;
+  const before={...profile,constraints:"本轮只读观察，未采集历史数据的产品暂不做样本实验，不下单。"};
+  const next={...before,goal:"在风控内自主交易",constraints:withoutObservationClauses(before.constraints)};
+  expect(next.constraints).toBe("未采集历史数据的产品暂不做样本实验");
+  expect(revisionPolicy(before,next)).toBe("observe");
+  expect(revisionPolicy(before,next,true)).toBe("account");
+  expect(withoutObservationClauses("回撤时不下单。")).toBe("回撤时不下单。");
+  expect(restrictionSince([before,{...before,goal:next.goal}].map((profile,i)=>({profile,version:i+1,reason:"",at:1})))).toBe(1);
+  for(const constraints of ["严禁下单","不准下单","禁止发单","Do not trade.","never place orders"]){
+    expect(revisionPolicy(before,{...next,constraints},true)).toBe("observe");
+  }
+  expect(findReadOnlyRestriction("不要只观察")).toBeUndefined();
+  expect(revisionPolicy(before,{goal:"撤销只读观察限制"})).toBe("observe");
+});
 
 it("retains the account grant but excludes read-only, one-off and historical work from dispatch",()=>{
   const m=active(),p=m.revisions[0].profile,w=m.work[0];

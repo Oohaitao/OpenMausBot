@@ -2,7 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { canRun, currentDecision, disciplines, sources, styles, type Attachment, type Mandate, type Profile, type Receipt, type Summary, type Work } from "../../shared/agency.ts";
+import { canRun, currentDecision, revisionPolicy, restrictionText, disciplines, sources, styles, type Attachment, type Mandate, type Profile, type Receipt, type Summary, type Work } from "../../shared/agency.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { HostIssues } from "../host/repair-coordination.ts";
@@ -61,7 +61,13 @@ export function cancelActive(m: Mandate) {
   if(m.pendingDeliveries)m.pendingDeliveries=m.pendingDeliveries.filter(d=>d.state!=="scheduled");
 }
 
-export function revise(m: Mandate, profile: Profile, reason: string, now: number) {
+export function revise(m: Mandate, profile: Profile, reason: string, now: number, useAccount=false) {
+  if(m.domain==="investment"){
+    if(useAccount && restrictionText(profile))throw new Error("目标或其他约束仍要求观察，请先核对原文");
+    const executionPolicy=revisionPolicy(current(m).profile,profile,useAccount);
+    profile={...profile,executionPolicy};
+    if(useAccount)reason="本人改为按账户边界执行 · "+reason;
+  }
   cancelActive(m);
   delete m.scan;
   m.signalSince=now;
