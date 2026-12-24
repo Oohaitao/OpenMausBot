@@ -4,6 +4,7 @@ import os
 import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -425,17 +426,23 @@ def configure_macro_schedule(request: MacroScheduleWrite, x_quant_user_id: Ident
 
 
 @router.get('/news/macro-jobs')
-def macro_jobs(x_quant_user_id: Identity, account_id: Account | None = None):
+def macro_jobs(x_quant_user_id: Identity, account_id: Account | None = None,
+               job_id: UUID | None = None, digest_id: UUID | None = None):
     with read_engine().connect() as connection:
         if account_id is not None:
             require_owned_account(account_id, x_quant_user_id, connection=connection, market_type=None)
         rows = connection.execute(text('''
-            SELECT id, state, error_code, created_at, finished_at, result ->> 'digest_id' AS digest_id
-            FROM ecosystem_agent_jobs
-            WHERE owner_id = :owner AND agent_key = 'news'
-              AND idempotency_key LIKE :prefix AND idempotency_key NOT LIKE :classifier
-              ORDER BY created_at DESC, id DESC LIMIT 20
-        '''), {'owner': x_quant_user_id, 'account': account_id, 'prefix': NAMESPACE + '%',
+            SELECT j.id, j.state, j.error_code, j.created_at, j.finished_at,
+                   j.result ->> 'digest_id' AS digest_id, d.available_at AS published_at
+            FROM ecosystem_agent_jobs j LEFT JOIN macro_digest_versions d
+              ON d.owner_id = j.owner_id AND d.id = j.result ->> 'digest_id' AND d.available_at <= :now
+            WHERE j.owner_id = :owner AND j.agent_key = 'news'
+              AND j.idempotency_key LIKE :prefix AND j.idempotency_key NOT LIKE :classifier
+              AND (CAST(:job AS text) IS NULL OR j.id = :job)
+              AND (CAST(:digest AS text) IS NULL OR d.id = :digest)
+            ORDER BY j.created_at DESC, j.id DESC LIMIT 20
+        '''), {'owner': x_quant_user_id, 'now': int(time.time()), 'prefix': NAMESPACE + '%',
+               'job': str(job_id) if job_id else None, 'digest': str(digest_id) if digest_id else None,
                'classifier': CLASSIFIER_NAMESPACE + '%'}).mappings().all()
     return {'items': [dict(row) for row in rows]}
 

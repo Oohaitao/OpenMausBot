@@ -41,7 +41,7 @@ export function agentToolAnnotations(name: string): typeof READ_ONLY_ANNOTATIONS
 // only roles that the existing server route cannot use for writes may grant
 // its entire name. Chief, research and reflection keep normal write approvals.
 const QUANT_READ_TOOLS = new Set(["quant_market_read", "quant_factor_read", "quant_news_signals_read", "tool_result_read"]);
-const QUANT_READ_ONLY_ROLES = new Set(["analysis", "decision", "news", "approval"]);
+const QUANT_READ_ONLY_ROLES = new Set(["analysis", "decision", "approval"]);
 
 export function antigravityQuantPermissionTitle(title: unknown): string | undefined {
   if (typeof title !== "string") return undefined;

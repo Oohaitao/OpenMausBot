@@ -13565,9 +13565,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         createQuantMemoryToolRoute({ ...ownedQuantToolScope,
           role: quantProfessionalRole(internalSender.id), reserveRecall,
           allowed: () => internalSender.memoryEnabled !== false && ownedQuantToolScope.allowed() }),
-        createQuantNewsSignalToolRoute(ownedQuantToolScope),
+        createQuantNewsSignalToolRoute({ ...ownedQuantToolScope,
+          consumption: (owner, digest) => quantProfessionalRole(internalSender.id) === "news" &&
+            privateOwner(internalSender.id, internalCapability.threadId) ? personal.consumption(owner, digest) : undefined,
+        }),
         createQuantWorkbenchToolRoute({ ...ownedQuantToolScope,
           professionalRoles: quantProfessionalRoster, enrichRecord: enrichTradingRecord,
+          canPublishMacro: () => quantProfessionalRole(internalSender.id) === "news" &&
+            privateOwner(internalSender.id, internalCapability.threadId),
           canManageResearch: () => quantProfessionalRole(internalSender.id) === "research",
           canManageReflection: () => quantProfessionalRole(internalSender.id) === "reflection",
           canSubmitCognition: () => chiefLevel(internalSender) && !store.taskByThread(internalSender.id,internalCapability.threadId)?.professionalTask,

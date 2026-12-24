@@ -674,6 +674,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
   identity: () => string | null | undefined;
   canManageResearch: () => boolean;
   canManageReflection?: () => boolean;
+  canPublishMacro?: () => boolean;
   canSubmitCognition?: () => boolean;
   professionalRoles?: (market: QuantMarketType) => unknown;
   enrichRecord?: (body: unknown) => void;
@@ -699,6 +700,14 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
     }
     const owner = quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
     if (owner === undefined) return json(res, 403, noAccount().body);
+    if (action === "macro_publish") {
+      if (!deps.canPublishMacro?.()) return json(res, 403, { error: "Only the intelligence lead in the owner's private chat can request publication." });
+      const parsed = z.strictObject({ hours: z.number().int().min(1).max(168).default(24) }).safeParse(input);
+      if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error));
+      const reply = await requestQuantEngine(process.env, "/news/macro", {}, owner, deps.signal, parsed.data);
+      deps.active();
+      return json(res, reply.status, reply.body);
+    }
     if (action === "accounts" || action === "professional_roles") {
       const parsed = accountsQuery.safeParse(input);
       if (!parsed.success) return json(res, 400, invalidQuery().body);

@@ -62,11 +62,11 @@ describe("owner-enabled quant read permission", () => {
     }
   });
   it("allows only read-only roles on the mixed workbench", () => {
-    for (const role of ["analysis", "decision", "news", "approval"]) {
+    for (const role of ["analysis", "decision", "approval"]) {
       expect(quantReadGrant("mcp__agents__quant_workbench", role, false)).toBe(true);
       expect(quantReadGrant("mcp__agents__quant_workbench", role, true)).toBe(false);
     }
-    for (const role of ["research", "reflection", undefined]) {
+    for (const role of ["research", "reflection", "news", undefined]) {
       expect(quantReadGrant("mcp__agents__quant_workbench", role, false)).toBe(false);
     }
     expect(quantReadGrant("mcp__agents__quant_market_read", "research", false)).toBe(true);

@@ -2,6 +2,25 @@ import type {Mandate, Observation, Work} from "../../shared/agency.ts";
 import {observationMandate, restrictionSince} from "../../shared/agency.ts";
 import {current, enqueue, receipt} from "./ledger.ts";
 
+// Only disclose counts to the intelligence lead. A group citation is not per-report endorsement.
+export function macroConsumption(entries:Mandate[], owner:number, digest:string) {
+  let received=0, assessed=0, grouped=0;
+  for (const m of entries) {
+    if (m.domain!=="investment" || m.owner!==owner) continue;
+    for (const w of m.work) {
+      if (w.once || w.revisit || w.scenario) continue;
+      const news=w.scanEvents?.filter(e=>e.kind==="news") ?? [];
+      if (!news.some(e=>e.source==="情报负责人" && e.ref===digest)) continue;
+      received++;
+      if (m.views.some(v=>v.work===w.id && !v.withdrawn && v.uses?.some(u=>u.ref==="trigger.news"))) {
+        if (news.length>1) grouped++;
+        else assessed++;
+      }
+    }
+  }
+  return {received, assessed, grouped};
+}
+
 // Read facts from this assignment only. A failed subtask whose parent finished is history, not an open obligation.
 function unfinished(m:Mandate) {
   const version=current(m).version;
