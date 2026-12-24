@@ -44,6 +44,26 @@ it("requests a shared publication only from the bound lead, and checks that job 
   expect(consumption).toHaveBeenCalledWith(7,digest);
 });
 
+it("exposes source coverage separately from publication to the intelligence lead",async()=>{
+  vi.stubEnv("QUANT_ENGINE_URL","https://engine.invalid");
+  vi.stubEnv("QUANT_ENGINE_TOKEN","test");
+  vi.stubEnv("QUANT_ENGINE_ACCOUNT_BINDINGS",'{"local":7}');
+  const sample={collector:"openmausbot",sources:[{source:"rss",checked:100,received:5,inserted:0,coverage:{eligible:4,stored:3}}]};
+  const fetcher=vi.fn().mockResolvedValue(Response.json(sample));
+  vi.stubGlobal("fetch",fetcher);
+  const call=async(identity:string)=>{
+    const reply=vi.fn();
+    await createQuantNewsSignalToolRoute({identity:()=>identity,allowed:()=>true,active:()=>{},
+      signal:new AbortController().signal,read:async()=>({action:"source_status"})})({
+      path:"/api/internal/quant/news-signals",method:"POST",json:reply} as unknown as Parameters<RouteHandler>[0]);
+    return reply.mock.calls[0].slice(1);
+  };
+  expect((await call("unknown"))[0]).toBe(403);
+  expect(await call("local")).toEqual([200,sample]);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0][0].pathname).toBe("/news/health");
+});
+
 it("separates individual, group and unassessed receipts without leaking other accounts or replay",()=>{
   const event={source:"情报负责人",kind:"news",ref:"R"};
   const work=["one","many","waiting","replay"].map(id=>({id,revisit:id==="replay",

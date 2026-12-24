@@ -132,7 +132,15 @@ def mirror_news(rows):
         _mirrored.popitem(last=False)
 
 
-def _store(items, keywords, *, refresh_calendar=False):
+def _known_articles(connection, keys):
+    rows = connection.execute(text(f"""
+        SELECT {NEWS_FIELDS} FROM news_articles
+        WHERE source_domain = ANY(:domains) AND source_url = ANY(:urls)
+    """), {'domains': list({key[0] for key in keys}), 'urls': [key[1] for key in keys]}).mappings()
+    return {(r['source_domain'], r['source_url']): r for r in rows}
+
+
+def _store(items, keywords, *, refresh_calendar=False, coverage=None):
     articles = {}
     for item in items:
         url = urlsplit(item.source_url)
@@ -145,11 +153,7 @@ def _store(items, keywords, *, refresh_calendar=False):
     inserted = 0
     with write_engine().begin() as connection:
         # 复用原有唯一键。每源一次取回当前事实，包括已分类或上次同步失败的旧稿。
-        known = connection.execute(text(f'''
-            SELECT {NEWS_FIELDS} FROM news_articles
-            WHERE source_domain = ANY(:domains) AND source_url = ANY(:urls)
-        '''), {'domains': list({key[0] for key in articles}), 'urls': [key[1] for key in articles]}).mappings()
-        rows = {(row['source_domain'], row['source_url']): row for row in known}
+        rows = _known_articles(connection, articles)
         for key, item in articles.items():
             if key in rows and not refresh_calendar:
                 continue
@@ -179,7 +183,16 @@ def _store(items, keywords, *, refresh_calendar=False):
             if result is not None:
                 rows[key] = result
                 inserted += 1
+        # 有并发插入时 ON CONFLICT 不返回原件。只对缺失键二次核对，旧稿不增加查询。
+        missing = articles.keys() - rows.keys()
+        if missing:
+            rows.update(_known_articles(connection, missing))
     mirror_news(rows[key] for key in sorted(articles) if key in rows)
+    if coverage is not None:
+        covered = articles.keys() & rows.keys()
+        coverage.update(eligible=len(articles), stored=len(covered),
+                        missing=sorted(digest(key) for key in articles.keys() - covered),
+                        confirmed={digest(key) for key in covered})
     return inserted
 
 
@@ -249,17 +262,30 @@ def collect_pass(last_fetch, statuses=None):
             continue
         last_fetch[key] = now
         stage = "request"
+        previous = status.pop("coverage", {})
         try:
             adapter = get_adapter(name)
             if adapter is None:
                 raise ValueError("unknown_adapter")
             items = adapter.fetch(watchlist, {**feed.get("config", {}), "url": url, "_report_errors": True})
             stage = "storage"
-            inserted = _store(items, keywords, refresh_calendar=name == "finnhub_calendar")
-            status.update(checked=int(time.time()), success=int(time.time()), failures=0, error=None,
-                          received=len(items), inserted=inserted)
+            coverage = {"eligible": 0, "stored": 0, "missing": []}
+            inserted = _store(items, keywords, refresh_calendar=name == "finnhub_calendar", coverage=coverage)
+            checked = int(time.time())
+            confirmed = coverage.pop("confirmed", set())
+            status.update(checked=checked, received=len(items), inserted=inserted, coverage=coverage)
             if inserted:
-                status["last_change"] = int(time.time())
+                status["last_change"] = checked
+            if coverage["missing"]:
+                coverage.update(streak=previous.get("streak", 0) + 1, since=previous.get("since", checked))
+                status.update(error="coverage", failures=status.get("failures", 0) + 1)
+                continue
+            coverage["streak"] = 0
+            if previous.get("missing") and set(previous["missing"]) <= confirmed:
+                coverage.update(recovered=checked, prior=previous["since"])
+            elif previous.get("recovered"):
+                coverage.update(recovered=previous["recovered"], prior=previous["prior"])
+            status.update(success=checked, failures=0, error=None)
         except Exception as error:
             issue = getattr(error, "stage", stage)
             status.update(checked=int(time.time()), error=issue, failures=status.get("failures", 0)+1)

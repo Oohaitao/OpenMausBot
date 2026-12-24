@@ -93,6 +93,44 @@ class TestNewsPublicationSchema(unittest.TestCase):
         self.assertEqual(db.insert.call_count, 2)
         self.assertEqual([x[4] for x in db.insert.call_args.args[1]], ["https://example.org/next"])
 
+    @patch("services.news_collection.mirror_news")
+    @patch("services.news_collection.write_engine")
+    def test_fetched_keys_must_have_originals_even_when_storage_returns_normally(self, engine, mirror):
+        from services.news_collection import collect_pass, source_id
+        feed = {"url": "https://example.org/feed"}
+        items = [NewsItem("Old", "https://example.org/a"), NewsItem("New", "https://example.org/b")]
+        rows = [dict(source_domain=item.source_domain, source_url=item.source_url) for item in items]
+        db = engine.return_value.begin.return_value.__enter__.return_value
+        db.execute.return_value.mappings.return_value = rows[:1]
+        incoming = items + [items[0], NewsItem("Unusable", "invalid")]
+        statuses = {}
+        key = source_id(feed)[1]
+        with patch("services.news_collection._configuration", return_value=(True, [feed], {}, [])), \
+                patch("services.news_collection.get_adapter") as adapter:
+            adapter.return_value.fetch.return_value = incoming
+            absent = MagicMock()
+            absent.mappings.return_value.one_or_none.return_value = None
+            lookup = MagicMock()
+            lookup.mappings.return_value = rows[:1]
+            complete = MagicMock()
+            complete.mappings.return_value = rows
+            db.execute.side_effect = [lookup, absent, lookup, lookup, absent, lookup, complete, complete]
+            for streak in (1, 2):
+                self.assertFalse(collect_pass({}, statuses))
+                sample = statuses[key]
+                self.assertEqual(sample["error"], "coverage")
+                self.assertEqual((sample["received"], sample["coverage"]["eligible"], sample["coverage"]["stored"]), (4, 2, 1))
+                self.assertEqual(sample["coverage"]["streak"], streak)
+                self.assertNotIn(items[1].source_url, str(sample))
+            self.assertTrue(collect_pass({}, statuses))
+            sample = statuses[key]
+            self.assertEqual((sample["inserted"], sample["coverage"]["stored"], sample["coverage"]["streak"]), (0, 2, 0))
+            self.assertTrue(collect_pass({}, statuses))
+            self.assertFalse(sample["failures"])
+            adapter.return_value.fetch.side_effect = TimeoutError()
+            self.assertFalse(collect_pass({}, statuses))
+            self.assertNotIn("coverage", sample)
+
     def test_macro_release_and_shared_lesson_are_bound_to_public_evidence(self):
         conn = MagicMock()
         row = dict(id="report", available_at=333, summary=dict(summary="通胀数据", source_ids=["7"]),

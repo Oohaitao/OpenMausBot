@@ -10,6 +10,7 @@ const source = z.enum(QUANT_SOURCES);
 const limit = z.number().int().min(1).max(20).optional();
 const epoch = z.number().int().min(1).max(253_402_300_799);
 const request = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("source_status") }),
   z.strictObject({ action: z.literal("macro_status"), job_id: z.uuid().optional(), digest_id: z.uuid().optional() }),
   z.strictObject({ action: z.literal("equity_events"), account_id: z.number().int().positive().max(2_147_483_647),
     instrument_id: z.string().startsWith("US_EQUITY/").max(512), start: epoch, end: epoch, as_of: epoch.optional(), limit }),
@@ -20,7 +21,7 @@ const request = z.discriminatedUnion("action", [
   z.object({ action: z.literal("states"), source }).strict(),
   z.object({ action: z.literal("history"), symbol, limit, source: source.optional() }).strict(),
 ]);
-const paths = { equity_events: "/news/equity-events", articles: "/news/articles", macro: "/news/macro", market_context: "/news/market-context", catalog: "/signals/catalog",
+const paths = { source_status: "/news/health", equity_events: "/news/equity-events", articles: "/news/articles", macro: "/news/macro", market_context: "/news/market-context", catalog: "/signals/catalog",
   states: "/signals/states", history: "/signals/history" } as const;
 
 export function createQuantNewsSignalToolRoute(deps: {
@@ -46,7 +47,7 @@ export function createQuantNewsSignalToolRoute(deps: {
     } else if (deps.market === "US_EQUITY") {
       return json(res, 409, { error: "This news action is unavailable for the US_EQUITY market." });
     }
-    const accountScoped = action === "macro_status" || action === "macro" || action === "equity_events";
+    const accountScoped = action === "source_status" || action === "macro_status" || action === "macro" || action === "equity_events";
     const owner = accountScoped ? quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
     if (action === "macro_status") {
       if (owner === undefined) return json(res, 403, { error: "No quant account is linked to your sign-in." });
@@ -70,7 +71,7 @@ export function createQuantNewsSignalToolRoute(deps: {
     if (accountScoped && owner === undefined) return json(res, 403, { error: "No quant account is linked to your sign-in." });
     const query = Object.fromEntries(Object.entries(options)
       .filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]));
-    if (accountScoped || action === "history" || action === "articles") query.limit ??= "5";
+    if ((accountScoped && action !== "source_status") || action === "history" || action === "articles") query.limit ??= "5";
     if (action === "market_context") query.hours ??= "6";
     const result = await readQuantEngine(process.env, paths[action], query, owner, deps.signal);
     deps.active();
