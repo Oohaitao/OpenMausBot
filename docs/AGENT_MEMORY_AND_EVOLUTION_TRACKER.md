@@ -18,11 +18,11 @@
 | I01 · P0-01 A0 | §9 四份英文角色档案沿用原身份 | [配置](agent-profiles/README.md)与 Home 原有 BotRecord、镜像逐人核对。没有增加复核角色 | 四位已保存，未换模型、未新建替身。仅核准档案，[原回执](AUTONOMY_ACCEPTANCE.md#subject-release) | ✅ L1 |
 | I02 · P0-01 A0 | §§3、9 个人会话与后台记录分开 | [主会话](../server/main-thread.ts)可选中专业任务。情报负责人 57 条全是后台任务，无普通主会话 | [38413ed7c](https://github.com/Oohaitao/OpenMausBot/commit/38413ed7c) Home 验证缺少普通会话时自动创建，四位当前会话均非 API，原身份、模型与 SOUL 一致。隔离重启不重复创建。 | ✅ L1 |
 | I03 · P0-01 A4 | §§3、6 关闭失败工作残留等待 | [恢复](../server/host/person-waits.ts)会读回失败任务的提问卡。进程空闲仍称在等本人 | 同次发布后，原失败任务的提问卡过期，待答状态解除。原始记录保留，隔离验证其他线程正常待答不受影响。 | ✅ L1 |
-| I04 · P0-01 A0 | §§3、4 原生、群、Telegram、定时、宏观与专业推理同一主体 | [宿主](../server/index.ts)和[决策输入](../server/agency/packet.ts)有身份注入，缺跨入口真实对照 | 聊天、群组、定时、专业推理和委托在原用量记录留实际 SOUL 版本，取回旧答复时校验负责人。待真实对照，不对旧调用补造版本 | ☐ 核验中 |
+| I04 · P0-01 A0 | §§3、4 原生、群、Telegram、定时、宏观与专业推理同一主体 | [宿主](../server/index.ts)和[决策输入](../server/agency/packet.ts)有身份注入，缺跨入口真实对照 | Home 已出现情报专业调用，实报 SOUL 版本与对应主体当前英文档案逐字哈希一致。原生、Telegram、群与投资新一轮仍需同主体对照。 | ☐ 部分实证 |
 | I05 · P0-01 A0 | §6 推理模型与执行平台分离 | [共享平台目录](../shared/agent-cli-config.ts)含 Codex、Grok Build、Antigravity。配置和隔离检查已做 | 现场有 Codex 交付研究脚本、结果与来源，另有 Antigravity 原生委派。6 次 Grok Build 已取消，未认作成功。待验三平台路由和缺失用量 | ☐ 核验中 |
 | M01 · P0-02 A5 | §4 GBrain 私人经历读写 | [经历回执](../server/agent-experience.ts)有主体和代际，正式回执为 0。账户经验不能充当自传 | [本人入口](../server/index.ts)与后台共享同一主体，普通新会话也可读写纠正，任务笔记仍分开。待自然纠正、后台修订与双向查证。 | ☐ 已实现待证 |
 | M02 · P0-02 A4 | §4 并发、幂等、断连与恢复 | [共享客户端](../server/shared-memory.ts)和个人回执已接，待确认与失败需分开 | 同版 GBrain 0.60.802.0 隔离 PGLite，MCP HTTP 并发两事件，幂等重试与重启读回 2/2。原件撤回 CLI 成功后重启只剩 1 条。丢回执、永久失败由故障用例覆盖。 | ✅ L0 |
-| M03 · P0-02 A4 | §4 信号复盘写入异常 · INV-P1-12 | [写入](../server/agency/knowledge.ts)隐藏失败原因，[巡查](../server/agency/observation.ts)固定 5 分钟重试 | Home 的 get_write_request 证实旧占位页为 purged_content，两笔事实均 not_found。改用本代作用域索引，先查原请求、同源归并、保留脱敏错误并退避。待自然写入后复核唯一性。 | ☐ 核验中 |
+| M03 · P0-02 A4 | §4 信号复盘写入异常 · INV-P1-12 | [写入](../server/agency/knowledge.ts)隐藏失败原因，[巡查](../server/agency/observation.ts)固定 5 分钟重试 | Home 自然重试后核对 get_write_request、原实体和 activeWorldFact。仅一份有效事实，远端编号、来源、去掉原生引文封装后的正文均与原件一致。同源旧请求未落库且已指向有效项，不再重复提交。 | ✅ L1 |
 | M04 · P0-02 A0 | §4 自己、用户、共享、账户四种归属 · INV-P1-13 | [共享读取](../server/agency/memory-sources.ts)与[账户读取](../engines/alpha-x/backend/investment/memory.py)分开。已有隔离记录 | 隔离实测同主体两条，其他主体及共享检索均 0。Home 正式账户 38/38 私有事实对应，预算 7000 使用 6951，返回 18、未返回 20。群、账户、目录与跨代另由用例覆盖。 | ✅ L0 |
 | M05 · P0-02 A4 | §4 撤回、更正和缓存 | 有撤回传播及提交前检查，远端、在途和派生摘要仍待贯通 | 隔离断连立即停止引用，原请求 CLI 撤回、重启核验剩 1/2。派生摘要局部失效、原件校验和在途版本变化用例通过。正式库无验收写入。 | ✅ L0 |
 | F01 · P0-03 A1 | §7 同一事件保留原始条件 · INV-P0-08、INV-P0-09、INV-P0-11 | [监控](../server/agency/market-wakes.ts)已有分组与周期。历史曾把 3 分钟降到 15 分钟 | Home 已有 3 条完成的 180 秒条件。必看行情缺失保留触发原件，分离截止、时点与市场命中，防止静默忽略周期。待验合并、冷却、迟到与重启 | ☐ 核验中 |
