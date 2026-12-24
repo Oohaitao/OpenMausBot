@@ -184,7 +184,16 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
   async function obtain(m:Mandate,w:Work) {
     const context=w.requestScope??w.context??current(m).profile.market;
     if(!context)return;
-    if(w.snapshot)return ledger.read<Observation>(w.snapshot);
+    const previousSnapshot=w.snapshot;
+    if(previousSnapshot){
+      const frozen=ledger.read<Observation>(previousSnapshot);
+      // A provider outage can outlast the 120s balance/FX window. Only replace input before
+      // the first answer. Completed steps and historical replays stay on their original evidence.
+      if(w.revisit || w.scenario || w.savedReport || Date.now()<=1000*(frozen.as_of+Math.min(context.interval,120)))return frozen;
+      const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="model");
+      if(!last?.retry || m.receipts.some(r=>r.work===w.id && r.kind==="model" && r.status==="received") ||
+         m.work.some(child=>child.parent===w.id))return frozen;
+    }
     w.requestScope=context;
     const selected=await scope(m,context);
     if(!ready(m,w))return;
@@ -203,6 +212,13 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
       factor_windows:context.include.includes("factors")?factorWindows(m,w):undefined});
     if(!ready(m,w))return;
     w.context=obs.scope;w.snapshot=ledger.artifact(obs);
+    if(previousSnapshot){
+      // The old requests remain in the ledger. Recompute the recall cutoff for the new facts.
+      delete w.recall;delete w.memoryRecallBudget;
+      delete w.experienceRefs;delete w.experienceTokens;delete w.feedbackRef;
+      delete w.signalHistory;
+      receipt(m,w,{kind:"event",action:"推理重试前更新资金与行情",status:"refreshed",ref:previousSnapshot,result:w.snapshot});
+    }
     const market=current(m).profile.market;
     if(!m.scan && obs.discovery && !w.once && !w.scenario && !w.revisit && context.interval===market?.interval &&
       context.products.length===market.products.length && context.products.every(k=>market.products.includes(k))) {

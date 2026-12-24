@@ -22,8 +22,44 @@ function setup(){
   });
   const ledger={save:vi.fn(),artifact:vi.fn(()=>"frozen")} as unknown as Ledger;
   const host={tool,defaults:()=>({tradeList:["CRYPTO/BTC"],tradeListRevision:1})} as unknown as Host;
-  return {m,tool,events,ledger,scan:observationService(ledger,host,{} as Jobs).scan};
+  return {m,tool,events,ledger,host,scan:observationService(ledger,host,{} as Jobs).scan};
 }
+
+it("retakes stale unstarted market input after provider backoff without replaying a started study",async()=>{
+  const {m,host,ledger}=setup();
+  m.views=[];
+  const scope=m.revisions[0].profile.market!;
+  const original={as_of:at/1000,scope,instruments:[]};
+  const current={...original,as_of:at/1000+5400};
+  const snapshots=new Map([["old",original],["frozen",current]]);
+  const jobs={tool:vi.fn(async()=>current)};
+  const service=observationService({...ledger,read:(hash:string)=>snapshots.get(hash)} as Ledger,host,jobs as unknown as Jobs);
+  const work=m.work[0];
+  Object.assign(work,{state:"running",trigger:"scan",snapshot:"old",requestScope:scope,original:"previous",
+    recall:{key:"old",cutoff:at,items:[]},experienceRefs:["before"],memoryRecallBudget:{used:100,ceiling:7000,epoch:at}});
+  m.receipts.push({id:"r",work:work.id,kind:"model",action:"infer",status:"professional_provider_http_503",
+    at,retry:{after:at+30000,failures:1}});
+  const clock=vi.spyOn(Date,"now");
+  try {
+    clock.mockReturnValue(at+30000);
+    expect(await service.obtain(m,work)).toBe(original);
+    clock.mockReturnValue(at+5400000);
+    for(const variant of [{revisit:true},{scenario:{reserve:2}},{savedReport:"ready"}]){
+      expect(await service.obtain(m,{...work,...variant})).toBe(original);
+    }
+    m.work.push({...work,id:"child",parent:work.id,stage:"program",state:"done"});
+    expect(await service.obtain(m,work)).toBe(original);
+    m.work.pop();
+    expect(await service.obtain(m,work)).toBe(current);
+    expect(work).toMatchObject({snapshot:"frozen",original:"previous",trigger:"scan"});
+    expect(work.recall).toBeUndefined();
+    expect(work.experienceRefs).toBeUndefined();
+    expect(work.memoryRecallBudget).toBeUndefined();
+    expect(m.receipts.at(-1)).toMatchObject({ref:"old",result:"frozen",status:"refreshed"});
+    expect(await service.obtain(m,work)).toBe(current);
+    expect(jobs.tool).toHaveBeenCalledTimes(1);
+  } finally {clock.mockRestore();}
+});
 
 it("coalesces two pool hits before the regular close and persists the receipts and cursor together",async()=>{
   const {m,tool,events,ledger,scan}=setup();
