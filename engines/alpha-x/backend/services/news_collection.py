@@ -79,8 +79,13 @@ def _configuration():
 _mirrored = OrderedDict()
 
 
+def _mirror_fields(record):
+    # ClickHouse stores UTC milliseconds. Compare the persisted precision after a restart or an uncertain insert.
+    return [int(record[2].timestamp() * 1000), *record[3:-1]]
+
+
 def mirror_news(rows):
-    records, pending = [], {}
+    records, pending = {}, {}
     for row in rows:
         published = row['published_at'] or row['fetched_at']
         if published is None:
@@ -91,23 +96,40 @@ def mirror_news(rows):
         sentiment = {'bullish': 1., 'bearish': -1., 'neutral': 0.}.get(row['sentiment'])
         fields = (row['source_domain'], row['source_url'], key, row['title'], row['summary'] or '',
                   symbols, [], sentiment, 'unknown', row['ai_summary'] or '', row['sentiment_source'] or '')
-        version = digest([published.isoformat(), *fields])
+        record = (key, published, published, *fields, time.time_ns())
+        version = digest(_mirror_fields(record))
         if pending.get(key, _mirrored.get(key)) == version:
             if key in _mirrored:
                 _mirrored.move_to_end(key)
             continue
-        records.append((key, published, published, *fields, time.time_ns()))
+        records[key] = record
         pending[key] = version
+    if not records:
+        return
+    client = get_clickhouse_client()
+    cold = [key for key in records if key not in _mirrored]
+    if cold:
+        existing = client.query("""
+            SELECT url_hash, argMax(tuple(toUnixTimestamp64Milli(published_at), source, url, url_hash,
+                title, content, symbols, categories, sentiment_score, impact_level, ai_summary, sentiment_source), version)
+            FROM market_news WHERE url_hash IN {keys:Array(String)} GROUP BY url_hash
+        """, parameters={'keys': cold})
+        for key, fields in existing.result_rows:
+            if digest(list(fields)) == pending[key]:
+                records.pop(key)
     if records:
-        get_clickhouse_client().insert('market_news', records, column_names=[
+        # Do not keep a stale cache entry if the server accepted the batch but the reply was lost.
+        for key in records:
+            _mirrored.pop(key, None)
+        client.insert('market_news', list(records.values()), column_names=[
             'news_id', 'event_time', 'published_at', 'source', 'url', 'url_hash', 'title', 'content', 'symbols',
             'categories', 'sentiment_score', 'impact_level', 'ai_summary', 'sentiment_source', 'version',
         ])
-        for key, version in pending.items():
-            _mirrored[key] = version
-            _mirrored.move_to_end(key)
-        while len(_mirrored) > 2048:
-            _mirrored.popitem(last=False)
+    for key, version in pending.items():
+        _mirrored[key] = version
+        _mirrored.move_to_end(key)
+    while len(_mirrored) > 2048:
+        _mirrored.popitem(last=False)
 
 
 def _store(items, keywords, *, refresh_calendar=False):

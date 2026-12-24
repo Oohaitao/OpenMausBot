@@ -16,7 +16,7 @@ from services.news_factor_evidence import news_factor_asof
 from investment.discovery import macro_events, macro_rows
 from services.news.rss_adapter import FeedIssue, RSSAdapter
 from services.news.base import NewsItem
-from services.news_collection import _store
+from services.news_collection import _store, mirror_news
 
 
 def _contains_key(node, target):
@@ -73,6 +73,25 @@ class TestNewsPublicationSchema(unittest.TestCase):
         self.assertEqual((insert.call_count, len(insert.call_args.args[1])), (3, 1))
         self.assertEqual(insert.call_args.args[1][0][-3], "新分类")
         self.assertEqual(len(cache), 2)
+
+    @patch("services.news_collection._mirrored", new_callable=OrderedDict)
+    @patch("services.news_collection.get_clickhouse_client")
+    def test_restart_and_lost_reply_compare_actual_mirror_before_sending(self, client, cache):
+        db = client.return_value
+        db.query.return_value.result_rows = []
+        row = dict(source_url="https://example.org/news", source_domain="example.org",
+                   published_at=datetime(2026, 12, 21, 9, 0, 0, 123456, timezone.utc), title="News",
+                   summary="", symbols=None, sentiment=None, ai_summary=None, sentiment_source=None)
+        db.insert.side_effect = [TimeoutError(), None]
+        with self.assertRaises(TimeoutError):
+            mirror_news([row])
+        saved = db.insert.call_args.args[1][0]
+        db.query.return_value.result_rows = [(saved[0], (int(row["published_at"].timestamp()*1000), *saved[3:-1]))]
+        mirror_news([row])
+        cache.clear()
+        mirror_news([row, {**row, "source_url": "https://example.org/next"}])
+        self.assertEqual(db.insert.call_count, 2)
+        self.assertEqual([x[4] for x in db.insert.call_args.args[1]], ["https://example.org/next"])
 
     def test_macro_release_and_shared_lesson_are_bound_to_public_evidence(self):
         conn = MagicMock()
