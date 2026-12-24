@@ -12,6 +12,14 @@ const t = (threadId: string, extra: Partial<ThreadListCandidate> = {}): ThreadLi
 const ids = (tasks: readonly ThreadListCandidate[]) => tasks.map((task) => task.threadId);
 
 describe("conversation states", () => {
+  it("keeps API transcripts accessible without selecting them as personal conversations", () => {
+    const api = t("api", { botApi: true, pinned: true });
+    const user = t("user");
+    expect(ids(listedThreads([api, user], NOW).main)).toEqual(["user"]);
+    expect(listedThreads([api, user], NOW).open).toContain(api);
+    expect(nextOpenThread([api], NOW)).toBeUndefined();
+  });
+
   it("names open, settled, archived and deleted", () => {
     expect(threadState(t("a"), NOW)).toBe("open");
     expect(threadState(t("b", { createdAt: OLD }), NOW)).toBe("settled");

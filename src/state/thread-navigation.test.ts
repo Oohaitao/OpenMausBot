@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setTeamChats } from "./team-chats";
-import { markedThread, openBotRow, openRoomThread, openTaskRow } from "./thread-navigation";
+import { botOpensTo, markedThread, openBotRow, openRoomThread, openTaskRow } from "./thread-navigation";
 import type { Message } from "./store";
 
-type Task = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: string; archivedAt?: number; createdAt?: number; updatedAt?: number };
+type Task = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; botApi?: boolean; routineRunId?: string; archivedAt?: number; createdAt?: number; updatedAt?: number };
 const chief = (tasks: Task[], threadId = "main", mainThreadId = "main") => ({ id: "cos", threadId, mainThreadId, tasks: [{ threadId: "main", createdAt: 1 }, ...tasks] });
 const opened = (bot: ReturnType<typeof chief>, threadsShown: boolean, onScreen = false) => {
   const dispatch = vi.fn();
@@ -14,6 +14,12 @@ const opened = (bot: ReturnType<typeof chief>, threadsShown: boolean, onScreen =
 afterEach(() => setTeamChats(null));
 
 describe("what a bot's row or tile is marked for", () => {
+  it("opens the main conversation even when the current thread is a professional API task", () => {
+    const bot = chief([{ threadId: "report", botApi: true, unread: true }], "report");
+    expect(botOpensTo(bot, true)).toBe("main");
+    expect(markedThread(bot, false)).toBeNull();
+  });
+
   it("is what waits on the person first, then an unread reply, then work under way", () => {
     const working = { threadId: "work", busy: true }, unread = { threadId: "reply", unread: true }, waiting = { threadId: "ask", activity: "waiting-on-you" };
     expect(markedThread(chief([working]), false)).toBe("work");

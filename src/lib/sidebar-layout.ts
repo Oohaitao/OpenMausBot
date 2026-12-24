@@ -173,7 +173,7 @@ export function sectionsInUse(names: readonly string[], filed: ReadonlyArray<{ s
 type UnreadListBot = {
   id: string;
   unread?: boolean;
-  tasks?: ReadonlyArray<{ unread?: boolean; routineRunId?: string; archivedAt?: number; updatedAt?: number; createdAt?: number }> | null;
+  tasks?: ReadonlyArray<{ unread?: boolean; botApi?: boolean; routineRunId?: string; archivedAt?: number; updatedAt?: number; createdAt?: number }> | null;
   messages?: ReadonlyArray<{ at: number }>;
   /** A row of the other place in the one list (place-rows.ts): when its conversations last moved there. */
   lastAt?: number;
@@ -183,7 +183,7 @@ type UnreadListBot = {
 export type UnreadHold = { id: string; since: number; chat?: string };
 
 function unreadSince(bot: UnreadListBot): number {
-  const threads = (bot.tasks ?? []).filter((task) => task.unread && !task.routineRunId && task.archivedAt === undefined);
+  const threads = (bot.tasks ?? []).filter((task) => task.unread && !task.botApi && !task.routineRunId && task.archivedAt === undefined);
   if (threads.length === 0) return bot.messages?.at(-1)?.at ?? bot.lastAt ?? 0;
   return Math.max(...threads.map((task) => task.updatedAt ?? task.createdAt ?? 0));
 }

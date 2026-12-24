@@ -9,6 +9,11 @@ describe("what one bot adds to the unread count", () => {
     expect(botUnreadCount({ tasks: [{ unread: false }] })).toBe(0);
   });
 
+  it("ignores an API result badge without hiding a genuine outstanding ask", () => {
+    expect(botUnreadCount({ tasks: [{ botApi: true, unread: true }] })).toBe(0);
+    expect(botUnreadCount({ tasks: [{ botApi: true, unread: true, openAsks: 1 }] })).toBe(1);
+  });
+
   it("adds each ask waiting on the person in their inbox, read or not, and drops them as they are settled", () => {
     expect(botUnreadCount({ tasks: [{ unread: true, openAsks: 3 }] })).toBe(3);
     expect(botUnreadCount({ tasks: [{ unread: false, openAsks: 2 }] })).toBe(2);

@@ -34,7 +34,7 @@ it("offers one research-only review of a newly settled question and drops it aft
   m.work=[];
   for(const n of [1,2,3,4]){
     const id="w"+n,view="v"+n;
-    m.work.push({id,event:id,at:n,state:"done",revision:3});
+    m.work.push({id,event:id,task:"Review flow",at:n,state:"done",revision:3});
     m.views.push({id:view,at:n,work:id,revision:3,action:"wait",next:{kind:"scan",reason:"check"},
       subjects:[{id:"t",version:1,work:id}],reviewWindow:{...scope,bars:1,until:n*900},
       outcome:{evidence:"original-"+n,status:"MARKET_ONLY",assessedAt:n*900000,baseline:"close",findings:[]},

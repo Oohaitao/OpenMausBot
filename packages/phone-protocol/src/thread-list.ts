@@ -22,6 +22,7 @@ export interface ThreadListCandidate {
   closedBy?: unknown;
   deletedAt?: number;
   routineRunId?: string;
+  botApi?: boolean;
   openedBy?: unknown;
   snoozedUntil?: number;
 }
@@ -76,12 +77,12 @@ export function orderedThreadList<T extends { pinned?: boolean; lastThreadOrderA
 export const isSnoozed = (task: Pick<ThreadListCandidate, "snoozedUntil">, now = Date.now()): boolean =>
   task.snoozedUntil !== undefined && (task.snoozedUntil === 0 || task.snoozedUntil > now);
 
-type MainListCandidate = Pick<ThreadListCandidate, "routineRunId" | "archivedAt" | "closedBy" | "openedBy" | "snoozedUntil" | "pinned">;
+type MainListCandidate = Pick<ThreadListCandidate, "botApi" | "routineRunId" | "archivedAt" | "closedBy" | "openedBy" | "snoozedUntil" | "pinned">;
 
 /** Whether today's main list shows it: not a run's, not archived, and pinned or neither closed, opened by a bot, nor
  * snoozed. Time plays no part here; `listedThreads` adds that. */
 export function inMainList(task: MainListCandidate, now = Date.now()): boolean {
-  if (task.routineRunId || task.archivedAt !== undefined) return false;
+  if (task.botApi || task.routineRunId || task.archivedAt !== undefined) return false;
   return task.pinned === true || !(task.closedBy || task.openedBy || isSnoozed(task, now));
 }
 
@@ -89,7 +90,7 @@ type OpenThreadCandidate = MainListCandidate & Pick<ThreadListCandidate, "lastTh
 
 /** The top row of the bot's thread list, so deleting the open thread never pulls a hidden one into view. */
 export function nextOpenThread<T extends OpenThreadCandidate>(tasks: readonly T[], now = Date.now()): T | undefined {
-  const own = tasks.filter((task) => !task.routineRunId);
+  const own = tasks.filter((task) => !task.botApi && !task.routineRunId);
   const open = own.filter((task) => task.archivedAt === undefined);
   const listed = open.filter((task) => inMainList(task, now));
   return [listed, open, own].map((candidates) => orderedThreadList(candidates)[0]).find((task) => task !== undefined);
