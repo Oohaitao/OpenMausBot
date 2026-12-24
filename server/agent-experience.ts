@@ -240,7 +240,9 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
     const alreadyWeighted=new Set<string>();
     let semanticGap=false;
     // For older experiences use GBrain's semantic ranking. Only resolve IDs owned by this subject.
-    if(!opts.refs && opts.query && rows.length>20 && client.personalMatches){
+    // A short English history can already contain a faded incident relevant to a Chinese question.
+    const needsSearch=rows.length>20 || rows.some(e=>personalRetention(e,until)<1/8);
+    if(!opts.refs && !opts.window && opts.query && needsSearch && client.personalMatches){
       const entities=new Set(rows.map(e=>e.entity));
       const earlier=await bounded(client.personalMatches(opts.query,entities)).catch(()=>{semanticGap=true;return []});
       for(const hit of earlier){

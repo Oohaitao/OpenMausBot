@@ -361,6 +361,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     // Private episodes must never pass through the general knowledge API, even on an exact entity lookup.
     async personalMatches(query:string,entities:Set<string>){
       const result=record.parse(await call("recall",{question:query,limit:20,include_meta:true}));
+      if(result.facts_degraded)throw new Error("gbrain_inventory_degraded");
       return z.array(record).parse(result.facts).filter(r=>r.visibility==="private" &&
         typeof r.entity_slug==="string" && personalEntity(r.entity_slug) && entities.has(r.entity_slug))
         .flatMap(r=>{

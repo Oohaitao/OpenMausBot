@@ -161,6 +161,32 @@ it("fades routine detail without weakening corrections, exact history or relevan
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+it("recovers a faded English incident for a Chinese question in a short history without reviving a withdrawal",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"personal-match-"));
+  const facts:Record<string,string>[]=[];
+  const matches=vi.fn(async()=>facts.map(({id,entity})=>({id,entity,weighted:true})));
+  const client={configured:true,writable:true,rememberPrivate:async(input:Record<string,string>)=>{
+    facts.push({entity:input.entity,id:input.requestId,visibility:"private",text:input.fact,provenance:input.provenance});
+    return {id:input.requestId};
+  },personalFacts:async()=>facts,personalMatches:matches,forget:async()=>({state:"committed"})};
+  try{
+    const history=agentExperience(client as never,root,()=>true);
+    const at=Date.now()-100,cutoff=at+4*365*86400000;
+    const incident=await history.add("one",{kind:"revision",category:"incident",at,source:"work/one/news",
+      text:"The primary index recovered before the mirror. Verify both."});
+    await history.add("two",{kind:"revision",at,source:"work/two/news",text:"A separate private event."});
+    expect((await history.read("one",700,{cutoff})).items).toHaveLength(0);
+    expect(matches).not.toHaveBeenCalled();
+    const query="上次新闻镜像漏采是怎么发现的？";
+    const result=await history.read("one",700,{cutoff,query});
+    expect(result.items.map(item=>item.ref)).toEqual([incident!.ref]);
+    expect(matches).toHaveBeenCalledOnce();
+    await history.withdraw("one",incident!.ref);
+    expect((await history.read("one",700,{cutoff,query})).items).toHaveLength(0);
+    expect(matches).toHaveBeenCalledOnce();
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 it("uses local calendar boundaries and retries pending receipts under the same key",async()=>{
   expect(experienceWindows(Date.parse("2026-12-31T16:00:00Z"),"Asia/Singapore"))
     .toEqual(["day/2027-01-01","week/2026-12-28","month/2027-01","quarter/2027-Q1","year/2027"]);
