@@ -490,6 +490,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const entries=m?[m]:refs.filter(item=>item.status!=="closed");
       if(!entries.length)return {text:"本会话暂无进行中的投资委托。"};
       const live=await tool<{items:LivePool[]}>("live",{action:"list"}).catch(()=>undefined);
+      const only=entries.length===1 && investmentHistory(current(entries[0]).profile.delivery,channel)?entries[0]:undefined;
       const lines=entries.slice(0,10).map(entry=>{
         const p=current(entry).profile,grant=live?.items?.find(item=>item.pool===p.market?.pool);
         const mode=investmentMode(p,entry.status,grant,undefined,listProblem);
@@ -498,7 +499,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         const personal=channel.chat>0;
         return ["/case "+entry.id.slice(0,8)+" · "+operation!.tracking,
           modeText(mode),mode.restricted && channel.chat>0 && "自第 "+restrictionSince(entry.revisions)+" 版起 · "+liveReadOnlyConflicts(p).join("")+
-            " 可在原委托修订，或回复「按账户边界执行 第"+current(entry).version+"版」。",
+            " 可在原委托修订，或"+(only?"回复「":"发送「/case "+entry.id.slice(0,8)+" ")+"按账户边界执行 第"+current(entry).version+"版」。",
           entry.scan?.at && "最近巡查 · "+decisionClock.format(entry.scan.at),
           personal && operation && "保护 · "+operation.protection+"\n最近判断投递 · "+operation.delivery+
             (operation.unknown?" · "+operation.unknown+" 条送达未知，未自动重发":""),
@@ -507,12 +508,18 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
           inference?.retry && "原模型重试 · "+decisionClock.format(inference.retry),
           latest && visibleDecision(entry,latest,channel) && "最近判断 · "+decisionClock.format(latest.at)+" · "+latest.claim.slice(0,180)].filter(Boolean).join("\n");
       });
-      return {text:lines.join("\n\n").slice(0,3700),reference:m?.id};
+      return {text:lines.join("\n\n").slice(0,3700),reference:only?.id};
     }
     if(m && !file && (!line || /^(进度|状态|查看|\/status)$/.test(simple))){
       if(v && (!original || question?.answer===v.id))return {text:digest(m,v,channel.chat<0),reference:link};
       const w=original || m.work.findLast(item=>!item.parent);
       return {text:w?[w.task.slice(0,140),w.problem||w.wake?.reason||w.state].join("\n"):"暂无工作回执。",reference:link};
+    }
+    const apply=!single && !file && simple.match(/^按账户边界执行\s*第(\d+)版$/);
+    if(apply && channel.chat<=0)return {text:"请在本人私聊中查看原委托并修订。"};
+    if(apply && !m)return {text:"请用 /cases 选择原委托，再发送 /case 委托编号 状态 核对版本。"};
+    if(m && !investmentHistory(current(m).profile.delivery,channel)){
+      return {text:"历史会话只可查看当时的判断。请在当前委托会话或 Web 继续。"};
     }
     try {
       if(!file && !single && !line.startsWith("/")){
@@ -531,7 +538,6 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
           reference:entry && work?workLink(entry,work.id):result.id};
       }
       const p=current(m).profile;
-      const apply=!single && !file && channel.chat>0 && simple.match(/^按账户边界执行\s*第(\d+)版$/);
       if(apply && m.domain==="investment"){
         const next={...p,constraints:withoutObservationClauses(p.constraints)};
         await change(m,{event,action:"revise",text:"本人私聊修订",version:Number(apply[1]),profile:next,useAccount:true},undefined,channel);

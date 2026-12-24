@@ -172,3 +172,45 @@ it("sends emergency receipts only via the chief private delivery and waits for a
   expect(tool).toHaveBeenLastCalledWith(1,"live-events",{acknowledge:[1]});
   expect((m.views[0] as Report).executions).toHaveLength(1);
 });
+
+it("ties private status replies to exactly one current mandate without changing the account or reviving paused work",async()=>{
+  const {agency}=await import("./index.ts");
+  const dir=mkdtempSync(join(tmpdir(),"mandate-status-"));
+  const channel={account:2,chat:31,title:"投资负责人"};
+  const old={account:1,chat:31,title:"旧会话"};
+  const profile={agent:"investor",goal:"跟踪风险",constraints:"仅观察，不下单。保留现金。",delivery:channel,
+    memory:true,timezone:"Asia/Singapore",market:{pool:"one",products:[],interval:900,lookback:120,include:["bars"],required:[]}};
+  const item={...active(),id:"aaaa1111",status:"paused",questions:[],studies:[],attachments:[],views:[],work:[],
+    revisions:[{version:1,at:1,reason:"",profile}],receipts:[
+      {kind:"message",status:"sent",channel:old,ref:"past",action:"Telegram",work:"past"},
+      {kind:"message",status:"unknown",channel,ref:"recent",action:"Telegram",work:"recent"},
+    ]} as unknown as Mandate;
+  const tool=vi.fn(async()=>({items:[{pool:"one",supported:true,enabled:true}]}));
+  const host={agents:()=>[{id:"investor"}],models:()=>[],channels:()=>[channel,old],tool};
+  const open=()=>agency(dir,host as never,{} as never,()=>true,()=>1);
+  try {
+    newLedger(dir).save(item);
+    const api=open();
+    const status=await api.incoming({channel,event:"status",text:"投资 状态"});
+    expect(status?.text).toContain("自第 1 版起");
+    expect(status?.text).toContain("1 条送达未知");
+    expect(status?.reference).toBe(item.id);
+    const command={channel,reference:status?.reference,event:"edit",text:"修订：留意流动性"};
+    await api.incoming(command);
+    const apply={...command,event:"apply",text:"按账户边界执行 第2版"};
+    expect((await api.incoming({...apply,channel:old}))?.text).toContain("历史会话");
+    expect((await api.incoming({...apply,text:"按账户边界执行 第1版"}))?.text).toContain("新版本");
+    const persisted=()=>newLedger(dir).persisted(item.id);
+    expect(persisted().revisions.at(-1)?.profile).toMatchObject({executionPolicy:"observe",constraints:profile.constraints+"\n留意流动性"});
+    expect((await open().incoming(apply))?.text).toContain("仍暂停跟踪");
+    expect(persisted().revisions.at(-1)?.profile).toMatchObject({executionPolicy:"account",constraints:"保留现金。\n留意流动性"});
+    expect(persisted().work).toHaveLength(0);
+    newLedger(dir).save({...item,id:"bbbb2222"});
+    const other=open();
+    const both=await other.incoming({channel,event:"status2",text:"投资 状态"});
+    expect(both?.reference).toBeUndefined();
+    expect(both?.text).toContain("/case bbbb2222 按账户边界执行 第1版");
+    expect((await other.incoming({...apply,reference:undefined}))?.text).toContain("/case");
+    for(const call of tool.mock.calls)expect(call).toEqual([1,"live",{action:"list"}]);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
