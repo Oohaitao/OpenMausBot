@@ -158,7 +158,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
        statedInConversation({kind:"decision",aboutUser:false,text:correction.lesson,evidence:correction.quote},
          [{person:w.task,bot:""}],false)){
       const result=await personal.add(p.agent,{kind:"correction",at:w.at,text:correction.lesson,replaces:correction.replaces,
-        source:"work/"+w.id+"/owner/v"+w.revision}).catch(()=>undefined);
+        quote:correction.quote,source:"work/"+w.id+"/owner/v"+w.revision}).catch(()=>undefined);
       receipt(m,w,{kind:"memory",action:"本人纠正",ref:result?.ref??view.id,status:result?.status??"unverified"});
       ledger.save(m);
     }
@@ -173,14 +173,13 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       });
       const earlier=w.feedbackRef && change.refs.includes(w.feedbackRef)?priorCounterexample(m,w,obs):undefined;
       const earlierRef=earlier && !capitalGap(earlier.prior) && !capitalGap(earlier.view)?earlier.ref:undefined;
-      const applied=decision.assessments?.find(assessment=>{
-        if(!applicationQuestion || assessment.ref!==applicationQuestion || !change.refs.includes(assessment.ref) ||
-           !assessment.refs.includes("reviewResult") || !change.reason || !change.invalidIf)return false;
-        const id=m.questions.find(q=>q.id===assessment.ref)?.view;
-        const prior=m.views.find(v=>v.id===id);
-        return prior && !capitalGap(prior) && !!appliedFeedback(m,p.agent,prior,obs.as_of*1000);
-      });
-      const source=refuted?.ref??earlierRef??applied?.ref??change.refs.find(ref=>m.work.some(job=>job.parent===w.id && job.id===ref &&
+      const review=applicationQuestion && change.refs.includes(applicationQuestion) &&
+        decision.assessments?.some(a=>a.ref===applicationQuestion && a.refs.includes("reviewResult"))
+        ?m.questions.find(q=>q.id===applicationQuestion):undefined;
+      const assessed=review && m.views.find(v=>v.id===review.view);
+      const application=assessed && !capitalGap(assessed)?appliedFeedback(m,p.agent,assessed,obs.as_of*1000):undefined;
+      const appliedRef=application && change.reason && change.invalidIf?review?.id:undefined;
+      const source=refuted?.ref??earlierRef??appliedRef??change.refs.find(ref=>m.work.some(job=>job.parent===w.id && job.id===ref &&
         job.state==="done" && job.artifact && ["research","skill","program","intelligence"].includes(job.stage??"")));
       // Keep the original assessment and its account details in the report. Only a scoped lesson goes into the subject.
       const text=["Previous view: "+change.before,"Revised view: "+change.after,
@@ -189,6 +188,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         refuted || earlierRef?"A counterexample, not a general rule.":"Provisional until independently tested."].filter(Boolean).join("\n");
       const result=source && change.refs.every(ref=>known.has(ref)) && isEnglishMemory(text) &&
         await personal.add(p.agent,{kind:"revision",at:view.at,text,category:refuted || earlierRef?"incident":"method",
+          application:source===review?.id?application?.source:undefined,
           source:source===earlierRef?earlierRef:"work/"+w.id+"/view/"+view.id+"/v"+w.revision+"/"+source}).catch(()=>undefined);
       if(result && result.status==="committed" && refuted && change.supersedes && w.experienceRefs?.includes(change.supersedes) && known.has(change.supersedes))
         personal.retireMethod(p.agent,change.supersedes,view.id+"/"+refuted.ref);

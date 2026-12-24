@@ -8,7 +8,7 @@ import {memoryStartMs} from "../memory-epoch.ts";
 import {macroEntity} from "./memory-sources.ts";
 import type {Host} from "./host.ts";
 import {newLedger} from "./ledger.ts";
-import {investmentAgenda,personalDecision,priorCounterexample} from "./continuity.ts";
+import {investmentAgenda,ownerRequest,personalDecision,priorCounterexample} from "./continuity.ts";
 import {knowledgeBase} from "./knowledge.ts";
 import {runner} from "./runner.ts";
 import {observeSignals,priorSignals,signalWindow} from "./outcome.ts";
@@ -125,6 +125,29 @@ it("resolves an author's closed evidence after restart without creating work or 
     expect(read(source+"method","other")).toBeUndefined();
     copy.revisions[1].profile.market!.pool="different";
     expect(read(source+"method")).toBeUndefined();
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+it("resolves an owner correction only from a private ongoing request in the original revision",()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-owner-source-"));
+  try{
+    const {m,w}=fixture(root);
+    Object.assign(w,{state:"done",trigger:"ask",once:false});
+    const view={id:"v",work:w.id,revision:1,at:at+1,uses:[]} as unknown as Report;
+    m.views.push(view);
+    const read=(bot="i",ref="work/owner/v1")=>ownerRequest([m],bot,ref);
+    expect(read()).toEqual({at:w.at,text:w.task});
+    expect(read("other")).toBeUndefined();
+    expect(read("i","work/owner/v2")).toBeUndefined();
+    expect(read("i","work/owner/v1/trailing")).toBeUndefined();
+    w.replyTo={account:1,chat:-2,title:"group"};
+    expect(read()).toBeUndefined();
+    delete w.replyTo;
+    w.once=true;
+    expect(read()).toBeUndefined();
+    w.once=false;
+    view.withdrawn=at+2;
+    expect(read()).toBeUndefined();
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 

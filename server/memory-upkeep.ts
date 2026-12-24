@@ -539,7 +539,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       if(!turn || !candidate.evidence || !upkeepEnabled(deps.bot(id)) || cancelled(started))continue;
       const proof=createHash("sha256").update(candidate.evidence!).digest("hex").slice(0,16);
       await deps.experiences.add(id,{kind:candidate.kind==="outcome"?"experience":"correction",text:candidate.text,at:turn.sourceAt!,
-        source:"chat/"+threadId+"/"+turn.turnId+"/"+proof,replaces:candidate.replacesSelf});
+        source:"chat/"+threadId+"/"+turn.turnId+"/"+proof,quote:candidate.evidence,replaces:candidate.replacesSelf});
     }
     if (!upkeepEnabled(deps.bot(id)) || cancelled(started)) return off;
     if (scoped) {

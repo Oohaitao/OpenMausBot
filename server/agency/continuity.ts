@@ -94,6 +94,17 @@ export function authoredDecision(m:Mandate,bot:string,view:Report) {
     work?.state==="done" && !work.once && !work.revisit && !work.scenario;
 }
 
+// Original owner words stay in the task. Only the receipt may select a quoted passage.
+export function ownerRequest(list:Mandate[],bot:string,ref:string){
+  const [id,kind,version,...extra]=ref.split("/");
+  if(kind!=="owner" || !version || extra.length)return;
+  for(const m of list){
+    const w=m.work.find(w=>w.id===id && w.trigger==="ask" && "v"+w.revision===version);
+    if(w && w.at>=memoryStartMs && m.views.some(v=>v.work===id && v.revision===w.revision && authoredDecision(m,bot,v)))
+      return {at:w.at,text:w.task};
+  }
+}
+
 function assessmentEvidence(m:Mandate,bot:string,view:Report,ref?:string){
   const assessment=view.assessments?.find(a=>a.ref===ref);
   if(!assessment)return;

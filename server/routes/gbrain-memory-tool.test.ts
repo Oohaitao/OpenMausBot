@@ -43,6 +43,15 @@ describe("GBrain memory agents",()=>{
     expect((await subject.call({action:"personal_read",id:"work/closed"})).status).toBe(404);
     expect((await subject.call({action:"personal_read",id:"work/open"})).body).toEqual({work:[{id:"open"}]});
   });
+  it("uses confirmed personal receipts to read original quotes, never a general work lookup",async()=>{
+    const read=vi.fn(async()=>({items:[],used:0,status:"ready"})),work=vi.fn(()=>["unrelated"]);
+    const subject=fixture(false,false,()=>({bot:"i",experiences:{read} as never,work}));
+    for(const id of ["work/ask/owner/v1","chat/thread/turn/fingerprint"]){
+      await subject.call({action:"personal_read",id});
+      expect(read).toHaveBeenCalledWith("i",1200,expect.objectContaining({refs:[id]}));
+    }
+    expect(work).not.toHaveBeenCalled();
+  });
   it("passes complete text and stable request identity",async()=>{
     const f=fixture();
     expect((await f.call({action:"search",query:content})).status).toBe(200);

@@ -7,7 +7,7 @@ import {textTokens} from "./drivers/chat-context-room.ts";
 import {memoryEpoch,memoryStartMs} from "./memory-epoch.ts";
 import {redactSecretsInText} from "./redact.ts";
 import {memoryFailure,type createSharedMemory} from "./shared-memory.ts";
-import {jsonPayload} from "./memory-capture.ts";
+import {jsonPayload,type CaptureTurn} from "./memory-capture.ts";
 import {isEnglishMemory} from "./memory-language.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
@@ -15,6 +15,8 @@ type Kind="correction"|"experience"|"revision"|"summary";
 type Validation={receipt:string; work:string; method:string; at:number; window:number[]; input:string};
 type Entry={
   category?:"detail"|"method"|"incident";
+  anchor?:{start:number;length:number;hash:string};
+  application?:string;
   retiredBy?:string;
   validations?:Validation[];
   effectiveAt?:number;
@@ -24,9 +26,14 @@ type Entry={
   parents?:string[]; replaces?:string; window?:string; reviewed?:string[];
   reviewAt?:number; attempted?:boolean; error?:string; failed?:boolean; attempts?:number; retryAt?:number;
 };
-type Event=Pick<Entry,"kind"|"source"|"at"|"parents"|"replaces"|"window"|"reviewAt"|"category"|"effectiveAt"|"links"> & {text:string};
-type Episode=Pick<Entry,"ref"|"kind"|"source"|"at"|"parents"|"window"|"links"> & {text:string;version:string;reviewAt?:number; confirmedAt?:number; replaces?:string; support?:{kind:"counterexample"|"hypothesis"|"independent";receipts:string[]}};
+type Event=Pick<Entry,"kind"|"source"|"at"|"parents"|"replaces"|"window"|"reviewAt"|"category"|"effectiveAt"|"links"|"application"> & {text:string;quote?:string};
+type Episode=Pick<Entry,"ref"|"kind"|"source"|"at"|"parents"|"window"|"links"> & {text:string;version:string;original?:{speaker:"owner"|"self";quote:string};reviewAt?:number; confirmedAt?:number; replaces?:string; support?:{kind:"counterexample"|"hypothesis"|"independent";receipts:string[]}};
 type Subject=(bot:string)=>boolean;
+type Sources={
+  turn:(bot:string,thread:string,id:string)=>CaptureTurn|null;
+  request:(bot:string,ref:string)=>{at:number;text:string}|undefined;
+  decision:(bot:string,ref:string,application?:string)=>boolean;
+};
 const reviewFocus:Record<string,string>={
   day:"Day: what real feedback, correction or unfinished action changed your view today?",
   week:"Week: look for repeated failures, counterexamples or duplicated collaboration worth investigating.",
@@ -69,7 +76,7 @@ export function experienceWindows(at:number,zone:string){
 }
 
 // Local receipts hold source links and outstanding writes only. A committed body must come from GBrain.
-export function agentExperience(client:Client,root:string,enabled:Subject){
+export function agentExperience(client:Client,root:string,enabled:Subject,sources?:Sources){
   const books=new Map<string,Entry[]>();
   const running=new Map<string,Promise<void>>();
   const subject=(bot:string)=>"openmausbot-self-"+hash(memoryEpoch+":"+bot).slice(0,28);
@@ -82,10 +89,44 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
     mkdirSync(join(root,"bots",bot),{recursive:true});
     writeFileAtomic(file(bot),JSON.stringify(book(bot)),{mode:0o600});
   }
+  // Keep only offsets and a digest locally. Reopen the active source for the original words.
+  function statement(bot:string,event:Pick<Entry,"kind"|"source"|"at">){
+    if(!sources)return;
+    const {kind,source,at}=event;
+    const [prefix,thread,id,proof,...extra]=source.split("/");
+    if(prefix==="work" && kind==="correction"){
+      const ask=sources.request(bot,source.slice(5));
+      if(ask?.at===at)return ask.text;
+    }
+    if(prefix!=="chat" || !thread || !id || !proof || extra.length)return;
+    const turn=sources.turn(bot,thread,id);
+    if(!turn?.owner || turn.room || turn.turnId!==id || turn.sourceAt!==at)return;
+    if(kind==="correction")return turn.person;
+    if(kind==="experience" && turn.execution && turn.execution.succeeded+turn.execution.failed>0)return turn.bot;
+  }
+  function locate(bot:string,event:Event){
+    const text=statement(bot,event);
+    if(!text || !event.quote?.trim())return;
+    const pattern=event.quote.trim().split(/\s+/).map(word=>word.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("\\s+");
+    const match=new RegExp(pattern,"iu").exec(text);
+    if(!match || redactSecretsInText(match[0])!==match[0])return;
+    return {start:match.index,length:match[0].length,hash:hash(match[0])};
+  }
+  function quoted(bot:string,row:Entry){
+    if(!row.anchor)return;
+    const {start,length,hash:digest}=row.anchor;
+    const quote=statement(bot,row)?.slice(start,start+length);
+    if(quote && hash(quote)===digest)return quote;
+  }
+  function sourceValid(bot:string,row:Entry){
+    if(!sources || row.kind==="summary")return true;
+    if(row.kind==="revision")return row.source.startsWith("work/") && sources.decision(bot,row.source.slice(5),row.application);
+    return !!quoted(bot,row);
+  }
   function visible(bot:string,ref:string):boolean{
     if(!enabled(bot))return false;
     const row=book(bot).find(e=>e.ref===ref);
-    return !!row?.remote && !row.withdrawn && !row.retiredBy && row.at>=memoryStartMs &&
+    return !!row?.remote && !row.withdrawn && !row.retiredBy && row.at>=memoryStartMs && sourceValid(bot,row) &&
       (!row.parents || row.parents.every(p=>visible(bot,p)));
   }
   function retire(bot:string,ref:string){
@@ -108,6 +149,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
           const request=requestId(row.ref);
           let result=row.attempted && client.factReceipt?await client.factReceipt(request,row.entity):undefined;
           if(!result && row.pending && !row.withdrawn){
+            if(!sourceValid(bot,row) || row.parents?.some(ref=>!visible(bot,ref)))continue;
             row.attempted=true;
             save(bot);
             result=await client.rememberPrivate({entity:row.entity,requestId:request,
@@ -159,15 +201,16 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
     const ref="self-"+hash(JSON.stringify([subject(bot),event.kind,event.source])).slice(0,32);
     let row=rows.find(e=>e.ref===ref);
     if(!row){
+      const {text,quote,...meta}=event;
+      const anchor=quote && sources?locate(bot,event):undefined;
+      const entity=subject(bot)+"-"+Math.floor(rows.length/64);
+      row={...meta,...anchor && {anchor},ref,entity,pending:text,hash:hash(text)};
+      if(!sourceValid(bot,row))return;
       if(event.replaces){
         const old=rows.find(e=>e.ref===event.replaces);
         if(!old || !visible(bot,old.ref) || old.at>event.at || event.kind!=="correction")return;
         retire(bot,old.ref);
       }
-      const {text,...meta}=event;
-      // Stay below the exact-entity recall limit. The suffix is a page of receipts, never a new subject.
-      const entity=subject(bot)+"-"+Math.floor(rows.length/64);
-      row={...meta,ref,entity,pending:text,hash:hash(text)};
       rows.push(row);
       save(bot);
     }
@@ -222,7 +265,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
   }
   function correctionVersion(bot:string){
     if(!enabled(bot))return "";
-    return hash(book(bot).filter(e=>(e.kind==="correction" || e.retiredBy) && !e.withdrawn).map(e=>e.ref+":"+!!e.remote+":"+(e.retiredBy??"")).join()).slice(0,20);
+    return hash(book(bot).filter(e=>(e.kind==="correction" || e.retiredBy) && !e.withdrawn && sourceValid(bot,e)).map(e=>e.ref+":"+!!e.remote+":"+(e.retiredBy??"")).join()).slice(0,20);
   }
   async function read(bot:string,budget:number,opts:{refs?:string[];cutoff?:number;query?:string;window?:string;zone?:string;liveCorrections?:boolean}={}){
     const items:Episode[]=[];
@@ -232,7 +275,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
     const until=opts.cutoff??Date.now();
     const rows=book(bot).filter(e=>(!opts.window || (e.kind==="summary"?e.window===opts.window:
       experienceWindows(e.at,opts.zone??"Asia/Singapore").includes(opts.window))) && ((e.at<=until && (e.confirmedAt??e.at)<=until) ||
-      (opts.liveCorrections && e.kind==="correction")) && visible(bot,e.ref) && (!opts.refs || opts.refs.includes(e.ref)))
+      (opts.liveCorrections && e.kind==="correction")) && visible(bot,e.ref) && (!opts.refs || opts.refs.includes(e.ref) || e.anchor && opts.refs.includes(e.source)))
       .sort((a,b)=>b.at-a.at);
     const related=new Set<string>();
     const preferred=opts.refs || opts.window?rows:[...rows.filter(e=>e.kind==="correction"),
@@ -292,6 +335,11 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
       const receipts=e.validations?.filter(proof=>proof.at<=until).map(proof=>proof.receipt)??[];
       const item:Episode={ref,kind,source,at,parents,window,text,version:e.hash,confirmedAt:e.confirmedAt,reviewAt:e.reviewAt,
         replaces:e.replaces,...(links?.length?{links}:{})};
+      if(e.anchor && opts.refs?.includes(source)){
+        const quote=quoted(bot,e);
+        if(!quote)continue;
+        item.original={speaker:kind==="correction"?"owner":"self",quote};
+      }
       if(kind==="revision")item.support={kind:e.category==="incident"?"counterexample":receipts.length?"independent":"hypothesis",receipts};
       const size=textTokens(JSON.stringify(item));
       if(used+size>budget)continue;
@@ -325,7 +373,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
       const changed=new Map<string,Entry[]>();
       const rows=book(bot);
       for(const e of rows){
-        if(e.kind==="summary" || e.withdrawn || e.retiredBy || !e.remote || e.at<memoryStartMs || e.at>=now)continue;
+        if(e.kind==="summary" || e.at>=now || !visible(bot,e.ref))continue;
         const due=experienceWindows(e.at,zone).filter(key=>!open.includes(key));
         if(e.reviewAt && e.reviewAt<=now)due.unshift("review/"+e.reviewAt);
         for(const key of due){

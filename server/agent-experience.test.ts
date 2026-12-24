@@ -46,6 +46,55 @@ it("links a Chinese owner correction and an independent work receipt to one subj
     expect(facts.size).toBe(1);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
+it("reopens only the exact cited words for this subject and propagates a lost original to summaries",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"originals-"));
+  try{
+    const at=Date.now()-10000, facts:object[]=[];
+    const turn={sourceAt:at,owner:true,turnId:"t",person:"Private. Use  separate\nwindows. Unrelated.",bot:"Acknowledged."};
+    let current=true;
+    const client={configured:true,writable:true,personalFacts:async()=>facts,forget:async()=>({state:"committed"}),
+      rememberPrivate:async(i:Record<string,string>)=>{
+        facts.push({entity:i.entity,id:i.requestId,visibility:"private",text:i.fact,provenance:i.provenance});
+        return {id:i.requestId};
+      }};
+    const open=()=>agentExperience(client as never,root,()=>true,{
+      turn:(bot,thread,id)=>bot==="a" && thread==="private" && id==="t"?turn:null,
+      request:(bot,ref)=>bot==="a" && ref==="ask/owner/v1"?{at,text:"Other. Check volume. Hidden."}:undefined,
+      decision:()=>current,
+    });
+    const history=open(),source="chat/private/t/abc",owner="work/ask/owner/v1";
+    const entry={kind:"correction" as const,source,at,quote:"Use separate windows.",text:"Compare disjoint intervals."};
+    const chat=await history.add("a",entry);
+    expect(chat?.status).toBe("committed");
+    const work=await history.add("a",{...entry,source:owner,quote:"Check volume.",text:"Verify volume."});
+    expect(work?.status).toBe("committed");
+    const method=await history.add("a",{kind:"revision",source:"work/w/view/d/v1/job",at,text:"Check raw evidence."});
+    const digest=await history.add("a",{kind:"summary",source:"day/1",at,text:"Review methodology.",parents:[chat!.ref,method!.ref]});
+    const from=async(bot:string,ref:string)=>(await open().read(bot,1200,{refs:[ref]})).items;
+    expect((await from("a",source))[0]?.original).toEqual({speaker:"owner",quote:"Use  separate\nwindows."});
+    expect((await from("a",owner))[0]?.original).toEqual({speaker:"owner",quote:"Check volume."});
+    expect((await from("a",chat!.ref))[0]).not.toHaveProperty("original");
+    expect(await from("a",source+"1")).toEqual([]);
+    expect(await from("b",source)).toEqual([]);
+    expect(await history.add("a",{...entry,source:source+"2",quote:"Invented."})).toBeUndefined();
+    expect(open().visible("a",digest!.ref)).toBe(true);
+    const before=history.correctionVersion("a");
+    turn.owner=false;
+    expect(await from("a",chat!.ref)).toEqual([]);
+    expect(history.correctionVersion("a")).not.toBe(before);
+    turn.owner=true;
+    turn.person=turn.person.replace("windows","samples");
+    expect(await from("a",source)).toEqual([]);
+    expect(open().visible("a",digest!.ref)).toBe(false);
+    turn.person=turn.person.replace("samples","windows");
+    current=false;
+    expect(open().visible("a",digest!.ref)).toBe(false);
+    expect(await from("a",method!.ref)).toEqual([]);
+    await history.withdraw("a",work!.ref);
+    expect(await from("a",owner)).toEqual([]);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 it("reconciles the first request after a lost response and does not replay withdrawn or purged text",async()=>{
   const root=mkdtempSync(join(tmpdir(),"subject-receipt-"));
   try{

@@ -17,7 +17,7 @@ export const GBRAIN_MEMORY_TOOL_DEFINITION = {
       window:{type:"string",description:"personal_read only. Local day/YYYY-MM-DD, week/YYYY-MM-DD (Monday), month/YYYY-MM, quarter/YYYY-Q1 or year/YYYY"},
       query: {type:"string"},slug:{type:"string"},cursor:{type:"string"},
       requestId:{type:"string",description:"Omit for new writes; use the returned UUID for document_receipt."},content:{type:"string"},
-      entity:{type:"string"},fact:{type:"string"},provenance:{type:"string"},id:{type:"string",description:"Exact fact ID for forget, or self reference for personal actions"},reason:{type:"string",description:"forget only: why this exact fact is obsolete or explicitly requested to expire"}
+      entity:{type:"string"},fact:{type:"string"},provenance:{type:"string"},id:{type:"string",description:"Exact fact ID for forget, self reference for personal actions, or full chat/... or work/... source from a personal_read result for original evidence"},reason:{type:"string",description:"forget only: why this exact fact is obsolete or explicitly requested to expire"}
     },
     required:["action"]
   }

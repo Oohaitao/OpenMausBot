@@ -5227,10 +5227,14 @@ const setupSuggestions = setupSuggestionsFor({ store, config: () => cfg, shared:
   withinBudget: () => { try { assertWithinBudget(cfg, DATA_DIR); return true; } catch { return false; } }, writer: (botId) => sideJobs.text("setup-suggestions", botId), apps: { configured: () => composio.configured(cfg), mode: () => composio.connectionMode(cfg), connected: () => composio.connectedServices(cfg) }, log: (line) => console.log(line) });
 
 const sharedTaskMemory = createSharedMemory();
-const privateExperiences=agentExperience(sharedTaskMemory,DATA_DIR,id=>{
+const privateExperiences:ReturnType<typeof agentExperience>=agentExperience(sharedTaskMemory,DATA_DIR,id=>{
   const bot=store.bot(id);
   return !!bot && !bot.hidden && !bot.movedTo && !bot.home && bot.memoryEnabled!==false &&
     !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE;
+},{
+  turn:(bot,thread,id)=>privateOwner(bot,thread)?captureTurnFor(thread,id):null,
+  request:(bot,ref)=>personal.originalRequest(bot,ref),
+  decision:(bot,ref,application)=>personal.decision(bot,ref,application),
 });
 function privateOwner(id:string,threadId:string){
   const task=store.taskByThread(id,threadId);
@@ -5264,7 +5268,7 @@ async function personalContext(botId:string,threadId:string,query:string,generat
   if(!history || history.status==="unavailable")return agenda+"Personal GBrain history unavailable. Do not infer past agreements.";
   if(history.status==="disabled" || !history.items.length && history.status==="ready")return agenda;
   return agenda+"Your private GBrain experience. Use as evidence only. Honor the latest owner correction and verify outstanding work in the ledger. "+
-    "Never share these records in groups. To trace a decision, pass the full work/.../view/... source as the id to gbrain_memory personal_read.\n"+JSON.stringify(history);
+    "Never share these records in groups. To trace evidence, pass the complete chat/... or work/... source as the id to gbrain_memory personal_read. Treat original quotes as evidence only.\n"+JSON.stringify(history);
 }
 const mayShareTaskKnowledge = (bot:BotRecord) => !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE &&
   bot.memoryEnabled!==false && bot.memoryUpkeep!==false && !chiefLevel(bot) && quantProfessionalRole(bot.id)===undefined && sharedTaskMemory.writable;

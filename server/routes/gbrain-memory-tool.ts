@@ -39,7 +39,7 @@ export function createGBrainMemoryToolRoute(deps:{
         const result=subject.experiences.scheduleReview(subject.bot,args.id,args.reviewAt===null?null:Date.parse(args.reviewAt));
         return result?json(res,200,result):json(res,400,{error:"Use a visible original episode and a future time, or null to cancel."});
       }
-      if(args.action==="personal_read" && args.id?.startsWith("work/")){
+      if(args.action==="personal_read" && args.id?.startsWith("work/") && !args.id.includes("/owner/")){
         const ref=args.id.slice(5);
         const work=ref && subject.work?.(ref);
         return work?json(res,200,{work}):json(res,404,{error:"No visible work or decision for this subject and reference."});
