@@ -203,6 +203,18 @@ it("preserves the requested monitor interval and settles a frozen scan window wi
   expect(view.outcome).toEqual(frozen);
   expect(view.corrections).toHaveLength(1);
   expect(m.questions.filter(q=>q.event.startsWith("outcome-revision:"))).toHaveLength(1);
+  const base=observed();
+  base.as_of=4800;
+  const bar=base.instruments[0].data.bars![0];
+  Object.assign(bar,{source:"revised-source",available_at:4801});
+  recordReview(m,revised,base);
+  expect(view.corrections).toHaveLength(1);
+  base.as_of=4801;
+  recordReview(m,revised,base);
+  recordReview(m,revised,base);
+  expect(view.corrections).toHaveLength(2);
+  expect(m.questions.at(-1)?.text).toContain("基准价");
+  expect(view.outcome).toEqual(frozen);
 });
 
 it("links a new topic, its conditions and an independent research-only review on the first turn",()=>{
@@ -343,6 +355,22 @@ it("batches compatible triggers, preserves unrelated questions and never release
     expect.objectContaining({work:"0",match:false}),expect.objectContaining({work:"1",match:false})]}));
   expect(m.work[0].hit).toMatchObject(hit);
   expect(m.knowledge[0].reviewRequired).toBe("e");
+});
+
+it("keeps simultaneous closes separate across subject versions, starting times and evidence scopes",async()=>{
+  const m=active(),base=m.work[0];
+  const hit={product:"BTC",version:"v1",close_at:2700,available_at:2701,observed:42000,source:"BINANCE"};
+  m.work=[1,1,2,1,1].map((topicVersion,i)=>({...base,id:String(i),topic:"subject",topicVersion,state:"waiting",
+    wakeAfter:i===3?1900000:1800000,wakeScope:{...observed().scope,lookback:i===4?60:12},
+    wake:{kind:"price",product:"BTC",direction:"above",price:40000+i,reason:"test"}}));
+  const host={tool:vi.fn(async()=>m.work.map(()=>({changed:true,hit})))};
+  const ledger={save:vi.fn(),artifact:()=>"receipt"};
+  await marketWakes(ledger as never,host as never)(m,2702000);
+  expect(m.work.map(w=>w.state)).toEqual(["ready","done","ready","ready","ready"]);
+  expect(m.work[0].alsoTriggered?.[0].condition?.price).toBe(40001);
+  const restored=structuredClone(m);
+  await marketWakes(ledger as never,host as never)(restored,2710000);
+  expect(host.tool).toHaveBeenCalledOnce();
 });
 
 it("keeps tracking, protection and uncertain delivery separate from a saved investment view",()=>{

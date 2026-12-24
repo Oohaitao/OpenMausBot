@@ -72,7 +72,10 @@ export function marketWakes(ledger:Ledger,host:Host){
           const product=ledger.read<Observation>(prior.snapshot).instruments.find(i=>i.product.id===w.hit!.product)?.product;
           const matches=product && edits.filter(t=>t.asset===assetKey(product));
           if(matches?.length===1 && m.topics?.some(t=>t.id===matches[0].id && ["active","waiting"].includes(t.status) &&
-             t.questionId===matches[0].questionId))w.topic=matches[0].id;
+             t.questionId===matches[0].questionId)){
+            w.topic=matches[0].id;
+            w.topicVersion=matches[0].version;
+          }
         }
       }
       if(w.topic && !w.question){
@@ -83,13 +86,12 @@ export function marketWakes(ledger:Ledger,host:Host){
       const same=hit && m.work.find(a=>a!==w && a.revision===w.revision && a.state==="ready" && !a.snapshot &&
         !a.dependency && !a.dependencies?.length && a.wake && a.hit?.product===hit.product &&
         a.hit.close_at===hit.close_at && a.hit.version===hit.version && a.hit.available_at===hit.available_at &&
-        !!a.observationOnly===!!w.observationOnly && a.topic===w.topic && a.question===w.question &&
-        (a.topic || a.question || a.original && a.original===w.original) &&
-        a.hit.source===hit.source && a.wakeScope?.pool===w.wakeScope?.pool &&
-        JSON.stringify(a.wakeScope?.products)===JSON.stringify(w.wakeScope?.products) &&
-        a.wakeScope?.interval===w.wakeScope?.interval);
+        !!a.observationOnly===!!w.observationOnly && a.topic===w.topic && a.topicVersion===w.topicVersion &&
+        a.question===w.question && (a.topic || a.question || a.original && a.original===w.original) &&
+        a.hit.source===hit.source && (a.wakeAfter??a.at)===(w.wakeAfter??w.at) &&
+        JSON.stringify(a.wakeScope)===JSON.stringify(w.wakeScope));
       if(same){
-        (same.alsoTriggered??=[]).push({work:w.id,topic:w.topic,topicVersion:w.topicVersion,question:w.question,reason:w.task,hit});
+        (same.alsoTriggered??=[]).push({work:w.id,topic:w.topic,topicVersion:w.topicVersion,question:w.question,reason:w.task,condition:w.wake,hit});
         w.state="done";w.finished=now;
         receipt(m,same,{kind:"event",action:w.wake!.reason,status:"triggered",ref:w.id,result:hit?.evidence});
         receipt(m,w,{kind:"event",action:"合并同一问题和时点的唤醒",status:"reused",ref:same.id,result:hit?.evidence});

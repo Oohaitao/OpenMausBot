@@ -194,8 +194,9 @@ it("ties private status replies to exactly one current mandate without changing 
     const status=await api.incoming({channel,event:"status",text:"投资 状态"});
     expect(status?.text).toContain("自第 1 版起");
     expect(status?.text).toContain("1 条送达未知");
-    expect(status?.reference).toBe(item.id);
-    const command={channel,reference:status?.reference,event:"edit",text:"修订：留意流动性"};
+    const reference=status && "reference" in status?status.reference:undefined;
+    expect(reference).toBe(item.id);
+    const command={channel,reference,event:"edit",text:"修订：留意流动性"};
     await api.incoming(command);
     const apply={...command,event:"apply",text:"按账户边界执行 第2版"};
     expect((await api.incoming({...apply,channel:old}))?.text).toContain("历史会话");
@@ -208,7 +209,7 @@ it("ties private status replies to exactly one current mandate without changing 
     newLedger(dir).save({...item,id:"bbbb2222"});
     const other=open();
     const both=await other.incoming({channel,event:"status2",text:"投资 状态"});
-    expect(both?.reference).toBeUndefined();
+    expect(both && "reference" in both?both.reference:undefined).toBeUndefined();
     expect(both?.text).toContain("/case bbbb2222 按账户边界执行 第1版");
     expect((await other.incoming({...apply,reference:undefined}))?.text).toContain("/case");
     for(const call of tool.mock.calls)expect(call).toEqual([1,"live",{action:"list"}]);

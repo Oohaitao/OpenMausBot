@@ -187,6 +187,10 @@ function revisedOutcome(m:Mandate,ledger:Ledger,v:Report,obs:Observation,series:
   const late=window.products.some(product=>{
     const bars=series.get(product);
     if(!bars)return false;
+    // The reference close may be older than the bar preceding the window (e.g. a market break).
+    const from=settled.findings.find(f=>f.product===product)?.from;
+    const baseline=typeof from==="number"?bars.get(from):undefined;
+    if(baseline && baseline.available_at*1000>v.at)return true;
     for(let i=0;i<window.bars;i++){
       const updated=bars.get(window.until-i*window.interval);
       if(updated && updated.available_at*1000>=settled.assessedAt)return true;
@@ -194,20 +198,21 @@ function revisedOutcome(m:Mandate,ledger:Ledger,v:Report,obs:Observation,series:
     return false;
   });
   if(!late)return;
-  let basis:{samples:{product:string;closes:Bar[]}[]};
+  let basis:{samples:{product:string;baseline?:Bar;closes:Bar[]}[]};
   try{basis=ledger.read<typeof basis>(settled.evidence);}
   catch{window.gap="SETTLEMENT_EVIDENCE_UNAVAILABLE";return;}
-  for(const {product,closes} of basis.samples){
-    for(const original of closes){
+  for(const {product,baseline,closes} of basis.samples){
+    for(const original of baseline?[baseline,...closes]:closes){
       const later=series.get(product)?.get(original.close_at);
       if(!later || later.available_at<original.available_at || !observed(later,obs.as_of,window.interval) ||
           later.c===original.c && later.source===original.source && later.quote_unit===original.quote_unit)continue;
       const event=["outcome-revision",v.id,product,later.close_at,later.available_at,later.c,later.source,later.quote_unit].join(":");
       if(m.questions.some(q=>q.event===event))continue;
-      const evidence=ledger.artifact({basis:settled.evidence,product,original,later,asOf:obs.as_of,interval:window.interval});
+      const evidence=ledger.artifact({basis:settled.evidence,product,original,later,asOf:obs.as_of,interval:window.interval,
+        role:original===baseline?"baseline":"close"});
       (v.corrections??=[]).push({product,close:later.close_at,at:obs.as_of,evidence,effect:"changed"});
       m.questions.push({id:event,event,view:v.id,state:"investigating",at:Date.now(),
-        text:"复盘所用行情已修订。对照原件复核结论，不重复计入独立样本。"});
+        text:(original===baseline?"原判断基准价":"复盘所用行情")+"已修订。对照原件复核结论，不重复计入独立样本。"});
       for(const k of m.knowledge)if(!k.withdrawn && (k.view===v.id || k.evidence?.sources.includes(v.id)))k.reviewRequired=evidence;
       const w=m.work.find(item=>item.id===v.work);
       if(w)receipt(m,w,{kind:"event",action:"复盘行情更正",ref:v.id,status:"changed",result:evidence});

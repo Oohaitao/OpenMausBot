@@ -298,7 +298,7 @@ export type Work = {
   topic?: string;
   topicVersion?:number;
   anchors?: string[];
-  alsoTriggered?:{work:string;topic?:string;topicVersion?:number;question?:string;reason:string;hit?:MarketHit}[];
+  alsoTriggered?:{work:string;topic?:string;topicVersion?:number;question?:string;reason:string;condition?:Condition;hit?:MarketHit}[];
   trigger?: string;
   observationOnly?:boolean;
   requestScope?:MarketContext;

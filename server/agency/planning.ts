@@ -168,7 +168,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
 function sameWatch(prior:Work,topic:string|undefined,question:string|undefined,c:Condition,scope:MarketContext|undefined,at:number){
   if(!prior.wake || prior.state!=="waiting" || prior.dependency || prior.dependencies?.length ||
       prior.topic!==topic || prior.question!==question || JSON.stringify(prior.wakeScope)!==JSON.stringify(scope))return false;
-  if(!topic || !scope || !["price","condition","bar"].includes(c.kind))return JSON.stringify(prior.wake)===JSON.stringify(c);
+  if(!scope || !["price","condition","bar"].includes(c.kind))return JSON.stringify(prior.wake)===JSON.stringify(c);
   const through=Math.max(prior.checkedThrough??0,(prior.wakeAfter??prior.at)/1000);
   if(Math.floor(through/scope.interval)<Math.floor(at/1000/scope.interval))return false;
   const key=({kind,product,at,deadline,price,direction,rule,and}:Condition)=>
