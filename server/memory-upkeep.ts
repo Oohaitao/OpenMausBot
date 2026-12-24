@@ -64,6 +64,7 @@ export function upkeepEnabled(bot: Pick<UpkeepBot, "memoryUpkeep" | "memoryEnabl
 export interface UpkeepDeps {
   experiences?:import("./agent-experience.ts").AgentExperience;
   reviewIdentity?:(id:string)=>{botId:string;version:string;soul?:string}|undefined;
+  reviewWork?:(bot:string,now:number,ask:(prompt:string)=>Promise<string|null>)=>Promise<void>;
   personalEngine?:(id:string,version?:string)=>UpkeepEngine|null;
   timeZone?:()=>string;
   privateOwner?:(botId:string,threadId:string)=>boolean;
@@ -1044,7 +1045,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         // A skipped or failed tidy must not postpone a correction or an outstanding review.
         if(deps.experiences && !cancelled(started) && !deps.busy(bot.id)){
           try {
-            await deps.experiences.review(bot.id,now().getTime(),deps.timeZone?.()??"Asia/Singapore",async prompt=>{
+            const reflect=async(prompt:string)=>{
+              if(deps.busy(bot.id))return null;
               const identity=deps.reviewIdentity?.(bot.id);
               if(deps.reviewIdentity && identity?.botId!==bot.id)return null;
               const engine=deps.personalEngine?deps.personalEngine(bot.id,identity?.version):deps.engine(bot.id);
@@ -1053,7 +1055,10 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
               const answer=await ask(bot.id,engine,subject+prompt,DREAM_TIMEOUT_MS);
               if(identity && deps.reviewIdentity?.(bot.id)?.version!==identity.version)return null;
               return cancelled(started) || !upkeepEnabled(deps.bot(bot.id))?null:answer;
-            });
+            };
+            const at=now().getTime();
+            await deps.experiences.review(bot.id,at,deps.timeZone?.()??"Asia/Singapore",reflect);
+            if(!cancelled(started) && !deps.busy(bot.id))await deps.reviewWork?.(bot.id,at,reflect);
           } catch {
             log("Personal review deferred for "+bot.id);
           }

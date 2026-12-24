@@ -11,6 +11,7 @@ import {newLedger} from "./ledger.ts";
 import {investmentAgenda,ownerRequest,personalDecision,priorCounterexample} from "./continuity.ts";
 import {knowledgeBase} from "./knowledge.ts";
 import {runner} from "./runner.ts";
+import {offerReview,reviewWork} from "./work-review.ts";
 import {observeSignals,priorSignals,signalWindow} from "./outcome.ts";
 import {executionLessons,learned,synthesize} from "./learning.ts";
 
@@ -148,6 +149,59 @@ it("resolves an owner correction only from a private ongoing request in the orig
     w.once=false;
     view.withdrawn=at+2;
     expect(read()).toBeUndefined();
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+it("offers fresh counterevidence to idle review even before a first self memory, with no historical replay",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-idle-"));
+  try{
+    const {m,w,ledger}=fixture(root);
+    Object.assign(w,{state:"done",once:false});
+    const base={id:"before",work:w.id,revision:1,at,claim:"An earlier premise.",uses:[],
+      outcome:{status:"MARKET_ONLY",assessedAt:at+2000,evidence:ledger.artifact({decision:"before"})}} as unknown as Report;
+    const work={...w,id:"after",at:at+3000};
+    const check={id:"check",work:work.id,at:at+4000,revision:1,claim:"New evidence.",uses:[],
+      assessments:[{ref:base.id,result:"refuted",reason:"Later evidence disagreed.",refs:["reviewResult"]}]} as unknown as Report;
+    m.work.push(work);m.views.push(base,check);
+    ledger.save(m);
+    const add=vi.fn(async()=>({ref:"self-ref",status:"committed"}));
+    const memory={add,read:async()=>({items:[],status:"ready"}),correctionVersion:()=>"original",hasSource:()=>false} as never;
+    const ask=vi.fn(async(_prompt:string)=>JSON.stringify({before:"I assumed direction.",after:"I will test both explanations.",
+      reason:"The close contradicted my forecast.",boundary:"This signal only.",invalidIf:"Trade data resolve direction."}));
+    const review=(bot="i")=>reviewWork([m],ledger,memory,bot,Date.now(),ask);
+    await review();
+    expect(ask).not.toHaveBeenCalled();
+    offerReview(m,work,check);
+    offerReview(m,work,check);
+    ledger.save(m);
+    expect(m.receipts.filter(r=>r.status==="reflection_available")).toHaveLength(1);
+    await review("colleague");
+    m.status="paused";
+    await review();
+    expect(ask).not.toHaveBeenCalled();
+    m.status="active";
+    const skipBook=newLedger(root);
+    const decline=vi.fn(async()=>'{"skip":true}');
+    await reviewWork(skipBook.all(),skipBook,memory,"i",Date.now(),decline);
+    await reviewWork(skipBook.all(),skipBook,memory,"i",Date.now(),decline);
+    expect(decline).toHaveBeenCalledOnce();
+    expect(add).not.toHaveBeenCalled();
+    expect(skipBook.all()[0].receipts.at(-1)?.status).toBe("reflection_skipped");
+    ledger.save(m);
+    const again=newLedger(root);
+    const saved=again.all()[0]!;
+    await reviewWork([saved],again,memory,"i",Date.now(),ask);
+    expect(ask.mock.calls[0]?.[0]).toContain("Later evidence disagreed.");
+    expect(add).toHaveBeenCalledWith("i",expect.objectContaining({kind:"revision",category:"incident",source:"work/after/view/check/v1/before"}));
+    const after=newLedger(root);
+    await reviewWork(after.all(),after,memory,"i",Date.now(),ask);
+    expect(ask).toHaveBeenCalledOnce();
+    expect(after.all()[0].receipts.at(-1)).toMatchObject({ref:"self-ref",status:"committed"});
+    await reviewWork([m],ledger,memory,"i",Date.now(),async()=>{base.withdrawn=Date.now();return ask("");});
+    expect(add).toHaveBeenCalledOnce();
+    delete base.withdrawn;
+    await review();
+    expect(add).toHaveBeenCalledOnce();
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 

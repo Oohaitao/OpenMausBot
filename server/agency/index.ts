@@ -1,3 +1,4 @@
+import {reviewWork} from "./work-review.ts";
 import {jsonPayload} from "../memory-capture.ts";
 import {isEnglishMemory} from "../memory-language.ts";
 import {soulSystemPrompt} from "../bot-folder.ts";
@@ -719,5 +720,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     return !!evidence && !evidence.corrections.some(c=>c.effect!=="same" && c.at*1000>=evidence.at) &&
       (!application || evidence.review?.application?.source===application);
   };
-  return {route,incoming,repair,openWork,consumption,originalRequest,decision,start(){syncSignalList(); runtime.start();},stop:runtime.stop};
+  const reflect=async(bot:string,now:number,ask:(prompt:string)=>Promise<string|null>)=>{
+    if(host.experiences && host.available() && client.writable)
+      await reviewWork(list(),ledger,host.experiences,bot,now,ask);
+  };
+  return {route,incoming,repair,openWork,consumption,originalRequest,decision,reflect,start(){syncSignalList(); runtime.start();},stop:runtime.stop};
 }

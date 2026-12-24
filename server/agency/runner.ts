@@ -1,3 +1,4 @@
+import {offerReview} from "./work-review.ts";
 import {statedInConversation} from "../memory-capture.ts";
 import {isEnglishMemory} from "../memory-language.ts";
 import { investmentMode, canRun, investmentDestination, type Delivery } from "../../shared/agency.ts";
@@ -129,6 +130,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     m.views.push(view);
     w.state="done";w.finished=Date.now();w.artifact=ledger.artifact(view);
     receipt(m,w,{kind:"event",action:"保存判断",status:"recorded",ref:view.id,result:w.artifact});
+    if(host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
     if(!w.scenario && !w.revisit) {
       if(w.once) {
         // 长期委托的一次追问不接管主线，也不取消原先的唤醒。

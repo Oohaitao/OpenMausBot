@@ -448,6 +448,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       }
     }
   }
-  return {add,read,visible,withdraw,flush,review,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod};
+  const hasSource=(bot:string,source:string)=>!enabled(bot) || book(bot).some(e=>e.source===source);
+  return {add,read,visible,withdraw,flush,review,hasSource,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod};
 }
 export type AgentExperience=ReturnType<typeof agentExperience>;
