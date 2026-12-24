@@ -431,8 +431,9 @@ export type Mandate = {
   delivery?: Delivery;
   pendingDeliveries?: Delivery[];
 };
+export type OperationStatus = { tracking:string; healthy:boolean; protection:string; delivery:string; unknown:number; uncertainWork?:string };
 export type Summary = Pick<Mandate, "id" | "domain" | "created" | "updated" | "status"> &
-  { inference?: {success?:number; failure?:number; error?:string; retry?:number; pending:number}; pendingRepairs?:{id:string;problem:string}[]; onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
+  { operation?:OperationStatus; inference?: {success?:number; failure?:number; error?:string; retry?:number; pending:number}; pendingRepairs?:{id:string;problem:string}[]; onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
 export type Bar = { source?:string; sources?:string[]; quote_unit?:string; t: number; close_at: number; c: number; o: number; h: number; l: number; v: number; q: number; available_at: number; session: string };
 export type Collection = {
   source:string;market:string;as_of:number;enabled:boolean|null;status:"AVAILABLE"|"UNAVAILABLE";

@@ -147,6 +147,20 @@ it("shares verified methods, recalls whole facts under one budget and revokes bo
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+it("looks up an uncertain emergency delivery without sending it again after restart",async()=>{
+  const m=active(),notify=vi.fn().mockReturnValueOnce({status:"unknown"}).mockReturnValueOnce({status:"sent"});
+  const event={id:5,mandate:m.id,work:m.work[0].id,pool:"one",at:Date.now(),result:{status:"TRIPPED",orders:[]}};
+  const tool=vi.fn(async()=>[event]);
+  const open=()=>liveReceipts({all:()=>[m],get:()=>m,save:vi.fn(),artifact:()=>"key"} as never,
+    {available:()=>true,liveNotice:notify,tool} as never,{state:()=>"unavailable"} as never);
+  await open()();
+  expect(tool).toHaveBeenCalledOnce();
+  await open()();await open()();
+  expect(notify.mock.calls.map(a=>typeof a[2])).toEqual(["string","undefined"]);
+  expect(m.receipts.filter(r=>r.kind==="message").map(r=>r.status)).toEqual(["unknown","sent"]);
+  expect(m.views[0].executions).toHaveLength(1);
+});
+
 it("sends emergency receipts only via the chief private delivery and waits for acknowledgment",async()=>{
   const m=active(),notify=vi.fn(()=>({status:"sent"}));
   const event={id:1,mandate:m.id,work:m.work[0].id,pool:"one",at:Date.now(),result:{status:"TRIPPED",orders:[]}};

@@ -164,7 +164,11 @@ export function liveReceipts(ledger:Ledger,host:Host,memory:KnowledgeBase) {
       const w=m.work.find(x=>x.id===e.work), v=m.views.find(x=>x.work===e.work);
       const key="live-"+owner+"-"+e.id;
       const emergency=e.result.status==="TRIPPED";
-      const notice=emergency?host.liveNotice?.(key,m.id,brief(e)):host.liveNotice?.(key,m.id,brief(e),current(m).profile.agent);
+      const previous=m.receipts.findLast(r=>r.kind==="message" && r.ref===key);
+      // A lost acknowledgment only permits a lookup of the original outbox entry, never another send.
+      const line=previous?undefined:brief(e);
+      const notice=previous?.status==="sent"?undefined:emergency?host.liveNotice?.(key,m.id,line):
+        host.liveNotice?.(key,m.id,line,current(m).profile.agent);
       if(!w || !v)continue;
       if(!v.executions?.some(x=>x.event===e.id)){
         const fillKey=(o:Execution["orders"][number])=>o.symbol+":"+(o.stopFill?.order??o.order);
@@ -174,14 +178,12 @@ export function liveReceipts(ledger:Ledger,host:Host,memory:KnowledgeBase) {
         receipt(m,w,{kind:"tool",action:"交易所回执",status:e.result.status,ref:key,result:ledger.artifact(e.result)});
         ledger.save(m);
       }
-      if(notice?.status==="sent"){
-        if(!m.receipts.some(r=>r.kind==="message" && r.ref===key && r.status==="sent")){
-          receipt(m,w,{kind:"message",action:emergency?"大总管紧急告警":"投资成交与执行简报",
-            status:"sent",ref:key,message:notice.message,channel:notice.channel});
-          ledger.save(m);
-        }
-        acknowledge.push(e.id);
+      if(notice && previous?.status!==notice.status && previous?.status!=="sent"){
+        receipt(m,w,{kind:"message",action:emergency?"大总管紧急告警":"投资成交与执行简报",
+          status:notice.status,ref:key,message:notice.message,channel:notice.channel});
+        ledger.save(m);
       }
+      if(notice?.status==="sent" || previous?.status==="sent")acknowledge.push(e.id);
     }
     if(acknowledge.length)await host.tool(owner,"live-events",{acknowledge});
   }

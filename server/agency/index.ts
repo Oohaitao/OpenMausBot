@@ -44,6 +44,7 @@ const sameTopic=(a:Topic|undefined,b:Topic)=>a?.account===b.account && a.chat===
 
 // 一项委托可跨群接续。每一版以当次收件人或该版已送达的回执为准，不能套用今天的投递设置。
 function visibleDecision(m: Mandate, v: Report, channel: Topic) {
+  if(v.withdrawn)return false;
   const work=m.work.find(w => w.id === v.work);
   const recipient = work?.replyTo ?? (isOneOffQuestion(work)?undefined:
     m.revisions.find(r => r.version === v.revision)?.profile.delivery);
@@ -492,13 +493,19 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const lines=entries.slice(0,10).map(entry=>{
         const p=current(entry).profile,grant=live?.items?.find(item=>item.pool===p.market?.pool);
         const mode=investmentMode(p,entry.status,grant,undefined,listProblem);
-        const {inference,latest}=ledger.summary(entry);
-        return ["/case "+entry.id.slice(0,8)+" · "+({active:"跟踪中",paused:"已暂停",closed:"已结束"})[entry.status],
+        if(!investmentHistory(p.delivery,channel))return "/case "+entry.id.slice(0,8)+" · 历史会话，可用 /records 查已收到的判断。";
+        const {operation,inference,latest,questions}=ledger.summary(entry);
+        const personal=channel.chat>0;
+        return ["/case "+entry.id.slice(0,8)+" · "+operation!.tracking,
           modeText(mode),mode.restricted && channel.chat>0 && "自第 "+restrictionSince(entry.revisions)+" 版起 · "+liveReadOnlyConflicts(p).join("")+
             " 可在原委托修订，或回复「按账户边界执行 第"+current(entry).version+"版」。",
+          entry.scan?.at && "最近巡查 · "+decisionClock.format(entry.scan.at),
+          personal && operation && "保护 · "+operation.protection+"\n最近判断投递 · "+operation.delivery+
+            (operation.unknown?" · "+operation.unknown+" 条送达未知，未自动重发":""),
+          personal && "待处理 "+(inference?.pending??0)+" · 未结问题 "+questions,
           inference?.failure && inference.failure>(inference.success??0) && "最近推理异常 · "+inference.error,
           inference?.retry && "原模型重试 · "+decisionClock.format(inference.retry),
-          latest && "最近判断 · "+decisionClock.format(latest.at)+" · "+latest.claim.slice(0,180)].filter(Boolean).join("\n");
+          latest && visibleDecision(entry,latest,channel) && "最近判断 · "+decisionClock.format(latest.at)+" · "+latest.claim.slice(0,180)].filter(Boolean).join("\n");
       });
       return {text:lines.join("\n\n").slice(0,3700),reference:m?.id};
     }

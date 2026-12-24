@@ -2,6 +2,7 @@ import {expect,it,vi} from "vitest";
 import {investmentMode,revisionPolicy,withoutObservationClauses,restrictionSince,findReadOnlyRestriction,type Mandate,type Observation,type Work} from "../../shared/agency.ts";
 import {professionalFailure} from "../drivers/openai-professional.ts";
 import {createRepairs} from "./repair.ts";
+import {operationStatus} from "./ledger.ts";
 import {observePublications} from "../host/publication-recovery.ts";
 import {repairOutcome,type HostIssues} from "../host/repair-coordination.ts";
 import {createInferenceBreaker} from "./inference-breaker.ts";
@@ -342,6 +343,18 @@ it("batches compatible triggers, preserves unrelated questions and never release
     expect.objectContaining({work:"0",match:false}),expect.objectContaining({work:"1",match:false})]}));
   expect(m.work[0].hit).toMatchObject(hit);
   expect(m.knowledge[0].reviewRequired).toBe("e");
+});
+
+it("keeps tracking, protection and uncertain delivery separate from a saved investment view",()=>{
+  const m=active();
+  m.scan={revision:1,at:1000,seen:[]};
+  m.views.push({id:"v",at:1000,work:"a",risk:{warnings:["POSITION_PROTECTION_UNVERIFIED"]}} as never);
+  m.receipts.push({kind:"message",work:"a",action:"Telegram",ref:"v",status:"unknown"} as never);
+  expect(operationStatus(m,2000)).toMatchObject({tracking:"持续巡查中",protection:"持仓保护待核实",delivery:"送达未知",unknown:1});
+  expect(operationStatus(m,1_000_000).tracking).toBe("巡查已延迟");
+  m.status="paused";
+  m.receipts.push({kind:"message",work:"a",action:"Telegram",ref:"v",status:"sent"} as never);
+  expect(operationStatus(m)).toMatchObject({tracking:"已暂停",unknown:0,delivery:"已送达 Telegram"});
 });
 
 it("isolates official news incidents, ignores old runs and provider outages, then needs a verified new result",()=>{

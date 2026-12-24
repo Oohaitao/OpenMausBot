@@ -331,7 +331,7 @@ export function createTelegramHost(deps: TelegramTasks & {
     }
     return delivery && {status:delivery.status,message:delivery.telegramId};
   }
-  function liveNotice(key:string,mandate:string,text:string,agent?:string) {
+  function liveNotice(key:string,mandate:string,text:string|undefined,agent?:string) {
     const {chief}=repairHost.team();
     const manager=accounts.find(a=>chief && !a.managedBy && a.enabled && a.ownerId && a.agentId===chief);
     if(!manager)return;
@@ -343,7 +343,7 @@ export function createTelegramHost(deps: TelegramTasks & {
     const chat=account.chats.find(c=>!c.group && !c.topicId && c.chatId===account.ownerId);
     if(!account || !chat || storageError)return;
     let row=account.deliveries.findLast(d=>d.messageId===key && sameTelegramChat(d,chat));
-    if(!row){
+    if(!row && text){
       const link=new URL("/trade",account.web);
       link.hash=mandate;
       const buttons:import("../telegram-api.ts").TelegramButtons=account===manager?

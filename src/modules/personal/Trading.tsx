@@ -2,7 +2,7 @@ import { investmentMode, liveReadOnlyConflicts, riskLabel, styleNames } from "..
 import { useEffect, useState } from "react";
 import { ArrowUpRight, RefreshCw, ScanLine } from "lucide-react";
 import type { Catalog, Desk, MarketContext, Observation, Pool, Product, Summary } from "../../../shared/agency";
-import { get, kind, PageList, Raw, stamp, state, subject, verdicts } from "./common";
+import { detailHref, get, kind, PageList, Raw, stamp, state, subject, verdicts } from "./common";
 import { listedProducts, marketDirectory } from "../../../shared/investment-scope";
 import { MyUniverse, poolName, productName, searchText, TopicList } from "./Universe";
 import { newScope } from "./Edit";
@@ -266,11 +266,11 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
   const market=active?.current.profile.market??newScope(pool.id);
   const blocked=!!desk.settingsError || (!!ids.length && !listed.length);
   const mode=active && investmentMode(active.current.profile,active.status,info,undefined,desk.settingsError);
-  const health=active?.inference;
+  const health=active?.inference, operation=active?.operation;
   const liveConflicts=active?liveReadOnlyConflicts(active.current.profile):[];
   return <>
-    <section className="tx-status" data-active={active?.status==="active"}>
-      <div><strong>{!active?"待启动":active.status==="paused"?"已暂停":active.active?.state==="blocked"?"巡查受阻":"持续巡查中"}</strong>
+    <section className="tx-status" data-active={operation?.healthy}>
+      <div><strong>{!active?"待启动":operation?.tracking??"巡查待核实"}</strong>
         <small>{styleNames[active?.current.profile.style??desk.defaults?.style??"aggressive"]} · {market.interval/60} 分钟 · {poolName(pool)}</small></div>
       {info?<LiveMode key={info.pool} item={info} restriction={liveConflicts[0]}/>:<span>{live.error??"确认实盘状态…"}</span>}
       <div className="om-actions">{active?<button disabled={controls.busy} className={active.status==="paused"?"om-primary":""}
@@ -287,6 +287,9 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
       {health?.failure && health.failure>(health.success??0) && <small className="tx-unknown">最近异常 {health.error} · {stamp(health.failure)}</small>}
       {health?.retry && <small>原模型重试 {stamp(health.retry)}</small>}
       <small>最近判断 {active.latest?stamp(active.latest.at):"尚未形成"}</small>
+      {operation && <><small>保护 · {operation.protection}</small><small>最近判断投递 · {operation.delivery}</small>
+        {operation.unknown>0 && <a href={detailHref(active.id,undefined,"work",operation.uncertainWork)}>
+          {operation.unknown} 条送达未知，未自动重发</a>}</>}
       <a href={"#"+active.id+"?tab=work"}>待处理 {health?.pending??0} · 未决问题 {active.questions}</a>
     </div>}
     {info?.enabled && liveConflicts.length>0 && active && <div role="alert" className="tx-card om-alert">

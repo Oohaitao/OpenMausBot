@@ -85,7 +85,7 @@ export function Repair({change:r,busy,decide}:{change:RepairChange;busy?:boolean
     {r.result && <>
       <p>恢复核实 · {r.result.evidence}</p>{r.result.remaining && <p>待办 · {r.result.remaining}</p>}</>}
     {r.followup && <p>组件已就绪 · 原工作 {({pending:"等待接续",completed:"结果已保存",blocked:"仍受阻",inactive:"已失效"})[r.followup.state]}
-      {r.followup.delivery && " · 业务投递 "+(r.followup.delivery==="silent"?"仅记账":r.followup.delivery==="not_requested"?"未要求投递":state(r.followup.delivery))}</p>}
+      {r.followup.delivery && " · 业务投递 "+(r.followup.delivery==="published"?"已发布，未见下游接收":r.followup.delivery==="received"?"下游已接收":r.followup.delivery==="silent"?"仅记账":r.followup.delivery==="not_requested"?"未要求投递":state(r.followup.delivery))}</p>}
     {r.notification && <p>大总管结果通知 · {state(r.notification.status)}</p>}
     {!!r.refs.length && <p>相关证据 · {r.refs.join("、")}</p>}
     {decide && ["pending","deferred"].includes(r.status) && <div>

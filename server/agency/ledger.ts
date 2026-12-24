@@ -4,7 +4,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { canRun, currentDecision, revisionPolicy, restrictionText, disciplines, sources, styles, type Attachment, type Mandate, type Profile, type Receipt, type Summary, type Work } from "../../shared/agency.ts";
+import { canRun, currentDecision, revisionPolicy, restrictionText, disciplines, sources, styles, type Attachment, type Mandate, type Profile, type Receipt, type Report, type Summary, type Work } from "../../shared/agency.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { HostIssues } from "../host/repair-coordination.ts";
@@ -45,6 +45,40 @@ export function topicFocus(m:Mandate,w:Work,obs?:Observation) {
     ["active","waiting"].includes(t.status) && (w.topic?t.id===w.topic:assets.has(t.asset)));
   return {candidates,topic:candidates.length===1?candidates[0]:undefined};
 }
+// This is a projection of existing receipts. It does not poll the venue or resend anything.
+export function operationStatus(m:Mandate,now=Date.now()) {
+  const view=latest(m),profile=current(m).profile;
+  const last=m.scan?.at || (view?.revision===current(m).version?view.at:undefined);
+  const missed=last && now-last>(Math.max(300,profile.market?.interval??900)+60)*1000;
+  const tracking=m.status==="closed" || profile.until && profile.until<=now?"已结束":
+    m.status==="paused"?"已暂停":m.scan?.error?"巡查有缺口":missed?"巡查已延迟":
+    m.scan?.at?"持续巡查中":view?"等待首次巡查":"等待首次判断";
+  const deliveries=new Map<string,{status:string;work:string}>();
+  for(const row of m.receipts){
+    if(!row.ref || !(row.kind==="message" && (row.action==="Telegram" || row.ref.startsWith("live-")) ||
+       row.kind==="event" && row.status==="silent"))continue;
+    deliveries.set(row.ref,{status:row.status,work:row.work});
+  }
+  const uncertain=[...deliveries.values()].filter(d=>d.status==="unknown");
+  const queued=[m.delivery,...m.pendingDeliveries??[]].find(d=>d && d.view===view?.id);
+  const state=view && (deliveries.get(view.id)?.status??queued?.state);
+  const labels:Record<string,string>={scheduled:"等待投递",pending:"投递中",sending:"投递中",sent:"已送达 Telegram",
+    failed:"投递失败",unknown:"送达未知",silent:"仅记账",cancelled:"已取消"};
+  const delivery=!view?"暂无判断":state?labels[state]??"待核实":profile.delivery?"未见投递回执":"仅 Web";
+  // A receipt covers its own order only. It cannot establish protection for unrelated or external positions.
+  const lastEvent=m.views.flatMap(v=>v.executions??[]).reduce<NonNullable<Report["executions"]>[number]|undefined>(
+    (last,e)=>!last || e.event>last.event?e:last,undefined);
+  const lastOrder=m.views.findLast(v=>v.execution && !["OBSERVATION","REJECTED"].includes(v.execution.status));
+  const orders=lastEvent && lastEvent.at>=(lastOrder?.at??0)?lastEvent.result:lastOrder?.execution;
+  const flags=[...view?.risk?.warnings??[],...view?.risk?.blockers??[]];
+  const protection=orders?.status==="TRIPPED"?"执行熔断，核对保护":orders?.status==="PENDING"?"订单待核对":
+    flags.includes("BINANCE_UM_ALGO_ORDERS_UNAVAILABLE")?"条件单读取不全":
+    flags.includes("POSITION_PROTECTION_UNVERIFIED")?"持仓保护待核实":
+    orders?.status==="STOPPED"?"最近回执为止损成交":
+    orders?.orders.some(o=>o.state==="PROTECTED" && o.stopOrder)?"最近回执含止损单":"暂无保护确认回执";
+  return {tracking,healthy:tracking==="持续巡查中",delivery,protection,unknown:uncertain.length,uncertainWork:uncertain.at(-1)?.work};
+}
+
 export const unresolved = (w: Work) => !["done","cancelled"].includes(w.state);
 
 export function receipt(m: Pick<Mandate,"receipts">, w: Work, row: Omit<Receipt,"id"|"at"|"work">) {
@@ -151,11 +185,12 @@ export function newLedger(dataDir: string) {
     const pending=m.work.filter(w=>unresolved(w) && !w.stage && w.revision===current(m).version);
     const retry=pending.filter(w=>w.retryAfter).sort((a,b)=>a.retryAfter!-b.retryAfter!)[0];
     return { id: m.id, domain: m.domain, status: m.status, created: m.created, updated: m.updated,
+      operation:m.domain==="investment"?operationStatus(m):undefined,
       inference:{success:success?.at,failure:failure?.at,error:failure?.status,retry:retry?.retryAfter,
         pending:pending.filter(w=>w.problem || w.state==="blocked" || w.state==="unknown").length},
       pendingRepairs:m.work.filter(w=>w.repair?.status==="pending").map(w=>({id:w.id,problem:w.repair!.problem})),
       onceCompleted:m.status==="paused" && m.work.some(w=>w.once && w.state==="done" && w.id===view?.work),
-      topics:m.topics, scan:m.scan, current: current(m), active: m.work.findLast(unresolved), latest:view, latestScope,
+      topics:m.topics, scan:m.scan, current: current(m), active: pending.at(-1), latest:view, latestScope,
       tasks: m.work.length, questions: m.questions.filter(q=>!q.disposition).length };
   }
   const persisted=(key:string):Mandate=>JSON.parse(readFileSync(join(root,key+".json"),"utf8"));
