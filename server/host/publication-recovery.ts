@@ -3,11 +3,12 @@ import {id,receipt,type Ledger} from "../agency/ledger.ts";
 import {macroConsumption} from "../agency/continuity.ts";
 import type {HostIssues} from "./repair-coordination.ts";
 
-type Job={id:string;labels:boolean;state:string;verified:boolean;finished_at:string;error_code?:string;digest_id?:string};
+type Job={id:string;labels:boolean;state:string;verified:boolean;created_at?:string;applied?:boolean;finished_at:string;error_code?:string;digest_id?:string};
 export type NewsReadings={agent:string;as_of:number;jobs:Job[]};
 const binding=new Set(["QUANT_PROFESSIONAL_BINDING_MISMATCH","QUANT_PROFESSIONAL_SELECTION_MISMATCH",
   "QUANT_PROFESSIONAL_SCOPE_MISMATCH","PROFESSIONAL_ROUTED_MODEL_MISMATCH"]);
 const invalid=new Set(["PROFESSIONAL_SCHEMA_MISMATCH","PROFESSIONAL_INVALID_JSON","PROFESSIONAL_INVALID_RESULT",
+  "NEWS_CLASSIFICATION_REFERENCE_INVALID","NEWS_CLASSIFICATION_REFERENCE_DUPLICATE",
   "MACRO_SOURCE_REFERENCE_INVALID","MACRO_EVENT_EVIDENCE_INVALID","MACRO_OUTPUT_INVALID"]);
 function reason(job:Job){
   if(job.state==="COMPLETED")return job.verified?undefined:"unconfirmed";
@@ -22,6 +23,19 @@ export function observePublications(ledger:Ledger,book:HostIssues,reading:NewsRe
   if(!book.publicationsFrom){
     book.publicationsFrom=reading.as_of*1000;
     ledger.save(book);
+    return;
+  }
+  // A report may reach the portfolio after later publications have left the two-row health sample.
+  for(const work of book.work){
+    const followup=work.repair?.followup;
+    if(work.inputs?.publication!=="digest" || work.repair?.status!=="restored" ||
+        followup?.delivery!=="published" || !followup.digest)continue;
+    const seen=macroConsumption(ledger.all(),book.owner,followup.digest);
+    if(!seen.received)continue;
+    followup.delivery="received";
+    receipt(book,work,{kind:"event",action:"投资侧已收到原报告",status:"received",ref:followup.digest,
+      result:ledger.artifact(seen)});
+    ledger.save(book);
   }
   for(const labels of [false,true]){
     const [latest,prior]=reading.jobs.filter(job=>job.labels===labels);
@@ -32,11 +46,13 @@ export function observePublications(ledger:Ledger,book:HostIssues,reading:NewsRe
     const change=previous?.repair;
     if(change && previous){
       const newer=at>change.incident!.last;
-      const success=latest.state==="COMPLETED" && latest.verified;
+      const success=latest.state==="COMPLETED" && latest.verified &&
+        (labels?latest.applied===true:!!latest.digest_id);
       if(change.status==="restored" && change.followup?.state!=="completed"){
-        if(newer && success && at>(previous.finished??0)){
+        const created=Date.parse(latest.created_at??"");
+        if(newer && success && created>(previous.finished??0) && at>=created){
           const seen=latest.digest_id && macroConsumption(ledger.all(),book.owner,latest.digest_id);
-          change.followup={state:"completed",delivery:labels?"not_requested":seen && seen.received?"received":"published"};
+          change.followup={state:"completed",digest:latest.digest_id,delivery:labels?"not_requested":seen && seen.received?"received":"published"};
           receipt(book,previous,{kind:"event",action:name+"已取得新业务回执",status:"completed",ref:latest.id,
             result:ledger.artifact({digest:latest.digest_id,finished:at,seen})});
           ledger.save(book);
@@ -62,7 +78,7 @@ export function observePublications(ledger:Ledger,book:HostIssues,reading:NewsRe
     const observed=[prior,latest];
     // Require fresh consecutive evidence. An old failed run is never reissued or turned into a new request.
     const first=Date.parse(prior.finished_at);
-    if(!Number.isFinite(first) || first>at || at>reading.as_of*1000+1000 || reading.as_of*1000-at>600_000 ||
+    if(!Number.isFinite(first) || first<=book.publicationsFrom || first>at || at>reading.as_of*1000+1000 || reading.as_of*1000-at>600_000 ||
       at-first>86_400_000 || change && first<=(previous!.finished??change.incident!.last))continue;
     const workId=id();
     const problem=name+({binding:"连续两次岗位、市场或模型绑定不一致",protocol:"连续两次输出或证据校验失败",

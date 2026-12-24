@@ -359,7 +359,8 @@ it("keeps tracking, protection and uncertain delivery separate from a saved inve
 
 it("isolates official news incidents, ignores old runs and provider outages, then needs a verified new result",()=>{
   const book:HostIssues={id:"repairs",domain:"host",owner:1,recent:[],work:[],receipts:[]};
-  const ledger={all:()=>[],save:vi.fn(),artifact:vi.fn(()=>"receipt")};
+  const portfolio=active();
+  const ledger={all:()=>[portfolio],save:vi.fn(),artifact:vi.fn(()=>"receipt")};
   const failed=(id:number,error_code="PROFESSIONAL_SCHEMA_MISMATCH")=>({id:String(id),state:"FAILED",labels:false,
     finished_at:new Date(id*1000).toISOString(),error_code,verified:false});
   const read=(jobs:ReturnType<typeof failed>[])=>observePublications(ledger as never,book,{jobs,agent:"lead",as_of:book.publicationsFrom?14:10});
@@ -376,8 +377,18 @@ it("isolates official news incidents, ignores old runs and provider outages, the
   change.status="restored";change.followup={state:"pending"};book.work[0].finished=16000;
   review([{...failed(17),state:"COMPLETED"}]);
   expect(change.followup.state).toBe("pending");
-  review([{...failed(18),state:"COMPLETED",verified:true,digest_id:"d"} as typeof jobs[number]]);
-  expect(change.followup).toEqual({state:"completed",delivery:"published"});
+  const valid={...failed(18),state:"COMPLETED",verified:true,digest_id:"d",created_at:new Date(15000).toISOString()};
+  review([valid]);
+  expect(change.followup.state).toBe("pending");
+  review([{...valid,created_at:new Date(17000).toISOString()} as typeof jobs[number]]);
+  expect(change.followup).toEqual({state:"completed",delivery:"published",digest:"d"});
+  portfolio.work[0].scanEvents=[{kind:"news",source:"情报负责人",ref:"other"} as never];
+  review([]);
+  expect(change.followup.delivery).toBe("published");
+  portfolio.work[0].scanEvents[0].ref="d";
+  review([]);review([]);
+  expect(change.followup.delivery).toBe("received");
+  expect(book.receipts.filter(r=>r.status==="received")).toHaveLength(1);
 });
 
 it("shares one decision for repeated native failures without opening an investment mandate or replaying work",async()=>{

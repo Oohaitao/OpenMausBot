@@ -454,7 +454,7 @@ def publication_health(x_quant_user_id: Identity):
     with read_engine().connect() as connection:
         rows = connection.execute(text("""
             WITH jobs AS (
-                SELECT j.id, j.finished_at, j.state, j.error_code, j.result, j.owner_id,
+                SELECT j.id, j.created_at, j.finished_at, j.state, j.error_code, j.result, j.owner_id,
                        j.idempotency_key LIKE :classifier AS labels,
                        row_number() OVER (PARTITION BY j.idempotency_key LIKE :classifier
                                           ORDER BY j.finished_at DESC, j.id DESC) AS rank
@@ -462,11 +462,19 @@ def publication_health(x_quant_user_id: Identity):
                 WHERE j.owner_id = :owner AND j.agent_key = 'news' AND j.idempotency_key LIKE :prefix
                   AND j.state IN ('FAILED', 'COMPLETED') AND j.finished_at IS NOT NULL
             )
-            SELECT j.id, j.finished_at, j.state, j.labels, j.error_code,
-                   CASE WHEN j.labels THEN j.result ->> 'classified_count' IS NOT NULL
+            SELECT j.id, j.created_at, j.finished_at, j.state, j.labels, j.error_code,
+                   matched.n > 0 AS applied,
+                   CASE WHEN j.labels THEN j.result ->> 'classified_count' = matched.n::text
                         ELSE d.id IS NOT NULL END AS verified, d.id AS digest_id
             FROM jobs j LEFT JOIN macro_digest_versions d
               ON NOT j.labels AND d.owner_id = j.owner_id AND d.id = j.result ->> 'digest_id' AND d.available_at <= :now
+            LEFT JOIN LATERAL (
+                SELECT count(DISTINCT a.id) AS n
+                FROM json_array_elements_text(CASE WHEN json_typeof(j.result -> 'classified_ids') = 'array'
+                                             THEN j.result -> 'classified_ids' ELSE '[]'::json END) r(id)
+                JOIN news_articles a ON a.id = CASE WHEN r.id ~ '^[0-9]{1,18}$' THEN r.id::bigint END
+                WHERE j.labels AND a.classified AND a.sentiment_source = 'ai'
+            ) matched ON TRUE
             WHERE j.rank <= 2 ORDER BY j.rank
         """), {'owner': x_quant_user_id, 'now': now, 'prefix': NAMESPACE + '%',
                'classifier': CLASSIFIER_NAMESPACE + '%'}).mappings().all()
