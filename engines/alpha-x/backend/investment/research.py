@@ -222,6 +222,17 @@ def study(snapshot, request):
             pairs.append(dict(start=first["close_at"], entry=entry["close_at"], end=last["close_at"],
                               move=direction*(last["c"]/entry["c"]-1), direction=direction))
         return pairs, {}
+    # A usable observation includes the signal lookback and the entry delay. Capacity is an upper
+    # bound before gaps, late data, flat signals or unmatched experiment conditions.
+    if request.method == "experiment":
+        lookback = max(map(rule_bars, (request.experiment, *request.experiment.additional)))
+        stride = request.horizon + 1
+    else:
+        lookback = 1
+        stride = request.horizon if request.method == "drift" else 2 * request.horizon + 1
+    required = lookback + 10 * stride
+    # floor(0.7N) belongs to training. Holdout gets ceil(0.3N).
+    minimum = max((10 * required + 6) // 7, 10 * (required - 1) // 3 + 1)
     train, train_info = sample(bars[:split], min(split_at, snapshot["as_of"]) if bars else snapshot["as_of"])
     holdout, holdout_info = sample(bars[split:], snapshot["as_of"])
     missing = []
@@ -247,6 +258,12 @@ def study(snapshot, request):
                     cost_basis="ROUNDTRIP_BPS_ON_ENTRY_NOTIONAL", currency=item["product"]["currency"],
                     funding="UNVERIFIED" if item["product"]["kind"] == "PERPETUAL" else "NOT_APPLICABLE"),
         sample_bounds=[bars[0]["t"], bars[-1]["close_at"]] if bars else None,
+        capacity=dict(upper_bound_only=True, bars=len(bars), minimum_bars_for_ten_each=minimum,
+                      training_max=max(0, (split-lookback)//stride),
+                      holdout_max=max(0, (len(bars)-split-lookback)//stride),
+                      evaluated_train=len(train), evaluated_holdout=len(holdout),
+                      original_as_of=snapshot.get("original_as_of", snapshot["as_of"]),
+                      later_observation=bool(snapshot.get("original_as_of"))),
         training={**series_stats(train, costs), **train_info},
         holdout={**series_stats(holdout, costs), **holdout_info},
         holdout_ranges=[[x["start"], x["end"]] for x in holdout],

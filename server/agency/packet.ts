@@ -5,7 +5,7 @@ import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
 import { workAttention } from "./continuity.ts";
-import { methodCandidates } from "./records.ts";
+import { methodCandidates,researchTrail } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
@@ -212,13 +212,26 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           receipt:record && {id:record.id,at:record.at,status:record.status},original:old.original};
       }
     }
+    const trail=obs && researchTrail(m,w,obs);
+    for(const entry of trail??[]){
+      const row=m.work.find(a=>a.id===entry.source)!;
+      const old=row.snapshot?ledger.read<Observation>(row.snapshot):undefined;
+      if(!old || !obs || old.scope.pool!==obs.scope.pool || old.as_of>obs.as_of)continue;
+      available.push(entry.ref);
+      if(w.activeRead?.includes(entry.ref))shown[entry.ref]={...entry,as_of:old.as_of,interval:old.scope.interval,
+        inputs:row.inputs,sample:digestResult(ledger.read<Fields>(row.artifact!)),historical:true};
+    }
     const methods=obs && !w.revisit && !w.scenario?methodCandidates(m,w.id):[];
     for(const entry of methods){
       available.push(entry.ref);
       if(!w.activeRead?.includes(entry.ref))continue;
       const sample=m.work.find(row=>row.id===entry.ref)!;
-      shown[entry.ref]={question:sample.task,code:sample.inputs?.code,context:sample.context,
-        sample:digestResult(ledger.read<Fields>(sample.artifact!)),note:"历史样例。核对时点、产品和版本后再适配。"};
+      const original=ledger.read<Fields>(sample.artifact!);
+      const input=sample.snapshot?ledger.read<Observation>(sample.snapshot):undefined;
+      shown[entry.ref]={question:sample.task,code:sample.inputs?.code,codeHash:original.code_hash,context:sample.context,
+        version:original.version,runtime:original.runtime,as_of:input?.as_of,
+        units:input?.instruments.map(i=>({product:i.product.id,units:i.units})),
+        sample:digestResult(original),note:"历史样例。核对时点、产品和版本后再适配。"};
     }
     for(const row of context.backlog??[])available.push(row.id);
     for(const q of context.pending)if(q.view && !available.includes(q.id))available.push(q.id);
@@ -287,6 +300,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
+      history:trail?.length?trail.filter(entry=>available.includes(entry.ref)):undefined,
       methods:methods.length?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
       reportRefs:[...Object.keys(memories),...earlier.map(i=>i.ref)],

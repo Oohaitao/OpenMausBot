@@ -2,7 +2,8 @@ import unittest
 from unittest.mock import patch
 
 from investment import facts
-from investment.api import FieldQuery, Probe
+from investment.api import FieldQuery, Probe, Study
+from investment.research import study
 from investment.program import query_fields, run_program
 
 
@@ -56,6 +57,26 @@ class InvestmentAutonomy(unittest.TestCase):
             compute.return_value = []
             self.assertEqual(run_program(source, "result = []", "空样本")["error"], "RESULT_MUST_BE_NONEMPTY_OBJECT")
 
+    def test_research_capacity_uses_real_entry_lag_and_distinguishes_costs(self):
+        product = dict(PRODUCT, kind="PERPETUAL", currency="USDT")
+        def run(n, method):
+            rows = [close(i*900, 10+i) for i in range(n)]
+            snapshot = dict(id="s", as_of=n*900+1, scope=dict(SCOPE, lookback=n), instruments=[
+                dict(product=product, requested=n, gaps=0, data=dict(bars=rows))])
+            params = Study(snapshot=snapshot, product="btc", question="compare", method=method, horizon=4)
+            return study(snapshot, params)
+
+        result = run(120, "momentum")
+        self.assertEqual(result["capacity"]["minimum_bars_for_ten_each"], 301)
+        self.assertEqual(result["capacity"]["holdout_max"], 3)
+        self.assertEqual(result["holdout"]["n"], 3)
+        self.assertIn("SHORT_HOLDOUT", result["unknowns"])
+        self.assertEqual(run(120, "drift")["holdout"]["n"], 8)
+        extended = run(301, "momentum")
+        self.assertEqual(extended["holdout"]["n"], 10)
+        self.assertIn("FEE_OR_SLIPPAGE_UNKNOWN", extended["unknowns"])
+        self.assertFalse(extended["independent_validation"])
+
     def test_fields_from_the_frozen_public_snapshot_only(self):
         data = dict(bars=[close(0, 10), close(900, 11), close(1800, 20, 400)])
         snapshot = dict(id="s", as_of=3000, scope=SCOPE, portfolio={"private": 42},
@@ -72,6 +93,13 @@ class InvestmentAutonomy(unittest.TestCase):
         self.assertNotIn("private", str(page))
         self.assertAlmostEqual(query(aggregate="change_pct")["values"]["c"], 10)
         self.assertEqual(query(provider="other")["status"], "NO_VISIBLE_ROWS")
+        data["bars"][0]["available_at"] = 2400
+        delta = query(availableAfter=1801)
+        self.assertEqual([b["c"] for b in delta["rows"]], [10])
+        self.assertEqual(delta["coverage"], "FROZEN_WINDOW_ONLY")
+        self.assertEqual(query(availableAfter=2400)["status"], "NO_VISIBLE_ROWS")
+        with self.assertRaisesRegex(ValueError, "CUTOFF_AFTER_SNAPSHOT"):
+            query(availableAfter=3001)
         self.assertEqual(query(aggregate="percentile_rank", limit=1)["status"], "INCOMPLETE")
         with self.assertRaisesRegex(ValueError, "UNKNOWN_DATASET_FIELD"):
             query(fields=["private"])

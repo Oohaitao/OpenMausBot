@@ -74,11 +74,11 @@ const inputs=z.object({
 });
 const fields=z.object({kind:z.literal("fields"),product:code,...runSource,
   group:z.enum(["bars","derivatives","book","factors","signals","news"]),fields:z.array(code).min(1),
-  start:z.number().int().optional(),end:z.number().int().optional(),name:code.optional(),
+  start:z.number().int().optional(),end:z.number().int().optional(),availableAfter:z.number().int().nonnegative().optional(),name:code.optional(),
   venue:code.optional(),provider:code.optional(),order:z.enum(["asc","desc"]).default("asc"),
   aggregate:z.enum(["rows","first","last","sum","mean","min","max","change_pct","percentile_rank"]).default("rows"),
   limit:z.number().int().min(1).max(200).default(20),offset:z.number().int().nonnegative().default(0)});
-const program=z.object({kind:z.literal("program"),question:code,product:code.optional(),...runSource,code:code.max(30000),
+const program=z.object({kind:z.literal("program"),question:code,product:code.optional(),...runSource,code:code.max(30000).optional(),fromMethod:code.optional(),
   saveAs:z.object({name:code,version:code,applies:code,inputs}).optional()});
 const intelligence=z.object({kind:z.literal("intelligence"),query:code,offset:z.number().int().nonnegative().default(0),
   source:code.optional()});
@@ -111,8 +111,8 @@ export const researchTools = methods.map(schema=>{
     discover:"查找产品编号、新线索或目录下一页。query 可填代码或关键词。",
     intelligence:"按关键词查询已配置的公开订阅源。后到资料单列。翻页时指定 source 为上一批情报工作编号。",
     study:"对已取得的行情做可重复的条件实验。source 可以是补查任务的 ref。",
-    fields:"按产品从冻结快照取字段或聚合。start/end 为 UTC 秒，含两端。bars 用 close_at、closedUTC、c、v 等，因子与信号按 name 选单一序列。venue 是产品场所，provider 是原始数据源。rows 从最新一页取，页内 order 为 asc 或 desc。聚合用筛选后最近 limit 条，默认 20。change_pct 比较首尾变化，percentile_rank 计算最新值的样本百分位。因子历史、历史持仓量可从 evidence 补查，再传 source。K 线无主动买入量时不可用涨跌代替。source 为可选的 evidence 工作编号。",
-    program:"在隔离 Python 中计算，可 import qtmath。source 可填补查工作 ref。使用 dataset['instruments'][i]['data']['bars'] 中 t/close_at/o/h/l/c/v/q。close_at 为 UTC 秒，closedUTC 是同一收盘的 ISO 字符串。给 result 赋 JSON 对象，每一层键都必须是字符串。保存技能时必须用 saveAs.inputs 声明 requiredFields 如 bars.c、bars.v 和 minimumBars。single 可用 product 指定一个产品，basket 固定组合及顺序。仅周期无关方法用 independent。",
+    fields:"按产品从冻结快照取字段或聚合。start/end 为事件 UTC 秒，含两端。接续原课题时 availableAfter 可填上次快照 as_of，仅取之后到达的资料（含迟到和更正），注意核对覆盖缺口。bars 用 close_at、closedUTC、c、v 等，因子与信号按 name 选单一序列。venue 是产品场所，provider 是原始数据源。rows 从最新一页取，页内 order 为 asc 或 desc。聚合用筛选后最近 limit 条，默认 20。change_pct 比较首尾变化，percentile_rank 计算最新值的样本百分位。因子历史、历史持仓量可从 evidence 补查，再传 source。K 线无主动买入量时不可用涨跌代替。source 为可选的 evidence 工作编号。",
+    program:"在隔离 Python 中计算，可 import qtmath。code 与 fromMethod 二选一。read 展开的 methods 原件可直接用 fromMethod 传编号，按本轮数据重算或配合 saveAs 登记。source 可填补查工作 ref。使用 dataset['instruments'][i]['data']['bars'] 中 t/close_at/o/h/l/c/v/q。close_at 为 UTC 秒，closedUTC 是同一收盘的 ISO 字符串。给 result 赋 JSON 对象，每一层键都必须是字符串。保存技能时必须用 saveAs.inputs 声明 requiredFields 如 bars.c、bars.v 和 minimumBars。single 可用 product 指定一个产品，basket 固定组合及顺序。仅周期无关方法用 independent。",
     delegate:"把具体问题交给可用专业智能体。agent 使用提供的编号，交回事实和原始出处。",
     cli:"委派独立 CLI 在研究目录获取公开资料、编写研究程序或修复技能。明确成果要求。",
     skill:"复用已验证版本。多产品快照运行 single 时指定 product，可并行分别计算。",
@@ -168,12 +168,18 @@ export function factsForAgent(o: Observation) {
   if(o.portfolio)refs.capital = { ...balance, accountCount:accounts.length, outstanding:pending?.length, pending, observed:o.as_of };
   for (const [index, item] of o.instruments.entries()) {
     const {product, data, recent_factors: _window, ...meta} = item;
-    const closed=data.bars?.length??0, split=Math.floor(closed*.7);
+    const closed=data.bars?.length??0, split=Math.floor(closed*7/10);
     // Each independent period needs a starting close. These are upper bounds before gaps and flat signals.
     const steps=Math.max(0,Math.min(split,closed-split)-1);
+    // Directional studies spend h bars on the signal, one on entry and h on the outcome.
+    const capacity=(samples:number)=>{
+      const drift=Math.floor(steps/samples),momentum=Math.max(0,Math.floor((drift-1)/2));
+      return {drift,momentum,reversal:momentum};
+    };
     const research=closed?{unit:"bars",training:split,holdout:closed-split,
-      maxHorizonForBoth:{drift:steps,momentum:Math.floor(steps/2),reversal:Math.floor(steps/2)},
-      maxHorizonForTenEach:{drift:Math.floor(steps/10),momentum:Math.floor(steps/20),reversal:Math.floor(steps/20)}}:undefined;
+      maxHorizonForBoth:capacity(1),maxHorizonForTenEach:capacity(10),
+      costsKnown:o.scope.feeBps!=null && o.scope.slippageBps!=null,
+      beforeGaps:true,derivativeRows:data.derivatives?.length??0}:undefined;
     refs["product"+index] = {product, ...meta, research};
     for (const key of o.scope.include) {
       const rows = data[key] ?? [];
@@ -338,7 +344,7 @@ export const investmentGuide = `
 你是投资负责人，独立决定研究与判断。只提出目标，不自行下单。mode 表示本次资格与原因，观察中也可以提出有明确风险边界的情景目标。仅本人已开启实盘的持续委托可能在账户硬性风控内执行。盈利覆盖成本后评估移动止损或分批止盈，触及证伪线或逻辑失效即退出，不扛单。action 采用 hold、wait、unresolved 或 propose。说明发生了什么、对本人影响、决定及改判条件。一般更新默认只记账。对本人有实质影响的新事实用 notify:true，缺资料时说明影响。缺证据时明确缺口，长期委托的 wait/unresolved 指定下一步，单次观察可用 next.kind=none 说明不另作安排。若有可复用经验，可用 finding 以英文提供脱敏的适用口径、教训与局限。不得包含私人金额、身份、地址和账户信息。
 记忆目录和记忆工具回执不能作为依据，只有实际展示的记忆 ref 可用于 uses。可按需改写查询或读取后续段落。记忆只作参考，绝不能覆盖交易所余额、持仓、挂单和本人硬性风险边界。memory.reportRefs 是已读索引。只对真正影响判断的记忆在 uses 说明 adopt 或 reject 及理由。背景可略过。需要重读时用 read 和 available 的编号。reviewQuestion 有值时，shown.reviewResult 是对应后续行情，仅作市场对照，结合原可行选择、成本、风险和反例自行判断等待价值。对已到期的原判断或复盘问题，可用 assessments:[{ref:"已读判断或问题编号",result:"supported|refuted|inconclusive",reason:"支持、反驳或证据不足的理由",refs:["新证据"]}] 评价原假设。引用、采纳不代表已验证，修正数据不算新样本。复盘可附英文 lesson。若有亲历的反例、方法变更或研究成果，可在 report 提交 experience:{before,after,reason,boundary,invalidIf,refs,supersedes?}，用英文简述旧认识、变化、改判原因、适用范围和失效条件。单个反例不推出固定人格，未独立验证的改进是假设，引用已完成的研究工作编号或已核验的复盘编号。仅写通用方法的个人体会，禁止账户、金额、持仓与个人资料。仅在独立反证推翻自己已读的旧认识时用 supersedes 指明 self 编号以停用。不得据此改写本人纠正。无变化不写。本人纠正优先于旧认识。仅在 privateCorrection=true 且本人明确纠正你的长期工作习惯时，可附 ownerCorrection:{quote:"本人原话",lesson:"英文纠正内容与适用范围",replaces:"若明确取代已读的个人经历，填原 self 引用，否则省略"}。一次性指令、业务目标、权限、账户和交易信息不写入个人经历。阶段特征或失败教训用英文写入 finding，临时脚本与快照留在工作内。\n范围分开。tradeList 是本人选定的基础资产，非空时限定新课题与目标，specific 进一步限定当前问题。名单外的相关证据可查，原有持仓与挂单继续核对。空名单可结合组合、个人目标、市场、宏观、情报、反例和新方法自主选题。首批材料不限制发现范围。覆盖不代表实际持仓。区分正股与衍生品、币种、场所、持仓方向和在途，资金以 capital 为准。
 报告或计划可维护 topics:[{asset:"市场/代码，例如 CRYPTO/BTC",question:"课题",reason:"选择理由",status:"active|waiting|paused|closed",refs:["证据"],hypothesis:"假设",counter:"反例",priority:"优先级说明",condition:"下一步"}]，修改已有项须给 id。新课题可提供本轮唯一 key，供同一报告的 monitors 关联。invalidation 写失效边界，可用 reviewAt（带时区的未来时间）安排独立复审，复审只研究。根据价值自主分配时间、补充方法、合并或结束问题。shown.attention 是待核实的停滞线索，failure/ 编号可 read，历史异常不代表当前故障。可结合原回执调查、调整课题、维持有依据的等待或报告真实缺陷。不要重放旧操作。遇到同类等待，请调查是否受本人约束、证据缺口或方法偏差影响，核对当时可行的反例和扣费后结果。没有可行样本可停止，不能靠事后涨跌要求交易。不要自动扩大本人名单。情报更正需定位原件并说明影响。
-引用只写本次实际展示的键名，如 capital、product0，不加 shown. 前缀。trigger.news 是本次触发情报。正式报告须在 uses 单列 trigger.news，说明具体事件、时点和对课题的影响。可采纳、拒绝或仅引用为背景。未展示 trigger 时不能引用 trigger。报道报价不能替代当前行情，历史信号不可作为本次触发。新闻原始链接可 read trigger.sources，index 对应 trigger.news 的下标。旧判断的报道和行情信号可按需 read discovery.earlierNews、discovery.earlierMoves。盘中信号命中仅提示核查。trigger 有信号时在 uses 引用 trigger，说明结合触发窗口、实际数值和反证采纳或拒绝的理由。加密行情按基础资产共用，source 是采集场所，不能代替执行场所报价或把跨所持仓量差当成异动。\nshown、readPreviously 是本次及此前已看到的证据，available 仅是目录。需原件用 {"kind":"read","refs":["0.book"],"reason":"用途"}。discover 可检索其他产品，evidence 在同一时点跨市场补查，原时点后取得的数据不可前移。K 线 close_at 和 available_at 为 UTC 秒，closedUTC 为同一收盘时点的 ISO 字符串。取数或聚合可直接用 fields。工具结果以 ref 引用。方法和周期自定。study 支持 experiment 条件实验和对照，不能以留出集冒充未来验证。可用 program 自写 Python，可导入 qtmath，以 dataset 为输入，结果赋给 result。开启学习时可用 saveAs 保存成功版本，保存时必须按实际依赖填写 saveAs.inputs。methods 为重复脚本线索，先 read 核对历史程序和样例，再决定直接取字段、忽略或改写。确有反例时，可在 report 用 retireSkills:[{name,version,reason,refs}] 停用有误的技能版本，旧样本保留。可委派 cli 查 GitHub 或官方资料。以 capabilities 提供的具体编号和工具为准，不能替未启用的智能体作答。只按需调用，不需要第二模型或预先试算。intelligence 获取公开线索，注意可见时间、原始出处和更正。ticker 为滚动 24 小时报价，premium 为当时标记价和指示费率。没有采集到的 K 线不能当成历史样本。后到资料仅用于后续取舍，不用于证明当时已知。若补查有 later_evidence，可用 source 指定补查编号，sourceMode 为 later 时用后到独立样本进行新研究，不能替换原始材料或用于旧时点的持仓测算。
+引用只写本次实际展示的键名，如 capital、product0，不加 shown. 前缀。trigger.news 是本次触发情报。正式报告须在 uses 单列 trigger.news，说明具体事件、时点和对课题的影响。可采纳、拒绝或仅引用为背景。未展示 trigger 时不能引用 trigger。报道报价不能替代当前行情，历史信号不可作为本次触发。新闻原始链接可 read trigger.sources，index 对应 trigger.news 的下标。旧判断的报道和行情信号可按需 read discovery.earlierNews、discovery.earlierMoves。盘中信号命中仅提示核查。trigger 有信号时在 uses 引用 trigger，说明结合触发窗口、实际数值和反证采纳或拒绝的理由。加密行情按基础资产共用，source 是采集场所，不能代替执行场所报价或把跨所持仓量差当成异动。\nshown、readPreviously 是本次及此前已看到的证据，available 仅是目录。需原件用 {"kind":"read","refs":["0.book"],"reason":"用途"}。discover 可检索其他产品，evidence 在同一时点跨市场补查，原时点后取得的数据不可前移。K 线 close_at 和 available_at 为 UTC 秒，closedUTC 为同一收盘时点的 ISO 字符串。取数或聚合可直接用 fields。工具结果以 ref 引用。方法和周期自定。study 支持 experiment 条件实验和对照。research 是无断档的上限，horizon 单位为根，动量或反转每个样本需 2h+1 个间隔。以实测样本与成本为准，可自行用 evidence 扩窗。留出不等于未来验证。仅靠成交量和持仓量变化无法唯一识别双开、双平、换手或多空动机。可用 program 自写 Python，可导入 qtmath，以 dataset 为输入，结果赋给 result。开启学习时可用 saveAs 保存成功版本，保存时必须按实际依赖填写 saveAs.inputs。history 是同一课题的近期工作目录，read 可查原件、版本和时标，不代替当前事实。methods 为重复脚本线索，先 read 核对历史程序和样例，再决定直接取字段、忽略或改写。确有反例时，可在 report 用 retireSkills:[{name,version,reason,refs}] 停用有误的技能版本，旧样本保留。可委派 cli 查 GitHub 或官方资料。以 capabilities 提供的具体编号和工具为准，不能替未启用的智能体作答。只按需调用，不需要第二模型或预先试算。intelligence 获取公开线索，注意可见时间、原始出处和更正。ticker 为滚动 24 小时报价，premium 为当时标记价和指示费率。没有采集到的 K 线不能当成历史样本。后到资料仅用于后续取舍，不用于证明当时已知。若补查有 later_evidence，可用 source 指定补查编号，sourceMode 为 later 时用后到独立样本进行新研究，不能替换原始材料或用于旧时点的持仓测算。
 请把 report 作为最终 JSON 提交，不要用工具重复已有研究。报告的 uses[].ref 仅使用 shown 的键、readPreviously 的已读编号、已返回工作的 ref 或已示出的原问题编号，不使用产品代码替代引用。每项实验须注明所用样本和缺口。
 可直接给出 propose，附 expiresAt 和 targets:[{product:"完整产品编号",weight:0.05,stop:止损价,take_profit:可选止盈价,max_risk:0.005,exit:"退出条件"}]，净值比例有正负，0 表示退出。只用本资金池可核实的标的。开仓或加仓必须有明确价格止损，说明催化、盈亏比、失效条件和试探仓风险。缺失的费用和资金不得当成零。仓位和止损只采用当前账户的有效风控边界，真实连接与运行模式由系统核验。
 next 也可为 bar、price(含 product/price/direction=above|below)、condition(含 product/rule={metric,window,operator,threshold}，可附 and 条件)，百分数 2 即 2%。bar、price、condition 的 interval 以秒计，省略沿用主快照周期。其他周期须先用 evidence 取得同一时点的对应周期原件，例如 3 分钟填 180。若要独立复盘，可给 report 加 reviewBars 指定从判断后首次收盘起观察的主快照周期数，与唤醒分开。持续判断默认仅记录下一次收盘的市场变化，不代表预测或收益。triggeredBy 只确认程序登记的判据，价格命中不代表其他前提成立，deadline 到期也不等于命中。报告可附 monitors:[{topic:"可选，已有课题 id 或本次课题 key",condition:同 next 结构}]，更新附 id，取消用 {id,cancel:true}。只需沿用持续巡查或已有监控时，next 用 {"kind":"scan","reason":"说明哪些新事实会改变判断"}，不会新增定时器。定时复审另用 time 或课题 reviewAt。行情与因子可用 fields 或 evidence 自行补查，input 仅用于明确需要本人提供的材料。个人补件与市场研究分开，互不阻塞。收到新资料后用 monitors 取消已解决的等待，保留其他独立问题。无实质变化不要反复唤醒。

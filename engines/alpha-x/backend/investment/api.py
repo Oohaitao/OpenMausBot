@@ -168,6 +168,7 @@ class FieldQuery(BaseModel):
     group: Literal["bars", "derivatives", "book", "factors", "signals", "news"]
     fields: list[str] = Field(min_length=1)
     name: str | None = None
+    availableAfter: int | None = Field(default=None, ge=0)
     start: int | None = None
     end: int | None = None
     venue: str | None = None

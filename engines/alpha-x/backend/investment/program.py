@@ -95,12 +95,19 @@ def query_fields(snapshot, request):
         raise ValueError("AGGREGATION_REQUIRES_ONE_SERIES")
     def key(r):
         return r.get("close_at", r.get("t", r.get("timestamp"))), r["available_at"]
+    previous = request.availableAfter
+    if previous is not None and previous > dataset["as_of"]:
+        raise ValueError("CUTOFF_AFTER_SNAPSHOT")
     rows = sorted((r for r in rows if (request.start is None or key(r)[0] >= request.start) and
-                   (request.end is None or key(r)[0] <= request.end)), key=key)
+                   (request.end is None or key(r)[0] <= request.end) and
+                   (previous is None or r["available_at"] > previous)), key=key)
     result = dict(product=product["product"], units=product["units"], as_of=dataset["as_of"],
                   snapshot=snapshot.get("id"), interval=dataset["interval"], group=request.group,
                   aggregate=request.aggregate, fields=request.fields, count=len(rows),
                   status="AVAILABLE" if rows else "NO_VISIBLE_ROWS")
+    if previous is not None:
+        result.update(available_after=previous, coverage="FROZEN_WINDOW_ONLY",
+                      requested_bars=snapshot["scope"]["lookback"])
     if not rows:
         return result
     if request.aggregate != "rows":

@@ -7,7 +7,7 @@ import {createInferenceBreaker} from "./inference-breaker.ts";
 import {marketWakes} from "./market-wakes.ts";
 import {changedPremise,formalWork} from "./live.ts";
 import {normalizePlan,prepareMonitors,preparePlan,rememberTopic} from "./planning.ts";
-import {factorWindows,focusEvidence,parseAction,workContext} from "./reasoning.ts";
+import {factorWindows,focusEvidence,parseAction,workContext,factsForAgent} from "./reasoning.ts";
 import {reviewRevisions,recordReview} from "./outcome.ts";
 import {efficiency,efficiencyAdvice} from "./efficiency.ts";
 import {historicalEvidence} from "./telegram-evidence.ts";
@@ -61,6 +61,16 @@ it("offers one research-only review of a newly settled question and drops it aft
   expect(reviewOpportunity(m,3,now)).toBeUndefined();
   m.topics[0].status="closed";
   expect(investmentAgenda([m],"manager",now)).toHaveLength(0);
+});
+
+it("shows the experiment's actual directional horizon and fee coverage before research",()=>{
+  const obs=observed();
+  const bars=obs.instruments[0].data.bars!;
+  obs.instruments[0].data.bars=Array(120).fill(bars[0]);
+  expect(factsForAgent(obs).product0).toMatchObject({research:{training:84,holdout:36,costsKnown:false,
+    maxHorizonForTenEach:{drift:3,momentum:1,reversal:1}}});
+  obs.instruments[0].data.bars=Array(301).fill(bars[0]);
+  expect(factsForAgent(obs).product0).toMatchObject({research:{maxHorizonForTenEach:{momentum:4}}});
 });
 
 it("preserves legacy observation on ordinary edits, lifting only standalone clauses with an explicit revision",()=>{

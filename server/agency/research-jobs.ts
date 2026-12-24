@@ -100,7 +100,21 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
         if(!job.source || !later || parent.revisit)throw new Error("原时点没有这份后到材料，请选择已完成的补查");
         source=ledger.artifact(later);
       }
-      const inputs={...job,...(refs.length?{evidence:Object.fromEntries(refs.map(k=>[k,shown[k]]))}:{})};
+      let originalCode:string|undefined;
+      if(job.kind==="program"){
+        if(!!job.code===!!job.fromMethod)throw new AnswerIssue("format","请提供 code 或已读方法的 fromMethod，二选一");
+        if(job.fromMethod){
+          const ref=job.fromMethod;
+          const origin=m.work.find(a=>a.id===ref && a.stage==="program" && a.state==="done");
+          const sample=shown[ref] as {code?:string;codeHash?:string}|undefined;
+          if(!origin?.artifact || !sample?.code || sample.code!==origin.inputs?.code ||
+            sample.codeHash!==createHash("sha256").update(sample.code).digest("hex") ||
+            ledger.read<{code_hash:string}>(origin.artifact).code_hash!==sample.codeHash)
+            throw new AnswerIssue("reference","请先 read 方法原件并核对脚本版本",[ref]);
+          originalCode=sample.code;
+        }
+      }
+      const inputs={...job,...(originalCode?{code:originalCode}:{}),...(refs.length?{evidence:Object.fromEntries(refs.map(k=>[k,shown[k]]))}:{})};
       const event="job:"+parent.id+":"+fingerprint({job,source});
       return {stage,task,inputs,event,source};
     });

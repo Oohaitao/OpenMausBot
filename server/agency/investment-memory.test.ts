@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -260,6 +261,24 @@ it("learns a single sourced counterexample from merged triggers only after the f
     expect(m.knowledge[0].evidence).toMatchObject({domain:"shared",layer:"MEDIUM_TERM",signals:["11","12"]});
     expect((await kb.recall(m,"量价反例")).items[0].ref).toEqual(check.lesson);
   } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+it("only reuses the content of an actually opened program with its original hash",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-method-"));
+  try{
+    const {ledger,m,w}=fixture(root);
+    const {researchJobs}=await import("./research-jobs.ts");
+    const jobs=researchJobs(ledger,{} as Host);
+    const code="result={'rows': 1}",codeHash=createHash("sha256").update(code).digest("hex");
+    const job={kind:"program" as const,question:"repeat calculation",fromMethod:"old"};
+    m.work.push({id:"old",task:"method",event:"old",stage:"program",state:"done",at,revision:1,
+      inputs:{code},artifact:ledger.artifact({code_hash:codeHash})});
+    expect(()=>jobs.handoff(m,w,[job],{})).toThrow();
+    expect(()=>jobs.handoff(m,w,[job],{old:{code,codeHash:"other"}})).toThrow();
+    jobs.handoff(m,w,[job],{old:{code,codeHash}});
+    expect(m.work.at(-1)?.inputs).toMatchObject({code,fromMethod:"old"});
+    expect(m.work.at(-1)?.snapshot).toBe(w.snapshot);
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
 it("separates independent skill reuse from a renamed or overlapping sample",()=>{

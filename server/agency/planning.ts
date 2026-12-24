@@ -41,6 +41,7 @@ export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unk
     for(const use of plan.uses)use.ref=ref(use.ref);
     for(const item of plan.assessments??[]){item.ref=ref(item.ref);item.refs=item.refs.map(ref);}
     for(const item of plan.retireSkills??[])item.refs=item.refs.map(ref);
+    if(plan.experience)plan.experience.refs=plan.experience.refs.map(ref);
   }
   for(const topic of plan.topics)topic.refs=topic.refs.map(ref);
   plan.changes=plan.changes.filter(row=>{

@@ -1,12 +1,32 @@
 import { z } from "zod";
 import { riskLabel, type Mandate } from "../../shared/agency.ts";
-import { current } from "./ledger.ts";
+import { current,topicFocus } from "./ledger.ts";
+import type {Observation,Work} from "../../shared/agency.ts";
+
+// Cross-turn continuity comes from receipts, not a provider session or the latest conversation.
+export function researchTrail(m:Mandate,w:Work,obs:Observation){
+  if(w.once || w.scenario || w.revisit)return;
+  const {topic}=topicFocus(m,w,obs);
+  if(!topic)return;
+  const parents=new Set(m.views.filter(v=>!v.withdrawn && !v.scenario && v.revision===w.revision &&
+    v.subjects?.some(t=>t.id===topic.id) && v.at<=obs.as_of*1000+999).map(v=>v.work));
+  for(const a of m.work)if(a.topic===topic.id && !a.stage && !a.once && !a.revisit && !a.scenario &&
+    a.revision===w.revision && a.state==="done" && !m.views.some(v=>v.work===a.id && v.withdrawn))parents.add(a.id);
+  const rows=m.work.filter(a=>a.parent && parents.has(a.parent) && a.state==="done" && a.artifact &&
+    (a.finished??a.at)<=obs.as_of*1000+999 && ["fields","research","program","skill"].includes(a.stage??""));
+  return rows.slice(-4).map(a=>({ref:"history/"+a.id,source:a.id,stage:a.stage,at:a.finished??a.at,
+    version:m.views.find(v=>v.work===a.parent)?.subjects?.find(t=>t.id===topic.id)?.version,
+    question:a.task.slice(0,120)}));
+}
 
 // Heuristic discovery only. Similar input fields never authorize reusing a calculation.
 export function methodCandidates(m:Mandate,currentWork:string) {
   const groups=new Map<string,{work:string;examples:Set<string>;count:number;task:string;fields:string[];operations:string[]}>();
+  const allowed=new Set(m.work.filter(w=>!w.stage && !w.revisit && !w.scenario &&
+    m.revisions.find(r=>r.version===w.revision)?.profile.market?.pool===current(m).profile.market?.pool &&
+    !m.views.some(v=>v.work===w.id && v.withdrawn)).map(w=>w.id));
   for(const w of m.work){
-    if(w.stage!=="program" || w.state!=="done" || !w.parent || w.parent===currentWork || !w.artifact ||
+    if(w.stage!=="program" || w.state!=="done" || !w.parent || !allowed.has(w.parent) || w.parent===currentWork || !w.artifact ||
        typeof w.inputs?.code!=="string" || w.inputs.saveAs || w.revisit || w.scenario)continue;
     const code=w.inputs.code;
     const fields=[...new Set(code.match(/\b(?:factors|derivatives|signals|book|bars|funding_rate|open_interest|mark_price|factor_name|volume|close_at|closedUTC)\b/g))].sort();
