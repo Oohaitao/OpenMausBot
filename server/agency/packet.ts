@@ -4,7 +4,7 @@ import type { ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
-import { authoredDecision, workAttention } from "./continuity.ts";
+import { authoredDecision, priorCounterexample, workAttention } from "./continuity.ts";
 import { methodCandidates,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
@@ -211,6 +211,14 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         shown[ref]={id:old.id,at:old.at,state:old.state,stage:old.stage,problem:old.problem??old.probeGap,
           receipt:record && {id:record.id,at:record.at,status:record.status},original:old.original};
       }
+    }
+    const counter=privateContext && obs && priorCounterexample(m,w,obs);
+    if(counter){
+      const {ref,view,prior,assessment}=counter;
+      w.feedbackRef=ref;
+      shown[ref]={kind:"ownCounterexample",original:prior.id,claim:prior.claim,assessment:view.id,
+        reason:assessment.reason,at:view.at,evidence:prior.outcome!.evidence,
+        originalSubjects:prior.subjects,reviewSubjects:view.subjects};
     }
     const trail=obs && researchTrail(m,w,obs);
     for(const entry of trail??[]){
@@ -451,6 +459,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w))delete shown[k.ref];
     if(w.correctionVersion && w.correctionVersion!==host.experiences?.correctionVersion?.(current(m).profile.agent))
       throw new AnswerIssue("reference","本人近期纠正已变化，请重新依据有效经历判断");
+    if(w.feedbackRef && Object.hasOwn(shown,w.feedbackRef)){
+      const obs=w.snapshot && ledger.read<Observation>(w.snapshot);
+      if(!obs || !priorCounterexample(m,w,obs))delete shown[w.feedbackRef];
+    }
     const action=modelAction(ledger.read<ProfessionalInferenceResult>(row.result));
     if(action.kind==="report" || action.kind==="plan")normalizePlan(m,w,action,shown,packet.topics,packet);
     const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.action==="计划变更");

@@ -1,6 +1,6 @@
 import type {Mandate, Observation, Report, Work} from "../../shared/agency.ts";
 import {observationMandate, restrictionSince} from "../../shared/agency.ts";
-import {current, enqueue, receipt} from "./ledger.ts";
+import {current, enqueue, receipt, topicFocus} from "./ledger.ts";
 import {memoryStartMs} from "../memory-epoch.ts";
 
 // Only disclose counts to the intelligence lead. A group citation is not per-report endorsement.
@@ -114,6 +114,38 @@ export function personalDecision(list:Mandate[],bot:string,ref:string) {
       outcome:result.outcome,
       corrections:[...new Set([view,result])].flatMap(v=>v.corrections??[]),
       subjects:result.subjects?.map(s=>({id:s.id,version:s.version}))};
+  }
+}
+
+// Offer a completed refutation to its author on the next related task. Reading it confers no new validation.
+export function priorCounterexample(m:Mandate,w:Work,obs:Observation) {
+  const p=current(m).profile,bot=p.agent;
+  const destination=w.replyTo??p.delivery;
+  if(!p.memory || !p.market || p.market.pool!==obs.scope.pool || w.once || w.revisit || w.scenario ||
+    destination && destination.chat<=0)return;
+  const focus=w.topic??topicFocus(m,w,obs).topic?.id;
+  const cutoff=obs.as_of*1000;
+  for(let i=m.views.length-1;i>=0;i--){
+    const view=m.views[i];
+    if(view.at>cutoff || view.work===w.id || !view.assessments?.some(a=>a.result==="refuted") || !authoredDecision(m,bot,view))continue;
+    for(const assessment of view.assessments){
+      if(assessment.result!=="refuted")continue;
+      const ref="work/"+view.work+"/view/"+view.id+"/v"+view.revision+"/"+assessment.ref;
+      if(w.feedbackRef && w.feedbackRef!==ref)continue;
+      const evidence=personalDecision([m],bot,ref.slice(5));
+      const prior=evidence?.review && m.views.find(v=>v.id===evidence.review!.decision);
+      if(!prior || !evidence?.review || !prior.outcome?.evidence || prior.outcome.status!=="MARKET_ONLY" ||
+         prior.outcome.assessedAt>view.at || prior.at>=view.at || prior.corrections?.some(c=>c.at*1000>view.at) ||
+         prior.reviewWindow?.pool!==obs.scope.pool || prior.reviewWindow.interval!==obs.scope.interval ||
+         !prior.reviewWindow.products.some(id=>w.hit?w.hit.product===id:obs.scope.products.includes(id)))continue;
+      const subjects=prior.subjects?.length?prior.subjects:view.subjects;
+      if(focus && !subjects?.some(t=>t.id===focus))continue;
+      if(!focus && !w.feedbackRef && !w.hit && obs.scope.products.length!==1)continue;
+      if(m.work.some(a=>a.id!==w.id && a.feedbackRef===ref && a.state==="done") ||
+        m.receipts.some(r=>r.work===view.work && r.kind==="memory" && r.action==="个人认识修订" &&
+          (r.status==="committed" || r.status==="pending")))return;
+      return {ref,prior,view,assessment};
+    }
   }
 }
 

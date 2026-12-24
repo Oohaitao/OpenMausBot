@@ -315,6 +315,7 @@ export type Work = {
   dependencies?: string[];
   recall?: WorkRecall;
   experienceRefs?:string[];
+  feedbackRef?:string;
   correctionVersion?:string;
   experienceTokens?:number;
   memoryRecallBudget?: {epoch:number;used:number;ceiling:number};

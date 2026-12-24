@@ -5,7 +5,7 @@ import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts"
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
-import { authoredDecision, reviewOpportunity } from "./continuity.ts";
+import { authoredDecision, priorCounterexample, reviewOpportunity } from "./continuity.ts";
 import { cancelActive, current, enqueue, id, latest, question, receipt, topicFocus, type Ledger } from "./ledger.ts";
 import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
@@ -171,16 +171,18 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
           (prior.outcome?.evidence && prior.outcome.assessedAt<=obs.as_of*1000 ||
            prior.signalReview?.evidence && prior.signalReview.to<=obs.as_of);
       });
-      const source=refuted?.ref??change.refs.find(ref=>m.work.some(job=>job.parent===w.id && job.id===ref &&
+      const earlier=w.feedbackRef && change.refs.includes(w.feedbackRef)?priorCounterexample(m,w,obs):undefined;
+      const earlierRef=earlier && !capitalGap(earlier.prior) && !capitalGap(earlier.view)?earlier.ref:undefined;
+      const source=refuted?.ref??earlierRef??change.refs.find(ref=>m.work.some(job=>job.parent===w.id && job.id===ref &&
         job.state==="done" && job.artifact && ["research","skill","program","intelligence"].includes(job.stage??"")));
       // Keep the original assessment and its account details in the report. Only a scoped lesson goes into the subject.
       const text=["Previous view: "+change.before,"Revised view: "+change.after,
         change.reason && "Reason: "+change.reason,"Scope: "+change.boundary,
         change.invalidIf && "Invalid if: "+change.invalidIf,
-        refuted?"A counterexample, not a general rule.":"Provisional until independently tested."].filter(Boolean).join("\n");
+        refuted || earlierRef?"A counterexample, not a general rule.":"Provisional until independently tested."].filter(Boolean).join("\n");
       const result=source && change.refs.every(ref=>known.has(ref)) && isEnglishMemory(text) &&
-        await personal.add(p.agent,{kind:"revision",at:view.at,text,category:refuted?"incident":"method",
-          source:"work/"+w.id+"/view/"+view.id+"/v"+w.revision+"/"+source}).catch(()=>undefined);
+        await personal.add(p.agent,{kind:"revision",at:view.at,text,category:refuted || earlierRef?"incident":"method",
+          source:source===earlierRef?earlierRef:"work/"+w.id+"/view/"+view.id+"/v"+w.revision+"/"+source}).catch(()=>undefined);
       if(result && result.status==="committed" && refuted && change.supersedes && w.experienceRefs?.includes(change.supersedes) && known.has(change.supersedes))
         personal.retireMethod(p.agent,change.supersedes,view.id+"/"+refuted.ref);
       receipt(m,w,{kind:"memory",action:"个人认识修订",ref:result?result.ref:view.id,status:result?result.status:"unverified"});
