@@ -5232,15 +5232,19 @@ const privateExperiences:ReturnType<typeof agentExperience>=agentExperience(shar
   return !!bot && !bot.hidden && !bot.movedTo && !bot.home && bot.memoryEnabled!==false &&
     !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE;
 },{
-  turn:(bot,thread,id)=>privateOwner(bot,thread)?captureTurnFor(thread,id):null,
+  turn:(bot,thread,id)=>privateThread(bot,thread)?captureTurnFor(thread,id):null,
   request:(bot,ref)=>personal.originalRequest(bot,ref),
   decision:(bot,ref,application)=>personal.decision(bot,ref,application),
 });
-function privateOwner(id:string,threadId:string){
+function privateThread(id:string,threadId:string){
   const task=store.taskByThread(id,threadId);
   if(!task || task.botApi || task.professionalTask || task.routineRunId || task.openedBy || task.shareKnowledge || task.shared ||
     CLOUD_HOME || CLOUD_TEAM || HOSTED_WORKSPACE || store.groupByThread(threadId) ||
     outsideWorkStaysHere(threadId) || cloudGuestDriven(threadId) || store.botByThread(threadId)?.id!==id)return false;
+  return true;
+}
+function privateOwner(id:string,threadId:string){
+  if(!privateThread(id,threadId))return false;
   const path=store.activePath(threadId);
   return ownersOwnAsk(path) && !path.findLast(row=>row.role==="user" && row.kind==="text")?.automated;
 }
@@ -5252,6 +5256,23 @@ function personalWork(botId:string,threadId:string,ref?:string){
       status:t.waitingForTeammates?"teammate":t.activity??"running",title:t.title}));
   const assignments=personal.openWork(botId,ref);
   if(assignments.length || conversations.length)return {conversations,assignments};
+}
+// A first-party work item has read-only guidance. This is separate from an owner's personal tools.
+async function workContext(botId:string,threadId:string){
+  const task=()=>store.taskByThread(botId,threadId);
+  const t=task();
+  if(!t || t.shared || t.shareKnowledge || t.outside || store.groupByThread(threadId) ||
+     store.botByThread(threadId)?.id!==botId || CLOUD_HOME || CLOUD_TEAM || HOSTED_WORKSPACE)return "";
+  const news=t.professionalTask?.role==="news" && t.professionalTask.state==="running" && quantProfessionalRole(botId)==="news";
+  const delegated=t.creationKey?.startsWith("investment:") && t.openedBy?.kind==="work" &&
+    nativeAttribution(t.nativeExecution)?.thread===threadId;
+  const routine=t.routineRunId && activeRoutineRunForThread(threadId)?.id===t.routineRunId;
+  if(!news && (t.botApi || t.professionalTask || (!delegated && !routine)))return "";
+  const reservation=reserveTaskRecall(t.askedAt??t.createdAt,600,()=>task()?.memoryRecallBudget,
+    state=>{if(task())store.patchTask(botId,threadId,{memoryRecallBudget:state});});
+  const result=await privateExperiences.workGuidance(botId,reservation.tokens).catch(()=>undefined);
+  reservation.settle(result?.used??0);
+  return result?.text??"";
 }
 async function personalContext(botId:string,threadId:string,query:string,generation:string){
   const grant=[...internalCapabilities.values()].find(c=>c.threadId===threadId && c.botId===botId &&
@@ -8581,7 +8602,9 @@ async function beginTurn(
       const privateConversation=!apiFenced && !confined && !guestConfined && !professional && !opts?.peerAsk &&
         !coordinationNode?.parentId && privateOwner(bot.id,threadId);
       const selfContext=privateConversation ?
-        await personalContext(bot.id,threadId,text,dispatchClaimId) : "";
+        await personalContext(bot.id,threadId,text,dispatchClaimId) :
+        !opts?.peerAsk && !coordinationNode?.groupId && !cloudGuestDriven(threadId) &&
+          (professional || (!apiFenced && !guestConfined && !confined)) ? await workContext(bot.id,threadId) : "";
       const dispatchBot=store.bot(bot.id)??bot;
       const identity=standingIdentity(dispatchBot);
       setup.lap("sync"); const prompt = buildSystemPrompt(persona, identity.soul, [
@@ -9772,7 +9795,8 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
         limitResetsAt: held.resetsAt };
     }
     const identity=standingIdentity(bot);
-    const role=soulSystemPrompt(identity.soul);
+    const guidance=await workContext(botId,threadId);
+    const role=soulSystemPrompt(identity.soul)+guidance;
     const messages=input.messages[0]?.role==="system"
       ? [{...input.messages[0],content:input.messages[0].content+role},...input.messages.slice(1)]
       : role?[{role:"system" as const,content:role},...input.messages]:input.messages;

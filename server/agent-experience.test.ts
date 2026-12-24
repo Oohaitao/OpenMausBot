@@ -78,9 +78,15 @@ it("reopens only the exact cited words for this subject and propagates a lost or
     expect(await from("b",source)).toEqual([]);
     expect(await history.add("a",{...entry,source:source+"2",quote:"Invented."})).toBeUndefined();
     expect(open().visible("a",digest!.ref)).toBe(true);
+    const guidance=await open().workGuidance("a",600);
+    expect(guidance.text).toContain("Compare disjoint intervals.");
+    expect(guidance.text).not.toMatch(/private\/t|Check raw evidence|Review methodology|Verify volume|Use  separate/);
+    expect((await open().workGuidance("b",600)).text).toBe("");
+    expect((await open().workGuidance("a",1)).text).toBe("");
     const before=history.correctionVersion("a");
     turn.owner=false;
     expect(await from("a",chat!.ref)).toEqual([]);
+    expect((await open().workGuidance("a",600)).text).toBe("");
     expect(history.correctionVersion("a")).not.toBe(before);
     turn.owner=true;
     turn.person=turn.person.replace("windows","samples");
