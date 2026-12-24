@@ -1,7 +1,7 @@
 import {memoryStartMs} from "./memory-epoch.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
 import { CaptureBuffer, capturePrompt, newCandidates, parseCandidates, topicFileName, type CaptureTurn } from "./memory-capture.ts";
@@ -507,6 +507,29 @@ describe("the upkeep loop", () => {
     expect(docs[2]!.evidenceRefs).toEqual(["task:shared",a,b]);
     answers.push(JSON.stringify([{text:"A separate synthesis needs verification",kind:"decision",evidence:"A separate synthesis needs verification.",publication:"DISTANT_TERM",references:[a,`[[${a}]]`]}]));
     expect(await capture("shared","A separate synthesis needs verification.",[a])).toMatchObject({taskKnowledge:[{state:"committed",layer:"MEDIUM_TERM"}]});
+  });
+
+  it("passes a private review to the selected identity once and discards a stale reply",async()=>{
+    ensureWorkspace(BOT.id);
+    let version="first";
+    const review=vi.fn(async(id:string,_when:number,_zone:string,ask:(prompt:string)=>Promise<string|null>)=>{
+      expect(id).toBe(BOT.id);
+      expect(await ask("Check original evidence")).toBeNull();
+    });
+    const personalEngine=vi.fn(()=>({generateText:async(prompt:string)=>{
+      expect(prompt).toContain("Retest the original claim.");
+      version="second";
+      return "obsolete";
+    }}));
+    const loop=upkeep(undefined,{experiences:{review,flush:async()=>{}} as never,
+      reviewIdentity:id=>({botId:id,version,soul:"Retest the original claim."}),personalEngine});
+    busy=true;
+    await loop.tick();
+    expect(review).not.toHaveBeenCalled();
+    busy=false;
+    await loop.tick();
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(personalEngine).toHaveBeenCalledWith(BOT.id,"first");
   });
 
   it("files an evidenced personal correction for the owner only, outside shared and user notes",async()=>{

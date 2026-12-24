@@ -24,7 +24,7 @@ export type UsageTrigger =
 export interface UsageRow {
   /** The exact standing instructions used at dispatch. Never store their text in usage statistics. */
   identityVersion?:string;
-  identityScope?:"private"|"task"|"room"|"professional"|"mandate";
+  identityScope?:"private"|"task"|"room"|"professional"|"mandate"|"review";
   actualModel?:string;
   investment?: import("./agency/host.ts").Attribution;
   at: string;

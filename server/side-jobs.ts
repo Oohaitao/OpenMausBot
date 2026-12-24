@@ -97,6 +97,7 @@ interface SideJobContext {
   modelSelection?: SideJobBot["modelSelection"];
   titleModel?: Pick<ModelSelection, "instanceId" | "model"> | null;
   ownOnly?: boolean;
+  reviewVersion?: string;
 }
 
 export interface SideJobs {
@@ -173,13 +174,15 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     };
 
   /** Every call checks the spend limit: one upkeep pass makes several in a row. */
-  const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions): SideJobText["generateText"] =>
+  const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions,
+    review?: {version:string;model:string}): SideJobText["generateText"] =>
     async (prompt, options) => {
       const { checkModel, ...generation } = fixed();
       const budgetBot = job === "thread-title" ? bot.id : undefined;
       if (!checkModel) deps.assertWithinBudget(budgetBot);
       const threadId = job === "thread-title" ? bot.threadId : `${job}-${randomUUID()}`;
-      return call(prompt, {
+      let reported=false;
+      const answer=await call(prompt, {
         ...options,
         ...generation,
         // The thread a title is for also fills a server's {threadId} request header.
@@ -189,13 +192,16 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
           deps.assertWithinBudget(budgetBot);
         } } : {}),
         onUsage: (usage) => {
+          reported=true;
           deps.book({
             botId: bot.id,
             botName: bot.name,
             threadId,
             instanceId: instance.instanceId,
             driverKind: instance.driverKind,
-            model: usage.model,
+            model: review?.model??usage.model,
+            ...(review?{actualModel:usage.model,identityScope:"review",identityVersion:review.version,
+              usageStatus:usage.input===undefined || usage.output===undefined?"partial":"complete"} as const:{}),
             input: usage.input ?? 0,
             output: usage.output ?? 0,
             ...(usage.cachedInput !== undefined ? { cachedInput: usage.cachedInput } : {}),
@@ -205,6 +211,12 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
           generation.onUsage?.(usage);
         },
       });
+      if(review && !reported)deps.book({
+        botId:bot.id,botName:bot.name,threadId,instanceId:instance.instanceId,driverKind:instance.driverKind,
+        model:review.model,identityScope:"review",identityVersion:review.version,usageStatus:"unavailable",
+        input:0,output:0,costUsd:null,trigger,
+      },false,bot.threadId);
+      return answer;
     };
 
   /** Pinned to the light model: its refusal fails the call rather than running on the bot's own model. */
@@ -332,6 +344,13 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     // The review's changes are written with the bot's own skill tools, whoever read the conversation.
     if (job === "skill-review" && own.adapter.capabilities.agentsMcp !== true) return null;
     const call = ownCall(job, own);
+    if(job==="memory" && at.reviewVersion){
+      // Reflection belongs to this subject. A provider default or a helper would silently change its authoring model.
+      const model=selectedMemory?.model??ownTitleModel;
+      if(!call || !own.enabled || !model || deps.modelAllowed?.({instanceId:own.instanceId,model})===false)return null;
+      return {via:"engine",generateText:booked(job,bot,own,call,{kind:"bot",botId:bot.id},()=>({model}),
+        {version:at.reviewVersion,model})};
+    }
     if (call) {
       // The summary belongs to a turn that already passed the spend limit and is not booked on its own.
       if (job === "compaction") return { via: "engine", generateText: call };

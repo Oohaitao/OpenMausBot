@@ -5273,7 +5273,7 @@ const memoryUpkeep = createMemoryUpkeep({
     const bot=store.bot(id);
     return bot && !botHolds.held(id) && !new Set(starterAwake.paused()).has(id)?standingIdentity(bot):undefined;
   },
-  personalEngine:id=>sideJobs.text("memory",id,{ownOnly:true}),
+  personalEngine:(id,reviewVersion)=>sideJobs.text("memory",id,{ownOnly:true,reviewVersion}),
   experiences:privateExperiences, privateOwner, timeZone:()=>proactive.brief.timeZone() || "Asia/Singapore",
   bots: () => { const paused = new Set(starterAwake.paused()); return store.bots.filter((bot) => !paused.has(bot.id) && !botHolds.held(bot.id)); },
   bot: (id) => store.bot(teamHost.baseBotId(id)) ?? undefined,

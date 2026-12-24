@@ -64,7 +64,7 @@ export function upkeepEnabled(bot: Pick<UpkeepBot, "memoryUpkeep" | "memoryEnabl
 export interface UpkeepDeps {
   experiences?:import("./agent-experience.ts").AgentExperience;
   reviewIdentity?:(id:string)=>{botId:string;version:string;soul?:string}|undefined;
-  personalEngine?:(id:string)=>UpkeepEngine|null;
+  personalEngine?:(id:string,version?:string)=>UpkeepEngine|null;
   timeZone?:()=>string;
   privateOwner?:(botId:string,threadId:string)=>boolean;
   bots: () => readonly UpkeepBot[];
@@ -1047,7 +1047,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
             await deps.experiences.review(bot.id,now().getTime(),deps.timeZone?.()??"Asia/Singapore",async prompt=>{
               const identity=deps.reviewIdentity?.(bot.id);
               if(deps.reviewIdentity && identity?.botId!==bot.id)return null;
-              const engine=deps.personalEngine?deps.personalEngine(bot.id):deps.engine(bot.id);
+              const engine=deps.personalEngine?deps.personalEngine(bot.id,identity?.version):deps.engine(bot.id);
               if(!engine?.generateText || cancelled(started))return null;
               const subject=identity?"Your standing responsibilities (not a new request): "+JSON.stringify(identity)+"\n":"";
               const answer=await ask(bot.id,engine,subject+prompt,DREAM_TIMEOUT_MS);

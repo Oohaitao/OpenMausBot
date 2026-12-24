@@ -102,6 +102,24 @@ function setup(options: { helper?: { instanceId: string; model?: string } | null
   return { jobs, state, claude, openrouter, acp, codex };
 }
 
+it("keeps a personal review on the selected model and records only reported usage and identity",async()=>{
+  const {jobs,state,openrouter}=setup();
+  const get=()=>jobs.text("memory","lead",{ownOnly:true,reviewVersion:"soul-v1"});
+  state.bots.set("lead",{...bot("lead","openrouter"),modelSelection:{instanceId:"openrouter",model:"chosen"}});
+  await get()!.generateText("Review these original sources");
+  expect(openrouter.calls[0].options?.model).toBe("chosen");
+  expect(state.booked[0].row).toMatchObject({identityScope:"review",identityVersion:"soul-v1",model:"chosen",
+    actualModel:"chosen",usageStatus:"complete"});
+  openrouter.instance.generateText=async()=>"[]";
+  await get()!.generateText("Review a separate incident");
+  expect(state.booked[1]).toMatchObject({tokensReported:false,row:{usageStatus:"unavailable",model:"chosen"}});
+  expect(state.booked[1].row.actualModel).toBeUndefined();
+  state.instances.set("openrouter",{...openrouter.instance,enabled:false});
+  expect(get()).toBeNull();
+  state.bots.set("lead",bot("lead","pi"));
+  expect(get()).toBeNull();
+});
+
 describe("background model settings", () => {
   const file = join(DATA_DIR, "config.json");
   beforeEach(() => {
