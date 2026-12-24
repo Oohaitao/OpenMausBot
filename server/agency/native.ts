@@ -39,12 +39,13 @@ function collect(dir:string) {
 }
 
 // 仅在有终态时读取宿主已记账的调用。轮询、缺失用量与未运行的任务都不能增加用量。
-async function usageOf(dir:string,job:NativeJob,context?:Attribution):Promise<Pick<NativeOutput,"usage"|"usageStatus">>{
+async function usageOf(dir:string,job:NativeJob,context?:Attribution):Promise<Pick<NativeOutput,"usage"|"usageStatus"|"actualModel">>{
   await flushUsageLedger(dir);
   const rows=readUsage(dir,{from:new Date(job.startedAt),to:new Date()})
     .filter(r=>r.threadId===job.threadId && r.botId===job.botId && (!context || r.investment?.receipt===context.receipt));
   const known=rows.filter(r=>r.usageStatus!=="unavailable" && (r.input || r.output || r.usageStatus==="complete"));
-  if(!known.length)return {usageStatus:"unavailable"};
+  const actualModel=rows.length && rows.every(r=>r.actualModel && r.actualModel===rows[0].actualModel)?rows[0].actualModel:undefined;
+  if(!known.length)return {usageStatus:"unavailable",actualModel};
   const usage={input:0,output:0,cachedInput:undefined as number|undefined,reasoning:undefined as number|undefined};
   for(const r of known){
     usage.input+=r.input;usage.output+=r.output;
@@ -53,7 +54,7 @@ async function usageOf(dir:string,job:NativeJob,context?:Attribution):Promise<Pi
   }
   // 任一调用缺少缓存回执时，不能把其他调用的缓存小计当作整项任务的缓存量。
   if(known.some(r=>r.cachedInput==null))usage.cachedInput=undefined;
-  return {usage,usageStatus:known.length===rows.length && known.every(r=>r.usageStatus!=="partial")?"complete":"partial"};
+  return {usage,actualModel,usageStatus:known.length===rows.length && known.every(r=>r.usageStatus!=="partial")?"complete":"partial"};
 }
 
 function outcome(deps:Dependencies,job:NativeJob):Pick<NativeOutput,"text"|"error"> {

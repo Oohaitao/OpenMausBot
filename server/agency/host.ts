@@ -14,7 +14,7 @@ export type NativeRequest = {
   difficulty?:"normal"|"medium"|"complex"; engine?:CliEngine; data?:object;
 };
 export type NativeOutput = {
-  job:NativeJob; text?:string; artifacts?:{name:string;body:string}[]; usage?:Receipt["usage"]; error?:string;
+  job:NativeJob; actualModel?:string; text?:string; artifacts?:{name:string;body:string}[]; usage?:Receipt["usage"]; error?:string;
   usageStatus?:"complete"|"partial"|"unavailable";
 };
 export interface Host {

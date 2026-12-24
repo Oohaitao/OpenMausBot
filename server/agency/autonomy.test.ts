@@ -465,6 +465,21 @@ it("keeps inconclusive judgments separate from topic edits and notices persisten
   expect(efficiencyAdvice(m,w)?.prior.reviewed).toBe(1);
 });
 
+it("does not transfer efficiency across owners or count a failed partial response as a saving",()=>{
+  const m=active(),model={model:"configured",instanceId:"one"};
+  m.work[0].state="done";
+  m.receipts.push({kind:"model",id:"1",at:1,work:"a",action:"负责人判断",trigger:"scan",source:"api",model,
+    actualModel:"reported",status:"received",usage:{input:210,output:40,cachedInput:15}});
+  const other=structuredClone(m);
+  other.id="other";other.revisions[0].profile.agent="successor";
+  Object.assign(other.receipts[0],{status:"unknown",usageStatus:"partial"});
+  const results=efficiency([m,other]);
+  expect(results.comparisons).toHaveLength(2);
+  expect(results.groups).toMatchObject([{model:"configured",actualModel:"reported",failures:1,requests:2,cached:null}]);
+  expect(results.net).toBeNull();
+  expect(results.measuredWorks).toBe(1);
+});
+
 it("counts waiting and unknown usage without fabricating a solved problem or savings",()=>{
   const m=active();m.work[0].state="done";
   m.views.push({work:"a",action:"wait",uses:[{}],next:{kind:"bar",reason:"核对后续"}} as never);

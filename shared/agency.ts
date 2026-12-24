@@ -547,7 +547,7 @@ export type Efficiency = {
   measuredWorks:number; sampleWorks:number; median:number|null; p95:number|null; perResult:number|null; reused:number; retries:number;replays:number;resumeCalls:number;
   comparisons:{pool:string;trigger:string;mode:string;model:string;interval:number;products:number;
     current:EfficiencyWindow;prior?:EfficiencyWindow;example:{mandate:string;work:string;view?:string}}[];
-  groups:{source:string;instance?:string;model:string;trigger:string;requests:number;reported:number;cacheReports:number;input:number;output:number;cached:number|null}[];
+  groups:{source:string;instance?:string;model:string;actualModel?:string;effort?:string;trigger:string;failures:number;requests:number;reported:number;cacheReports:number;input:number;output:number;cached:number|null}[];
   opportunities:string[];
 };
 export type Desk = { hostRepairs?:import("./telegram.ts").RepairChange[]; settingsError?:string; agents: AgentChoice[]; collaborators?: AgentChoice[]; models: InferenceChoice[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: InvestmentDefaults };

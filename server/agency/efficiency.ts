@@ -37,11 +37,13 @@ function windowOf(rows:Sample[]):EfficiencyWindow{
 }
 
 // 自查与页面使用同一分组口径。模型实例相同，也不能混用不同模型和推理强度。
-function comparisonKey(w:Work,calls:Pick<Receipt,"source"|"model"|"actualModel">[]){
+function comparisonKey(m:Mandate,w:Work,calls:Pick<Receipt,"source"|"model"|"actualModel">[]){
   const scope=w.context!;
-  const models=new Set(calls.map(r=>JSON.stringify([r.source,r.model?.instanceId,r.actualModel??r.model?.model,
-    r.model?.effort??r.model?.variant])));
-  return JSON.stringify([scope.pool,triggerOf(w),!!w.once,w.researchMode,scope.interval,scope.lookback,
+  const profile=m.revisions.find(v=>v.version===w.revision)?.profile;
+  const models=new Set(calls.map(r=>JSON.stringify([r.source,r.model?.instanceId,r.model?.model,
+    r.actualModel && r.actualModel!==r.model?.model?r.actualModel:undefined,r.model?.effort,r.model?.variant])));
+  return JSON.stringify([m.owner,profile?.agent,profile?.style,profile?.executionPolicy,w.assessmentScope??profile?.assessmentScope,
+    scope.pool,triggerOf(w),!!w.once,!!w.observationOnly,w.researchMode,scope.interval,scope.lookback,scope.feeBps,scope.slippageBps,
     scope.products.toSorted(),scope.include.toSorted(),scope.required.toSorted(),[...models].sort()]);
 }
 
@@ -51,8 +53,8 @@ function compare(samples:Sample[],only?:string):Efficiency["comparisons"]{
   const groups=new Map<string,Sample[]>();
   for(const s of samples){
     const {w,calls}=s,scope=w.context;
-    if(!scope || w.revisit || w.scenario || !calls.length)continue;
-    const key=comparisonKey(w,calls);
+    if(!scope || w.revisit || w.scenario || !calls.length || s.m.views.some(v=>v.work===w.id && v.withdrawn))continue;
+    const key=comparisonKey(s.m,w,calls);
     if(only && key!==only)continue;
     const group=groups.get(key)??[];
     group.push(s);groups.set(key,group);
@@ -62,7 +64,8 @@ function compare(samples:Sample[],only?:string):Efficiency["comparisons"]{
     const {m,w,v,calls}=group.at(-1)!;
     const size=Math.min(10,Math.max(1,Math.floor(group.length/2)));
     return {pool:w.context!.pool,trigger:triggerOf(w),mode:w.researchMode??"unknown",
-      model:[...new Set(calls.map(r=>r.actualModel??r.model?.model??"未知"))].join(" / "),
+      model:[...new Set(calls.map(r=>[r.model?.model??"未知",r.model?.effort??r.model?.variant,
+        r.actualModel && r.actualModel!==r.model?.model?"→ "+r.actualModel:undefined].filter(Boolean).join(" ")))].join(" / "),
       products:w.context!.products.length,interval:w.context!.interval,example:{work:w.id,mandate:m.id,view:v?.id},
       prior:group.length>=2?windowOf(group.slice(-2*size,-size)):undefined,current:windowOf(group.slice(-size))};
   }).sort((a,b)=>b.current.until-a.current.until);
@@ -71,7 +74,6 @@ function compare(samples:Sample[],only?:string):Efficiency["comparisons"]{
 // Count receipt references once. Missing usage is observable, never an estimate of zero.
 export function efficiency(list:Mandate[],only?:string):Efficiency {
   const groups=new Map<string,Efficiency["groups"][number]>();
-  const byWork=new Map<string,number>(), partial=new Set<string>();
   const seen=new Set<string>(), solved=new Set<string>();
   const samples:Sample[]=[];
   let replays=0,resumeCalls=0,judgments=0,progress=0,waits=0,unchanged=0,inconclusive=0,unresolved=0,failedWork=0;
@@ -79,6 +81,7 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
   let cached:number|null=0;
   for(const m of list){
     const work=new Map(m.work.map(w=>[w.id,w]));
+    const byWork=new Map<string,number>(), partial=new Set<string>();
     const resultCounts=new Map<string,number>();
     const calls=new Map<string,Receipt[]>();
     const resume=new Set<string>();
@@ -130,18 +133,19 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
         if(!m.receipts.some(r=>r.work===row.work && r.action==="沿用原答复"))reused++;
       }
       if(row.kind!=="model")continue;
-      const key=row.request ? [row.source,row.model?.instanceId,row.request].join("/") : row.id;
+      const key=JSON.stringify(row.request?[row.source,row.model?.instanceId,row.request]:[m.id,row.id]);
       if(seen.has(key))continue;
       seen.add(key);
       const w=work.get(row.work);
       const trigger=row.trigger??(w?triggerOf(w):"unknown");
-      const source=row.source??"api", model=row.actualModel??row.model?.model??"unknown";
-      const instance=row.model?.instanceId;
-      const groupKey=[source,instance,model,trigger].join("/");
-      const group=groups.get(groupKey)??{source,instance,model,trigger,requests:0,reported:0,cacheReports:0,input:0,output:0,cached:0};
+      const source=row.source??"unknown", model=row.model?.model??"unknown", actualModel=row.actualModel;
+      const instance=row.model?.instanceId,effort=row.model?.effort??row.model?.variant;
+      const groupKey=JSON.stringify([source,instance,model,actualModel,effort,trigger]);
+      const group=groups.get(groupKey)??{source,instance,model,actualModel,effort,trigger,failures:0,
+        requests:0,reported:0,cacheReports:0,input:0,output:0,cached:0};
       groups.set(groupKey,group);
       group.requests++; requests++;
-      if(!["received","requested","done"].includes(row.status))failures++;
+      if(!["received","requested","done"].includes(row.status)){failures++;group.failures++;}
       const root=w?.parent??row.work;
       if(resume.delete(row.work))resumeCalls++;
       const entries=calls.get(root)??[];entries.push(row);calls.set(root,entries);
@@ -190,7 +194,7 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
 export function efficiencyAdvice(m:Mandate,w:Work){
   if(!w.context || !w.override || w.once || w.scenario || w.revisit || m.views.length<4 ||
     m.receipts.some(r=>r.kind==="model" && r.work===w.id && r.trigger!=="intake"))return;
-  const key=comparisonKey(w,[{source:"api",model:w.override}]);
+  const key=comparisonKey(m,w,[{source:"api",model:w.override}]);
   const [cohort]=efficiency([m],key).comparisons;
   if(!cohort?.prior || cohort.prior.works<2)return;
   const {current:recent,prior}=cohort;

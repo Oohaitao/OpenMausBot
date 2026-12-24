@@ -164,7 +164,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     catch(e){r.status="unavailable";r.usageStatus="unavailable";throw e;}
     w.native=output.job;
     const {status,selection,runId}=output.job;
-    r.request=runId??output.job.taskId;r.model=selection;
+    r.request=runId??output.job.taskId;r.model=selection;r.actualModel=output.actualModel;
     if(status==="accepted" || status==="running"){
       if(ready(m,w))w.state="waiting";
       return;

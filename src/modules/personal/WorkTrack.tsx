@@ -50,7 +50,7 @@ export function EfficiencySummary({updated}:{updated:number}) {
         data.measuredWorks===1?<span> · 仅一项有完整数据，使用 {unit(data.median)} token</span>:" · 暂无可计算样本"}</p>
     {data.opportunities.map(s=><p key={s}>{s}</p>)}
     {!!data.comparisons.length && <details><summary>同类工作的用量与质量对照</summary>
-      <p>按资金池、触发原因、取材范围、样本规模和模型配置分组。前后各取相同数量的工作，每段最多 10 项。字段完整不代表判断正确。</p>
+      <p>按负责人、资金池、触发原因、取材范围、样本、费用和模型配置分组。前后各取相同数量的工作，每段最多 10 项。字段完整不代表判断正确。</p>
       <PageList items={data.comparisons} size={4} render={row=><article key={row.example.work} className="om-mini">
         <strong>{triggers[row.trigger]??row.trigger} · {state(row.mode)} · {row.model}</strong>
         <small>资金池 {row.pool.slice(0,8)} · {row.products} 项产品 · {row.interval/60} 分钟线</small>
@@ -61,8 +61,9 @@ export function EfficiencySummary({updated}:{updated:number}) {
       </article>}/>
     </details>}
     {!!data.groups.length && <details><summary>按 API、CLI、模型与触发原因查看</summary>
-      <PageList items={data.groups} render={g=><div className="om-mini" key={[g.source,g.instance,g.model,g.trigger].join("/")}>
-        <strong>{g.source.toUpperCase()} · {g.model} · {triggers[g.trigger]??g.trigger}</strong>
+      <PageList items={data.groups} render={g=><div className="om-mini" key={JSON.stringify([g.source,g.instance,g.model,g.actualModel,g.effort,g.trigger])}>
+        <strong>{g.source==="unknown"?"来源未知":g.source.toUpperCase()} · {g.model}{g.effort && " · "+g.effort} · {triggers[g.trigger]??g.trigger}</strong>
+        <small>实际模型 {g.actualModel??"未回报"} · 失败或未确认 {unit(g.failures)} 次</small>
         <small>{g.instance && "实例 "+g.instance+" · "}调用 {unit(g.requests)} 次 · 已报输入输出 {unit(g.reported)} 次 · 含缓存回执 {unit(g.cacheReports)} 次</small><p>{usage(g)}</p></div>}/>
     </details>}
   </section>;

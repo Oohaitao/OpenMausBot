@@ -402,7 +402,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
         const terminal=job.status!=="accepted" && job.status!=="running";
         Object.assign(call,{model:job.selection,request:job.runId??job.taskId,
           status:!terminal?"requested":job.status==="done"?"received":job.status,
-          ...(terminal?{usage:delivered.usage,usageStatus:delivered.usageStatus??"unavailable",
+          ...(terminal?{actualModel:delivered.actualModel,usage:delivered.usage,usageStatus:delivered.usageStatus??"unavailable",
             elapsedMs:Date.now()-call.at,result:ledger.artifact(delivered)}:{})});
       }
       receipt(m,w,{kind:"tool",action:"研发运维任务",request:job.taskId,ref:c.id,status:job.status,
