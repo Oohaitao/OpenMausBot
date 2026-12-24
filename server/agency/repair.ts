@@ -1,3 +1,4 @@
+import { observePublications } from "../host/publication-recovery.ts";
 import { isCliEngine } from "../../shared/agent-cli-config.ts";
 import { z } from "zod";
 import { faultKey, hostScope, incidentKey, noteIncident, repairOutcome, threadIssue, threadOutcome,
@@ -32,6 +33,7 @@ const equivalent=(a:RepairChange,b:Spec)=>a.service===b.service && a.scope===b.s
   a.check.source===b.check.source && a.check.product===b.check.product && a.check.field===b.check.field;
 function isAffected({m,w,change}:Link,host:Host){
   if(m.domain==="host"){
+    if(w.inputs?.publication)return w.state==="waiting" && !!change.incident && change.incident.agent===host.newsLead?.();
     const source=w.inputs?.origin as HostIncident;
     const state=host.hostRecovery?.inspect(source);
     return w.state==="waiting" && (state==="ready" || state==="busy");
@@ -85,6 +87,18 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
     if(user && host.hostRecovery)return ledger.hostIssues(user);
   }
   const busy=new Set<string>();
+  let nextNewsCheck=0,checkingNews=false;
+  async function checkPublications() {
+    if(!host.newsReceipts || checkingNews || Date.now()<nextNewsCheck)return;
+    const book=threadBook();
+    if(!book)return;
+    checkingNews=true;
+    nextNewsCheck=Date.now()+300_000;
+    try{
+      const result=await host.newsReceipts(book.owner);
+      if(result && host.available() && book===threadBook() && result.agent===host.newsLead?.())observePublications(ledger,book,result);
+    } finally {checkingNews=false;}
+  }
   function links(){
     const book=threadBook();
     const records:Link["m"][]=ledger.all();
@@ -228,6 +242,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
       "点击按钮或引用本条回复「修复」「暂缓」。"].join("\n"):
       ["大总管 · "+summary(c),c.problem,result && "运行版本 "+result.running.slice(0,12),
         result?.evidence,result?.remaining && "遗留 · "+result.remaining,c.issue,
+        w.inputs?.publication && result?.restored?"组件已就绪，等待下一次正式业务结果，不补发旧请求。":
         m.domain==="host" && result?.restored?"将核对原会话，仅接续仍有效且尚未完成的请求。":
         !parent?"未唤醒原工作。":parent.state==="ready"?"结果已交回原工作，等待接续。":
           parent.state==="blocked"?"原工作仍有其他阻碍。":"原工作已接续。"].filter(Boolean).join("\n");
@@ -329,6 +344,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
         if(c.result)w.artifact=ledger.artifact({change:c.id,check:c.check,reading:c.reading,checkedAt:Date.now(),...c.result,
           boundary:"恢复证据只用于判断后续可用性，不能回填到原快照。"});
       }
+      if(w.inputs?.publication && restored)c.followup={state:"pending"};
       if(!canContinue || m.domain==="host")continue;
       const parent=m.work.find(x=>x.id===w.parent)!;
       if(parent.state==="done")continue;
@@ -425,7 +441,12 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
       c.result=result;
       return issue(link,"unknown","实际进程与目标发布版本尚未一致，未重复部署");
     }
-    const data=m.domain==="host"?{
+    const publications=w.inputs?.publication && m.owner?await host.newsReceipts?.(m.owner).catch(()=>undefined):undefined;
+    const data=w.inputs?.publication?{
+      ok:!!publications && publications.agent===c.incident?.agent && affected(link),
+      reading:{source:w.inputs.publication,agent:publications?.agent,at:publications?.as_of},
+      summary:"核对原情报岗位和正式业务账本的可读性，业务恢复须有后续新结果",
+    }:m.domain==="host"?{
       ok:host.available() && !!host.hostRecovery && related(c).some(affected),
       reading:{source:c.check.source,agent:c.incident?.agent,active:related(c).filter(affected).length},
       summary:"已核对原会话、请求状态和接续入口，实际完成情况另记",
@@ -445,8 +466,9 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
 
   function tick(){
     if(!host.available())return;
+    void checkPublications().catch(()=>console.warn("正式新闻回执暂时无法核验"));
     for(const {m,w,change:c} of links()){
-      if(c.status!=="restored")continue;
+      if(c.status!=="restored" || w.inputs?.publication)continue;
       if(m.domain==="host" && (!host.hostRecovery || c.followup?.state==="completed" || c.followup?.state==="inactive"))continue;
       const next:RepairChange["followup"]=m.domain==="host"?
         threadOutcome(ledger,m,w,c,host.hostRecovery!):repairOutcome(m,w,c);

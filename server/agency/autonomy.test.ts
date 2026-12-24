@@ -2,6 +2,7 @@ import {expect,it,vi} from "vitest";
 import {investmentMode,revisionPolicy,withoutObservationClauses,restrictionSince,findReadOnlyRestriction,type Mandate,type Observation,type Work} from "../../shared/agency.ts";
 import {professionalFailure} from "../drivers/openai-professional.ts";
 import {createRepairs} from "./repair.ts";
+import {observePublications} from "../host/publication-recovery.ts";
 import {repairOutcome,type HostIssues} from "../host/repair-coordination.ts";
 import {createInferenceBreaker} from "./inference-breaker.ts";
 import {marketWakes} from "./market-wakes.ts";
@@ -341,6 +342,29 @@ it("batches compatible triggers, preserves unrelated questions and never release
     expect.objectContaining({work:"0",match:false}),expect.objectContaining({work:"1",match:false})]}));
   expect(m.work[0].hit).toMatchObject(hit);
   expect(m.knowledge[0].reviewRequired).toBe("e");
+});
+
+it("isolates official news incidents, ignores old runs and provider outages, then needs a verified new result",()=>{
+  const book:HostIssues={id:"repairs",domain:"host",owner:1,recent:[],work:[],receipts:[]};
+  const ledger={all:()=>[],save:vi.fn(),artifact:vi.fn(()=>"receipt")};
+  const failed=(id:number,error_code="PROFESSIONAL_SCHEMA_MISMATCH")=>({id:String(id),state:"FAILED",labels:false,
+    finished_at:new Date(id*1000).toISOString(),error_code,verified:false});
+  const read=(jobs:ReturnType<typeof failed>[])=>observePublications(ledger as never,book,{jobs,agent:"lead",as_of:book.publicationsFrom?14:10});
+  read([failed(9),failed(8)]);
+  read([failed(12,"PROFESSIONAL_PROVIDER_HTTP_503"),failed(11,"PROFESSIONAL_PROVIDER_HTTP_503")]);
+  read([failed(14),{...failed(13),labels:true}]);
+  expect(book.work).toHaveLength(0);
+  const jobs=[failed(15),failed(14)];
+  const review=(items:typeof jobs)=>observePublications(ledger as never,book,{jobs:items,agent:"lead",as_of:20});
+  review(jobs);review(jobs);
+  expect(book.work).toHaveLength(1);
+  const change=book.work[0].repair!;
+  expect(change).toMatchObject({status:"pending",refs:["14","15"]});
+  change.status="restored";change.followup={state:"pending"};book.work[0].finished=16000;
+  review([{...failed(17),state:"COMPLETED"}]);
+  expect(change.followup.state).toBe("pending");
+  review([{...failed(18),state:"COMPLETED",verified:true,digest_id:"d"} as typeof jobs[number]]);
+  expect(change.followup).toEqual({state:"completed",delivery:"published"});
 });
 
 it("shares one decision for repeated native failures without opening an investment mandate or replaying work",async()=>{

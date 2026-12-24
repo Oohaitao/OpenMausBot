@@ -12,6 +12,7 @@ export type HostRecovery={
 // 独立会话没有交易委托。沿用同一工作、回执、证据与正式变更协议，只保存来源引用。
 export type HostIssues={
   id:"repairs";domain:"host";owner:number;recent:HostIncident[];work:Work[];receipts:Mandate["receipts"];
+  publicationsFrom?:number;
 };
 export const faultKey=(owner:number,fault:string,agent:string)=>JSON.stringify(
   [owner,"openmausbot.service","workflow",fault,["tool_server","bot_memory"].includes(fault)?agent:undefined]);

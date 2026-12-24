@@ -12598,6 +12598,11 @@ function planAgentExecution(bot: BotRecord, intent: ExecutionIntent) {
 }
 const {host:investmentHost,planInvestmentExecution}=investmentRuntime({
   store,registry,executionRouterDeps,history:skillBurgerRuns.history,dataDir:DATA_DIR,
+  newsLead:()=> {
+    if(CLOUD_TEAM || !ownHome.ownServer())return;
+    const leads=store.bots.filter(b=>!b.hidden && !b.home && !b.movedTo && quantProfessionalRole(b.id)==="news");
+    return leads.length===1?leads[0].id:undefined;
+  },
   send:acceptDirectSend,workspace:ensureTaskWorkspace,telegram:()=>telegram,
   held:id=>botHolds.held(id),busy:(bot,thread)=>threadBusy(bot,thread) || directRootPending(thread),
   available:()=>!CLOUD_HOME && !HOSTED_WORKSPACE && !moveFreeze.frozen() && !companyShutdown,

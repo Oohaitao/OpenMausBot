@@ -21,6 +21,7 @@ type Runtime = Omit<Parameters<typeof nativeExecution>[0],"delegatePlan"|"plan">
   executionRouterDeps:(bot:BotRecord)=>Parameters<typeof resolveExecutionPlan>[2];
   history:ReturnType<typeof createSkillBurgerRuns>["history"];
   telegram:()=>ReturnType<typeof createTelegramHost>|undefined;
+  newsLead?:()=>string|undefined;
   checkBudget:()=>void;
   bookUsage:(row:Omit<UsageRow,"at"|"costSource">,reported:boolean,thread:string)=>void;
 };
@@ -93,6 +94,15 @@ export function investmentRuntime(deps:Runtime) {
         {protocolVersion:1,run:run.work,ok:!run.error,status:run.error?undefined:"ok",
           steps:[{id:step,label,state:run.error?"failed":"done"}],
           ...(run.error?{error:{type:"step_failed" as const,step,message:run.error}}:{})});
+    },
+    newsLead:deps.newsLead,
+    async newsReceipts(owner) {
+      const agent=deps.newsLead?.();
+      if(!agent || !store.bot(agent) || deps.held(agent))return;
+      const response=await requestQuantEngine(process.env,"/news/publication-health",{},owner);
+      if(response.status!==200)return;
+      const {jobs,as_of}=response.body as Omit<import("../host/publication-recovery.ts").NewsReadings,"agent">;
+      if(Array.isArray(jobs) && Math.abs(Date.now()-as_of*1000)<120_000)return {agent,jobs,as_of};
     },
     repairHost:()=>deps.telegram()?.repairHost,
     available:deps.available,

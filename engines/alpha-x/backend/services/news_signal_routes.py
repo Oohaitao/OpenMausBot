@@ -447,6 +447,32 @@ def macro_jobs(x_quant_user_id: Identity, account_id: Account | None = None,
     return {'items': [dict(row) for row in rows]}
 
 
+@router.get('/news/publication-health')
+def publication_health(x_quant_user_id: Identity):
+    """Only persisted jobs of the active publisher, never chat text or task payloads."""
+    now = int(time.time())
+    with read_engine().connect() as connection:
+        rows = connection.execute(text("""
+            WITH jobs AS (
+                SELECT j.id, j.finished_at, j.state, j.error_code, j.result, j.owner_id,
+                       j.idempotency_key LIKE :classifier AS labels,
+                       row_number() OVER (PARTITION BY j.idempotency_key LIKE :classifier
+                                          ORDER BY j.finished_at DESC, j.id DESC) AS rank
+                FROM ecosystem_agent_jobs j
+                WHERE j.owner_id = :owner AND j.agent_key = 'news' AND j.idempotency_key LIKE :prefix
+                  AND j.state IN ('FAILED', 'COMPLETED') AND j.finished_at IS NOT NULL
+            )
+            SELECT j.id, j.finished_at, j.state, j.labels, j.error_code,
+                   CASE WHEN j.labels THEN j.result ->> 'classified_count' IS NOT NULL
+                        ELSE d.id IS NOT NULL END AS verified, d.id AS digest_id
+            FROM jobs j LEFT JOIN macro_digest_versions d
+              ON NOT j.labels AND d.owner_id = j.owner_id AND d.id = j.result ->> 'digest_id' AND d.available_at <= :now
+            WHERE j.rank <= 2 ORDER BY j.rank
+        """), {'owner': x_quant_user_id, 'now': now, 'prefix': NAMESPACE + '%',
+               'classifier': CLASSIFIER_NAMESPACE + '%'}).mappings().all()
+    return {'jobs': [dict(row) for row in rows], 'as_of': now}
+
+
 @router.get('/signals/catalog')
 def signal_catalog(market_type: MarketType = 'CRYPTO'):
     exchanges = ["equity:binance", "equity:hyperliquid"] if market_type == "US_EQUITY" else ["crypto", "hyperliquid"]

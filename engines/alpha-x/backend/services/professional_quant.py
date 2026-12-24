@@ -186,8 +186,9 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                 params['revision_of'] = research_input['previous_task_id']
         capabilities = exchange('GET', params=params)
         model = capabilities.get(tier, {})
-        if (capabilities.get('role') != role or model.get('available') is not True
-                or capabilities.get('market_type', 'CRYPTO') != market_type):
+        if capabilities.get('role') != role or capabilities.get('market_type', 'CRYPTO') != market_type:
+            raise ValueError('QUANT_PROFESSIONAL_BINDING_MISMATCH')
+        if model.get('available') is not True:
             if model.get('error') == 'professional_usage_limit':
                 raise ValueError('PROFESSIONAL_USAGE_LIMIT')
             reason = model.get('error') if research_input else None
