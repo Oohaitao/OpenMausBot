@@ -5,7 +5,7 @@ import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts"
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
-import { reviewOpportunity } from "./continuity.ts";
+import { authoredDecision, reviewOpportunity } from "./continuity.ts";
 import { cancelActive, current, enqueue, id, latest, question, receipt, topicFocus, type Ledger } from "./ledger.ts";
 import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
@@ -163,7 +163,14 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       ledger.save(m);
     }
     if(change && personal && obs && !capitalGap(view)){
-      const refuted=decision.assessments?.find(a=>a.result==="refuted" && change.refs.includes(a.ref));
+      const refuted=decision.assessments?.find(a=>{
+        if(a.result!=="refuted" || !change.refs.includes(a.ref))return false;
+        const id=m.questions.find(q=>q.id===a.ref)?.view??a.ref;
+        const prior=m.views.find(v=>v.id===id);
+        return prior && authoredDecision(m,p.agent,prior) && prior.at<view.at &&
+          (prior.outcome?.evidence && prior.outcome.assessedAt<=obs.as_of*1000 ||
+           prior.signalReview?.evidence && prior.signalReview.to<=obs.as_of);
+      });
       const source=refuted?.ref??change.refs.find(ref=>m.work.some(job=>job.parent===w.id && job.id===ref &&
         job.state==="done" && job.artifact && ["research","skill","program","intelligence"].includes(job.stage??"")));
       // Keep the original assessment and its account details in the report. Only a scoped lesson goes into the subject.

@@ -8,6 +8,7 @@ import {memoryStartMs} from "../memory-epoch.ts";
 import {macroEntity} from "./memory-sources.ts";
 import type {Host} from "./host.ts";
 import {newLedger} from "./ledger.ts";
+import {investmentAgenda,personalDecision} from "./continuity.ts";
 import {knowledgeBase} from "./knowledge.ts";
 import {runner} from "./runner.ts";
 import {observeSignals,priorSignals,signalWindow} from "./outcome.ts";
@@ -61,6 +62,46 @@ it("keeps a later refutation on the reviewed hypothesis without counting it twic
   } finally {rmSync(root,{recursive:true,force:true});}
 });
 
+it("resolves an author's closed evidence after restart without creating work or admitting other subjects",()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-closed-evidence-"));
+  try{
+    const {ledger,m,w}=fixture(root);
+    Object.assign(w,{state:"done",once:false,context:market});
+    const past={id:"old",work:w.id,revision:1,at:at-1000,claim:"OI alone predicts direction",counter:"Check flows",
+      subjects:[{id:"flow",version:1,work:w.id}],outcome:{evidence:"proof",status:"MARKET_ONLY",assessedAt:at,
+        baseline:"close",findings:[{state:"MARKET_ONLY",source:"BINANCE",marketChange:-.02}]}} as unknown as Report;
+    m.views.push(past);
+    m.questions.push({id:"outcome:old",event:"outcome:old",at,view:"old",text:"Review",disposition:"Done"});
+    m.work.push({...w,id:"new"},{...w,id:"method",stage:"program",parent:"new",artifact:"program-receipt"});
+    m.views.push({id:"change",work:"new",revision:1,at:at+1000,claim:"Insufficient for attribution",
+      assessments:[{ref:"outcome:old",result:"refuted",reason:"Opposing flows",refs:["bar"]}]} as unknown as Report);
+    ledger.save(m);
+    const copy=newLedger(root).get("m")!,source="new/view/change/v1/";
+    const read=(ref:string,bot="i")=>personalDecision([copy],bot,ref);
+    expect(investmentAgenda([copy],"i",Date.now())[0].recentEvidence?.ref).toBe("work/work");
+    copy.status="closed";
+    expect(investmentAgenda([copy],"i",Date.now())).toEqual([]);
+    expect(read("work")?.outcome?.findings[0].source).toBe("BINANCE");
+    expect(read(source+"outcome:old")).toMatchObject({author:"i",evidenceOnly:true,decision:"change",
+      review:{decision:"old",assessment:{result:"refuted"}},outcome:{evidence:"proof"}});
+    expect(read(source+"method")?.method).toMatchObject({receipt:"program-receipt"});
+    for(const ref of ["new/view/change/v2/method","new/view/change/v1/other","new//invalid",source+"method/other"])
+      expect(read(ref)).toBeUndefined();
+    expect(read("work","other")).toBeUndefined();
+    copy.work[0].replyTo={account:1,chat:-1,title:"group"};
+    expect(read(source+"outcome:old")).toBeUndefined();
+    delete copy.work[0].replyTo;
+    copy.views[0].withdrawn=at+2000;
+    expect(read("work")).toBeUndefined();
+    expect(read(source+"outcome:old")).toBeUndefined();
+    expect(copy.work.every(x=>x.state==="done")).toBe(true);
+    copy.revisions.push({version:2,at:at+5000,reason:"handover",profile:{...structuredClone(copy.revisions[0].profile),agent:"other"}});
+    expect(read(source+"method","other")).toBeUndefined();
+    copy.revisions[1].profile.market!.pool="different";
+    expect(read(source+"method")).toBeUndefined();
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 it("continues a topic across a restart and model change, preserving the author without reissuing the original work",async()=>{
   const root=mkdtempSync(join(tmpdir(),"omb-handover-"));
   try{
@@ -73,6 +114,11 @@ it("continues a topic across a restart and model change, preserving the author w
       subjects:[{id:"flow",version:2,work:w.id,owner:"i"}]} as unknown as Report);
     m.receipts.push({work:w.id,id:"origin",kind:"model",status:"received",at:at-1,action:"负责人判断",
       model:{model:"first",instanceId:"source"},actualModel:"provider-one"});
+    const settled=Math.floor(at/1000)*1000-1000;
+    m.work[0].context=obs.scope;
+    m.views[0].at=settled-1000;
+    m.views[0].outcome={status:"MARKET_ONLY",evidence:"settled",assessedAt:settled,baseline:"close",findings:[]};
+    m.questions.push({id:"due",event:"outcome:v",view:"v",at:settled,text:"Review"});
     m.work.push({...w,id:"study",stage:"program",parent:w.id,at:at-2,finished:at-1,artifact:ledger.artifact({sample:12})});
     m.revisions.push({...m.revisions[0],version:2});
     m.work.push({id:"future",event:"scan",revision:2,task:"Check the evidence",at,state:"running",topic:"flow",snapshot:w.snapshot});
@@ -86,6 +132,8 @@ it("continues a topic across a restart and model change, preserving the author w
       expect(packet.topics[0]).toMatchObject({id:"flow",version:2,condition:topic.condition});
       expect(packet.history[0]).toMatchObject({source:"study",author:{owner:"i",receipt:"origin"}});
       expect(packet.shown["self-1"].source).toBe("chat/1");
+      expect(packet.shown.reviewResult).toMatchObject({question:"due",ownFeedback:true,author:{owner:"i",actual:"provider-one"},
+        outcome:{evidence:"settled"},originalSubjects:[{id:"flow",version:2}]});
       expect(packet.efficiency).toBeUndefined();
       return {text:"{}",actualModel:"provider-two"};
     });

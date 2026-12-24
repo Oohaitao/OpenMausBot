@@ -287,6 +287,15 @@ it("keeps each report on a shared monitor and shows only requested factors visib
   m.questions.push({id:"due",event:"outcome:prev",at:2900000,text:"原判断",view:"prev"});
   expect(workContext(m,w,obs).reviewQuestion).toBe("due");
   expect(workContext(m,{...w,once:true},obs).reviewQuestion).toBeUndefined();
+  m.views[0].subjects=[{id:"t",version:1,work:"old"}];
+  m.topics[0].version=1;
+  m.views.push({...m.views[0],id:"other",subjects:[{id:"other",version:1,work:"old"}]});
+  m.questions.push({...m.questions[0],id:"wrong",event:"outcome:other",view:"other"});
+  expect(workContext(m,w,obs).reviewQuestion).toBe("due");
+  m.views[1].subjects=[{id:"t",version:2,work:"old"}];
+  expect(workContext(m,w,obs).reviewQuestion).toBe("due");
+  expect(workContext(m,{...w,question:"wrong"},obs).reviewQuestion).toBe("wrong");
+  m.views.pop();m.questions.pop();
   m.work.pop();
   const watch=(view:string,reason:string,at:number,threshold=45000)=>{
     const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"观察",next:{

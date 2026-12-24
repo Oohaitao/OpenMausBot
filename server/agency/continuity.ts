@@ -1,6 +1,7 @@
-import type {Mandate, Observation, Work} from "../../shared/agency.ts";
+import type {Mandate, Observation, Report, Work} from "../../shared/agency.ts";
 import {observationMandate, restrictionSince} from "../../shared/agency.ts";
 import {current, enqueue, receipt} from "./ledger.ts";
+import {memoryStartMs} from "../memory-epoch.ts";
 
 // Only disclose counts to the intelligence lead. A group citation is not per-report endorsement.
 export function macroConsumption(entries:Mandate[], owner:number, digest:string) {
@@ -82,6 +83,40 @@ export function reviewOpportunity(m:Mandate,firstNew:number,now:number){
   }
 }
 
+// A closed decision is evidence for its author, never a new commitment. Keep financial data in the ledger.
+export function authoredDecision(m:Mandate,bot:string,view:Report) {
+  if(m.domain!=="investment" || view.at<memoryStartMs || view.withdrawn || view.scenario)return false;
+  const profile=m.revisions.find(r=>r.version===view.revision)?.profile;
+  const work=m.work.find(w=>w.id===view.work && w.revision===view.revision);
+  const destination=work?.replyTo??profile?.delivery;
+  return profile?.agent===bot && !!profile.memory && !!profile.market && !!current(m).profile.memory &&
+    profile.market.pool===current(m).profile.market?.pool && (!destination || destination.chat>0) &&
+    work?.state==="done" && !work.once && !work.revisit && !work.scenario;
+}
+
+export function personalDecision(list:Mandate[],bot:string,ref:string) {
+  const [work,kind,viewId,version,origin,...extra]=ref.split("/");
+  if(!work || extra.length || (kind!==undefined && (kind!=="view" || !origin)))return;
+  for(const m of list){
+    const view=m.views.find(v=>v.work===work && (!kind || kind==="view" && v.id===viewId && "v"+v.revision===version));
+    if(!view || !authoredDecision(m,bot,view))continue;
+    const child=origin && m.work.find(w=>w.parent===work && w.id===origin && w.state==="done" &&
+      w.revision===view.revision && w.artifact && ["program","research","skill","intelligence"].includes(w.stage??""));
+    const review=view.assessments?.find(a=>a.ref===origin);
+    const priorId=review && (m.questions.find(q=>q.id===origin)?.view??origin);
+    const prior=priorId && m.views.find(v=>v.id===priorId && authoredDecision(m,bot,v));
+    if(kind && !child && !prior)return;
+    const result=prior || view;
+    return {mandate:m.id,work,decision:view.id,revision:view.revision,at:view.at,author:bot,
+      evidenceOnly:true,claim:view.claim,counter:view.counter,change:view.change,invalidation:view.invalidation,
+      method:child && {id:child.id,stage:child.stage,receipt:child.artifact},
+      review:prior?{decision:prior.id,claim:prior.claim,assessment:review}:undefined,
+      outcome:result.outcome,
+      corrections:[...new Set([view,result])].flatMap(v=>v.corrections??[]),
+      subjects:result.subjects?.map(s=>({id:s.id,version:s.version}))};
+  }
+}
+
 // This is a live projection for the subject's private owner conversation, never a second list of promises.
 export function investmentAgenda(list:Mandate[],bot:string,now:number,ref?:string) {
   return list.flatMap(m=>{
@@ -91,8 +126,10 @@ export function investmentAgenda(list:Mandate[],bot:string,now:number,ref?:strin
     const pending=unfinished(m).filter(w=>!w.stage && w.state!=="running" && w.trigger!=="ask");
     const topics=(m.topics??[]).filter(t=>["waiting","active"].includes(t.status) && (!ref || t.id===ref || t.work===ref));
     const work=pending.filter(w=>!ref || w.id===ref);
-    if(!work.length && !topics.length && (!profile.due || ref))return [];
+    const recent=!ref && m.views.findLast(v=>!!v.subjects?.length && !!v.outcome?.evidence && authoredDecision(m,bot,v));
+    if(!work.length && !topics.length && !recent && (!profile.due || ref))return [];
     return [{mandate:m.id,version,due:profile.due,
+      recentEvidence:recent?{ref:"work/"+recent.work,at:recent.at,status:recent.outcome?.status}:undefined,
       topics:topics.map(t=>({id:t.id,version:t.version,at:t.updated,source:t.work,author:t.owner,
         status:t.status,question:t.question,next:t.condition,reviewAt:t.reviewAt})),
       work:work.map(w=>({id:w.id,at:w.at,status:w.state,topic:w.topic,request:w.question,next:w.wake?.reason,

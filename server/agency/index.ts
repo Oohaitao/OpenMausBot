@@ -13,7 +13,7 @@ import { PASS, type RouteHandler } from "../routes/pass.ts";
 import { accountOwner } from "../routes/quant.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { createSharedMemory } from "../shared-memory.ts";
-import { investmentAgenda, macroConsumption } from "./continuity.ts";
+import { investmentAgenda, macroConsumption, personalDecision } from "./continuity.ts";
 import type { Host } from "./host.ts";
 import { knowledgeBase } from "./knowledge.ts";
 import { attach, cancelActive, creation, current, enqueue, id, latest, market, newLedger,
@@ -707,7 +707,11 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       return json(res,409,{error});
     }
   };
-  const openWork=(bot:string,ref?:string)=>investmentAgenda(list(),bot,Date.now(),ref);
+  const openWork=(bot:string,ref?:string)=>{
+    const entries=list();
+    const proof=ref && personalDecision(entries,bot,ref);
+    return proof?[proof]:investmentAgenda(entries,bot,Date.now(),ref);
+  };
   const consumption=(user:number,digest:string)=>macroConsumption(list(),user,digest);
   return {route,incoming,repair,openWork,consumption,start(){syncSignalList(); runtime.start();},stop:runtime.stop};
 }

@@ -40,8 +40,9 @@ export function createGBrainMemoryToolRoute(deps:{
         return result?json(res,200,result):json(res,400,{error:"Use a visible original episode and a future time, or null to cancel."});
       }
       if(args.action==="personal_read" && args.id?.startsWith("work/")){
-        const work=subject.work?.(args.id.slice(5));
-        return work?json(res,200,{work}):json(res,404,{error:"No active work for this subject and reference."});
+        const ref=args.id.slice(5);
+        const work=ref && subject.work?.(ref);
+        return work?json(res,200,{work}):json(res,404,{error:"No visible work or decision for this subject and reference."});
       }
       if(args.action==="personal_withdraw"){
         try{return json(res,200,await subject.experiences.withdraw(subject.bot,args.id));}
