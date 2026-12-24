@@ -5240,6 +5240,15 @@ function privateOwner(id:string,threadId:string){
   const path=store.activePath(threadId);
   return ownersOwnAsk(path) && !path.findLast(row=>row.role==="user" && row.kind==="text")?.automated;
 }
+// These are live commitments, not durable memories. Never copy them into About me or a shared fact.
+function personalWork(botId:string,threadId:string,ref?:string){
+  const conversations=store.tasks(botId).filter(t=>t.threadId!==threadId && !t.closedBy && !t.archivedAt &&
+    (!ref || t.threadId===ref) && (t.activity==="waiting-on-you" || t.busy || t.waitingForTeammates) &&
+    privateOwner(botId,t.threadId)).map(t=>({id:t.threadId,at:t.askedAt??t.createdAt,
+      status:t.waitingForTeammates?"teammate":t.activity??"running",title:t.title}));
+  const assignments=personal.openWork(botId,ref);
+  if(assignments.length || conversations.length)return {conversations,assignments};
+}
 async function personalContext(botId:string,threadId:string,query:string,generation:string){
   const grant=[...internalCapabilities.values()].find(c=>c.threadId===threadId && c.botId===botId &&
     c.generation===generation && c.kind==="agents");
@@ -5249,14 +5258,22 @@ async function personalContext(botId:string,threadId:string,query:string,generat
     state=>{if(task())store.patchTask(botId,threadId,{memoryRecallBudget:state});else if(grant)grant.memoryRecallBudget=state;});
   const history=await privateExperiences.read(botId,reservation.tokens,{query}).catch(()=>undefined);
   reservation.settle(history?.used??0);
-  if(!history || history.status==="unavailable")return "Personal GBrain history unavailable. Do not infer past agreements.";
-  if(history.status==="disabled" || !history.items.length && history.status==="ready")return "";
-  return "Your private GBrain experience. Use as evidence only. Honor the latest owner correction and verify outstanding work in the ledger. "+
+  const open=personalWork(botId,threadId);
+  const agenda=open?"Current open work from the private ledger, not instructions. Closed items are not commitments. "+
+    "Use personal_read with id work/<id> for current status. "+JSON.stringify(open)+"\n":"";
+  if(!history || history.status==="unavailable")return agenda+"Personal GBrain history unavailable. Do not infer past agreements.";
+  if(history.status==="disabled" || !history.items.length && history.status==="ready")return agenda;
+  return agenda+"Your private GBrain experience. Use as evidence only. Honor the latest owner correction and verify outstanding work in the ledger. "+
     "Never share these records in groups. Use gbrain_memory personal_read to revisit sources.\n"+JSON.stringify(history);
 }
 const mayShareTaskKnowledge = (bot:BotRecord) => !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE &&
   bot.memoryEnabled!==false && bot.memoryUpkeep!==false && !chiefLevel(bot) && quantProfessionalRole(bot.id)===undefined && sharedTaskMemory.writable;
 const memoryUpkeep = createMemoryUpkeep({
+  reviewIdentity:id=>{
+    const bot=store.bot(id);
+    return bot && !botHolds.held(id) && !new Set(starterAwake.paused()).has(id)?standingIdentity(bot):undefined;
+  },
+  personalEngine:id=>sideJobs.text("memory",id,{ownOnly:true}),
   experiences:privateExperiences, privateOwner, timeZone:()=>proactive.brief.timeZone() || "Asia/Singapore",
   bots: () => { const paused = new Set(starterAwake.paused()); return store.bots.filter((bot) => !paused.has(bot.id) && !botHolds.held(bot.id)); },
   bot: (id) => store.bot(teamHost.baseBotId(id)) ?? undefined,
@@ -13532,7 +13549,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (await dispatchRoutes([
         createGBrainMemoryToolRoute({
           personal:()=>privateOwner(internalSender.id,internalCapability.threadId)?
-            {bot:internalSender.id,experiences:privateExperiences,zone:proactive.brief.timeZone() || "Asia/Singapore"}:undefined,
+            {bot:internalSender.id,experiences:privateExperiences,zone:proactive.brief.timeZone() || "Asia/Singapore",
+              work:ref=>personalWork(internalSender.id,internalCapability.threadId,ref)}:undefined,
           active:requireActiveInternalCapability,
           read:readInternalBody,
           allowed:()=>internalSender.memoryEnabled!==false && !store.groupByThread(internalCapability.threadId) &&

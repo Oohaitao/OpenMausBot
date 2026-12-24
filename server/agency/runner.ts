@@ -5,6 +5,7 @@ import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts"
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
+import { reviewOpportunity } from "./continuity.ts";
 import { cancelActive, current, enqueue, id, latest, question, receipt, topicFocus, type Ledger } from "./ledger.ts";
 import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
@@ -368,7 +369,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     for(const w of m.work)if(w.stage!=="repair" && w.state==="waiting" && w.native &&
       !w.dependency && !w.dependencies?.length && ["accepted","running"].includes(w.native.status))w.state="ready";
     await checkWakes(m,now);
+    const firstNew=m.questions.length;
     await observations.scan(m,now);
+    if(m.questions.length>firstNew && !host.settingsError?.() && reviewOpportunity(m,firstNew,now))ledger.save(m);
     // 推理期间保留信号游标检查。工作仍由同一 pump 串行提交。
     void pump(m).catch(()=>console.warn("Mandate work failed",m.id));
   }

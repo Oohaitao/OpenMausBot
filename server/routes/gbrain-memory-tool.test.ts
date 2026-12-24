@@ -9,7 +9,7 @@ import { availableTools,catalogProfileFromEnv } from "../drivers/agents-catalog.
 
 const requestId="afac4aa0-470b-4211-8a61-ad353c302a04";
 const content="Complete research record. ".repeat(4000);
-function fixture(allowed=true,canWrite=true){
+function fixture(allowed=true,canWrite=true,personal?:Parameters<typeof createGBrainMemoryToolRoute>[0]["personal"]){
   const memory=createSharedMemory({});
   const search=vi.fn(async()=>({source:"default" as const,items:[],budgetTokens:8192}));
   const document=vi.fn(async()=>({source:"default" as const,slug:"openmausbot/memory/"+requestId,requestId,state:"committed" as const}));
@@ -18,7 +18,7 @@ function fixture(allowed=true,canWrite=true){
   async function call(body:unknown){
     const sent:{status?:number;body?:unknown}={};
     const ctx={path:"/api/internal/gbrain-memory",method:"POST",res:{},json:(_res:unknown,status:number,data:unknown)=>{sent.status=status;sent.body=data}} as unknown as RouteContext;
-    await createGBrainMemoryToolRoute({active:()=>{},allowed:()=>allowed,canWrite:()=>canWrite,read:async()=>body,origin:"task:current-thread"},native)(ctx);
+    await createGBrainMemoryToolRoute({personal,active:()=>{},allowed:()=>allowed,canWrite:()=>canWrite,read:async()=>body,origin:"task:current-thread"},native)(ctx);
     return sent;
   }
   return {call,search,document,forget};
@@ -30,6 +30,18 @@ describe("GBrain memory agents",()=>{
     expect(listed({})).not.toContain("gbrain_memory");
     expect(listed({OMB_GBRAIN_MEMORY:"1",OMB_MEMORY_ENABLED:"0"})).not.toContain("gbrain_memory");
     expect(listed({OMB_GBRAIN_MEMORY:"1",OMB_ROOM:"1"})).not.toContain("gbrain_memory");
+  });
+  it("limits active work and personal review to the current private subject",async()=>{
+    const id="self-"+"3".repeat(32);
+    const scheduleReview=vi.fn(()=>({ref:id,reviewAt:null}));
+    const body={action:"personal_review",id,reviewAt:null};
+    expect((await fixture().call(body)).status).toBe(403);
+    const subject=fixture(false,false,()=>({bot:"i",experiences:{scheduleReview} as never,
+      work:ref=>ref==="open"?[{id:ref}]:undefined}));
+    expect((await subject.call(body)).status).toBe(200);
+    expect(scheduleReview).toHaveBeenCalledWith("i",id,null);
+    expect((await subject.call({action:"personal_read",id:"work/closed"})).status).toBe(404);
+    expect((await subject.call({action:"personal_read",id:"work/open"})).body).toEqual({work:[{id:"open"}]});
   });
   it("passes complete text and stable request identity",async()=>{
     const f=fixture();

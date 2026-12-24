@@ -1,0 +1,82 @@
+import type {Mandate, Observation, Work} from "../../shared/agency.ts";
+import {observationMandate, restrictionSince} from "../../shared/agency.ts";
+import {current, enqueue, receipt} from "./ledger.ts";
+
+// Read facts from this assignment only. A failed subtask whose parent finished is history, not an open obligation.
+function unfinished(m:Mandate) {
+  const version=current(m).version;
+  const terminal=new Set(m.work.filter(w=>w.state==="done" || w.state==="cancelled").map(w=>w.id));
+  return m.work.filter(w=>w.revision===version && !w.once && !w.revisit && !w.scenario && !terminal.has(w.id) &&
+    !(w.parent && terminal.has(w.parent)));
+}
+
+export function workAttention(m:Mandate,w:Work,obs:Observation){
+  if(w.once || w.revisit || w.scenario || m.status!=="active")return;
+  const {profile,version}=current(m);
+  const failures=unfinished(m).filter(a=>a.id!==w.id && (a.state==="blocked" || a.state==="unknown" || a.probeGap));
+  const regular=new Set(m.work.filter(a=>!a.stage && !a.once && !a.revisit && a.trigger!=="ask").map(a=>a.id));
+  const stalled=m.views.filter(v=>v.revision===version && !v.scenario && !v.withdrawn && regular.has(v.work)).slice(-4);
+  const waiting=stalled.length===4 && stalled.every(v=>v.action==="wait" || v.action==="unresolved");
+  const conflict=observationMandate(profile) && obs.accountGrant?.enabled;
+  if(!failures.length && !waiting && !conflict && !m.scan?.error)return;
+  return {
+    observationSince:conflict?restrictionSince(m.revisions):undefined,
+    scanGap:m.scan?.error,
+    recent:waiting?stalled.map(v=>({id:v.id,action:v.action,feedback:v.outcome?.status,gap:v.reviewWindow?.gap})):undefined,
+    outstanding:failures.length||undefined,
+    failures:failures.slice(-3).map(a=>({ref:"failure/"+a.id,at:a.at,state:a.state,stage:a.stage??"judgment"})),
+  };
+}
+
+// A newly settled observation may merit one independent look at an unattended hypothesis. No timer,
+// no historical backfill and no repeated wake for a second observation of the same version.
+export function reviewOpportunity(m:Mandate,firstNew:number,now:number){
+  const {profile,version}=current(m);
+  if(m.status!=="active" || m.domain!=="investment" || !profile.market || profile.until && profile.until<=now ||
+    m.work.some(w=>!w.stage && w.revision===version && !["cancelled","done","blocked","unknown"].includes(w.state) &&
+      (w.state==="running" || w.state==="ready" || w.dependencies?.length || w.dependency)))return;
+  for(const question of m.questions.slice(firstNew)){
+    if(!question.view || question.disposition || !question.event.startsWith("outcome:"))continue;
+    const view=m.views.find(v=>v.id===question.view);
+    if(!view || view.withdrawn || view.scenario || view.revision!==version || view.outcome?.status!=="MARKET_ONLY" ||
+      !view.outcome.evidence || view.next.kind!=="scan" || view.reviewWindow?.pool!==profile.market.pool ||
+      now/1000<view.reviewWindow.until || now/1000-view.reviewWindow.until>view.reviewWindow.interval || view.subjects?.length!==1)continue;
+    const source=m.work.find(w=>w.id===view.work);
+    if(!source || source.once || source.revisit || source.observationOnly || source.trigger==="ask")continue;
+    const subject=view.subjects[0];
+    const topic=m.topics?.find(t=>t.id===subject.id && t.version===subject.version);
+    if(!topic?.version || !topic.hypothesis || topic.owner!==profile.agent || !["active","waiting"].includes(topic.status) ||
+      topic.reviewAt && topic.reviewAt>now || m.work.some(w=>w.state==="waiting" && (w.topic===topic.id || w.original===view.id)))continue;
+    const regular=new Set(m.work.filter(w=>!w.stage && !w.once && !w.revisit && !w.observationOnly &&
+      w.trigger!=="ask").map(w=>w.id));
+    const recent=m.views.filter(v=>!v.withdrawn && !v.scenario && v.revision===version && v.at<=view.at &&
+      v.subjects?.some(t=>t.id===topic.id && t.version===topic.version) && v.outcome?.status==="MARKET_ONLY" &&
+      v.reviewWindow?.pool===profile.market?.pool && regular.has(v.work)).slice(-2);
+    if(recent.length<2 || !recent.every(v=>v.action==="wait" || v.action==="unresolved") ||
+      recent[0].reviewWindow?.until===recent[1].reviewWindow?.until)continue;
+    const event="research-feedback:"+topic.id+":"+topic.version;
+    if(m.work.some(w=>w.event===event))continue;
+    const next=enqueue(m,event,"同一课题已取得新的到期结果。自行判断是否需要调查、调整或结束，说明依据与未知。",{
+      trigger:"review",original:view.id,observationOnly:true,topic:topic.id,topicVersion:topic.version,question:question.id});
+    receipt(m,next,{kind:"event",action:"新结果可供复审",status:"linked",ref:view.id,result:view.outcome.evidence});
+    return next;
+  }
+}
+
+// This is a live projection for the subject's private owner conversation, never a second list of promises.
+export function investmentAgenda(list:Mandate[],bot:string,now:number,ref?:string) {
+  return list.flatMap(m=>{
+    const {profile,version}=current(m);
+    if(m.domain!=="investment" || profile.agent!==bot || m.status!=="active" ||
+      profile.until && profile.until<=now || !profile.market)return [];
+    const pending=unfinished(m).filter(w=>!w.stage && w.state!=="running" && w.trigger!=="ask");
+    const topics=(m.topics??[]).filter(t=>["waiting","active"].includes(t.status) && (!ref || t.id===ref || t.work===ref));
+    const work=pending.filter(w=>!ref || w.id===ref);
+    if(!work.length && !topics.length && (!profile.due || ref))return [];
+    return [{mandate:m.id,version,due:profile.due,
+      topics:topics.map(t=>({id:t.id,version:t.version,at:t.updated,source:t.work,author:t.owner,
+        status:t.status,question:t.question,next:t.condition,reviewAt:t.reviewAt})),
+      work:work.map(w=>({id:w.id,at:w.at,status:w.state,topic:w.topic,request:w.question,next:w.wake?.reason,
+        retryAfter:w.retryAfter,source:w.original}))}];
+  });
+}

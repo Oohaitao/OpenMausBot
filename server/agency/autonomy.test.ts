@@ -11,6 +11,7 @@ import {factorWindows,focusEvidence,parseAction,workContext} from "./reasoning.t
 import {reviewRevisions,recordReview} from "./outcome.ts";
 import {efficiency,efficiencyAdvice} from "./efficiency.ts";
 import {historicalEvidence} from "./telegram-evidence.ts";
+import {investmentAgenda,reviewOpportunity,workAttention} from "./continuity.ts";
 import {discoveryEvents} from "./packet.ts";
 
 const grant={enabled:true,supported:true,revision:3,updated:1};
@@ -22,6 +23,45 @@ const observed=()=>({scope,accountGrant:grant,as_of:3000,portfolio:{status:"AVAI
   positions:[],orders:[],limits:{},venue_reported_equity:100,venue_reported_available:100,venue_reported_margin:0},
   instruments:[{product:{id:"BTC",base:"BTC",market:"CRYPTO",venue:"BINANCE"},fx:{quote_to_usd:1},
     data:{bars:[{t:1800,close_at:2700,available_at:2992,c:45062.3,source:"BINANCE"}]}}]}) as unknown as Observation;
+
+it("offers one research-only review of a newly settled question and drops it after closure",()=>{
+  const m=active(),obs=observed();
+  Object.assign(m.revisions[0].profile,{agent:"manager",executionPolicy:"observe"});
+  m.topics=[{id:"t",owner:"manager",version:1,status:"waiting",question:"flow?",work:"a",asset:"CRYPTO/BTC",
+    updated:1,refs:[],reason:"evidence",hypothesis:"flow precedes price"}];
+  m.work=[];
+  for(const n of [1,2,3,4]){
+    const id="w"+n,view="v"+n;
+    m.work.push({id,event:id,at:n,state:"done",revision:3});
+    m.views.push({id:view,at:n,work:id,revision:3,action:"wait",next:{kind:"scan",reason:"check"},
+      subjects:[{id:"t",version:1,work:id}],reviewWindow:{...scope,bars:1,until:n*900},
+      outcome:{evidence:"original-"+n,status:"MARKET_ONLY",assessedAt:n*900000,baseline:"close",findings:[]},
+      uses:[],claim:"no confirmation",change:"",invalidation:"",counter:""});
+    m.questions.push({id:"q"+n,event:"outcome:"+view,at:n,view,text:"review"});
+  }
+  const now=3600000;
+  expect(workAttention(m,m.work[3],obs)).toMatchObject({observationSince:3,recent:expect.arrayContaining([{id:"v1",action:"wait",feedback:"MARKET_ONLY",gap:undefined}])});
+  expect(reviewOpportunity(m,4,now)).toBeUndefined();
+  expect(reviewOpportunity(m,3,now+901000)).toBeUndefined();
+  m.status="paused";
+  expect(reviewOpportunity(m,3,now)).toBeUndefined();
+  expect(investmentAgenda([m],"manager",now)).toHaveLength(0);
+  m.status="active";
+  m.work[3].once=true;
+  expect(reviewOpportunity(m,3,now)).toBeUndefined();
+  delete m.work[3].once;
+  m.topics[0].reviewAt=now+1;
+  expect(reviewOpportunity(m,3,now)).toBeUndefined();
+  delete m.topics[0].reviewAt;
+  const due=reviewOpportunity(m,3,now)!;
+  expect(due).toMatchObject({question:"q4",observationOnly:true,trigger:"review",topic:"t"});
+  expect(investmentAgenda([m],"manager",now)[0].work[0].id).toBe(due.id);
+  expect(investmentAgenda([m],"someone-else",now)).toHaveLength(0);
+  due.state="done";
+  expect(reviewOpportunity(m,3,now)).toBeUndefined();
+  m.topics[0].status="closed";
+  expect(investmentAgenda([m],"manager",now)).toHaveLength(0);
+});
 
 it("preserves legacy observation on ordinary edits, lifting only standalone clauses with an explicit revision",()=>{
   const profile=active().revisions[0].profile;

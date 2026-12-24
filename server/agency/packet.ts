@@ -4,6 +4,7 @@ import type { ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
+import { workAttention } from "./continuity.ts";
 import { methodCandidates } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
@@ -199,6 +200,18 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(obs && !w.revisit && !w.scenario)focusEvidence(m,w,obs,shown);
     const results=outputs(m,w,available,shown);
     const context=workContext(m,w,obs,host.settingsError?.());
+    const attention=obs && workAttention(m,w,obs);
+    if(attention){
+      shown.attention=attention;
+      for(const {ref} of attention.failures){
+        available.push(ref);
+        if(!w.activeRead?.includes(ref))continue;
+        const old=m.work.find(a=>"failure/"+a.id===ref)!;
+        const record=m.receipts.findLast(r=>r.work===old.id);
+        shown[ref]={id:old.id,at:old.at,state:old.state,stage:old.stage,problem:old.problem??old.probeGap,
+          receipt:record && {id:record.id,at:record.at,status:record.status},original:old.original};
+      }
+    }
     const methods=obs && !w.revisit && !w.scenario?methodCandidates(m,w.id):[];
     for(const entry of methods){
       available.push(entry.ref);

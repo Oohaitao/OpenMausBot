@@ -88,10 +88,22 @@ it("keeps independent calendar sections traceable through restart, selective cor
     });
     await history.review("a",now,zone,ask);
     expect(facts).toHaveLength(12);
+    expect(history.scheduleReview("b",a!.ref,now+1)).toBeUndefined();
+    expect(history.scheduleReview("a",b!.ref,now+1)?.reviewAt).toBe(now+1);
+    expect(history.scheduleReview("a",b!.ref,null)?.reviewAt).toBeNull();
+    expect(history.scheduleReview("a",a!.ref,now+2)?.reviewAt).toBe(now+2);
     const annual=facts.filter(f=>f.text.startsWith("Review year/")).map(f=>f.provenance.split("/")[1]);
     const reload=open();
     await reload.review("a",now,zone,ask);
     expect(ask).toHaveBeenCalledOnce();
+    const once=vi.fn(async(prompt:string)=>{
+      expect(prompt).toContain(a!.ref);
+      expect(prompt).not.toContain(b!.ref);
+      return JSON.stringify([{key:"review/"+(now+2),parts:[]}]);
+    });
+    await reload.review("a",now+3,zone,once);
+    await open().review("a",now+4,zone,once);
+    expect(once).toHaveBeenCalledOnce();
     const {items}=await reload.read("a",3000,{cutoff:now+1,refs:annual});
     expect(items).toHaveLength(2);
     expect(items[0].links).toHaveLength(4);
