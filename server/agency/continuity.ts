@@ -143,7 +143,7 @@ export function priorCounterexample(m:Mandate,w:Work,obs:Observation) {
       if(!focus && !w.feedbackRef && !w.hit && obs.scope.products.length!==1)continue;
       if(m.work.some(a=>a.id!==w.id && a.feedbackRef===ref && a.state==="done") ||
         m.receipts.some(r=>r.work===view.work && r.kind==="memory" && r.action==="个人认识修订" &&
-          (r.status==="committed" || r.status==="pending")))return;
+          (r.status==="committed" || r.status==="pending")))continue;
       return {ref,prior,view,assessment};
     }
   }

@@ -97,6 +97,14 @@ it("resolves an author's closed evidence after restart without creating work or 
     delete copy.views[0].corrections;
     Object.assign(next,{feedbackRef:review()?.ref,state:"done"});
     expect(priorCounterexample(copy,{...next,id:"another"},frozen)).toBeUndefined();
+    const older={...copy.views[0],id:"older",at:at-2000,outcome:{...copy.views[0].outcome!,evidence:"second-proof"}};
+    copy.views.unshift(older);
+    copy.views.at(-1)!.assessments!.push({ref:"older",result:"refuted",reason:"Unseen evidence",refs:["independent"]});
+    const another={...next,id:"another",feedbackRef:undefined,state:"running" as const};
+    expect(priorCounterexample(copy,another,frozen)?.ref).toBe("work/"+source+"older");
+    older.withdrawn=at+2000;
+    expect(priorCounterexample(copy,another,frozen)).toBeUndefined();
+    copy.views.shift();
     copy.status="closed";
     expect(investmentAgenda([copy],"i",Date.now())).toEqual([]);
     expect(read("work")?.outcome?.findings[0].source).toBe("BINANCE");
