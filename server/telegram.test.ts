@@ -46,7 +46,10 @@ it("binds the investment bot to its owner, receives direct follow-ups and keeps 
   telegramStore(home).save(accounts);
   const sent:{bot:number;text:string}[]=[];
   const mandate=vi.fn(async(_input:import("./agency/index.ts").Incoming)=>({text:"已定位原件",reference:"m/v"}));
-  const send=vi.fn();
+  const send=vi.fn(async({threadId,text,sendId,sender}:import('./direct-send.ts').DirectSendInput)=>({
+    ok:true as const, threadId,
+    message:store.appendMessage(threadId,{kind:"text",role:"user",text,sendId,sender})
+  }));
   const inbound=(id:number,text:string,user=owner)=>({update_id:id,message:{message_id:id,text,date:Math.floor(Date.now()/1000),
     from:{id:user,first_name:"User",is_bot:false},chat:{id:user,type:"private"}}});
   let reply!:(r:Response)=>void;
@@ -78,11 +81,21 @@ it("binds the investment bot to its owner, receives direct follow-ups and keeps 
     expect(host.mandateNotice(target,"mandate-v","m/v","投资简报")?.status).toBe("pending");
     await vi.waitFor(()=>expect(sent[1]).toMatchObject({bot:member,text:"投资简报"}),{timeout:3000});
     const msg=inbound(3,"为什么");
-    reply(ok([{...msg,message:{...msg.message,reply_to_message:{message_id:22,text:"投资简报"}}},inbound(4,"交易名单")]));
-    await vi.waitFor(()=>expect(mandate).toHaveBeenCalledTimes(2));
+    reply(ok([{...msg,message:{...msg.message,reply_to_message:{message_id:22,text:"投资简报"}}},inbound(4,"交易名单"),
+      inbound(5,"为什么改主意了？"),inbound(6,"以后先说明证据缺口"),inbound(7,"单次观察：核实 BTC 风险"),
+      inbound(8,"这不是本人",77),{...msg,update_id:9,message:{...msg.message,message_id:9,text:"forward",forward_origin:{type:"user"}}},inbound(10,"/trade 研究 ETH") ]));
+    await vi.waitFor(()=>expect(mandate).toHaveBeenCalledTimes(4));
     expect(mandate.mock.calls[0][0]).toMatchObject({channel:target,reference:"m/v",text:"为什么"});
     expect(mandate.mock.calls[1][0]).toMatchObject({channel:target,text:"投资 交易名单"});
-    expect(send).not.toHaveBeenCalled();
+    expect(mandate.mock.calls[2][0].text).toBe("投资 单次观察：核实 BTC 风险");
+    expect(mandate.mock.calls[3][0].text).toBe("投资 研究 ETH");
+    expect(send.mock.calls.map(([x])=>x.text)).toEqual(["为什么改主意了？","以后先说明证据缺口","forward"]);
+    const {ownersOwnAsk}=await import("./memory-forget.ts");
+    const thread=send.mock.calls[0][0].threadId;
+    expect(store.botByThread(thread)?.id).toBe(investor.id);
+    const path=store.activePath(thread);
+    expect(ownersOwnAsk(path.slice(0,-1))).toBe(true);
+    expect(ownersOwnAsk(path)).toBe(false);
     expect(host.liveNotice("live-normal","m","成交摘要",investor.id)?.channel).toEqual(target);
     expect(host.liveNotice("live-emergency","m","熔断")?.channel?.account).toBe(manager);
     await vi.waitFor(()=>expect(sent.some(r=>r.bot===manager && r.text==="熔断")).toBe(true));
@@ -161,6 +174,8 @@ it("keeps one thread after replay, ignores strangers and retries a delivery with
     expect(accepted).toBe(1);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("reply");
+    const {ownersOwnAsk}=await import("./memory-forget.ts");
+    expect(ownersOwnAsk(store.activePath(threadId))).toBe(true);
     const channel = host.channels()[0]!;
     const since = Date.now();
     // No delivery has succeeded. Recovery only needs the original online destination.

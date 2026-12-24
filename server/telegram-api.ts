@@ -5,7 +5,7 @@ const person = z.object({ id: z.number().int(), is_bot: z.boolean(), first_name:
 const media = z.object({ file_id: z.string(), file_size: z.number().optional(), file_name: z.string().optional(), mime_type: z.string().optional() });
 const message = z.object({
   message_id: z.number(), date: z.number(), edit_date: z.number().optional(), from: person.optional(),
-  sender_chat: z.unknown().optional(), is_topic_message: z.boolean().optional(), message_thread_id: z.number().optional(),
+  sender_chat: z.unknown().optional(), forward_origin: z.unknown().optional(), is_topic_message: z.boolean().optional(), message_thread_id: z.number().optional(),
   chat: z.object({ id: z.number().int(), type: z.string(), is_forum: z.boolean().optional(), title: z.string().optional() }),
   reply_to_message: z.object({ message_id: z.number(), text: z.string().optional(), from: person.optional(), forum_topic_created: z.object({ name: z.string() }).optional() }).optional(),
   text: z.string().optional(), caption: z.string().optional(), photo: media.array().optional(),

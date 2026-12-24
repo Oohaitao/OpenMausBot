@@ -29,8 +29,8 @@ export interface TelegramTasks {
   send(input: DirectSendInput): Promise<DirectSendReceipt>;
   room: RoomMessages;
   busy(target: TelegramTarget): boolean;
-  stop(botId: string, thread: string, sender: ResolvedSender): Promise<void>;
-  retry(botId: string, thread: string, source: Message, text: string, sendId: string, sender: ResolvedSender): Promise<Message>;
+  stop(botId: string, thread: string, sender?: ResolvedSender): Promise<void>;
+  retry(botId: string, thread: string, source: Message, text: string, sendId: string, sender?: ResolvedSender): Promise<Message>;
   model(botId: string, thread: string, command: string, args: string[]): Promise<string>;
 }
 
@@ -63,6 +63,15 @@ function help(group: boolean, investment: boolean) {
     "/threads 接续会话 · /new 新会话 · /unlink 解绑",
     "/model 当前模型 · /models 选择模型 · /once 仅当前会话",
     group ? "/agents 话题目录 · 在团队话题用 @成员 指定助手" : "/agents 选择助手 · 回复编辑后的文字发 /apply 重跑"].join("\n");
+}
+
+// Ordinary conversation must never create a mandate. Keep ledger lookups and explicit requests.
+function investmentShortcut(text: string) {
+  const line = text.replace(/[？?。]$/, "").trim();
+  return /^(?:单次观察|仅本次|只看这次|投资(?:委托|任务|研究)?)[：:\s]+./s.test(line) ||
+    /^(?:查看|查询)?(?:我的)?(?:交易)?名单$/.test(line) ||
+    /^(?:(?:查看|查询|当前|AI\s*正在研究|正在研究)?(?:研究)?(?:课题|研究方向|研究名单)|(?:AI\s*)?(?:正在研究什么|在研究什么|为什么(?:没(?:有)?)?研究))(?:\s+.+)?$/i.test(line) ||
+    /^(?:进度|状态|查看)$/.test(line);
 }
 
 export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: ReturnType<typeof telegramOutbox>,
@@ -136,7 +145,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
 
   // 普通发送和房间重试都先登记 Telegram 来源，避免 Web 把问题及附件再发回原群。
   async function submit(account: Account, chat: Chat, input: {
-    telegramId: number; sendId: string; sender: ResolvedSender; text: string; path?: string;
+    telegramId: number; sendId: string; sender?: ResolvedSender; text: string; path?: string;
     replyTo?: Message; mentions?: string[]; original?: Delivery;
   }) {
     const { agentId, roomId, threadId } = chat.target!;
@@ -149,7 +158,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       if (messageTextRefusal(input.text)) throw new TelegramError("消息过长，请分段发送。");
       const common = { text: input.text, threadId, sendId, sender, mentions };
       const receipt = roomId
-        ? await deps.room.send({ ...common, groupId: roomId, replyToId: replyTo?.id })
+        ? await deps.room.send({ ...common, sender: sender ?? { name: "Telegram" }, groupId: roomId, replyToId: replyTo?.id })
         : await deps.send({ ...common, botId: agentId!, replyTo, personPresent: true, trigger: { kind: "owner" }, followUp: "queue" });
       if ("message" in receipt && receipt.message) row.messageId = receipt.message.id;
       return "queued" in receipt && receipt.queued;
@@ -171,7 +180,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     return decisionList(account.web, q, buttons, result?.text ?? "当前无法读取投资判断，请在 Web 查看。");
   }
 
-  async function command(account: Account, chat: Chat, message: TelegramMessage, cmd: string, args: string[], sender: ResolvedSender, sendId: string, buttons: TelegramButtons) {
+  async function command(account: Account, chat: Chat, message: TelegramMessage, cmd: string, args: string[], sender: ResolvedSender | undefined, sendId: string, buttons: TelegramButtons) {
     const target = chat.target!;
     const { agentId, roomId, threadId } = target;
     const entry = targets().find(t => t.id === (agentId ?? roomId))!;
@@ -253,13 +262,13 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           const oldVersion = original.version;
           original.version = sendId;
           try {
-            const message = await deps.retry(agentId!, threadId, source, text, sendId, sender);
+            const message = await deps.retry(agentId!, threadId, source, text, sendId, sender ?? source.sender);
             original.messageId = message.id;
           } catch (error) {
             original.version = oldVersion;
             throw error;
           }
-        } else await deps.retry(agentId!, threadId, source, text, sendId, sender);
+        } else await deps.retry(agentId!, threadId, source, text, sendId, sender ?? source.sender);
       }
       return "已在原会话重新执行。";
     }
@@ -422,7 +431,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       if (!group && cmd === "start") account.candidate = { id: message.from.id, name: message.from.first_name };
       return;
     }
-    if (account.ownerId !== message.from.id) return;
+    if (account.ownerId !== message.from.id || (!group && message.chat.id !== account.ownerId)) return;
     const addr = { chatId: message.chat.id, topicId: message.is_topic_message ? message.message_thread_id : undefined };
     let chat = account.chats.find(c => sameTelegramChat(c, addr));
     if (chat && message.chat.is_forum) chat.forum = true;
@@ -445,7 +454,10 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     }
     const sendId = "tg_" + fingerprint([addr.chatId, addr.topicId, message.message_id, group ? "room" : account.id].join(":"));
     const say = (line: string, buttons?: TelegramButtons) => out.note(account, chat!, "update-" + update.update_id, line, buttons);
-    const sender = { name: "Telegram · " + message.from.first_name };
+    // The sender ID was verified above. Native owner messages have no external sender.
+    // Keep the Telegram sendId for replies, delivery and deduplication.
+    const own = !group && !chat.group && addr.chatId === account.ownerId && !message.forward_origin;
+    const sender = own && !chat.target?.roomId ? undefined : { name: "Telegram · " + message.from.first_name };
     // 已绑定的普通群和私聊仅接管明确的投资命令及投资回执，其他消息仍由原助手处理。
     const investmentCommand = text === "我的委托" || (cmd && ["trade", "cases", "case", "mandate", "mandates", "follow", "records"].includes(cmd));
     if (investmentCommand && memberBot) return;
@@ -460,7 +472,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     const investing=direct && chat.target?.agentId===account.agentId;
     const trade = !memberBot && (!account.managedBy || investing) &&
       ((chat.trade && !chat.target) || investmentCommand || mandateRef || investing &&
-        (!cmd && (text || message.document) || cmd && ["start","help","ask"].includes(cmd)));
+        (cmd ? ["start","help","ask"].includes(cmd) : own && investmentShortcut(text)));
     if (trade && (!canTrade(account, chat) || query || update.edited_message || (!text && !message.document))) return;
     const release = deps.claim();
     try {
@@ -475,7 +487,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         const answer=(line:string,buttons?:TelegramButtons)=>member?
           out.note(member,target,sendId,line,buttons):say(line,buttons);
         if(investing && (cmd==="start" || cmd==="help")){
-          answer("我是投资负责人。投资简报会由我直接发给你，回复原判断就能继续追问。\n可以直接发「交易名单」「正在研究什么」或 /records 查看判断。\n系统修复请示和紧急告警仍由大总管负责。",tradeLinks(bot.web));
+          answer("我是投资负责人。投资简报会由我直接发给你，回复原判断就能继续追问。\n普通消息直接和我对话。发 /trade 加目标交办研究，发「交易名单」「正在研究什么」或 /records 查看判断。\n系统修复请示和紧急告警仍由大总管负责。",tradeLinks(bot.web));
           return;
         }
         let line = text.replace(/^@\w+\s+/, "");
