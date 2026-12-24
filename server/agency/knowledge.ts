@@ -31,8 +31,11 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
   const visible = (m: Mandate, k: Knowledge) => owned(m,k) && !k.reviewRequired;
 
   function candidatesFor(m:Mandate) {
-    const all=ledger.all().filter(other=>other.owner===m.owner && other.domain===m.domain)
-      .flatMap(other=>other.knowledge.filter(k=>visible(m,k)));
+    const entries=ledger.all().filter(other=>other.owner===m.owner && other.domain===m.domain);
+    // A lesson may have been saved by a later assignment than the one that owns the skill.
+    const retired=new Set(entries.flatMap(a=>a.skills?.filter(s=>s.status!=="available").map(s=>s.work)??[]));
+    const all=entries.flatMap(other=>other.knowledge.filter(k=>visible(m,k) &&
+      !k.evidence?.sources.some(ref=>retired.has(ref))));
     const byId=new Map(all.map(k=>[k.id,k]));
     function supported(k:Knowledge):boolean {
       return !k.evidence?.parents || k.evidence.parents.every(ref=>{

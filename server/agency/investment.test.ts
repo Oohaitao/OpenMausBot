@@ -130,6 +130,13 @@ it("shares verified methods, recalls whole facts under one budget and revokes bo
     const distant=synthesize(b,[a,b])!;
     const d=await kb.publish(m,v,distant.text,undefined,distant.evidence);
     await kb.publish(m,v,"Oversized".repeat(9000),undefined,{...proof,layer:"MEDIUM_TERM"});
+    other.skills=[{work:"sample1",status:"suspended"}] as Mandate["skills"];
+    expect(kb.visibleRef(m,a.id)).toBe(false);
+    expect(kb.visibleRef(m,d.id)).toBe(false);
+    expect(kb.visibleRef(m,b.id)).toBe(true);
+    other.skills![0].status="superseded";
+    expect(kb.visibleRef(m,d.id)).toBe(false);
+    other.skills=[];
     expect(a.children).toContain(d.id);
     expect(a.links?.[d.id]).toBe(d.source);
     expect(d.links?.[a.id]).toBe(a.source);

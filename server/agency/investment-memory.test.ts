@@ -369,6 +369,46 @@ it("only reuses the content of an actually opened program with its original hash
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+it("replays a selected skill once, preserves it on sample gaps and suspends a changed runtime",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-method-lifecycle-"));
+  try{
+    const {ledger,m,w}=fixture(root);
+    const {researchJobs}=await import("./research-jobs.ts");
+    const code="result={'rows': 1}",source=createHash("sha256").update(code).digest("hex");
+    const result={status:"COMPLETED",code_hash:source,dataset_hash:"d1",version:"program-v1",
+      runtime:{revision:1},signature:{currency:"USDT"},products:["BTC"],result:{rows:1}};
+    const tool=vi.fn(async()=>result);
+    const jobs=researchJobs(ledger,{tool} as unknown as Host);
+    const saveAs={name:"count",version:"1",applies:"Complete bars",
+      inputs:{inputMode:"single" as const,intervalMode:"independent" as const,minimumBars:1,requiredFields:["bars.close"]}};
+    w.state="running";
+    jobs.handoff(m,w,[{kind:"program",question:"count",code,saveAs}],{});
+    const initial=m.work.at(-1)!;
+    initial.state="running";
+    await jobs.run(m,initial);
+    const skill=m.skills![0];
+    expect(skill).toMatchObject({source,status:"available",usage:0});
+    const reuse=async(id:string)=>{
+      w.state="running";
+      jobs.handoff(m,w,[{kind:"skill",question:id,name:"count",version:"1",refs:[],product:"BTC"}],{});
+      const job=m.work.at(-1)!;
+      job.state="running";
+      await jobs.run(m,job);
+    };
+    await reuse("first");
+    expect(skill.usage).toBe(1);
+    tool.mockResolvedValueOnce({...result,status:"REJECTED",error:"SKILL_MISSING_FIELD"} as typeof result);
+    await expect(reuse("gap")).rejects.toThrow();
+    expect(skill.status).toBe("available");
+    tool.mockResolvedValueOnce({...result,runtime:{revision:2}});
+    await expect(reuse("changed")).rejects.toThrow();
+    expect(skill.status).toBe("suspended");
+    await expect(reuse("retired")).rejects.toThrow();
+    expect(tool).toHaveBeenCalledTimes(4);
+    expect(skill.usage).toBe(1);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 it("separates independent skill reuse from a renamed or overlapping sample",()=>{
   const root=mkdtempSync(join(tmpdir(),"omb-reuse-"));
   try{

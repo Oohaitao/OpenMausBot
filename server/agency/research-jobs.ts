@@ -108,6 +108,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
           const origin=m.work.find(a=>a.id===ref && a.stage==="program" && a.state==="done");
           const sample=shown[ref] as {code?:string;codeHash?:string}|undefined;
           if(!origin?.artifact || !sample?.code || sample.code!==origin.inputs?.code ||
+            m.views.some(v=>v.work===origin.parent && v.withdrawn) ||
             sample.codeHash!==createHash("sha256").update(sample.code).digest("hex") ||
             ledger.read<{code_hash:string}>(origin.artifact).code_hash!==sample.codeHash)
             throw new AnswerIssue("reference","请先 read 方法原件并核对脚本版本",[ref]);
@@ -217,6 +218,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       m,w,"program",{code,question:job.question,inputs,product:job.product,expected:prior?.skill.signature},w.snapshot);
     w.artifact=ledger.artifact(result);
     if(!ready(m,w))return;
+    if(prior && prior.skill.status!=="available")throw new Error("计算期间技能版本已停用，请核对新版本");
     if(result.products)w.context={...observation.scope,products:result.products};
     // 不兼容的本次输入不代表已验证的方法失效。
     if(result.error?.startsWith("SKILL_") || result.error==="NO_VISIBLE_MARKET_INPUT") {
