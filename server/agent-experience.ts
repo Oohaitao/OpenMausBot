@@ -25,7 +25,7 @@ type Entry={
   reviewAt?:number; attempted?:boolean; error?:string; failed?:boolean; attempts?:number; retryAt?:number;
 };
 type Event=Pick<Entry,"kind"|"source"|"at"|"parents"|"replaces"|"window"|"reviewAt"|"category"|"effectiveAt"|"links"> & {text:string};
-type Episode=Pick<Entry,"ref"|"kind"|"source"|"at"|"parents"|"window"|"links"> & {text:string;version:string};
+type Episode=Pick<Entry,"ref"|"kind"|"source"|"at"|"parents"|"window"|"links"> & {text:string;version:string; confirmedAt?:number; replaces?:string; support?:{kind:"counterexample"|"hypothesis"|"independent";receipts:string[]}};
 type Subject=(bot:string)=>boolean;
 const reviewFocus:Record<string,string>={
   day:"Day: what real feedback, correction or unfinished action changed your view today?",
@@ -182,7 +182,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
     if(!enabled(bot))return;
     const [start,end]=proof.window;
     const row=book(bot).find(e=>e.kind==="revision" && e.source.endsWith("/"+prior) && visible(bot,e.ref));
-    if(!row || row.category==="incident" || row.at>start*1000 || !(start<end && end*1000<=proof.at) ||
+    if(!row || !proof.input || !proof.method || row.category==="incident" || row.at>start*1000 || !(start<end && end*1000<=proof.at) ||
        row.source.startsWith("work/"+proof.work+"/") || row.validations?.some(v=>
          v.receipt===proof.receipt || v.method!==proof.method || v.work===proof.work || v.input===proof.input ||
          (v.window[0]<end && v.window[1]>start)))return;
@@ -287,7 +287,10 @@ export function agentExperience(client:Client,root:string,enabled:Subject){
       const {ref,kind,source,at,parents,window}=e;
       if(!opts.refs && (covered.has(ref) || parents?.some(p=>covered.has(p))))continue;
       const links=e.links?.filter(link=>visible(bot,link.ref) && book(bot).some(r=>r.ref===link.ref && r.hash===link.version));
-      const item={ref,kind,source,at,parents,window,text,version:e.hash,...(links?.length?{links}:{})};
+      const receipts=e.validations?.filter(proof=>proof.at<=until).map(proof=>proof.receipt)??[];
+      const item:Episode={ref,kind,source,at,parents,window,text,version:e.hash,confirmedAt:e.confirmedAt,
+        replaces:e.replaces,...(links?.length?{links}:{})};
+      if(kind==="revision")item.support={kind:e.category==="incident"?"counterexample":receipts.length?"independent":"hypothesis",receipts};
       const size=textTokens(JSON.stringify(item));
       if(used+size>budget)continue;
       items.push(item);

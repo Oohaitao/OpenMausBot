@@ -392,7 +392,7 @@ export type WorkRecall = {
 export type MemoryEvidence = {layer:MemoryLayer; domain:"shared"|"account"; sources:string[];
   method?:string; window?:number[]; market?:string; interval?:number; boundary?:string; parents?:string[]; work?:string;
   product?:string; costs?:{fees:Record<string,string>[];adverseBps:number[];benchmarkBps:number};
-  signals?:string[]; validation?:{method:string;sample:number;probability:number}};
+  signals?:string[]; validationSources?:string[]; validation?:{method:string;sample:number;probability:number}};
 export type Knowledge = {
   evidence?:MemoryEvidence; children?:string[]; links?:Record<string,string>;
   id: string; epoch: number; at: number; view: string; text: string; entity: string;

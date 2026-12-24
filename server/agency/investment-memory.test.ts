@@ -10,7 +10,7 @@ import {newLedger} from "./ledger.ts";
 import {knowledgeBase} from "./knowledge.ts";
 import {runner} from "./runner.ts";
 import {observeSignals,priorSignals,signalWindow} from "./outcome.ts";
-import {executionLessons,synthesize} from "./learning.ts";
+import {executionLessons,learned,synthesize} from "./learning.ts";
 
 const slug="openmausbot/memory/long-term/";
 const at=Date.now()-60000;
@@ -65,7 +65,8 @@ it("shares private corrections with the next agency request, excluding group des
   try{
     const {ledger,m,w,obs}=fixture(root);
     const personal={ref:"self-1",text:"Check original timestamps.",source:"chat/turn/1",kind:"correction",at:at-10};
-    const read=vi.fn(async()=>({items:[personal],used:45,status:"ready"}));
+    const read=vi.fn(async()=>({items:[personal],used:45,status:"ready"}))
+      .mockResolvedValueOnce({items:[],used:0,status:"unavailable"});
     const seen:Record<string,unknown>[]=[];
     const host={experiences:{read,visible:()=>true},defaults:()=>undefined,agents:()=>[{id:"i",model:{model:"fixture"}}],
       cli:()=>[],infer:async(_agent:string,_model:unknown,input:{messages:{content:string}[]})=>{
@@ -78,12 +79,15 @@ it("shares private corrections with the next agency request, excluding group des
     const packet=packets(ledger,host,kb,researchJobs(ledger,host,kb));
     w.state="running";
     await packet.ask(m,w,obs);
-    expect(seen[0][personal.ref]).toEqual(personal);
+    expect(seen[0][personal.ref]).toBeUndefined();
+    expect(w.experienceRefs).toBeUndefined();
+    await packet.ask(m,w,obs);
+    expect(seen[1][personal.ref]).toEqual(personal);
     expect(w.memoryRecallBudget?.used).toBe(45);
     w.replyTo={account:1,chat:-1,title:"Group"};
     await packet.ask(m,w,obs);
-    expect(seen[1][personal.ref]).toBeUndefined();
-    expect(read).toHaveBeenCalledOnce();
+    expect(seen[2][personal.ref]).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(2);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
@@ -256,6 +260,29 @@ it("learns a single sourced counterexample from merged triggers only after the f
     expect(m.knowledge[0].evidence).toMatchObject({domain:"shared",layer:"MEDIUM_TERM",signals:["11","12"]});
     expect((await kb.recall(m,"量价反例")).items[0].ref).toEqual(check.lesson);
   } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+it("separates independent skill reuse from a renamed or overlapping sample",()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-reuse-"));
+  try{
+    const {ledger,m,obs}=fixture(root);
+    m.skills=[{status:"available",source:"code",work:"origin",at,usage:3,inputs:{requiredFields:["bars.close"]}}] as unknown as Mandate["skills"];
+    const start=at/1000-10000;
+    const snapshot=(from:number)=>ledger.artifact({...obs,instruments:[{product,data:{bars:[{t:from,close_at:from+900}]}}]});
+    for(const [n,from] of [start,start+300].entries()){
+      const artifact=ledger.artifact({dataset_hash:"hash"+n});
+      const id="skill"+n,parent="parent"+n;
+      m.work.push({id,parent,stage:"skill",state:"done",artifact,snapshot:snapshot(from)} as Work);
+      m.receipts.push({work:id,status:"reused",ref:"origin",result:artifact} as Mandate["receipts"][number]);
+      m.views.push({work:parent,at:at+n,uses:[{ref:id,use:"adopt",reason:"direct comparison"}]} as Report);
+    }
+    const evaluate=()=>learned(ledger,m,m.views[1],obs);
+    expect(evaluate()).toHaveLength(0);
+    m.work.at(-1)!.snapshot=snapshot(start+900);
+    expect(evaluate()[0]?.evidence).toMatchObject({window:[start,start+1800],validationSources:["hash0","hash1"]});
+    m.views[0].withdrawn=Date.now();
+    expect(evaluate()).toHaveLength(0);
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
 it("promotes verified independent exit samples only within the account and invalidates the full chain",async()=>{

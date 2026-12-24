@@ -177,7 +177,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       if(!ready(m,w))throw new Error("委托已变更");
       personalStatus=self?.status??"unavailable";
       if(self){
-        if(!w.experienceRefs){
+        if(!w.experienceRefs && (self.items.length || self.status==="ready")){
           w.experienceRefs=self.items.map(item=>item.ref);
           w.experienceTokens=self.used;
           w.memoryRecallBudget={...budget,used:budget.used+self.used};
@@ -399,8 +399,14 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     await memory.verify(m,w);
     if(w.experienceRefs?.some(ref=>Object.hasOwn(shown,ref)) && host.experiences){
       const agent=current(m).profile.agent;
-      const original=await host.experiences.read(agent,1200,{refs:w.experienceRefs}).catch(()=>undefined);
-      for(const ref of w.experienceRefs)if(!original?.items.some(i=>i.ref===ref))delete shown[ref];
+      const original=await host.experiences.read(agent,1200,{refs:w.experienceRefs,cutoff:w.recall?.cutoff,liveCorrections:true}).catch(()=>undefined);
+      for(const ref of w.experienceRefs){
+        const prior=shown[ref] as {version?:string;support?:unknown}|undefined;
+        if(!prior)continue;
+        const item=original?.items.find(i=>i.ref===ref);
+        if(!item || item.version!==prior.version || JSON.stringify(item.support)!==JSON.stringify(prior.support))
+          delete shown[ref];
+      }
     }
     for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w))delete shown[k.ref];
     if(w.correctionVersion && w.correctionVersion!==host.experiences?.correctionVersion?.(current(m).profile.agent))

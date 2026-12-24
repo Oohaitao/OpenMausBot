@@ -162,16 +162,18 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       ledger.save(m);
     }
     if(change && personal && obs && !capitalGap(view)){
-      const source=change.refs.find(ref=>known.has(ref) && (
-        decision.assessments?.some(a=>a.ref===ref && a.result==="refuted") ||
-        m.work.some(job=>job.parent===w.id && job.id===ref && job.state==="done" && job.artifact &&
-          ["research","skill","program","intelligence"].includes(job.stage??""))));
       const refuted=decision.assessments?.find(a=>a.result==="refuted" && change.refs.includes(a.ref));
-      const text="Previous view: "+change.before+"\nRevised view: "+change.after+"\nScope: "+change.boundary;
+      const source=refuted?.ref??change.refs.find(ref=>m.work.some(job=>job.parent===w.id && job.id===ref &&
+        job.state==="done" && job.artifact && ["research","skill","program","intelligence"].includes(job.stage??"")));
+      // Keep the original assessment and its account details in the report. Only a scoped lesson goes into the subject.
+      const text=["Previous view: "+change.before,"Revised view: "+change.after,
+        change.reason && "Reason: "+change.reason,"Scope: "+change.boundary,
+        change.invalidIf && "Invalid if: "+change.invalidIf,
+        refuted?"A counterexample, not a general rule.":"Provisional until independently tested."].filter(Boolean).join("\n");
       const result=source && change.refs.every(ref=>known.has(ref)) && isEnglishMemory(text) &&
         await personal.add(p.agent,{kind:"revision",at:view.at,text,category:refuted?"incident":"method",
           source:"work/"+w.id+"/view/"+view.id+"/v"+w.revision+"/"+source}).catch(()=>undefined);
-      if(result && refuted && change.supersedes && w.experienceRefs?.includes(change.supersedes) && known.has(change.supersedes))
+      if(result && result.status==="committed" && refuted && change.supersedes && w.experienceRefs?.includes(change.supersedes) && known.has(change.supersedes))
         personal.retireMethod(p.agent,change.supersedes,view.id+"/"+refuted.ref);
       receipt(m,w,{kind:"memory",action:"个人认识修订",ref:result?result.ref:view.id,status:result?result.status:"unverified"});
       ledger.save(m);

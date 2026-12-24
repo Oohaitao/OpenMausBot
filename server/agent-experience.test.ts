@@ -134,11 +134,15 @@ it("fades routine detail without weakening corrections, exact history or relevan
     const proof={receipt:"verified",at:at+10*day,work:"two",method:"frozen",input:"dataset",window:[(at+day)/1000,(at+day*9)/1000]};
     history.validateMethod("a","research1",{...proof,work:"one"});
     expect(await read(at+300*day)).not.toContain(method!.ref);
+    const support=async()=> (await history.read("a",1500,{cutoff:future,refs:[method!.ref]})).items[0]?.support;
+    expect(await support()).toEqual({kind:"hypothesis",receipts:[]});
     history.validateMethod("a","research1",proof);
     history.validateMethod("a","research1",{...proof,input:"other",work:"three",receipt:"overlap"});
     expect(await read(at+300*day)).toContain(method!.ref);
     expect(await read(at+600*day)).not.toContain(method!.ref);
+    expect(await support()).toEqual({kind:"independent",receipts:["verified"]});
     history.revokeValidation("a","verified");
+    expect(await support()).toEqual({kind:"hypothesis",receipts:[]});
     expect(await read(at+300*day)).not.toContain(method!.ref);
     history.retireMethod("a",method!.ref,"counterexample");
     expect(history.visible("a",method!.ref)).toBe(false);

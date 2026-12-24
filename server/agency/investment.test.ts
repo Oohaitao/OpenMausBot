@@ -121,11 +121,12 @@ it("shares verified methods, recalls whole facts under one budget and revokes bo
     const proof:MemoryEvidence={domain:"shared",layer:"LONG_TERM",work:"1",window:[1,5],sources:["sample1"],
       method:"check",market:"CRYPTO",interval:900,boundary:"过期后重测"};
     const a=await kb.publish(m,v,"Method A",undefined,proof);
-    const b=await kb.publish(m,v,"Method B",undefined,{...proof,work:"2",window:[5,10]});
+    const b=await kb.publish(m,v,"Method B",undefined,{...proof,work:"2",sources:["sample2"],window:[5,10]});
     const copy=(e:Partial<MemoryEvidence>)=>({...b,evidence:{...b.evidence,...e}} as Knowledge);
     expect(synthesize(copy({work:"1"}),[a])).toBeUndefined();
     expect(synthesize({...b,remote:a.remote},[a])).toBeUndefined();
     expect(synthesize(copy({window:[4,9]}),[a])).toBeUndefined();
+    expect(synthesize(copy({sources:["sample1"]}),[a])).toBeUndefined();
     const distant=synthesize(b,[a,b])!;
     const d=await kb.publish(m,v,distant.text,undefined,distant.evidence);
     await kb.publish(m,v,"Oversized".repeat(9000),undefined,{...proof,layer:"MEDIUM_TERM"});

@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import type {Knowledge, Mandate, MemoryEvidence, Observation, Report, Study} from "../../shared/agency.ts";
+import type {Knowledge, Mandate, MemoryEvidence, Observation, Report, Study, Work} from "../../shared/agency.ts";
 import {memoryStartMs} from "../memory-epoch.ts";
 import {current,type Ledger} from "./ledger.ts";
 
@@ -19,12 +19,13 @@ export function independentStudy(s:Study,previous:Study[]) {
     !(Number(h.after_fee_slippage)>0) || !(Number(h.psr)>=0.95) || s.unknowns.some(x=>x!=="FUNDING_SETTLEMENT_NOT_INCLUDED") ||
     !s.holdout_ranges.every(([start,end],i,ranges)=>start<end && (!i || ranges[i-1][1]<=start)))return;
   const from=s.holdout_ranges[0][0],to=s.holdout_ranges.at(-1)![1];
-  if(!(Number(s.training.end)<=from && from<to && to<=s.sample_bounds[1]))return;
+  if(!(s.sample_bounds[0]<=Number(s.training.end) && Number(s.training.end)<=from && from<to &&
+    to<=s.sample_bounds[1] && to*1000<=s.at))return;
   const observed=previous.filter(p=>p.work!==s.work && p.at>=memoryStartMs && p.at<=s.at &&
     p.product.id===s.product.id && p.interval===s.interval);
   if(observed.some(p=>p.sample_bounds && !distinct([from,to],p.sample_bounds)))return;
   const prior=observed.filter(p=>p.at<s.at && method(s)===method(p));
-  return prior.find(p=>p.parent!==s.parent && p.at<=from*1000 && p.sample_bounds && p.sample_bounds[1]<=from);
+  return prior.find(p=>p.parent!==s.parent && (!s.input || p.input!==s.input) && p.at<=from*1000 && p.sample_bounds && p.sample_bounds[1]<=from);
 }
 
 export function synthesize(k:Knowledge,all:Knowledge[]):Lesson|undefined {
@@ -33,13 +34,18 @@ export function synthesize(k:Knowledge,all:Knowledge[]):Lesson|undefined {
   if(!e?.method || e.layer!=="LONG_TERM" || !e.window || !e.work || !e.boundary || !e.market || !e.interval)return;
   const sameScope=(a:Knowledge)=>a.state==="committed" && !a.withdrawn && !a.reviewRequired && !!a.remote && a.evidence?.domain===e.domain &&
     (e.domain==="shared" || a.entity===k.entity && a.evidence.product===e.product);
+  // The fixed method can be shared. The observations supporting the two validations cannot.
+  const inputs=new Set(e.validationSources??e.sources);
+  if(!inputs.size)return;
   const candidate=all.find(a=>sameScope(a) && a.id!==k.id && a.remote!==k.remote && a.evidence?.layer==="LONG_TERM" && a.evidence.method===e.method &&
     a.evidence.work && a.evidence.work!==e.work && a.evidence.window && distinct(a.evidence.window,e.window!) &&
+    a.evidence.sources.length && !(a.evidence.validationSources??a.evidence.sources).some(ref=>inputs.has(ref)) &&
     a.evidence.market===e.market && a.evidence.interval===e.interval && a.evidence.domain===e.domain);
   if(!candidate || all.some(a=>sameScope(a) && a.evidence?.layer==="DISTANT_TERM" && a.evidence.method===e.method &&
     a.evidence.interval===e.interval && a.evidence.market===e.market && a.evidence.domain===e.domain))return;
   return {text:"Replicated across independent tasks. "+k.text+" Apply only to the original market and interval while evidence remains valid.",
-    evidence:{...e,layer:"DISTANT_TERM",parents:[candidate.id,k.id],sources:[candidate.source,k.source]}};
+    evidence:{...e,layer:"DISTANT_TERM",parents:[candidate.id,k.id],sources:[candidate.source,k.source],
+      validationSources:[...(candidate.evidence!.validationSources??candidate.evidence!.sources),...inputs]}};
 }
 
 type Sample={from:number;to:number;work:string;event:number;order:string;slip:number;fees:Record<string,string>;
@@ -108,6 +114,19 @@ export function executionLessons(ledger:Ledger,m:Mandate,v:Report,event:number,v
   return results;
 }
 
+function skillSample(ledger:Ledger,w:Work) {
+  if(!w.artifact || !w.snapshot)return;
+  const sample=ledger.read<{dataset_hash:string}>(w.artifact);
+  const snapshot=ledger.read<Observation>(w.snapshot);
+  const rows=snapshot.instruments.filter(i=>!w.context?.products.length || w.context.products.includes(i.product.id));
+  const bars=rows.flatMap(i=>i.data.bars??[]);
+  if(!bars.length || !sample.dataset_hash)return;
+  const from=Math.min(...bars.map(b=>b.t)),to=Math.max(...bars.map(b=>b.close_at));
+  if(!(from<to && to<=snapshot.as_of))return;
+  return {work:w.id,hash:sample.dataset_hash,from,to,interval:snapshot.scope.interval,
+    market:[...new Set(rows.map(i=>i.product.market))].sort().join("/")};
+}
+
 export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson[] {
   if(!eligible(m,v))return [];
   const result:Lesson[]=[];
@@ -123,7 +142,7 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
       ". Horizon "+s.horizon_bars+" bars. Independent holdout n="+s.holdout.n+", mean net of fees and slippage "+s.holdout.after_fee_slippage+
       ". Rule "+JSON.stringify(s.experiment??s.method)+". Through "+new Date(s.holdout_ranges.at(-1)![1]*1000).toISOString()+". "+boundary,
       evidence:{domain:"shared",layer:"LONG_TERM",work:v.work,method:method(s),market,interval:s.interval,boundary,
-        sources:[prior.id,s.id,s.input],window:[s.holdout_ranges[0][0],s.holdout_ranges.at(-1)![1]]}});
+        sources:[prior.id,s.id,s.input],validationSources:[s.id,s.input],window:[s.holdout_ranges[0][0],s.holdout_ranges.at(-1)![1]]}});
   }
   for(const w of m.work.filter(w=>w.parent===v.work && w.state==="done" && w.artifact && adopted(v,w.id))){
     if(w.stage==="intelligence"){
@@ -137,24 +156,22 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
     const source=m.receipts.find(r=>r.work===w.id && r.status==="reused" && r.result===w.artifact)?.ref;
     const skill=source && tasks.flatMap(a=>a.skills??[]).find(s=>s.work===source && s.status==="available");
     if(!skill || skill.usage<2 || !skill.inputs || skill.at<memoryStartMs)continue;
-    const sample=ledger.read<{dataset_hash:string}>(w.artifact!);
+    const sample=skillSample(ledger,w);
+    if(!sample)continue;
+    const {market,interval:period}=sample;
     const prior=tasks.flatMap(a=>a.work.filter(p=>p.stage==="skill" && p.state==="done" && p.artifact && p.parent!==v.work &&
-      a.receipts.some(r=>r.work===p.id && r.status==="reused" && r.ref===source) &&
-      a.views.some(x=>x.work===p.parent && eligible(a,x) && adopted(x,p.id)) &&
-      ledger.read<{dataset_hash:string}>(p.artifact!).dataset_hash!==sample.dataset_hash));
-    if(!prior.length)continue;
-    const inputs=w.snapshot?ledger.read<Observation>(w.snapshot):obs;
-    const rows=inputs.instruments.filter(i=>!w.context?.products.length || w.context.products.includes(i.product.id));
-    const bars=rows.flatMap(i=>i.data.bars??[]);
-    if(!bars.length)continue;
-    const market=[...new Set(rows.map(i=>i.product.market))].sort().join("/");
+      a.receipts.some(r=>r.work===p.id && r.status==="reused" && r.ref===source && r.result===p.artifact) &&
+      a.views.some(x=>x.work===p.parent && x.at<v.at && eligible(a,x) && adopted(x,p.id))))
+      .map(p=>skillSample(ledger,p)).filter(p=>!!p && p.hash!==sample.hash && p.to<=sample.from &&
+        p.market===market && p.interval===period).sort((a,b)=>b!.to-a!.to)[0];
+    if(!prior)continue;
     const boundary="Revalidate on field, unit, code or environment changes.";
-    result.push({text:market+" · "+inputs.scope.interval+"s · skill version "+skill.source.slice(0,12)+
+    result.push({text:market+" · "+period+"s · skill version "+skill.source.slice(0,12)+
       " ran on distinct datasets and was adopted. Required fields "+skill.inputs.requiredFields.join(", ")+
-      ". Data through "+new Date(Math.max(...bars.map(b=>b.close_at))*1000).toISOString()+". Computational evidence only. Profitability unknown. "+boundary,
+      ". Data through "+new Date(sample.to*1000).toISOString()+". Computational evidence only. Profitability unknown. "+boundary,
       evidence:{domain:"shared",layer:"LONG_TERM",method:hash([skill.source,skill.runtime,skill.signature]),work:v.work,
-        market,interval:inputs.scope.interval,boundary,sources:[skill.work,prior[0].id,w.id],
-        window:[Math.min(...bars.map(b=>b.t)),Math.max(...bars.map(b=>b.close_at))]}});
+        market,interval:period,boundary,sources:[skill.work,prior.work,w.id],
+        validationSources:[prior.hash,sample.hash],window:[prior.from,sample.to]}});
   }
   const repeats=m.receipts.filter(r=>r.work===v.work && r.kind==="tool" && r.status==="reused" &&
     r.result && m.work.some(w=>w.parent===v.work && w.id===r.ref && w.state==="done" && w.artifact===r.result));
