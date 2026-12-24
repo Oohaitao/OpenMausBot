@@ -411,7 +411,7 @@ export function canRun(m:Mandate,w:Partial<Work>) {
 export function currentDecision(m:Mandate) {
   return m.views.findLast(v=>{
     const work=m.work.find(w=>w.id===v.work);
-    return !v.scenario && !work?.revisit && !isOneOffQuestion(work);
+    return !v.withdrawn && !v.scenario && !work?.revisit && !isOneOffQuestion(work);
   });
 }
 export type Delivery = { view: string; state: string; id: string; at: number; channel: Topic; message?: number };

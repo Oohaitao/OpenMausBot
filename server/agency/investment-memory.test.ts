@@ -61,6 +61,46 @@ it("keeps a later refutation on the reviewed hypothesis without counting it twic
   } finally {rmSync(root,{recursive:true,force:true});}
 });
 
+it("continues a topic across a restart and model change, preserving the author without reissuing the original work",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-handover-"));
+  try{
+    const {ledger,m,w,obs}=fixture(root);
+    Object.assign(w,{state:"done",once:false,topic:"flow"});
+    const topic={id:"flow",version:2,owner:"i",status:"waiting",asset:"CRYPTO/BTC",work:w.id,
+      question:"Check the cause of the OI change",condition:"New trade evidence",refs:[],updated:at,reason:"Ambiguous volume"};
+    m.topics=[topic as never];
+    m.views.push({id:"v",at:at-1,revision:1,work:w.id,uses:[],claim:"The cause remains unknown.",
+      subjects:[{id:"flow",version:2,work:w.id,owner:"i"}]} as unknown as Report);
+    m.receipts.push({work:w.id,id:"origin",kind:"model",status:"received",at:at-1,action:"负责人判断",
+      model:{model:"first",instanceId:"source"},actualModel:"provider-one"});
+    m.work.push({...w,id:"study",stage:"program",parent:w.id,at:at-2,finished:at-1,artifact:ledger.artifact({sample:12})});
+    m.revisions.push({...m.revisions[0],version:2});
+    m.work.push({id:"future",event:"scan",revision:2,task:"Check the evidence",at,state:"running",topic:"flow",snapshot:w.snapshot});
+    ledger.save(m);
+    const reopened=newLedger(root),current=reopened.get("m")!,next=current.work.at(-1)!;
+    const read=vi.fn(async(_bot:string)=>({status:"ready",used:15,items:[{ref:"self-1",text:"Verify timing.",source:"chat/1"}]}));
+    const infer=vi.fn(async(_bot:string,_model:unknown,request:{messages:{content:string}[]})=>{
+      const packet=JSON.parse(request.messages.at(-1)!.content);
+      expect(packet.handover.sources[0]).toMatchObject({view:"v",owner:"i",selected:"first",actual:"provider-one",receipt:"origin"});
+      expect(packet.identity.botId).toBe("i");
+      expect(packet.topics[0]).toMatchObject({id:"flow",version:2,condition:topic.condition});
+      expect(packet.history[0]).toMatchObject({source:"study",author:{owner:"i",receipt:"origin"}});
+      expect(packet.shown["self-1"].source).toBe("chat/1");
+      expect(packet.efficiency).toBeUndefined();
+      return {text:"{}",actualModel:"provider-two"};
+    });
+    const host={identity:()=>({botId:"i",version:"one",soul:"Keep evidence."}),experiences:{read,visible:()=>true},
+      defaults:()=>undefined,agents:()=>[{id:"i",model:{model:"second",instanceId:"new"}}],cli:()=>[],infer} as unknown as Host;
+    const kb=knowledgeBase(reopened,{configured:false} as never,host);
+    const {packets}=await import("./packet.ts"),{researchJobs}=await import("./research-jobs.ts");
+    await packets(reopened,host,kb,researchJobs(reopened,host,kb)).ask(current,next,obs);
+    expect(infer).toHaveBeenCalledOnce();
+    expect(read.mock.calls[0]?.[0]).toEqual("i");
+    expect(current.receipts.filter(r=>r.kind==="model").map(r=>r.actualModel)).toEqual(["provider-one","provider-two"]);
+    expect(current.work[0].state).toBe("done");
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 it("shares private corrections with the next agency request, excluding group destinations",async()=>{
   const root=mkdtempSync(join(tmpdir(),"omb-subject-"));
   try{

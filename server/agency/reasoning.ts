@@ -269,7 +269,7 @@ export function focusEvidence(m:Mandate,w:Work,obs:Observation,shown:Record<stri
 export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError?:string) {
   const p = current(m).profile, v = w.revisit?undefined:latest(m);
   const sideQuestions=new Set(m.work.filter(a=>a.once && a.trigger==="ask").map(a=>a.question));
-  const original=w.original?m.views.find(x=>x.id===w.original):undefined;
+  const original=w.original?m.views.find(x=>x.id===w.original && !x.withdrawn):undefined;
   const {topic,candidates}=topicFocus(m,w,obs);
   const focus=new Set([w.question,topic?.questionId,...w.alsoTriggered?.map(t=>t.question)??[],...w.anchors??[]]);
   const questions=m.questions.filter(q=>q.id===w.question || !w.revisit && !w.once && !q.disposition && !sideQuestions.has(q.id));

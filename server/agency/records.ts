@@ -3,18 +3,29 @@ import { riskLabel, type Mandate } from "../../shared/agency.ts";
 import { current,topicFocus } from "./ledger.ts";
 import type {Observation,Work} from "../../shared/agency.ts";
 
+// A result belongs to its recorded owner and model. Missing identity is not evidence for the current route.
+export function workAuthor(m:Mandate, work:string) {
+  const source=m.work.find(w=>w.id===work);
+  if(!source)return;
+  const owner=m.revisions.find(v=>v.version===source.revision)?.profile.agent;
+  const call=m.receipts.findLast(r=>r.work===work && r.kind==="model" && r.status==="received" && r.trigger!=="intake");
+  return {owner,revision:source.revision,receipt:call?.id,instance:call?.model?.instanceId,selected:call?.model?.model,actual:call?.actualModel};
+}
+
 // Cross-turn continuity comes from receipts, not a provider session or the latest conversation.
 export function researchTrail(m:Mandate,w:Work,obs:Observation){
   if(w.once || w.scenario || w.revisit)return;
   const {topic}=topicFocus(m,w,obs);
   if(!topic)return;
-  const parents=new Set(m.views.filter(v=>!v.withdrawn && !v.scenario && v.revision===w.revision &&
+  const samePool=new Set(m.revisions.filter(r=>r.profile.market?.pool===obs.scope.pool).map(r=>r.version));
+  const parents=new Set(m.views.filter(v=>!v.withdrawn && !v.scenario && samePool.has(v.revision) &&
     v.subjects?.some(t=>t.id===topic.id) && v.at<=obs.as_of*1000+999).map(v=>v.work));
   for(const a of m.work)if(a.topic===topic.id && !a.stage && !a.once && !a.revisit && !a.scenario &&
-    a.revision===w.revision && a.state==="done" && !m.views.some(v=>v.work===a.id && v.withdrawn))parents.add(a.id);
+    samePool.has(a.revision) && a.state==="done" && !m.views.some(v=>v.work===a.id && v.withdrawn))parents.add(a.id);
   const rows=m.work.filter(a=>a.parent && parents.has(a.parent) && a.state==="done" && a.artifact &&
     (a.finished??a.at)<=obs.as_of*1000+999 && ["fields","research","program","skill"].includes(a.stage??""));
   return rows.slice(-4).map(a=>({ref:"history/"+a.id,source:a.id,stage:a.stage,at:a.finished??a.at,
+    author:workAuthor(m,a.parent!),
     version:m.views.find(v=>v.work===a.parent)?.subjects?.find(t=>t.id===topic.id)?.version,
     question:a.task.slice(0,120)}));
 }

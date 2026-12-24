@@ -5,7 +5,7 @@ import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
 import { workAttention } from "./continuity.ts";
-import { methodCandidates,researchTrail } from "./records.ts";
+import { methodCandidates,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
@@ -338,7 +338,18 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     delete w.retryAfter;
     w.override??=structuredClone(selection);
     const identity=host.identity?.(agent.id);
-    const packet={...context,identity:identity && {botId:identity.botId,version:identity.version},efficiency:obs?efficiencyAdvice(m,w):undefined};
+    const handover=[context.prior,context.cited].flatMap(entry=>{
+      if(!entry)return [];
+      const view=m.views.find(v=>v.id===entry.id && !v.withdrawn);
+      const author=view && workAuthor(m,view.work);
+      if(!author || author.owner===agent.id && author.instance===selection.instanceId && author.selected===selection.model &&
+         (!author.actual || author.actual===selection.model))return [];
+      return [{view:entry.id,...author}];
+    });
+    const packet={...context,identity:identity && {botId:identity.botId,version:identity.version},
+      handover:handover.length?{sources:handover,selected:selection.model,
+        boundary:"Continue the recorded work. Attribute prior evidence to its author. Recheck capability on this route."}:undefined,
+      efficiency:obs?efficiencyAdvice(m,w):undefined};
     const style=p.style??saved?.style??"aggressive";
     const guide=instructions+(obs?investmentGuide+"\n本人投资风格 · "+styleGuide[style]:lifeGuide)+soulSystemPrompt(identity?.soul??"");
     const request={model:selection.model,actionStep:true,responseSchema:{},outputReserveTokens:6000,tools,
