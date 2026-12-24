@@ -31,6 +31,17 @@ function fixture(reply: (name: string, args: Record<string, unknown>) => unknown
 }
 afterEach(() => vi.unstubAllGlobals());
 describe("GBrain native long memory contract", () => {
+  it("asks GBrain to rank each owned entity before the limit and rejects other visibility or owners",async()=>{
+    const entities=["openmausbot-self-a-0","openmausbot-self-a-1"];
+    const {memory,calls}=fixture((_,args)=>({structuredContent:{facts:[
+      {source_id:"default",id:1,entity_slug:"openmausbot-self-b-0",visibility:"private",fact:"Other."},
+      {source_id:"default",id:2,entity_slug:args.entity,visibility:"world",fact:"Shared."},
+      {source_id:"default",id:3,entity_slug:args.entity,visibility:"private",fact:"Question.",relevance:args.entity===entities[1]?0.9:0.3},
+    ]}}));
+    const hits=await memory.personalMatches("什么原因",new Set(entities));
+    expect(calls.map(c=>c.args.entity)).toEqual(entities);
+    expect(hits.map(hit=>[hit.entity,hit.id])).toEqual([[entities[1],"3"],[entities[0],"3"]]);
+  });
   it("creates only scope metadata for absent entities and respects a purge tombstone",async()=>{
     const {memory,calls}=fixture((name,args)=>name==="get_page"?{isError:true,structuredContent:{code:"page_not_found"}}:
       name==="put_page"?{structuredContent:args.slug==="openmausbot-self-other"?

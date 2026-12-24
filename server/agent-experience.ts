@@ -291,21 +291,22 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       experienceWindows(e.at,opts.zone??"Asia/Singapore").includes(opts.window))) && ((e.at<=until && (e.confirmedAt??e.at)<=until) ||
       (opts.liveCorrections && e.kind==="correction")) && visible(bot,e.ref) && (!opts.refs || opts.refs.includes(e.ref) || e.anchor && opts.refs.includes(e.source)))
       .sort((a,b)=>b.at-a.at);
-    const related=new Set<string>();
+    const related=new Map<string,number>();
     const preferred=opts.refs || opts.window?rows:[...rows.filter(e=>e.kind==="correction"),
       ...rows.toSorted((a,b)=>personalRetention(b,until)-personalRetention(a,until)).slice(0,20),...rows.slice(0,20)];
     const alreadyWeighted=new Set<string>();
     let semanticGap=false;
     // For older experiences use GBrain's semantic ranking. Only resolve IDs owned by this subject.
     // A short English history can already contain a faded incident relevant to a Chinese question.
-    const needsSearch=rows.length>20 || rows.some(e=>personalRetention(e,until)<1/8);
+    const needsSearch=rows.length>0 && (/\p{Script=Han}/u.test(opts.query??"") ||
+      rows.length>20 || rows.some(e=>personalRetention(e,until)<1/8));
     if(!opts.refs && !opts.window && opts.query && needsSearch && client.personalMatches){
       const entities=new Set(rows.map(e=>e.entity));
       const earlier=await bounded(client.personalMatches(opts.query,entities)).catch(()=>{semanticGap=true;return []});
       for(const hit of earlier){
         const local=rows.find(e=>e.remote===hit.id && e.entity===hit.entity);
         if(local){
-          related.add(local.ref);
+          related.set(local.ref,1+(hit.score??0));
           if(hit.weighted)alreadyWeighted.add(local.ref);
           if(!preferred.includes(local))preferred.push(local);
         }
@@ -334,7 +335,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       if(!text)return [];
       const terms=new Set(text.toLowerCase().match(/[a-z0-9_]{3,}/g)??[]);
       const overlap=[...words].filter(w=>terms.has(w)).length;
-      const relevance=Number(related.has(e.ref))+overlap;
+      const relevance=(related.get(e.ref)??0)+overlap;
       const retention=alreadyWeighted.has(e.ref)?1:personalRetention(e,until);
       // An explicit reference always retrieves its original. Similar incidents can resurface at any age.
       const quiet=!opts.refs && !opts.window && !relevance && retention<1/8;
@@ -344,7 +345,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     for(const {e,text} of matches.filter(item=>!item.quiet).sort((a,b)=>Number(b.e.kind==="correction")-Number(a.e.kind==="correction") ||
       b.score-a.score || b.e.at-a.e.at)){
       const {ref,kind,source,at,parents,window}=e;
-      if(!opts.refs && (covered.has(ref) || parents?.some(p=>covered.has(p))))continue;
+      if(!opts.refs && (covered.has(ref) || parents?.length && parents.every(p=>covered.has(p))))continue;
       const links=e.links?.filter(link=>visible(bot,link.ref) && book(bot).some(r=>r.ref===link.ref && r.hash===link.version));
       const receipts=e.validations?.filter(proof=>proof.at<=until).map(proof=>proof.receipt)??[];
       const item:Episode={ref,kind,source,at,parents,window,text,version:e.hash,confirmedAt:e.confirmedAt,reviewAt:e.reviewAt,

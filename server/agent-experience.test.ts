@@ -69,7 +69,7 @@ it("reopens only the exact cited words for this subject and propagates a lost or
     const work=await history.add("a",{...entry,source:owner,quote:"Check volume.",text:"Verify volume."});
     expect(work?.status).toBe("committed");
     const method=await history.add("a",{kind:"revision",source:"work/w/view/d/v1/job",at,text:"Check raw evidence."});
-    const digest=await history.add("a",{kind:"summary",source:"day/1",at,text:"Review methodology.",parents:[chat!.ref,method!.ref]});
+    const digest=await history.add("a",{kind:"summary",source:"day/1",at:at+10,text:"Review methodology.",parents:[chat!.ref,method!.ref]});
     const from=async(bot:string,ref:string)=>(await open().read(bot,1200,{refs:[ref]})).items;
     expect((await from("a",source))[0]?.original).toEqual({speaker:"owner",quote:"Use  separate\nwindows."});
     expect((await from("a",owner))[0]?.original).toEqual({speaker:"owner",quote:"Check volume."});
@@ -78,6 +78,9 @@ it("reopens only the exact cited words for this subject and propagates a lost or
     expect(await from("b",source)).toEqual([]);
     expect(await history.add("a",{...entry,source:source+"2",quote:"Invented."})).toBeUndefined();
     expect(open().visible("a",digest!.ref)).toBe(true);
+    const combined=await open().read("a",1200,{query:"methodology"});
+    expect(combined.items.map(i=>i.ref)).toContain(chat!.ref);
+    expect(combined.items.map(i=>i.ref)).toContain(digest!.ref);
     const guidance=await open().workGuidance("a",600);
     expect(guidance.text).toContain("Compare disjoint intervals.");
     expect(guidance.text).not.toMatch(/private\/t|Check raw evidence|Review methodology|Verify volume|Use  separate/);
@@ -233,6 +236,10 @@ it("recovers a faded English incident for a Chinese question in a short history 
     expect((await history.read("one",700,{cutoff})).items).toHaveLength(0);
     expect(matches).not.toHaveBeenCalled();
     const query="上次新闻镜像漏采是怎么发现的？";
+    const recent=await history.read("one",700,{query});
+    expect(recent.items[0]?.ref).toBe(incident!.ref);
+    expect(matches).toHaveBeenCalledOnce();
+    matches.mockClear();
     const result=await history.read("one",700,{cutoff,query});
     expect(result.items.map(item=>item.ref)).toEqual([incident!.ref]);
     expect(matches).toHaveBeenCalledOnce();

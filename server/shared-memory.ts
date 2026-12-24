@@ -360,14 +360,20 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     },
     // Private episodes must never pass through the general knowledge API, even on an exact entity lookup.
     async personalMatches(query:string,entities:Set<string>){
-      const result=record.parse(await call("recall",{question:query,limit:20,include_meta:true}));
-      if(result.facts_degraded)throw new Error("gbrain_inventory_degraded");
-      return z.array(record).parse(result.facts).filter(r=>r.visibility==="private" &&
-        typeof r.entity_slug==="string" && personalEntity(r.entity_slug) && entities.has(r.entity_slug))
-        .flatMap(r=>{
+      // GBrain applies entity before ranking. The private flag is checked again on the exact fact.
+      const batches=await Promise.all([...entities].map(async entity=>{
+        if(!personalEntity(entity))throw new Error("invalid_subject");
+        const result=record.parse(await call("recall",{question:query,entity,limit:20,include_meta:true}));
+        if(result.facts_degraded)throw new Error("gbrain_inventory_degraded");
+        return z.array(record).parse(result.facts).flatMap(r=>{
+          if(r.visibility!=="private" || r.entity_slug!==entity)return [];
           const item=hit(r,"fact");
-          return item?[{entity:item.entity,id:item.id,weighted:typeof r.confidence_factor==="number"}]:[];
+          if(!item?.id)return [];
+          const score=typeof r.rank_score==="number"?r.rank_score:item.relevance??0;
+          return [{entity,id:item.id,score,weighted:typeof r.confidence_factor==="number"}];
         });
+      }));
+      return batches.flat().sort((a,b)=>b.score-a.score).slice(0,20);
     },
     async personalFacts(entity:string) {
       if(!personalEntity(entity))throw new Error("invalid_subject");
