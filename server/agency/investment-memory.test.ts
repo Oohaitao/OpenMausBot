@@ -128,6 +128,51 @@ it("resolves an author's closed evidence after restart without creating work or 
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+it("brings a used counterexample back only with its settled consequence, for its author",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-application-"));
+  try{
+    const {ledger,m,w,obs}=fixture(root);
+    const due=obs.as_of*1000,ref="work/check/view/counter/v1/first";
+    Object.assign(w,{state:"done",once:false,context:obs.scope,feedbackRef:ref});
+    const observed=(evidence:string,assessedAt:number)=>({status:"MARKET_ONLY",assessedAt,evidence,baseline:"close",findings:[]});
+    const previous={id:"first",work:"hypothesis",at:due-5000,revision:1,uses:[],claim:"Initial premise",
+      outcome:observed("before",due-4000)} as unknown as Report;
+    const counter={...previous,id:"counter",work:"check",at:due-3000,outcome:undefined,
+      assessments:[{ref:"first",result:"refuted" as const,refs:["price"],reason:"No follow-through."}]};
+    const applied={...previous,id:"applied",work:w.id,at:due-2000,claim:"Separate trigger from persistence.",
+      uses:[{ref,use:"adopt" as const,reason:"Test persistence separately."}],outcome:observed("after",due)};
+    const next={...w,id:"follow",feedbackRef:undefined,state:"running" as const};
+    m.work.push({...w,id:"hypothesis",feedbackRef:undefined},{...w,id:"check",feedbackRef:undefined},next);
+    m.views.push(previous,counter,applied);
+    m.questions.push({id:"due",event:"outcome:applied",view:"applied",at:due,text:"Review"});
+    const packetsSeen:{reviewResult:{application?:unknown}}[]=[];
+    const host={experiences:{read:async()=>({items:[],used:0,status:"ready"})},defaults:()=>undefined,
+      agents:()=>[{id:"i",model:{model:"test",instanceId:"local"}}],cli:()=>[],
+      infer:async(_bot:string,_model:unknown,request:{messages:{content:string}[]})=>{
+        packetsSeen.push(JSON.parse(request.messages.at(-1)!.content).shown);
+        return {text:"{}"};
+      }} as unknown as Host;
+    const kb=knowledgeBase(ledger,{configured:false} as never,host);
+    const {packets}=await import("./packet.ts"),{researchJobs}=await import("./research-jobs.ts");
+    const ask=packets(ledger,host,kb,researchJobs(ledger,host,kb)).ask;
+    await ask(m,next,obs);
+    expect(packetsSeen[0].reviewResult.application).toMatchObject({source:ref,use:"adopt",reason:"Test persistence separately.",evidence:"before"});
+    next.replyTo={account:1,chat:-1,title:"group"};
+    await ask(m,next,obs);
+    expect(packetsSeen[1].reviewResult.application).toBeUndefined();
+    delete next.replyTo;
+    const check={...applied,id:"checked",work:next.id,at:due+2000,outcome:undefined,
+      assessments:[{ref:"due",result:"inconclusive" as const,refs:["reviewResult"],reason:"No causal estimate."}]};
+    m.views.push(check);Object.assign(next,{state:"done"});
+    const trace=()=>personalDecision([m],"i","follow/view/checked/v1/due");
+    expect(trace()?.review).toMatchObject({decision:"applied",application:{source:ref,use:"adopt"}});
+    expect(trace()?.outcome?.evidence).toBe("after");
+    previous.withdrawn=due+3000;
+    expect(trace()?.review).not.toHaveProperty("application");
+    expect(personalDecision([m],"another","follow/view/checked/v1/due")).toBeUndefined();
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 it("continues a topic across a restart and model change, preserving the author without reissuing the original work",async()=>{
   const root=mkdtempSync(join(tmpdir(),"omb-handover-"));
   try{

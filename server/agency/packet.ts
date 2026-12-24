@@ -4,7 +4,7 @@ import type { ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
-import { authoredDecision, priorCounterexample, workAttention } from "./continuity.ts";
+import { appliedFeedback, authoredDecision, priorCounterexample, workAttention } from "./continuity.ts";
 import { methodCandidates,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
@@ -251,6 +251,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         outcome:review?undefined:v.outcome,corrections:v.corrections?.filter(c=>obs && c.at<=obs.as_of).map(c=>ledger.read(c.evidence))};
       if(review)shown.reviewResult={question:q.id,decisionAt:v.at,outcome:v.outcome,signal:v.signalReview,
         author:workAuthor(m,v.work),
+        application:privateContext && obs && !w.once?appliedFeedback(m,p.agent,v,obs.as_of*1000):undefined,
         ownFeedback:privateContext && !w.once && !!v.outcome?.evidence && authoredDecision(m,p.agent,v) || undefined,
         originalSubjects:v.subjects?.map(s=>{
           const old=m.topicHistory?.findLast(t=>t.work===s.work && s.id===t.id && t.version===s.version);

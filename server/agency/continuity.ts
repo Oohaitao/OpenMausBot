@@ -94,6 +94,35 @@ export function authoredDecision(m:Mandate,bot:string,view:Report) {
     work?.state==="done" && !work.once && !work.revisit && !work.scenario;
 }
 
+function assessmentEvidence(m:Mandate,bot:string,view:Report,ref?:string){
+  const assessment=view.assessments?.find(a=>a.ref===ref);
+  if(!assessment)return;
+  const id=m.questions.find(q=>q.id===ref)?.view??ref;
+  const prior=m.views.find(v=>v.id===id && v.at<view.at && authoredDecision(m,bot,v));
+  if(prior)return {assessment,prior};
+}
+
+// A later settled decision can test how the author used a counterexample. A citation alone cannot.
+export function appliedFeedback(m:Mandate,bot:string,view:Report,cutoff:number){
+  if(!authoredDecision(m,bot,view) || view.outcome?.status!=="MARKET_ONLY" || !view.outcome.evidence ||
+    view.outcome.assessedAt>cutoff || view.outcome.assessedAt<=view.at || view.corrections?.some(c=>c.effect!=="same"))return;
+  const source=m.work.find(w=>w.id===view.work)?.feedbackRef;
+  if(!source)return;
+  const use=view.uses.find(u=>u.ref===source && u.use!=="cite" && u.reason.trim());
+  if(!use)return;
+  const [prefix,work,kind,id,version,ref,...extra]=source.split("/");
+  if(prefix!=="work" || kind!=="view" || extra.length || !ref)return;
+  const counter=m.views.find(v=>v.id===id && v.work===work && "v"+v.revision===version && v.at<view.at);
+  if(!counter || !authoredDecision(m,bot,counter))return;
+  const proof=assessmentEvidence(m,bot,counter,ref);
+  if(!proof || proof.assessment.result!=="refuted")return;
+  const {prior}=proof;
+  if(prior.outcome?.status!=="MARKET_ONLY" || !prior.outcome.evidence || prior.outcome.assessedAt>counter.at ||
+    prior.corrections?.some(c=>c.at*1000>counter.at && c.effect!=="same"))return;
+  return {source,use:use.use,reason:use.reason,earlier:prior.id,evidence:prior.outcome.evidence,
+    counterexample:proof.assessment.reason};
+}
+
 export function personalDecision(list:Mandate[],bot:string,ref:string) {
   const [work,kind,viewId,version,origin,...extra]=ref.split("/");
   if(!work || extra.length || (kind!==undefined && (kind!=="view" || !origin)))return;
@@ -102,15 +131,16 @@ export function personalDecision(list:Mandate[],bot:string,ref:string) {
     if(!view || !authoredDecision(m,bot,view))continue;
     const child=origin && m.work.find(w=>w.parent===work && w.id===origin && w.state==="done" &&
       w.revision===view.revision && w.artifact && ["program","research","skill","intelligence"].includes(w.stage??""));
-    const review=view.assessments?.find(a=>a.ref===origin);
-    const priorId=review && (m.questions.find(q=>q.id===origin)?.view??origin);
-    const prior=priorId && m.views.find(v=>v.id===priorId && authoredDecision(m,bot,v));
+    const resolved=assessmentEvidence(m,bot,view,origin);
+    const prior=resolved?.prior;
     if(kind && !child && !prior)return;
     const result=prior || view;
+    const application=prior && appliedFeedback(m,bot,prior,view.at);
     return {mandate:m.id,work,decision:view.id,revision:view.revision,at:view.at,author:bot,
       evidenceOnly:true,claim:view.claim,counter:view.counter,change:view.change,invalidation:view.invalidation,
       method:child && {id:child.id,stage:child.stage,receipt:child.artifact},
-      review:prior?{decision:prior.id,claim:prior.claim,assessment:review}:undefined,
+      review:prior?{decision:prior.id,claim:prior.claim,assessment:resolved.assessment,
+        ...application && {application}}:undefined,
       outcome:result.outcome,
       corrections:[...new Set([view,result])].flatMap(v=>v.corrections??[]),
       subjects:result.subjects?.map(s=>({id:s.id,version:s.version}))};

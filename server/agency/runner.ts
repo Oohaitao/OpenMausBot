@@ -5,7 +5,7 @@ import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts"
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
-import { authoredDecision, priorCounterexample, reviewOpportunity } from "./continuity.ts";
+import { appliedFeedback, authoredDecision, priorCounterexample, reviewOpportunity } from "./continuity.ts";
 import { cancelActive, current, enqueue, id, latest, question, receipt, topicFocus, type Ledger } from "./ledger.ts";
 import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
@@ -36,7 +36,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     return w?.override ?? (saved?.agent===p.agent?saved.model:undefined) ?? agent?.model;
   }
 
-  async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>) {
+  async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>,applicationQuestion?:string) {
     const action=decision.action;
     checkRefs(decision.uses.map(item=>item.ref),known);
     for(const u of decision.uses)if((w.experienceRefs?.includes(u.ref) || w.recall?.items.some(i=>i.ref===u.ref)) && (u.use==="cite" || !u.reason.trim()))
@@ -173,7 +173,14 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       });
       const earlier=w.feedbackRef && change.refs.includes(w.feedbackRef)?priorCounterexample(m,w,obs):undefined;
       const earlierRef=earlier && !capitalGap(earlier.prior) && !capitalGap(earlier.view)?earlier.ref:undefined;
-      const source=refuted?.ref??earlierRef??change.refs.find(ref=>m.work.some(job=>job.parent===w.id && job.id===ref &&
+      const applied=decision.assessments?.find(assessment=>{
+        if(!applicationQuestion || assessment.ref!==applicationQuestion || !change.refs.includes(assessment.ref) ||
+           !assessment.refs.includes("reviewResult") || !change.reason || !change.invalidIf)return false;
+        const id=m.questions.find(q=>q.id===assessment.ref)?.view;
+        const prior=m.views.find(v=>v.id===id);
+        return prior && !capitalGap(prior) && !!appliedFeedback(m,p.agent,prior,obs.as_of*1000);
+      });
+      const source=refuted?.ref??earlierRef??applied?.ref??change.refs.find(ref=>m.work.some(job=>job.parent===w.id && job.id===ref &&
         job.state==="done" && job.artifact && ["research","skill","program","intelligence"].includes(job.stage??"")));
       // Keep the original assessment and its account details in the report. Only a scoped lesson goes into the subject.
       const text=["Previous view: "+change.before,"Revised view: "+change.after,
@@ -229,7 +236,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         w.state="ready";
       } else if(action.kind==="report"){
         w.savedReport=report;
-        await finish(m,w,action,obs,known);
+        const review=shown.reviewResult as {question?:string;application?:unknown}|undefined;
+        await finish(m,w,action,obs,known,review?.application?review.question:undefined);
         delete w.savedReport;
       } else if(action.kind==="repair") {
         if(!allowRepair)throw new Error("本次范围不支持正式修复");
