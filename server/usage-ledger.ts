@@ -22,6 +22,10 @@ export type UsageTrigger =
   | { kind: "helper"; botId?: string; job?: string; email?: string };
 
 export interface UsageRow {
+  /** The exact standing instructions used at dispatch. Never store their text in usage statistics. */
+  identityVersion?:string;
+  identityScope?:"private"|"task"|"room"|"professional"|"mandate";
+  actualModel?:string;
   investment?: import("./agency/host.ts").Attribution;
   at: string;
   botId: string;

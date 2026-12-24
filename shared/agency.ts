@@ -357,6 +357,7 @@ export type Receipt = {
   ref?: string;
   model?: ModelSelection;
   actualModel?: string;
+  identityVersion?:string;
   usage?: { input: number; output: number; cachedInput?: number; reasoning?:number; cacheWrite?:number };
   retry?:{failures:number;after:number;trippedAt?:number};
   usageStatus?: string;

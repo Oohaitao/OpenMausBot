@@ -111,11 +111,12 @@ export function investmentRuntime(deps:Runtime) {
       if (!bot || !instance?.professionalInference || !investmentApi(bot,selection))
         return {text:"",error:"inference_api_unavailable"};
       deps.checkBudget();
+      const identityVersion=standingIdentity(bot).version;
       const start=Date.now();
       const result=await instance.professionalInference(input).catch(error=>({text:"",error:professionalFailure(error)} as import("../professional-task.ts").ProfessionalInferenceResult));
       const metrics=work?.sections;
       const usage=result.usage;
-      deps.bookUsage({botId:agent,botName:bot.name,threadId:work?.thread??bot.threadId,instanceId:selection.instanceId,
+      deps.bookUsage({botId:agent,botName:bot.name,identityVersion,identityScope:"mandate",actualModel:result.actualModel,threadId:work?.thread??bot.threadId,instanceId:selection.instanceId,
         driverKind:instance.driverKind,model:result.actualModel ?? selection.model,input:usage?.input??0,output:usage?.output??0,
         cachedInput:usage?.cachedInput,reasoning:usage?.reasoning,costUsd:null,usageStatus:usage?"complete":"unavailable",
         turnId:work?.receipt,investment:work && {...work,source:"api"},startedAt:new Date(start).toISOString(),endedAt:new Date().toISOString(),

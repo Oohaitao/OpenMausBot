@@ -322,7 +322,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       recall:bytes({items:memories,memory:packet.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
     const r=receipt(m,w,{kind:"model",action:w.correction?"负责人自纠 "+w.correction.attempt+"/2":"负责人判断",
       ref:w.correction?.original,status:"requested",source:"api",trigger:triggerOf(w),sections,
-      model:structuredClone(selection),input:ledger.artifact(request)});
+      model:structuredClone(selection),identityVersion:identity?.version,input:ledger.artifact(request)});
     delete w.activeRead;
     delete w.correction;
     ledger.save(m);
@@ -370,9 +370,15 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(!row?.input || !row.result || row.id!==w.savedReport || row.status!=="received")throw new Error("无法核对原始答复");
     const request=ledger.read<{messages:{content:string}[]}>(row.input);
     const packet=JSON.parse(request.messages.at(-1)!.content) as {
+      identity?:{botId:string;version:string};
       available:string[];shown:Fields;topics?:ResearchTopic[];triggered?:Work["hit"];pending:{id:string}[];results:{ref:string;id?:string}[];
       prior?:{id:string};cited?:{id:string};capabilities?:{repair:boolean}
     };
+    if(packet.identity && host.identity){
+      const currentIdentity=host.identity(current(m).profile.agent);
+      if(packet.identity.botId!==currentIdentity?.botId || packet.identity.version!==currentIdentity.version)
+        throw new AnswerIssue("reference","负责人身份或职责已更新，请用最新身份与原件继续。");
+    }
     const shown={...packet.shown};
     // 升级前的普通行情命中展示在顶层 triggered，仍以当时发送的原件为准。
     if(packet.triggered)shown[shown.trigger?"marketHit":"trigger"]=packet.triggered;

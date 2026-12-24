@@ -2164,7 +2164,8 @@ function settleDirectFollowup(generation: string | undefined, outcome: DirectTur
 // A running conversation keeps its exact bot settings: another thread or a changed default must not retarget its tools.
 const directTurnBots = new Map<string, BotRecord>();
 const ownedRequestMessageId = (threadId: string, turnId?: string): string | undefined => { const owner = directRequestOwners.get(threadId); return owner?.messageId && !owner.stopped && owner.generation === directTurnGenerationByThread.get(threadId) && owner.turnId && (!turnId || turnId === owner.turnId) ? owner.messageId : undefined; };
-const turnPromptBytes = new Map<string, NonNullable<UsageRow["promptBytes"]>>();
+const turnPromptBytes = new Map<string, NonNullable<UsageRow["promptBytes"]> &
+  Pick<UsageRow,"identityVersion"|"identityScope">>();
 let providerFleetReloading = false;
 const turnResources = new TurnResources(); engineMemory.useTurnOrder(createTurnOrder({ turn: (threadId) => directRequestOwners.get(threadId), unattended: (threadId) => isUnattended(store.botByThread(threadId)?.id, threadId), running: (threadId) => coordinator.runningIn(threadId), roomLine: (threadId) => [...(groupTurnOperations.get(store.groupByThread(threadId)?.id ?? "") ?? [])].some((operation) => operation.threadId === threadId && operation.requestMessageId !== undefined) })); const waitWords = createWaitWords({ language: (threadId) => threadLanguage(threadId), starter: () => cloudPlanTier.starter(), held: (threadId, why) => { coordinator.held(threadId, why); perf.noteHeld(threadId, heldKind(why)); }, changed: () => broadcast({ kind: "config", ...configStatus() }) }); engineMemory.useWaits(waitWords);
 const sharedComputerControl = new SharedComputerControl(turnResources, (owner) => store.botByThread(owner.threadId)?.name);
@@ -6980,7 +6981,7 @@ bus.subscribe((event: RuntimeEvent) => {
           input: tokens?.input ?? 0,
           output: tokens?.output ?? 0,
           ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}),
-          ...(promptBytes ? { promptBytes } : {}),
+          ...(promptBytes ? { promptBytes,identityVersion:promptBytes.identityVersion,identityScope:promptBytes.identityScope } : {}),
           costUsd: event.cost ?? null,
           trigger: routineRun
             ? { kind: "routine", routineId: routineRun.routineId, label: routineRun.routineName, runId: routineRun.id }
@@ -7043,7 +7044,7 @@ bus.subscribe((event: RuntimeEvent) => {
           input: tokens?.input ?? 0,
           output: tokens?.output ?? 0,
           ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}),
-          ...(promptBytes ? { promptBytes } : {}),
+          ...(promptBytes ? { promptBytes,identityVersion:promptBytes.identityVersion,identityScope:promptBytes.identityScope } : {}),
           costUsd: event.cost ?? null,
           trigger: routineRun
             ? { kind: "routine", routineId: routineRun.routineId, label: routineRun.routineName, runId: routineRun.id }
@@ -8555,10 +8556,12 @@ async function beginTurn(
       const lean = personal && !automated && !coordinationNode && !tagged.length;
       const compactGuidance = lean || (personal && coordinationNode?.origin?.kind === "user" &&
         !coordinationNode.groupId && !opts?.automationSource && !opts?.unattended);
-      const selfContext=!apiFenced && !confined && !guestConfined && !professional && !opts?.peerAsk &&
-        !coordinationNode?.parentId && privateOwner(bot.id,threadId) ?
+      const privateConversation=!apiFenced && !confined && !guestConfined && !professional && !opts?.peerAsk &&
+        !coordinationNode?.parentId && privateOwner(bot.id,threadId);
+      const selfContext=privateConversation ?
         await personalContext(bot.id,threadId,text,dispatchClaimId) : "";
-      const identity=standingIdentity(store.bot(bot.id)??bot);
+      const dispatchBot=store.bot(bot.id)??bot;
+      const identity=standingIdentity(dispatchBot);
       setup.lap("sync"); const prompt = buildSystemPrompt(persona, identity.soul, [
         { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) }, { id: "long-waits", label: "Waiting on the person", text: teammatePrompts.personBehind(bot.id, threadId) ? teamMessages.longWaits(threadId) : "" },
         { id: "setup", label: "Setup", text: setupSystemPrompt(setupMode, {
@@ -8617,7 +8620,7 @@ async function beginTurn(
         { id: "mentions", label: "Mentions", text: (tagged.length ? `The user named these existing teammates: ${tagged.map(b => `${peerName(b.name)} (${b.id})`).join(", ")}. Use coordinate_bots when their contribution is needed; do not substitute native helper agents for these bots.${commsDepth === 0 && !store.groupByThread(threadId) ? TAGGED_ANSWER_PROMPT : ""}` : "") + placesElsewhere.mentioned(providerText, store.bots, botLink.reaches) },
       ].filter((part) => (apiFenced ? BOT_API_PARTS.has(part.id) : !confined || READ_AND_DRAFT_PARTS.has(part.id))
         && (!nativeResearch || part.id === "webhook")), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, rules: cfg.everyBotRules, pagesOff: (liveBot ?? bot).toolsOff?.includes("pages"), lean: compactGuidance }); setup.lap("prompt");
-      turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile),
+      turnPromptBytes.set(threadId, { identityVersion:identity.version,identityScope:privateConversation?"private":"task",stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile),
         sections: Object.fromEntries(prompt.sections.map(({ id, bytes }) => [id, bytes])) });
       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
       const recalled = nativeResearch || lean ? "" : autoRecallPrompt(bot, threadId, resolvedImages.text, {
@@ -8626,13 +8629,13 @@ async function beginTurn(
         userName: userNameFor(threadId),
       });
       const promptMeasure=turnPromptBytes.get(threadId);
-      if(promptMeasure)promptMeasure.recall=Buffer.byteLength(recalled);
+      if(promptMeasure)promptMeasure.recall=Buffer.byteLength(recalled)+Buffer.byteLength(selfContext);
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }
       runningTurnEngines.set(threadId, instance);
       // Re-decide from the soul actually sent, except on an unattended continuation wake, so a session started under an old soul never survives a soul change by laundering its record.
-      const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
+      const dispatchedConfig = sessionConfig(dispatchBot.soul);
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
       // Before sendTurn: an adapter may emit the whole turn before it resolves.
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
@@ -9748,16 +9751,18 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
     }
     const identity=standingIdentity(bot);
     const role=soulSystemPrompt(identity.soul);
-    const messages=input.messages.map((msg,i)=>i===0 && msg.role==="system"?{...msg,content:msg.content+role}:msg);
+    const messages=input.messages[0]?.role==="system"
+      ? [{...input.messages[0],content:input.messages[0].content+role},...input.messages.slice(1)]
+      : role?[{role:"system" as const,content:role},...input.messages]:input.messages;
     const result = await instance.professionalInference({...input,messages});
     if (sharedEngine && result.limit === "engine") limitClock.noteLimit(selection.instanceId, result.limitResetsAt);
     if (sharedEngine && result.limit === "model") limitTakeover.holdModel(selection, result.limit, result.limitResetsAt);
-    if (result.usage) {
-      store.addTaskUsage(botId, threadId, { ...result.usage, costUsd: null });
-      bookTurnUsage({ botId, botName: bot.name, threadId, instanceId: selection.instanceId,
-        driverKind: instance.driverKind, model: result.actualModel ?? selection.model,
-        ...result.usage, costUsd: null, trigger: { kind: "owner" } });
-    }
+    if (result.usage) store.addTaskUsage(botId, threadId, { ...result.usage, costUsd: null });
+    bookTurnUsage({ botId, botName: bot.name, threadId, instanceId: selection.instanceId,
+      identityVersion:identity.version,identityScope:"professional",actualModel:result.actualModel,
+      driverKind: instance.driverKind, model: result.actualModel ?? selection.model,
+      usageStatus:result.usage?"complete":"unavailable",...(result.usage??{input:0,output:0}),costUsd:null,
+      trigger:turnTriggers.get(threadId)??{kind:"bot",botId} },Boolean(result.usage));
     return result;
   },
   checkSelection: selection => {
@@ -10433,7 +10438,8 @@ async function runClaimedGroupMemberTurn(
   // The start-up probe of this engine is part of setup, and the bridge decision needs the engine's version.
   const engineRead = registry.engineRead(instance.instanceId); if (engineRead) await engineRead; await lendingMemory?.prime(bot.id);
   applyAgentsBridge(threadId, integrations, cfg, bot, turnEngine(instance, providerConfigs(), registry.lastSnapshot(instance.instanceId), cwd));
-  const roomSystem = buildSystemPrompt(system, standingIdentity(store.bot(bot.id)??bot).soul, [
+  const roomIdentity=standingIdentity(store.bot(bot.id)??bot);
+  const roomSystem = buildSystemPrompt(system, roomIdentity.soul, [
     { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) },
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd, { attachFile: Boolean(integrations.agents) && !CLOUD_HOME && !HOSTED_WORKSPACE }) + teamFilesHost.promptLine(bot.id) : "" },
     { id: "shell", label: "Long-running commands", text: workspace ? longCommandsPrompt(roomComputerPromptKind) : "" },
@@ -10567,7 +10573,7 @@ async function runClaimedGroupMemberTurn(
     onProviderHandshakeStarted?.();
     providerDispatched = true;
     clearHeldReplay(group.id, bot.id, heldReplay.messageIds);
-    turnPromptBytes.set(threadId, { stable: Buffer.byteLength(roomSystem.stable), volatile: Buffer.byteLength(roomSystem.volatile) });
+    turnPromptBytes.set(threadId, { identityVersion:roomIdentity.version,identityScope:"room",stable: Buffer.byteLength(roomSystem.stable), volatile: Buffer.byteLength(roomSystem.volatile) });
     runningTurnEngines.set(threadId, instance);
     const roomSelection = roomTakeover ? turnSelection : readyBot.modelSelection; roomLimits.dispatched(threadId, roomSelection);
     // A private chat reaches a room only through the explicit, disclosed session_search, never automatically.

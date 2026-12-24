@@ -46,7 +46,7 @@ it("keeps investment API selection separate from delegation through the assistan
   const excluded = ["image", "audio", "embedding", "realtime", "tts", "transcribe", "moderation", "codex-auto-review"];
   remote.models.options.push(...excluded.map(id => ({ id, label: id })));
   const bots = [gpt, agy, codex, grok].map((modelSelection, i) => ({ id: String(i), name: String(i), modelSelection }));
-  const send = vi.fn();
+  const send = vi.fn(),bookUsage=vi.fn();
   const task = { threadId: "thread", createdAt: Date.now() };
   const store = {
     bots, bot: (id: string) => bots.find(b => b.id === id),
@@ -58,7 +58,7 @@ it("keeps investment API selection separate from delegation through the assistan
   const { host } = investmentRuntime({
     store, send, workspace: () => "", busy: () => true, held: (id: string) => id === "3",
     registry: { get: deps.instance, instances: () => [...deps.instances.values()], lastSnapshot: deps.snapshot },
-    executionRouterDeps: () => deps, checkBudget: vi.fn(), bookUsage: vi.fn(),
+    executionRouterDeps: () => deps, checkBudget: vi.fn(), bookUsage,
   } as unknown as Parameters<typeof investmentRuntime>[0]);
   expect(host.models().map(m => m.model)).toEqual([grok.model, gpt.model, gemini.model]);
   const [owner, news, code, paused] = host.agents();
@@ -71,6 +71,9 @@ it("keeps investment API selection separate from delegation through the assistan
   expect([news.canDelegate, code.canDelegate, paused.canDelegate]).toEqual([true, false, false]);
   const input = { model: gpt.model, messages: [], responseSchema: {}, outputReserveTokens: 50, outputTokenParameter: "max_tokens" as const };
   expect(await host.infer(owner.id, owner.model!, input)).toMatchObject({ text: "ok" });
+  expect(bookUsage.mock.calls[0][0]).toMatchObject({botId:owner.id,identityScope:"mandate",
+    identityVersion:host.identity!(owner.id)!.version,usageStatus:"unavailable"});
+  expect(bookUsage.mock.calls[0][0].actualModel).toBeUndefined();
   expect((await host.infer(owner.id, { ...gpt, model: "audio" }, { ...input, model: "audio" })).error).toBe("inference_api_unavailable");
   const jobs = researchJobs({ save: vi.fn(), artifact: () => "reference" } as unknown as Parameters<typeof researchJobs>[0],
     { ...host, defaults: () => undefined });
@@ -101,6 +104,19 @@ it("routes independently of difficulty, prioritizing a verified reusable capabil
   expect(resolveExecutionPlan(grok, { capability, difficulty: "complex" }, deps)).toMatchObject({ level: "L1", selection: grok, difficulty: "complex" });
   expect(resolveExecutionPlan(grok, { capability, needsCode: true }, { ...deps, verifiedCapability: () => true }).level).toBe("L2");
   expect(resolveExecutionPlan(grok, { failure: "missing_data", needsCode: true }, deps)).toMatchObject({ blocked: "missing_data" });
+});
+
+it("uses the registered Grok Build task engine without changing the chat selection",()=>{
+  const deps=fixture();
+  const instance={...deps.instances.get("compatible")!,instanceId:"build",driverKind:"grokAgent"};
+  deps.instances.set("build",instance);
+  const pick={instanceId:"build",model:grok.model};
+  deps.snapshots.set("build",{state:"available",authenticated:true});
+  deps.config.engines.grokBuild.normal=pick;
+  expect(resolveExecutionPlan(gpt,{engine:"grokBuild",difficulty:"normal"},deps)).toMatchObject({engine:"grokBuild",selection:pick});
+  expect(resolveExecutionPlan(gpt,{needsJudgment:true},deps)).toMatchObject({selection:gpt});
+  deps.snapshots.delete("build");
+  expect(resolveExecutionPlan(gpt,{engine:"grokBuild",difficulty:"normal"},deps).blocked).toBe("cli_status_unknown");
 });
 
 it("uses the explicit execution tool independently of the reasoning provider", () => {
