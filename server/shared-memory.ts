@@ -5,11 +5,17 @@ import { z } from "zod";
 import { textTokens } from "./drivers/chat-context-room.ts";
 import type {
   SharedMemoryCapabilities,
+  SharedMemoryCascadeSummary,
+  SharedMemoryConsolidationResult,
+  SharedMemoryConsolidationStatus,
   SharedMemoryDocumentReceipt,
   SharedMemoryCapabilityFlags,
+  SharedMemoryExpandResult,
   SharedMemoryForgetReceipt,
   SharedMemoryHit,
+  SharedMemoryIndexResult,
   SharedMemoryList,
+  SharedMemoryMentalModel,
   SharedMemoryPage,
   SharedMemoryPageHistory,
   SharedMemoryPageRef,
@@ -276,6 +282,13 @@ function factReceipt(response: Record<string, unknown>): SharedMemoryReceipt {
     ? String(z.union([z.string().min(1), z.number().int().positive()]).parse(response.superseded_fact_id)) : undefined;
   const contested = record.safeParse(response.contested);
   const proposal = contested.success ? text(contested.data.proposal_ref) : null;
+  const reconcileActionRaw = response.reconcile_action;
+  const reconcileAction = typeof reconcileActionRaw === "string" && ["ADD", "UPDATE", "SUPERSEDE", "NOOP"].includes(reconcileActionRaw)
+    ? reconcileActionRaw as SharedMemoryReceipt["reconcileAction"]
+    : undefined;
+  const supersededIds = Array.isArray(response.superseded_ids)
+    ? response.superseded_ids.map(v => String(v))
+    : undefined;
   return {
     source: SOURCE,
     id,
@@ -283,6 +296,20 @@ function factReceipt(response: Record<string, unknown>): SharedMemoryReceipt {
     ...(replacedId ? { replacedId } : {}),
     ...(proposal ? { conflictProposalRef: proposal } : {}),
     ...(response.degraded_dedup === true ? { degradedDedup: true } : {}),
+    ...(reconcileAction ? { reconcileAction } : {}),
+    ...(supersededIds ? { supersededIds } : {}),
+    ...(typeof response.degraded_reconcile === "boolean" ? { degradedReconcile: response.degraded_reconcile } : {}),
+  };
+}
+
+function parseCascadeSummary(raw: unknown): SharedMemoryCascadeSummary | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  return {
+    facts: Array.isArray(obj.facts) ? obj.facts.map(String) : [],
+    consolidationSegments: Array.isArray(obj.consolidation_segments) ? obj.consolidation_segments as SharedMemoryCascadeSummary["consolidationSegments"] : [],
+    mentalModels: Array.isArray(obj.mental_models) ? obj.mental_models as SharedMemoryCascadeSummary["mentalModels"] : [],
+    temporalEdges: Array.isArray(obj.temporal_edges) ? obj.temporal_edges.map(String) : [],
   };
 }
 
@@ -500,9 +527,14 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         .map(row => hit(row, "fact")).filter(item => item !== null);
       return { source: SOURCE, items, degraded: Boolean(value.facts_degraded) };
     },
-    async search(query: string, entity?: string, budgetTokens: number = WINDOW_RECALL.budget_tokens): Promise<SharedMemorySearch> {
+    async search(
+      query: string,
+      entity?: string,
+      budgetTokens: number = WINDOW_RECALL.budget_tokens,
+      opts?: { timezone?: string; asOf?: string; knownAsOf?: string; includeInvalidated?: boolean },
+    ): Promise<SharedMemorySearch> {
       if (restrictedSlug(entity)) throw new Error("private_subject");
-      const exactEntityOnly = Boolean(entity && query.trim() === entity);
+      const exactEntityOnly = Boolean(entity && query.trim() === entity && !opts?.asOf && !opts?.knownAsOf);
       const result = await requestInternal("POST", "/internal/v1/memories/recall", exactEntityOnly
         ? { scope: { ...SHARED_SCOPE, entity }, entity, limit: 20, include_meta: true }
         : {
@@ -515,6 +547,10 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
             relational: true,
             crag: true,
             include_meta: true,
+            ...(opts?.timezone ? { timezone: opts.timezone } : {}),
+            ...(opts?.asOf ? { as_of: opts.asOf } : {}),
+            ...(opts?.knownAsOf ? { known_as_of: opts.knownAsOf } : {}),
+            ...(opts?.includeInvalidated === true ? { include_invalidated: true } : {}),
           });
       const answer = z.object({
         facts: z.array(z.unknown()),
@@ -526,6 +562,8 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         facts_degraded: z.unknown().optional(),
         degraded: z.boolean().optional(),
         delivery: z.unknown().optional(),
+        temporal_window: record.nullable().optional(),
+        verification_notice: z.object({ advisory: z.literal(true), requires_current_fact_check: z.literal(true), message: z.string() }).optional(),
         _meta: z.object({ access: z.object({ relaxation: z.string().optional() }).optional() }).optional(),
       }).parse(result);
       if (entity) {
@@ -564,6 +602,8 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         droppedCount: answer.dropped_count,
         degraded: Boolean(answer.search_degraded || answer.facts_degraded || answer.degraded),
         delivery: answer.delivery,
+        ...(answer.temporal_window !== undefined ? { temporalWindow: answer.temporal_window } : {}),
+        ...(answer.verification_notice ? { verificationNotice: answer.verification_notice } : {}),
       };
     },
     worldFacts,
@@ -762,12 +802,14 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
           String(response.id ?? response.fact_id) !== input.id || response.request_id !== input.requestId) {
         throw new Error("gbrain_forget_unverified");
       }
+      const affectedDerived = parseCascadeSummary(response.affected_derived);
       return {
         source: SOURCE,
         id: input.id,
         state: "committed",
         expired: true,
         confirmation: text(response.confirmation) ?? "INTERNAL_FORGET_COMMITTED",
+        ...(affectedDerived ? { affectedDerived } : {}),
       };
     },
     async forgetPrivate(input: { id: string; requestId: string; reason: string; entity: string }): Promise<SharedMemoryForgetReceipt> {
@@ -784,12 +826,212 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
           String(response.id ?? response.fact_id) !== input.id || response.request_id !== input.requestId) {
         throw new Error("gbrain_forget_unverified");
       }
+      const affectedDerived = parseCascadeSummary(response.affected_derived);
       return {
         source: SOURCE,
         id: input.id,
         state: "committed",
         expired: true,
         confirmation: text(response.confirmation) ?? "INTERNAL_FORGET_COMMITTED",
+        ...(affectedDerived ? { affectedDerived } : {}),
+      };
+    },
+    // Phase 2 native cognitive endpoints (thin wrappers; GBrain enforces 5D isolation).
+    async indexMemories(opts: {
+      query?: string;
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      budgetTokens?: number;
+      limit?: number;
+      includeSkills?: boolean;
+      timezone?: string;
+      asOf?: string;
+      knownAsOf?: string;
+      includeInvalidated?: boolean;
+    }): Promise<SharedMemoryIndexResult> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/memories/index", {
+        scope,
+        ...(opts.query ? { query: opts.query } : {}),
+        ...(opts.entity ? { entity: opts.entity } : {}),
+        ...(opts.budgetTokens !== undefined ? { budget_tokens: opts.budgetTokens } : {}),
+        ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+        ...(opts.includeSkills !== undefined ? { include_skills: opts.includeSkills } : {}),
+        ...(opts.timezone ? { timezone: opts.timezone } : {}),
+        ...(opts.asOf ? { as_of: opts.asOf } : {}),
+        ...(opts.knownAsOf ? { known_as_of: opts.knownAsOf } : {}),
+        ...(opts.includeInvalidated === true ? { include_invalidated: true } : {}),
+      }));
+      return {
+        source: SOURCE,
+        disclosureLevel: "L0",
+        items: Array.isArray(raw.items) ? raw.items as Array<Record<string, unknown>> : [],
+        skills: Array.isArray(raw.skills) ? raw.skills as Array<Record<string, unknown>> : [],
+        total: Number(raw.total ?? 0),
+        budgetTokens: Number(raw.budget_tokens ?? opts.budgetTokens ?? 800),
+        budgetUsed: Number(raw.budget_used ?? 0),
+        droppedCount: Number(raw.dropped_count ?? 0),
+        temporalWindow: (raw.temporal_window && typeof raw.temporal_window === "object" ? raw.temporal_window as Record<string, unknown> : null),
+        ...(raw.verification_notice ? { verificationNotice: raw.verification_notice as SharedMemoryIndexResult["verificationNotice"] } : {}),
+      };
+    },
+    async expandMemories(opts: {
+      ids: string[];
+      level?: "L1" | "L2";
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      timelineWindowSize?: number;
+      asOf?: string;
+      knownAsOf?: string;
+      includeInvalidated?: boolean;
+    }): Promise<SharedMemoryExpandResult> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/memories/expand", {
+        scope,
+        ids: opts.ids,
+        level: opts.level ?? "L1",
+        ...(opts.timelineWindowSize !== undefined ? { timeline_window_size: opts.timelineWindowSize } : {}),
+        ...(opts.asOf ? { as_of: opts.asOf } : {}),
+        ...(opts.knownAsOf ? { known_as_of: opts.knownAsOf } : {}),
+        ...(opts.includeInvalidated === true ? { include_invalidated: true } : {}),
+      }));
+      return {
+        source: SOURCE,
+        disclosureLevel: raw.disclosure_level === "L2" ? "L2" : "L1",
+        items: Array.isArray(raw.items) ? raw.items as Array<Record<string, unknown>> : [],
+        total: Number(raw.total ?? 0),
+        deniedCount: Number(raw.denied_count ?? 0),
+        ...(raw.verification_notice ? { verificationNotice: raw.verification_notice as SharedMemoryExpandResult["verificationNotice"] } : {}),
+      };
+    },
+    async getMentalModel(opts: {
+      topic?: string;
+      id?: string;
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      includeHistory?: boolean;
+    }): Promise<{ found: boolean; model: SharedMemoryMentalModel | null; versions?: Array<Record<string, unknown>> }> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/mental-models/get", {
+        scope,
+        ...(opts.topic ? { topic: opts.topic } : {}),
+        ...(opts.id ? { id: opts.id } : {}),
+        ...(opts.includeHistory === true ? { include_history: true } : {}),
+      }));
+      return {
+        found: raw.found === true,
+        model: (raw.model && typeof raw.model === "object" ? raw.model as SharedMemoryMentalModel : null),
+        ...(Array.isArray(raw.versions) ? { versions: raw.versions as Array<Record<string, unknown>> } : {}),
+      };
+    },
+    async listMentalModels(opts: {
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      staleOnly?: boolean;
+      q?: string;
+      limit?: number;
+      offset?: number;
+    } = {}): Promise<{ models: SharedMemoryMentalModel[]; total: number }> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/mental-models/list", {
+        scope,
+        ...(opts.staleOnly === true ? { stale_only: true } : {}),
+        ...(opts.q ? { q: opts.q } : {}),
+        ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+        ...(opts.offset !== undefined ? { offset: opts.offset } : {}),
+      }));
+      return {
+        models: Array.isArray(raw.models) ? raw.models as SharedMemoryMentalModel[] : [],
+        total: Number(raw.total ?? 0),
+      };
+    },
+    async refreshMentalModel(opts: {
+      topic: string;
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      currentView?: string;
+      causalLinks?: Array<{ ref: string; kind: string; reason: string; at?: string }>;
+      supportingRefs?: string[];
+      counterexampleRefs?: string[];
+      validityBoundary?: string;
+      invalidationConditions?: string[];
+      triggerEvent?: string;
+    }): Promise<{ model: SharedMemoryMentalModel; previousVersion: number }> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/mental-models/refresh", {
+        scope,
+        topic: opts.topic,
+        ...(opts.entity ? { entity: opts.entity } : {}),
+        ...(opts.currentView !== undefined ? { current_view: opts.currentView } : {}),
+        ...(opts.causalLinks ? { causal_links: opts.causalLinks } : {}),
+        ...(opts.supportingRefs ? { supporting_refs: opts.supportingRefs } : {}),
+        ...(opts.counterexampleRefs ? { counterexample_refs: opts.counterexampleRefs } : {}),
+        ...(opts.validityBoundary !== undefined ? { validity_boundary: opts.validityBoundary } : {}),
+        ...(opts.invalidationConditions ? { invalidation_conditions: opts.invalidationConditions } : {}),
+        ...(opts.triggerEvent ? { trigger_event: opts.triggerEvent } : {}),
+      }));
+      return {
+        model: raw.model as SharedMemoryMentalModel,
+        previousVersion: Number(raw.previous_version ?? 0),
+      };
+    },
+    async runConsolidation(opts: {
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      scales?: string[];
+      timezone?: string;
+      now?: string;
+      onlyClosedWindows?: boolean;
+      parts?: Array<{ scale: string; window_key: string; summary: string; fact_ids: string[]; slugs?: string[] }>;
+    }): Promise<SharedMemoryConsolidationResult> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/consolidation/run", {
+        scope,
+        ...(opts.scales ? { scales: opts.scales } : {}),
+        ...(opts.timezone ? { timezone: opts.timezone } : {}),
+        ...(opts.now ? { now: opts.now } : {}),
+        ...(opts.onlyClosedWindows === true ? { only_closed_windows: true } : {}),
+        ...(opts.parts ? { parts: opts.parts } : {}),
+      }));
+      return {
+        source: SOURCE,
+        timezone: String(raw.timezone ?? opts.timezone ?? "Asia/Shanghai"),
+        llmCalls: Number(raw.llm_calls ?? 0),
+        noop: raw.noop === true,
+        scalesRun: Array.isArray(raw.scales_run) ? raw.scales_run.map(String) : [],
+        segmentsWritten: Number(raw.segments_written ?? 0),
+        segments: Array.isArray(raw.segments) ? raw.segments as Array<Record<string, unknown>> : [],
+        watermarks: Array.isArray(raw.watermarks) ? raw.watermarks as Array<Record<string, unknown>> : [],
+      };
+    },
+    async consolidationStatus(opts: {
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      scale?: string;
+      windowKey?: string;
+      status?: "active" | "invalidated" | "all";
+    }): Promise<SharedMemoryConsolidationStatus> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/consolidation/status", {
+        scope,
+        ...(opts.scale ? { scale: opts.scale } : {}),
+        ...(opts.windowKey ? { window_key: opts.windowKey } : {}),
+        ...(opts.status ? { status: opts.status } : {}),
+      }));
+      return {
+        source: SOURCE,
+        watermarks: Array.isArray(raw.watermarks) ? raw.watermarks as Array<Record<string, unknown>> : [],
+        segments: Array.isArray(raw.segments) ? raw.segments as Array<Record<string, unknown>> : [],
+        activeCount: Number(raw.active_count ?? 0),
+        invalidatedCount: Number(raw.invalidated_count ?? 0),
+        authorityWhitelistCount: Number(raw.authority_whitelist_count ?? 0),
       };
     },
   };

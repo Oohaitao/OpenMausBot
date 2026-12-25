@@ -71,7 +71,7 @@ class MemoryRateLimited(MemoryUnavailable):
 
 
 def committed_fact_receipt(result):
-    """Keep the native fact identity and report embedding degradation explicitly."""
+    """Keep the native fact identity and report embedding/reconciliation metadata explicitly."""
     source = result.get('source_id') or result.get('sourceId')
     fact_id = result.get('id') if result.get('id') is not None else result.get('fact_id')
     if (source not in (None, SOURCE) or result.get('state') != 'committed'
@@ -86,6 +86,12 @@ def committed_fact_receipt(result):
     contested = result.get('contested')
     if isinstance(contested, dict) and isinstance(contested.get('proposal_ref'), str):
         receipt['conflict_proposal_ref'] = contested['proposal_ref']
+    if result.get('reconcile_action') in ('ADD', 'UPDATE', 'SUPERSEDE', 'NOOP'):
+        receipt['reconcile_action'] = result['reconcile_action']
+    if isinstance(result.get('superseded_ids'), list):
+        receipt['superseded_ids'] = [str(v) for v in result['superseded_ids']]
+    if isinstance(result.get('degraded_reconcile'), bool):
+        receipt['degraded_reconcile'] = result['degraded_reconcile']
     return receipt
 
 
@@ -349,7 +355,13 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
             }
             if entity:
                 payload['entity'] = entity
-            for key in ('valid_from', 'ttl', 'replaces', 'session_id'):
+            for key in (
+                'valid_from', 'ttl', 'replaces', 'session_id', 'ingested_at',
+                'reconcile', 'trigger_cue', 'lesson_summary', 'memory_category', 'category',
+                'require_three_elements', 'is_counterexample', 'evidence_strength', 'evidence_refs',
+                'authority_category', 'authority_whitelist', 'parent_fact_ids', 'parent_slugs',
+                'temporal_edges', 'topic', 'claim_metric', 'claim_value', 'claim_unit', 'claim_period',
+            ):
                 if args.get(key) is not None:
                     payload[key] = args[key]
             status, body = _http_request(transport, 'POST', '/internal/v1/memories/write', payload, timeout)
@@ -417,6 +429,22 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
             status, body = _http_request(transport, 'POST', '/internal/v1/pages/list', payload, timeout)
             return _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
 
+        _PHASE2_PATHS = {
+            'index_memories': '/internal/v1/memories/index',
+            'expand_memories': '/internal/v1/memories/expand',
+            'mental_model_get': '/internal/v1/mental-models/get',
+            'mental_model_list': '/internal/v1/mental-models/list',
+            'mental_model_refresh': '/internal/v1/mental-models/refresh',
+            'consolidation_run': '/internal/v1/consolidation/run',
+            'consolidation_status': '/internal/v1/consolidation/status',
+        }
+        if name in _PHASE2_PATHS:
+            entity = args.get('entity')
+            scope = explicit_scope or build_internal_scope(entity=entity, visibility=args.get('visibility'), source_id=effective_source)
+            payload = {'scope': scope, **args}
+            status, body = _http_request(transport, 'POST', _PHASE2_PATHS[name], payload, timeout)
+            return _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
+
         if name == 'whoami':
             status, body = _http_request(transport, 'GET', '/internal/v1/health', None, timeout)
             data = _unwrap_internal_reply(status, body, tool_name=name)
@@ -440,6 +468,34 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
         raise
     except (requests.RequestException, http.client.HTTPException, OSError, ValueError, UnicodeError):
         raise MemoryUnavailable('GBRAIN_TRANSPORT_UNAVAILABLE') from None
+
+
+def index_memories(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('index_memories', arguments, configuration=configuration, source_id=source_id)
+
+
+def expand_memories(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('expand_memories', arguments, configuration=configuration, source_id=source_id)
+
+
+def get_mental_model(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('mental_model_get', arguments, configuration=configuration, source_id=source_id)
+
+
+def list_mental_models(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('mental_model_list', arguments, configuration=configuration, source_id=source_id)
+
+
+def refresh_mental_model(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('mental_model_refresh', arguments, configuration=configuration, source_id=source_id)
+
+
+def run_consolidation(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('consolidation_run', arguments, configuration=configuration, source_id=source_id)
+
+
+def consolidation_status(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('consolidation_status', arguments, configuration=configuration, source_id=source_id)
 
 
 # Optional owner-provisioned, read-only native inventory, not an MCP visibility bypass.

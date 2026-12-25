@@ -164,7 +164,21 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
           }else if(row.withdrawn)row.expired=true;
         }
         if(row.withdrawn && !row.expired){
-          if(row.remote)await expirePrivateFact(client,{id:row.remote,requestId:requestId("withdraw:"+row.ref),reason:"Subject record withdrawn",entity:row.entity});
+          if(row.remote){
+            const receipt=await expirePrivateFact(client,{id:row.remote,requestId:requestId("withdraw:"+row.ref),reason:"Subject record withdrawn",entity:row.entity});
+            // Converge to GBrain's native cascade withdrawal: retire any local summary receipts whose remote id was invalidated server-side.
+            const affectedFacts=(receipt as {affectedDerived?:{facts?:string[]}}|undefined)?.affectedDerived?.facts??[];
+            if(affectedFacts.length){
+              const affectedSet=new Set(affectedFacts.map(String));
+              for(const item of book(bot)){
+                if(item.remote && affectedSet.has(String(item.remote)) && !item.withdrawn){
+                  item.withdrawn=Date.now();
+                  item.expired=true;
+                  delete item.pending;
+                }
+              }
+            }
+          }
           row.expired=true;
         }else if(!row.attempted)continue;
         delete row.error;
@@ -467,6 +481,23 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
           if(result?.status!=="committed")complete=false;
         }
         if(!complete || correctionVersion(bot)!==version)continue;
+        // Delegate five-scale calendar consolidation segments to GBrain natively when supported.
+        const nativeRun=(client as Partial<Pick<Client,"runConsolidation">>).runConsolidation;
+        if(nativeRun){
+          const scaleName=key.split("/")[0];
+          if(["day","week","month","quarter","year"].includes(scaleName)){
+            const syncParts:Array<{scale:string;window_key:string;summary:string;fact_ids:string[]}>=[];
+            for(const value of parts){
+              const part=value as {summary?:unknown;refs?:unknown}|null;
+              if(typeof part?.summary!=="string" || !Array.isArray(part.refs))continue;
+              const factIds=[...new Set(part.refs.map(r=>rows.find(e=>e.ref===r)?.remote).filter((v):v is string=>Boolean(v)))];
+              if(factIds.length)syncParts.push({scale:scaleName,window_key:key,summary:part.summary.trim(),fact_ids:factIds});
+            }
+            if(syncParts.length){
+              await nativeRun({entity:subject(bot)+"-0",privateScope:true,scales:[scaleName],timezone:zone,now:new Date(now).toISOString(),parts:syncParts}).catch(()=>undefined);
+            }
+          }
+        }
         for(const e of changed.get(key)!)if(available.includes(e.ref) && visible(bot,e.ref)){
           (e.reviewed??=[]).push(key);
           if(key==="review/"+e.reviewAt)delete e.reviewAt;
@@ -486,7 +517,13 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       }
     }
   }
+  async function consolidate(bot:string,opts:{scales?:string[];timezone?:string;now?:string}={}){
+    if(!enabled(bot) || !client.configured)return null;
+    const nativeRun=(client as Partial<Pick<Client,"runConsolidation">>).runConsolidation;
+    if(!nativeRun)return null;
+    return nativeRun({entity:subject(bot)+"-0",privateScope:true,...opts});
+  }
   const hasSource=(bot:string,source:string)=>!enabled(bot) || book(bot).some(e=>e.source===source);
-  return {add,read,workGuidance,visible,withdraw,flush,review,hasSource,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod};
+  return {add,read,workGuidance,visible,withdraw,flush,review,consolidate,hasSource,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod};
 }
 export type AgentExperience=ReturnType<typeof agentExperience>;

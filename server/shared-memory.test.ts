@@ -296,4 +296,73 @@ describe("GBrain internal direct memory client contract", () => {
     expect(await memory.remember(input)).toMatchObject({ id: "7", degradedDedup: true });
     expect(calls[0].body.fact).toBe(longText);
   });
+
+  it("supports Phase 2 reconciliation receipt, cascade withdrawal, L0/L1/L2 disclosure, mental models, and consolidation", async () => {
+    const { memory, calls } = fixture((path) => {
+      if (path === "/internal/v1/memories/write") {
+        return { ok: true, source_id: "default", state: "committed", status: "superseded", id: "10", superseded_fact_id: "9", reconcile_action: "SUPERSEDE", superseded_ids: ["9"], degraded_reconcile: true };
+      }
+      if (path === "/internal/v1/memories/withdraw") {
+        return {
+          ok: true, source_id: "default", state: "committed", expired: true, id: "10", request_id: requestId, confirmation: "INTERNAL_FORGET_COMMITTED",
+          affected_derived: { facts: ["11"], consolidation_segments: [{ id: "s1", scale: "day", window_key: "day/2026-12-25", segment_key: "k" }], mental_models: [{ id: "m1", topic: "risk", stale: true, reason: "source_withdrawn:fact:10" }], temporal_edges: [] },
+        };
+      }
+      if (path === "/internal/v1/memories/index") {
+        return { ok: true, disclosure_level: "L0", items: [{ id: "fact:10" }], skills: [{ name: "check-depth" }], total: 1, budget_tokens: 400, budget_used: 120, dropped_count: 0, temporal_window: { local_start: "2026-12-24" }, verification_notice: { advisory: true, requires_current_fact_check: true, message: "verify" } };
+      }
+      if (path === "/internal/v1/memories/expand") {
+        return { ok: true, disclosure_level: "L2", items: [{ id: "fact:10", full_content: "full" }], total: 1, denied_count: 0 };
+      }
+      if (path === "/internal/v1/mental-models/refresh" || path === "/internal/v1/mental-models/get") {
+        return { ok: true, found: true, previous_version: 1, model: { id: "m1", topic: "risk", domain: "account_private", subject_id: "alpha-adaptive-account-1", prior_view: "old", current_view: "new", causal_links: [], supporting_refs: [], counterexample_refs: [], validity_boundary: "", invalidation_conditions: [], version: 2, stale: false, stale_reason: null, updated_at: "2026-12-25T00:00:00Z" } };
+      }
+      if (path === "/internal/v1/mental-models/list") {
+        return { ok: true, models: [], total: 0 };
+      }
+      if (path === "/internal/v1/consolidation/run") {
+        return { ok: true, timezone: "Asia/Shanghai", llm_calls: 0, noop: true, scales_run: [], segments_written: 0, segments: [], watermarks: [] };
+      }
+      return { ok: true, watermarks: [], segments: [], active_count: 1, invalidated_count: 1, authority_whitelist_count: 1 };
+    });
+
+    const w = await memory.remember({ requestId, entity: "alpha-adaptive-account-1", provenance: "alpha-x/1", fact: "Updated risk cap" }, true);
+    expect(w).toMatchObject({ reconcileAction: "SUPERSEDE", supersededIds: ["9"], degradedReconcile: true });
+
+    const fg = await memory.forgetPrivate({ id: "10", requestId, reason: "revoke", entity: "alpha-adaptive-account-1" });
+    expect(fg.affectedDerived?.consolidationSegments).toHaveLength(1);
+    expect(fg.affectedDerived?.mentalModels[0].stale).toBe(true);
+
+    const idx = await memory.indexMemories({ query: "昨天风控", entity: "alpha-adaptive-account-1", privateScope: true, budgetTokens: 400 });
+    expect(idx.disclosureLevel).toBe("L0");
+    expect(idx.skills).toHaveLength(1);
+    expect(idx.temporalWindow?.local_start).toBe("2026-12-24");
+
+    const exp = await memory.expandMemories({ ids: ["fact:10"], level: "L2", entity: "alpha-adaptive-account-1", privateScope: true });
+    expect(exp.disclosureLevel).toBe("L2");
+    expect(exp.total).toBe(1);
+
+    const refreshed = await memory.refreshMentalModel({ topic: "risk", entity: "alpha-adaptive-account-1", privateScope: true, currentView: "new" });
+    expect(refreshed.model.version).toBe(2);
+    expect((await memory.getMentalModel({ topic: "risk", entity: "alpha-adaptive-account-1", privateScope: true })).found).toBe(true);
+    expect((await memory.listMentalModels({ entity: "alpha-adaptive-account-1", privateScope: true })).total).toBe(0);
+
+    const cons = await memory.runConsolidation({ entity: "alpha-adaptive-account-1", privateScope: true, timezone: "Asia/Shanghai" });
+    expect(cons.llmCalls).toBe(0);
+    expect(cons.noop).toBe(true);
+    const st = await memory.consolidationStatus({ entity: "alpha-adaptive-account-1", privateScope: true });
+    expect(st.authorityWhitelistCount).toBe(1);
+
+    expect(calls.map(c => c.path)).toEqual([
+      "/internal/v1/memories/write",
+      "/internal/v1/memories/withdraw",
+      "/internal/v1/memories/index",
+      "/internal/v1/memories/expand",
+      "/internal/v1/mental-models/refresh",
+      "/internal/v1/mental-models/get",
+      "/internal/v1/mental-models/list",
+      "/internal/v1/consolidation/run",
+      "/internal/v1/consolidation/status",
+    ]);
+  });
 });

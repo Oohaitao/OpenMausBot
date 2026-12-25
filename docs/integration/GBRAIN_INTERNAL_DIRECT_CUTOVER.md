@@ -34,9 +34,9 @@ GBRAIN_TIMEOUT_SECONDS=120
 
 ### Option B — Optional Local Unix Domain Socket (Same-Host Alternative)
 
-On GBrain container (sharing mounted `/app/gbrain/gbrain_data` with host):
+On GBrain container (host `/app/gbrain/gbrain_data` mounted at container `/data`):
 ```bash
-GBRAIN_INTERNAL_SOCKET=/app/gbrain/gbrain_data/internal.sock
+GBRAIN_INTERNAL_SOCKET=/data/internal.sock
 GBRAIN_INTERNAL_SOCKET_MODE=0660
 ```
 
@@ -48,7 +48,7 @@ GBRAIN_TIMEOUT_SECONDS=120
 
 ## Alpha-X Systemd Drop-In Coverage (All 5 Processes)
 
-All 5 Alpha-X services have systemd drop-in templates under `engines/alpha-x/deploy/systemd/` loading `EnvironmentFile=-/etc/openmausbot/gbrain-internal.env`:
+All 5 services have systemd drop-in templates under `engines/alpha-x/deploy/systemd/` loading `EnvironmentFile=-/etc/openmausbot/gbrain-internal.env`:
 
 | Service Unit | Drop-In Template |
 | :--- | :--- |
@@ -56,7 +56,19 @@ All 5 Alpha-X services have systemd drop-in templates under `engines/alpha-x/dep
 | `openmausbot-quant-worker@news.service` | `openmausbot-quant-worker@news.service.d/quant-memory.conf` |
 | `openmausbot-quant-worker@shadow_cycle.service` | `openmausbot-quant-worker@shadow_cycle.service.d/memory.conf` |
 | `openmausbot-quant-worker@research.service` | `openmausbot-quant-worker@research.service.d/gbrain-internal.conf` |
-| `openmausbot-quant-worker@memory.service` | `openmausbot-quant-worker@memory.service.d/gbrain-internal.conf` |
+| `openmausbot-memory-worker.service` | `openmausbot-memory-worker.service.d/gbrain-internal.conf` |
+
+## Phase 2 Native Cognitive Endpoints
+
+| Endpoint | Purpose |
+| :--- | :--- |
+| `POST /internal/v1/memories/index` | L0 compact disclosure directory + same-window active skills + Chinese temporal parsing |
+| `POST /internal/v1/memories/expand` | L1 anchor context / L2 full original expansion (strict 5D checked) |
+| `POST /internal/v1/mental-models/get` | Subject+topic mental model lookup (with optional version history) |
+| `POST /internal/v1/mental-models/list` | Scoped mental model listing |
+| `POST /internal/v1/mental-models/refresh` | Mental model refresh with causal links & immutable version history |
+| `POST /internal/v1/consolidation/run` | Five-scale incremental consolidation (`day`/`week`/`month`/`quarter`/`year`, `Asia/Shanghai`) |
+| `POST /internal/v1/consolidation/status` | Watermarks, segments, and authority whitelist status |
 
 ## Cutover Steps (After Gemini Phase 1 Acceptance)
 

@@ -134,3 +134,47 @@ class GBrainContractTests(unittest.TestCase):
         self.assertTrue(calls[1][2]['crag'])
         self.assertEqual(calls[2][2]['scope']['domain'], 'account_private')
         self.assertEqual(calls[2][2]['fact_id'], '99')
+
+    def test_phase2_receipt_and_endpoints_routing(self):
+        receipt = committed_fact_receipt({
+            'id': 88,
+            'source_id': 'default',
+            'state': 'committed',
+            'status': 'superseded',
+            'superseded_fact_id': 77,
+            'reconcile_action': 'SUPERSEDE',
+            'superseded_ids': [77],
+            'degraded_reconcile': True,
+        })
+        self.assertEqual(receipt['reconcile_action'], 'SUPERSEDE')
+        self.assertEqual(receipt['superseded_ids'], ['77'])
+        self.assertTrue(receipt['degraded_reconcile'])
+
+        calls = []
+
+        def fake_req(transport, method, path, payload, timeout):
+            calls.append((path, payload))
+            return 200, {'ok': True, 'api_version': 1, 'items': [], 'skills': [], 'models': [], 'segments': []}
+
+        cfg = {'GBRAIN_INTERNAL_URL': 'http://192.168.1.50:30083'}
+        with patch('services.gbrain_client._http_request', side_effect=fake_req):
+            call_memory_tool('index_memories', {'entity': 'alpha-adaptive-account-5', 'query': '昨天BTC复盘', 'budget_tokens': 500}, configuration=cfg)
+            call_memory_tool('expand_memories', {'entity': 'alpha-adaptive-account-5', 'ids': ['fact:88'], 'level': 'L1'}, configuration=cfg)
+            call_memory_tool('mental_model_refresh', {'entity': 'alpha-adaptive-account-5', 'topic': 'btc-leverage'}, configuration=cfg)
+            call_memory_tool('mental_model_get', {'entity': 'alpha-adaptive-account-5', 'topic': 'btc-leverage'}, configuration=cfg)
+            call_memory_tool('mental_model_list', {'entity': 'alpha-adaptive-account-5'}, configuration=cfg)
+            call_memory_tool('consolidation_run', {'entity': 'alpha-adaptive-account-5', 'timezone': 'Asia/Shanghai'}, configuration=cfg)
+            call_memory_tool('consolidation_status', {'entity': 'alpha-adaptive-account-5'}, configuration=cfg)
+
+        self.assertEqual([c[0] for c in calls], [
+            '/internal/v1/memories/index',
+            '/internal/v1/memories/expand',
+            '/internal/v1/mental-models/refresh',
+            '/internal/v1/mental-models/get',
+            '/internal/v1/mental-models/list',
+            '/internal/v1/consolidation/run',
+            '/internal/v1/consolidation/status',
+        ])
+        for _path, payload in calls:
+            self.assertEqual(payload['scope']['domain'], 'account_private')
+            self.assertEqual(payload['scope']['account_id'], '5')

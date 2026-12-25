@@ -40,6 +40,8 @@ export interface SharedMemorySearch {
   droppedCount?: number;
   degraded?: boolean;
   delivery?: unknown;
+  temporalWindow?: Record<string, unknown> | null;
+  verificationNotice?: { advisory: true; requires_current_fact_check: true; message: string };
 }
 
 export interface SharedMemoryPage {
@@ -63,6 +65,16 @@ export interface SharedMemoryReceipt {
   replacedId?: string | null;
   degradedDedup?: boolean;
   conflictProposalRef?: string;
+  reconcileAction?: "ADD" | "UPDATE" | "SUPERSEDE" | "NOOP";
+  supersededIds?: string[];
+  degradedReconcile?: boolean;
+}
+
+export interface SharedMemoryCascadeSummary {
+  facts: string[];
+  consolidationSegments: Array<{ id: string; scale: string; window_key: string; segment_key: string }>;
+  mentalModels: Array<{ id: string; topic: string; stale: true; reason: string }>;
+  temporalEdges: string[];
 }
 
 export interface SharedMemoryForgetReceipt {
@@ -71,6 +83,67 @@ export interface SharedMemoryForgetReceipt {
   state: "committed";
   expired: true;
   confirmation: string;
+  affectedDerived?: SharedMemoryCascadeSummary;
+}
+
+export interface SharedMemoryIndexResult {
+  source: "default";
+  disclosureLevel: "L0";
+  items: Array<Record<string, unknown>>;
+  skills: Array<Record<string, unknown>>;
+  total: number;
+  budgetTokens: number;
+  budgetUsed: number;
+  droppedCount: number;
+  temporalWindow: Record<string, unknown> | null;
+  verificationNotice?: { advisory: true; requires_current_fact_check: true; message: string };
+}
+
+export interface SharedMemoryExpandResult {
+  source: "default";
+  disclosureLevel: "L1" | "L2";
+  items: Array<Record<string, unknown>>;
+  total: number;
+  deniedCount: number;
+  verificationNotice?: { advisory: true; requires_current_fact_check: true; message: string };
+}
+
+export interface SharedMemoryMentalModel {
+  id: string;
+  topic: string;
+  domain: string;
+  subject_id: string;
+  prior_view: string;
+  current_view: string;
+  causal_links: Array<{ ref: string; kind: string; reason: string; at?: string }>;
+  supporting_refs: string[];
+  counterexample_refs: string[];
+  validity_boundary: string;
+  invalidation_conditions: string[];
+  version: number;
+  stale: boolean;
+  stale_reason: string | null;
+  updated_at: string;
+}
+
+export interface SharedMemoryConsolidationResult {
+  source: "default";
+  timezone: string;
+  llmCalls: number;
+  noop: boolean;
+  scalesRun: string[];
+  segmentsWritten: number;
+  segments: Array<Record<string, unknown>>;
+  watermarks: Array<Record<string, unknown>>;
+}
+
+export interface SharedMemoryConsolidationStatus {
+  source: "default";
+  watermarks: Array<Record<string, unknown>>;
+  segments: Array<Record<string, unknown>>;
+  activeCount: number;
+  invalidatedCount: number;
+  authorityWhitelistCount: number;
 }
 
 export interface SharedMemoryCapabilityFlags {

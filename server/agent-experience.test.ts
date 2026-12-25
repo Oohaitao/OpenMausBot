@@ -299,3 +299,59 @@ it("uses local calendar boundaries and retries pending receipts under the same k
     expect(readFileSync(join(root,"bots","a","experience-"+memoryStartMs/1000+".json"),"utf8")).not.toContain(event.text);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+it("syncs five-scale review segments and cascade-retired remote ids through GBrain Phase 2 endpoints", async () => {
+  const root = mkdtempSync(join(tmpdir(), "p2-exp-"));
+  const facts: Record<string, string>[] = [];
+  const runConsolidation = vi.fn(async () => ({
+    source: "default" as const,
+    timezone: "Asia/Shanghai",
+    llmCalls: 0,
+    noop: false,
+    scalesRun: ["day"],
+    segmentsWritten: 1,
+    segments: [],
+    watermarks: [],
+  }));
+  const forgetPrivate = vi.fn(async (input: { id: string; requestId: string; reason: string; entity: string }) => ({
+    source: "default" as const,
+    id: input.id,
+    state: "committed" as const,
+    expired: true as const,
+    confirmation: "INTERNAL_FORGET_COMMITTED",
+    affectedDerived: {
+      facts: [],
+      consolidationSegments: [{ id: "seg-1", scale: "day", window_key: "day/2026-12-20", segment_key: "k1" }],
+      mentalModels: [],
+      temporalEdges: [],
+    },
+  }));
+  const client = {
+    configured: true,
+    writable: true,
+    rememberPrivate: async (i: Record<string, string>) => {
+      facts.push({ entity: i.entity, id: i.requestId, visibility: "private", text: i.fact, provenance: i.provenance });
+      return { id: i.requestId };
+    },
+    personalFacts: async () => facts,
+    forgetPrivate,
+    runConsolidation,
+  };
+  try {
+    const history = agentExperience(client as never, root, () => true);
+    const at = Date.now() - 100;
+    const item = await history.add("a", { kind: "revision", at, source: "work/p2/1", text: "Verify depth before chasing breakouts." });
+    const ask = vi.fn(async () => JSON.stringify([{
+      key: experienceWindows(at, "Asia/Shanghai")[0],
+      parts: [{ refs: [item!.ref], summary: "Check depth before breakout entries." }],
+    }]));
+    await history.review("a", at + 86400000, "Asia/Shanghai", ask);
+    expect(runConsolidation).toHaveBeenCalledOnce();
+    await history.consolidate("a", { scales: ["day"], timezone: "Asia/Shanghai" });
+    expect(runConsolidation).toHaveBeenCalledTimes(2);
+    await history.withdraw("a", item!.ref);
+    expect(forgetPrivate).toHaveBeenCalledTimes(2); // withdrawn primary fact + cascaded summary fact
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
