@@ -1581,18 +1581,13 @@ def _deliver_classic_pending(connection):
 
 
 def _retired_index_configuration():
-    client_id = os.getenv('GBRAIN_RESEARCH_INDEX_CLIENT_ID', '').strip()
-    client_secret = os.getenv('GBRAIN_RESEARCH_INDEX_CLIENT_SECRET', '').strip()
-    if not client_id or not client_secret:
+    internal_url = os.getenv('GBRAIN_INTERNAL_URL', '').strip()
+    internal_socket = os.getenv('GBRAIN_INTERNAL_SOCKET', '').strip()
+    if not internal_url and not internal_socket:
         raise MemoryUnavailable('RETIRED_INDEX_CREDENTIALS_NOT_CONFIGURED')
     return {
-        'GBRAIN_MCP_URL': os.getenv('GBRAIN_MCP_URL', ''),
-        'GBRAIN_OAUTH_TOKEN_URL': os.getenv('GBRAIN_OAUTH_TOKEN_URL', ''),
-        'GBRAIN_TOKEN_URL': os.getenv('GBRAIN_TOKEN_URL', ''),
-        'GBRAIN_CLIENT_ID': client_id,
-        'GBRAIN_CLIENT_SECRET': client_secret,
-        'GBRAIN_OAUTH_SCOPE': 'read write',
-        'GBRAIN_HTTP_ALLOWED_HOSTS': os.getenv('GBRAIN_HTTP_ALLOWED_HOSTS', ''),
+        'GBRAIN_INTERNAL_URL': internal_url,
+        'GBRAIN_INTERNAL_SOCKET': internal_socket,
         'GBRAIN_TIMEOUT_SECONDS': os.getenv('GBRAIN_TIMEOUT_SECONDS', '120'),
     }
 
@@ -1840,6 +1835,8 @@ def _deliver_revoked_memory(connection, *, account_id=None):
                 payload['identity_proof'] = 'DEFAULT_RECALL_MATCHED_LEGACY_FACT'
             result = call_memory_tool('forget', {
                 'id': str(remote_id),
+                'entity': payload.get('entity') or _classic_entity(item['account_id']),
+                'visibility': 'private',
                 'request_id': str(uuid5(NAMESPACE_URL, item['idempotency_key'])),
                 'reason': payload.get('reason') or 'Account memory cleanup',
                 'semantic_review': False,
@@ -1890,6 +1887,8 @@ def _deliver_revoked_memory(connection, *, account_id=None):
                     payload['identity_proof'] = 'DEFAULT_RECALL_MATCHED_LEGACY_FACT'
                 result = call_memory_tool('forget', {
                     'id': item['gbrain_id'],
+                    'entity': item['entity'],
+                    'visibility': 'private',
                     'request_id': str(uuid5(NAMESPACE_URL, item['idempotency_key'])),
                     'reason': 'User revoked account-private research memory',
                     'semantic_review': False,
@@ -1952,15 +1951,16 @@ def _deliver_retired_index_withdrawal(connection, *, account_id=None):
             if not fact_id or not published:
                 raise MemoryUnavailable('RETIRED_INDEX_RECEIPT_UNVERIFIED')
             index_config = _retired_index_configuration()
-            identity = call_memory_tool('whoami', {}, configuration=index_config, source_id=None)
+            identity = call_memory_tool('whoami', {}, configuration=index_config, source_id=RETIRED_INDEX_SOURCE)
             scopes = set(identity.get('scopes') or []) if isinstance(identity, dict) else set()
-            if (not isinstance(identity, dict) or identity.get('transport') != 'oauth'
-                    or identity.get('client_id') != index_config['GBRAIN_CLIENT_ID']
+            if (not isinstance(identity, dict) or identity.get('transport') != 'internal_direct'
                     or identity.get('source_id') != RETIRED_INDEX_SOURCE
-                    or not {'read', 'write'} <= scopes or 'admin' in scopes):
+                    or not {'read', 'write'} <= scopes):
                 raise MemoryUnavailable('RETIRED_INDEX_SCOPE_INVALID')
             result = call_memory_tool('forget', {
                 'id': fact_id,
+                'entity': payload.get('entity') or f'alpha-x-research-index-account-{item["account_id"]}',
+                'visibility': 'private',
                 'request_id': str(uuid5(NAMESPACE_URL, item['idempotency_key'])),
                 'reason': 'OpenMausBot retired legacy research reference index',
                 'semantic_review': False,
@@ -2025,8 +2025,11 @@ def _deliver_ecosystem_forget(connection, *, account_id=None):
                     break
             if not matched:
                 raise MemoryUnavailable('ECOSYSTEM_MEMORY_DEFAULT_IDENTITY_UNVERIFIED')
+        eco_entity = receipt.get('entity')
         result = call_memory_tool('forget', {
             'id': remote_id,
+            **({'entity': eco_entity} if eco_entity else {}),
+            'visibility': 'world' if (eco_entity and not str(eco_entity).startswith('alpha-x-openmausbot-owner-')) else 'private',
             'request_id': str(uuid5(NAMESPACE_URL, 'delete-ecosystem:' + row['id'])),
             'reason': 'Account ecosystem memory cleanup',
             'semantic_review': False,

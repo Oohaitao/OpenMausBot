@@ -15,11 +15,11 @@ _SETTINGS_LOCK = threading.Lock()
 _SERVICE_KEYS = {
     'clickhouse': {'host':'CLICKHOUSE_HOST', 'port':'CLICKHOUSE_PORT', 'database':'CLICKHOUSE_DATABASE',
                    'user':'CLICKHOUSE_USER', 'password':'CLICKHOUSE_PASSWORD', 'secure':'CLICKHOUSE_SECURE'},
-    'gbrain': {'endpoint':'GBRAIN_MCP_URL', 'token_url':'GBRAIN_OAUTH_TOKEN_URL', 'client_id':'GBRAIN_CLIENT_ID',
-               'client_secret':'GBRAIN_CLIENT_SECRET','timeout':'GBRAIN_TIMEOUT_SECONDS'},
+    'gbrain': {'endpoint':'GBRAIN_INTERNAL_URL', 'socket':'GBRAIN_INTERNAL_SOCKET',
+               'timeout':'GBRAIN_TIMEOUT_SECONDS'},
     'features': {'memory_enabled':'GBRAIN_ENABLED','adaptive_memory_enabled':'ADAPTIVE_MEMORY_ENABLED'},
 }
-_SECRET_FIELDS = {'password', 'client_secret'}
+_SECRET_FIELDS = {'password'}
 
 def settings_env_path():
     path = os.getenv('QUANT_SETTINGS_ENV_FILE', '').strip()
@@ -42,18 +42,18 @@ def settings_public(values):
                   'user':unquote(rd.username or ''), 'password_configured':bool(rd.password), 'secure':rd.scheme == 'rediss'},
     }
     defaults = {'CLICKHOUSE_HOST':'clickhouse', 'CLICKHOUSE_PORT':'8123', 'CLICKHOUSE_DATABASE':'alpha_market',
-                'CLICKHOUSE_USER':'default', 'GBRAIN_CLIENT_ID':'','GBRAIN_TIMEOUT_SECONDS':'120'}
+                'CLICKHOUSE_USER':'default', 'GBRAIN_INTERNAL_URL':'', 'GBRAIN_INTERNAL_SOCKET':'', 'GBRAIN_TIMEOUT_SECONDS':'120'}
     for service, keys in _SERVICE_KEYS.items():
         result[service] = {}
         for field, key in keys.items():
-            value = values.get(key) or (values.get('GBRAIN_TOKEN_URL') if key == 'GBRAIN_OAUTH_TOKEN_URL' else None) or defaults.get(key, '')
+            value = values.get(key) or defaults.get(key, '')
             if field in _SECRET_FIELDS:
-                result[service][field+'_configured'] = bool(value or (service=='gbrain' and values.get('GBRAIN_CREDENTIAL_FILE')))
+                result[service][field+'_configured'] = bool(value)
             elif field in ('secure','memory_enabled','adaptive_memory_enabled'):
                 result[service][field] = str(value).lower() in ('true','1','yes','on') if field != 'secure' else str(value).lower() == 'true'
             elif field in ('port','timeout'):
                 result[service][field] = int(value)
-            elif service == 'gbrain' and field in {'endpoint','token_url'}:
+            elif service == 'gbrain' and field == 'endpoint':
                 parsed = urlsplit(value)
                 result[service][field] = value if not (parsed.username or parsed.password or parsed.query or parsed.fragment) else ''
             else:
@@ -100,11 +100,10 @@ def settings_changes(groups, values):
         else:
             for field, value in fields.items():
                 if field in _SECRET_FIELDS and not value: continue
-                if service == 'gbrain' and field in {'endpoint','token_url'}:
+                if service == 'gbrain' and field == 'endpoint' and value:
                     url = urlsplit(value)
-                    hosts = {'localhost','127.0.0.1','::1', *[host.strip().lower() for host in values.get('GBRAIN_HTTP_ALLOWED_HOSTS','').split(',')]}
-                    if not url.hostname or url.username or url.password or url.query or url.fragment or not (url.scheme == 'https' or (url.scheme == 'http' and url.hostname in hosts)):
-                        raise HTTPException(422, 'Invalid GBrain endpoint')
+                    if not url.hostname or url.username or url.password or url.query or url.fragment or url.scheme not in ('http','https') or url.hostname.lower() not in {'localhost','127.0.0.1','::1'}:
+                        raise HTTPException(422, 'Invalid GBrain internal loopback endpoint')
                 changes[_SERVICE_KEYS[service][field]] = str(value).lower() if isinstance(value, bool) else str(value)
     return changes
 

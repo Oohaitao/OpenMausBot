@@ -1,5 +1,15 @@
 import unittest
-from services.gbrain_client import recall_arguments, committed_fact_receipt, MemoryUnavailable, _tool_data
+from unittest.mock import patch
+from services.gbrain_client import (
+    recall_arguments,
+    committed_fact_receipt,
+    MemoryUnavailable,
+    MemoryRateLimited,
+    build_internal_scope,
+    call_memory_tool,
+    _configuration,
+    _unwrap_internal_reply,
+)
 
 
 class GBrainContractTests(unittest.TestCase):
@@ -25,9 +35,78 @@ class GBrainContractTests(unittest.TestCase):
             with self.assertRaises(MemoryUnavailable):
                 committed_fact_receipt({**result, **change})
 
+    def test_loopback_and_socket_configuration_only(self):
+        self.assertEqual(
+            _configuration({'GBRAIN_INTERNAL_URL': 'http://127.0.0.1:30083'}),
+            ('loopback_tcp', 'http://127.0.0.1:30083', False),
+        )
+        self.assertEqual(
+            _configuration({'GBRAIN_INTERNAL_SOCKET': '/app/gbrain/gbrain_data/internal.sock'}),
+            ('unix_socket', '/app/gbrain/gbrain_data/internal.sock', False),
+        )
+        with self.assertRaisesRegex(MemoryUnavailable, '^GBRAIN_LOOPBACK_REQUIRED$'):
+            _configuration({'GBRAIN_INTERNAL_URL': 'http://192.168.1.50:30083'})
+        with self.assertRaisesRegex(MemoryUnavailable, '^GBRAIN_NOT_CONFIGURED$'):
+            _configuration({})
+
+    def test_five_dimension_scope_derivation(self):
+        self.assertEqual(
+            build_internal_scope(entity='alpha-adaptive-account-7'),
+            {'subject_id': 'alpha-adaptive-account-7', 'account_id': '7', 'domain': 'account_private',
+             'visibility': 'private', 'source_id': 'default', 'entity': 'alpha-adaptive-account-7'},
+        )
+        self.assertEqual(
+            build_internal_scope(entity='openmausbot-self-chief-0'),
+            {'subject_id': 'openmausbot-self-chief-0', 'domain': 'agent_private',
+             'visibility': 'private', 'source_id': 'default', 'entity': 'openmausbot-self-chief-0'},
+        )
+        self.assertEqual(
+            build_internal_scope(entity='openmausbot/memory/medium-term/macro-1'),
+            {'subject_id': 'shared', 'domain': 'shared_knowledge',
+             'visibility': 'world', 'source_id': 'default', 'entity': 'openmausbot/memory/medium-term/macro-1'},
+        )
+
     def test_native_error_code_without_payload(self):
-        for body,expected in [({'code':'invalid_params','reason':'entity_not_entity'},'GBRAIN_ENTITY_NOT_ENTITY'),
-                              ({'code':'permission_denied'},'GBRAIN_PERMISSION_DENIED'),
-                              ({'code':'not_found'},'GBRAIN_NOT_FOUND')]:
-            with self.assertRaisesRegex(MemoryUnavailable, '^'+expected+'$'):
-                _tool_data({'isError':True,'structuredContent':{**body,'message':'private body'}},tool_name='remember')
+        for body, expected in [
+            ({'ok': False, 'code': 'invalid_params', 'reason': 'entity_not_entity'}, 'GBRAIN_ENTITY_NOT_ENTITY'),
+            ({'ok': False, 'code': 'permission_denied'}, 'GBRAIN_PERMISSION_DENIED'),
+            ({'ok': False, 'code': 'scope_denied'}, 'GBRAIN_SCOPE_DENIED'),
+            ({'ok': False, 'code': 'not_found'}, 'GBRAIN_NOT_FOUND'),
+        ]:
+            with self.assertRaisesRegex(MemoryUnavailable, '^' + expected + '$'):
+                _unwrap_internal_reply(400, {**body, 'message': 'private body'}, tool_name='remember')
+
+    def test_direct_http_routing_without_oauth_or_mcp(self):
+        calls = []
+
+        def fake_req(transport, method, path, payload, timeout):
+            calls.append((method, path, payload))
+            if path == '/internal/v1/health':
+                return 200, {'ok': True, 'api_version': 1, 'supported_tools': ['recall', 'remember', 'forget']}
+            if path == '/internal/v1/memories/withdraw':
+                return 200, {'ok': True, 'state': 'committed', 'expired': True, 'id': payload['fact_id'], 'confirmation': 'INTERNAL_FORGET_COMMITTED'}
+            return 200, {'ok': True, 'facts': [], 'results': []}
+
+        cfg = {'GBRAIN_INTERNAL_URL': 'http://127.0.0.1:30083'}
+        with patch('services.gbrain_client._http_request', side_effect=fake_req):
+            probe = call_memory_tool(None, {}, configuration=cfg)
+            self.assertEqual(probe['protocol'], 'internal-v1')
+            self.assertEqual(probe['tools'], 3)
+
+            recall = call_memory_tool('recall', {'entity': 'alpha-adaptive-account-3', 'query': 'BTC funding'}, configuration=cfg)
+            self.assertEqual(recall['facts'], [])
+
+            withdraw = call_memory_tool('forget', {'id': '99', 'entity': 'alpha-adaptive-account-3', 'reason': 'revoked'}, configuration=cfg)
+            self.assertTrue(withdraw['expired'])
+
+        self.assertEqual([c[1] for c in calls], [
+            '/internal/v1/health',
+            '/internal/v1/memories/recall',
+            '/internal/v1/memories/withdraw',
+        ])
+        self.assertEqual(calls[1][2]['scope']['domain'], 'account_private')
+        self.assertEqual(calls[1][2]['scope']['account_id'], '3')
+        self.assertTrue(calls[1][2]['relational'])
+        self.assertTrue(calls[1][2]['crag'])
+        self.assertEqual(calls[2][2]['scope']['domain'], 'account_private')
+        self.assertEqual(calls[2][2]['fact_id'], '99')

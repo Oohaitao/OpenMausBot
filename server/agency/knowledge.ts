@@ -63,7 +63,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
         await withdraw(other,child,"依据已撤回").catch(()=>undefined);
     }
     const input={id:k.remote,requestId:k.withdrawalRequest,reason:k.reason};
-    const result=k.evidence?.domain==="shared"?await client.forget(input):await expirePrivateFact(client,input);
+    const result=k.evidence?.domain==="shared"?await client.forget(input):await expirePrivateFact(client,{...input,entity:k.entity});
     k.state = "withdrawn";
     const work = m.work.find(w => w.id === m.views.find(v => v.id === k.view)?.work)!;
     receipt(m,work,{kind:"memory",action:"撤回",status:result.state,ref:k.id,result:ledger.artifact(result)});

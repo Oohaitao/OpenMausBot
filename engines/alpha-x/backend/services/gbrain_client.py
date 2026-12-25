@@ -1,10 +1,16 @@
-"""GBrain native memory verbs on a source-scoped Streamable HTTP MCP session."""
+"""GBrain native memory client over the local internal direct HTTP/JSON API.
+
+Eliminates internal OAuth token exchange, MCP JSON-RPC ceremony, hidden-tool
+unlocking, and text-fence unwrapping. Connects exclusively over loopback TCP
+(`GBRAIN_INTERNAL_URL`) or a local Unix domain socket (`GBRAIN_INTERNAL_SOCKET`).
+"""
+import http.client
 import json
-import hashlib
-from threading import Lock
-from email.utils import parsedate_to_datetime
 import os
+import re
+import socket
 import time
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -13,10 +19,16 @@ import requests
 
 
 SOURCE = 'default'
-PROTOCOL = '2025-03-26'
-MAX_RESPONSE = 1024 * 1024
+MAX_RESPONSE = 2 * 1024 * 1024
 RECALL_BUDGET = 8192
 RECALL_WINDOW = 1
+LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '::1'}
+
+_AGENT_PRIVATE_RE = re.compile(r'^openmausbot-self-', re.IGNORECASE)
+_ACCOUNT_PRIVATE_RE = re.compile(
+    r'(?:^|[/-])account-(\d+)(?:/|$)|^quant/equity/owner-(\d+)(?:/account-(\d+))?|^alpha-x-.*-owner-(\d+)$|^openmausbot-[a-f0-9]{28}$',
+    re.IGNORECASE,
+)
 
 
 def recall_arguments(arguments):
@@ -41,64 +53,10 @@ class MemoryRateLimited(MemoryUnavailable):
         self.retry_after = retry_after
 
 
-# One short-lived grant per process. Changing a credential, endpoint or scope invalidates reuse.
-_grant_lock = Lock()
-_grant = None
-_cooldown = None
-
-
-def _rate_limit(response, key):
-    global _cooldown
-    if response.status_code != 429:
-        return
-    hint = response.headers.get('Retry-After', '').strip()
-    try:
-        seconds = int(hint) if hint.isdecimal() else int(parsedate_to_datetime(hint).timestamp() - time.time()) + 1
-    except (ValueError, TypeError, OverflowError):
-        seconds = 60
-    seconds = max(1, seconds)
-    _cooldown = (key, time.monotonic() + seconds)
-    raise MemoryRateLimited(seconds)
-
-
-def _access_token(session, key, token_url, client_id, secret, scope, timeout, deadline):
-    global _grant
-    with _grant_lock:
-        now = time.monotonic()
-        if _cooldown and _cooldown[0] == key and _cooldown[1] > now:
-            raise MemoryRateLimited(int(_cooldown[1] - now) + 1)
-        if _grant and _grant[0] == key and now < _grant[1]:
-            return _grant[2]
-        remaining = min(timeout, deadline - now)
-        if remaining <= 0:
-            raise MemoryUnavailable('GBRAIN_RESPONSE_TIMED_OUT')
-        with session.post(token_url, data={'grant_type': 'client_credentials', 'scope': scope},
-                          auth=(client_id, secret), timeout=(min(4, remaining), min(8, remaining)), stream=True,
-                          allow_redirects=False) as response:
-            _rate_limit(response, key)
-            if not 200 <= response.status_code < 300:
-                raise MemoryUnavailable('GBRAIN_OAUTH_UNAVAILABLE')
-            data = json.loads(_read(response, deadline))
-        token = data.get('access_token') if isinstance(data, dict) else None
-        if not isinstance(token, str) or not token or any(char.isspace() for char in token):
-            raise MemoryUnavailable('GBRAIN_OAUTH_INVALID')
-        ttl = str(data.get('expires_in', ''))
-        if ttl.isdecimal() and int(ttl) > 30:
-            _grant = (key, now + min(600, int(ttl) - 30), token)
-        return token
-
-
-def _invalidate_grant(key, token):
-    global _grant
-    with _grant_lock:
-        if _grant and _grant[0] == key and _grant[2] == token:
-            _grant = None
-
-
 def committed_fact_receipt(result):
     """Keep the native fact identity and report embedding degradation explicitly."""
     source = result.get('source_id') or result.get('sourceId')
-    fact_id = result.get('id')
+    fact_id = result.get('id') if result.get('id') is not None else result.get('fact_id')
     if (source not in (None, SOURCE) or result.get('state') != 'committed'
             or result.get('status') not in ('inserted', 'duplicate', 'superseded')
             or type(fact_id) not in (str, int) or not 0 < len(str(fact_id)) <= 100):
@@ -114,197 +72,312 @@ def committed_fact_receipt(result):
     return receipt
 
 
+def is_internal_configured(values=None):
+    """Return True when either GBRAIN_INTERNAL_SOCKET or loopback GBRAIN_INTERNAL_URL is set."""
+    get = os.getenv if values is None else values.get
+    return bool((get('GBRAIN_INTERNAL_SOCKET') or '').strip() or (get('GBRAIN_INTERNAL_URL') or '').strip())
+
+
 def _configuration(values=None):
     get = os.getenv if values is None else values.get
-    endpoint = get('GBRAIN_MCP_URL', '').strip()
-    token_url = get('GBRAIN_OAUTH_TOKEN_URL', '').strip() or get('GBRAIN_TOKEN_URL', '').strip()
-    client_id = get('GBRAIN_CLIENT_ID', '').strip()
-    secret = get('GBRAIN_CLIENT_SECRET', '').strip()
-    scope = get('GBRAIN_OAUTH_SCOPE', '').strip() or 'read'
-    credential_file = get('GBRAIN_CREDENTIAL_FILE', '').strip()
-    if credential_file:
-        try:
-            credential = json.loads(Path(credential_file).read_text(encoding='utf-8'))
-            if credential.get('source_id') != SOURCE:
-                raise ValueError('Unexpected source')
-            client_id, secret = credential['client_id'], credential['client_secret']
-            if not isinstance(client_id, str) or not isinstance(secret, str):
-                raise ValueError('Invalid credential')
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            raise MemoryUnavailable('GBRAIN_CREDENTIAL_FILE_INVALID') from None
-    if not all((endpoint, token_url, client_id, secret)):
-        raise MemoryUnavailable('GBRAIN_NOT_CONFIGURED')
-    hosts = {'localhost', '127.0.0.1', '::1'}
-    hosts.update(host.strip().lower() for host in get('GBRAIN_HTTP_ALLOWED_HOSTS', '').split(','))
-    for url in (endpoint, token_url):
-        parsed = urlsplit(url)
-        if not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+    read_only = (get('GBRAIN_INTERNAL_READ_ONLY') or '').strip().lower() == 'true'
+    socket_path = (get('GBRAIN_INTERNAL_SOCKET') or '').strip()
+    if socket_path:
+        if any(c in socket_path for c in ('\0', '\n', '\r')):
             raise MemoryUnavailable('GBRAIN_INVALID_URL')
-        if not (parsed.scheme == 'https' or (parsed.scheme == 'http' and parsed.hostname in hosts)):
-            raise MemoryUnavailable('GBRAIN_HTTPS_REQUIRED')
-    return endpoint, token_url, client_id, secret, scope
+        return ('unix_socket', socket_path, read_only)
+    endpoint = (get('GBRAIN_INTERNAL_URL') or '').strip()
+    if not endpoint:
+        raise MemoryUnavailable('GBRAIN_NOT_CONFIGURED')
+    parsed = urlsplit(endpoint)
+    if not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
+        raise MemoryUnavailable('GBRAIN_INVALID_URL')
+    if parsed.scheme not in ('http', 'https') or parsed.hostname.lower() not in LOOPBACK_HOSTS:
+        raise MemoryUnavailable('GBRAIN_LOOPBACK_REQUIRED')
+    return ('loopback_tcp', endpoint.rstrip('/'), read_only)
 
 
-def _read(response, deadline):
-    chunks = bytearray()
-    for chunk in response.iter_content(16_384):
-        if time.monotonic() >= deadline:
-            raise MemoryUnavailable('GBRAIN_RESPONSE_TIMED_OUT')
-        chunks.extend(chunk)
-        if len(chunks) > MAX_RESPONSE:
-            raise MemoryUnavailable('GBRAIN_RESPONSE_TOO_LARGE')
-    return chunks.decode('utf-8')
+def _extract_account_id(entity):
+    if not isinstance(entity, str):
+        return None
+    m = re.search(r'(?:^|[/-])account-(\d+)(?:/|$)', entity, re.IGNORECASE)
+    return m.group(1) if m else None
 
 
-def _rpc_body(response, request_id, deadline):
-    if 'text/event-stream' not in response.headers.get('Content-Type', ''):
-        return json.loads(_read(response, deadline))
-    pending, size = [], 0
-    for raw in response.iter_lines(chunk_size=512):
-        size += len(raw) + 1
-        if size > MAX_RESPONSE:
-            raise MemoryUnavailable('GBRAIN_RESPONSE_TOO_LARGE')
-        if time.monotonic() >= deadline:
-            raise MemoryUnavailable('GBRAIN_RESPONSE_TIMED_OUT')
-        if raw.startswith(b'data:'):
-            pending.append(raw[5:].lstrip())
-        elif not raw and pending:
-            value = json.loads(b'\n'.join(pending))
-            pending.clear()
-            if isinstance(value, dict) and value.get('id') == request_id:
-                return value
-    if pending:
-        return json.loads(b'\n'.join(pending))
-    return None
+def _is_agent_private(entity):
+    return isinstance(entity, str) and bool(_AGENT_PRIVATE_RE.search(entity.strip()))
 
 
-def _extract_error_body(result):
-    if not isinstance(result, dict):
-        return {}
-    body = result.get('structuredContent')
-    if isinstance(body, dict):
+def _is_account_private(entity):
+    return isinstance(entity, str) and bool(_ACCOUNT_PRIVATE_RE.search(entity.strip()))
+
+
+def build_internal_scope(*, entity=None, visibility=None, source_id=SOURCE, account_id=None, subject_id=None, domain=None):
+    """Build the mandatory 5-dimension logical isolation scope envelope."""
+    src = source_id or SOURCE
+    ent = entity.strip() if isinstance(entity, str) and entity.strip() else None
+
+    if domain is not None:
+        vis = visibility or ('world' if domain == 'shared_knowledge' else 'private')
+        scope = {'subject_id': subject_id or ent or 'alpha-x', 'domain': domain, 'visibility': vis, 'source_id': src}
+        if domain == 'account_private':
+            scope['account_id'] = str(account_id or _extract_account_id(ent) or subject_id or ent or 'alpha-x')
+        if ent:
+            scope['entity'] = ent
+        return scope
+
+    if _is_agent_private(ent):
+        return {'subject_id': subject_id or ent, 'domain': 'agent_private', 'visibility': 'private', 'source_id': src, 'entity': ent}
+
+    if _is_account_private(ent) or visibility == 'private':
+        acct = str(account_id or _extract_account_id(ent) or subject_id or ent or 'alpha-x')
+        scope = {'subject_id': subject_id or ent or f'account-{acct}', 'account_id': acct, 'domain': 'account_private', 'visibility': 'private', 'source_id': src}
+        if ent:
+            scope['entity'] = ent
+        return scope
+
+    scope = {'subject_id': subject_id or 'shared', 'domain': 'shared_knowledge', 'visibility': 'world', 'source_id': src}
+    if ent:
+        scope['entity'] = ent
+    return scope
+
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, socket_path, timeout):
+        super().__init__('localhost', timeout=timeout)
+        self._socket_path = socket_path
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self._socket_path)
+        self.sock = sock
+
+
+def _parse_retry_after(header_val):
+    hint = (header_val or '').strip()
+    try:
+        seconds = int(hint) if hint.isdecimal() else int(parsedate_to_datetime(hint).timestamp() - time.time()) + 1
+    except (ValueError, TypeError, OverflowError):
+        seconds = 1
+    return max(1, seconds)
+
+
+def _http_request(transport, method, path, payload, timeout):
+    kind, target, _read_only = transport
+    raw_body = json.dumps(payload).encode('utf-8') if payload is not None else None
+    headers = {
+        'Accept': 'application/json',
+        'X-Gbrain-Internal-Caller': 'openmausbot-alpha-x',
+    }
+    if raw_body is not None:
+        headers['Content-Type'] = 'application/json'
+
+    if kind == 'unix_socket':
+        conn = _UnixHTTPConnection(target, timeout=timeout)
+        try:
+            conn.request(method, path, body=raw_body, headers=headers)
+            resp = conn.getresponse()
+            data = resp.read(MAX_RESPONSE + 1)
+            if len(data) > MAX_RESPONSE:
+                raise MemoryUnavailable('GBRAIN_RESPONSE_TOO_LARGE')
+            status = resp.status
+            retry_after = resp.getheader('Retry-After')
+            text = data.decode('utf-8')
+        finally:
+            conn.close()
+    else:
+        url = target + path
+        deadline = time.monotonic() + timeout
+        with requests.Session() as session:
+            with session.request(
+                method, url, data=raw_body, headers=headers,
+                timeout=(min(4, timeout), timeout), stream=True, allow_redirects=False,
+            ) as response:
+                chunks = bytearray()
+                for chunk in response.iter_content(16_384):
+                    if time.monotonic() >= deadline:
+                        raise MemoryUnavailable('GBRAIN_RESPONSE_TIMED_OUT')
+                    chunks.extend(chunk)
+                    if len(chunks) > MAX_RESPONSE:
+                        raise MemoryUnavailable('GBRAIN_RESPONSE_TOO_LARGE')
+                status = response.status_code
+                retry_after = response.headers.get('Retry-After')
+                text = chunks.decode('utf-8')
+
+    if status == 429:
+        raise MemoryRateLimited(_parse_retry_after(retry_after))
+
+    try:
+        decoded = json.loads(text)
+    except ValueError:
+        raise MemoryUnavailable('GBRAIN_TOOL_REPLY_INVALID') from None
+    if not isinstance(decoded, dict):
+        raise MemoryUnavailable('GBRAIN_TOOL_REPLY_INVALID')
+    return status, decoded
+
+
+def _handle_error_response(status, body, *, tool_name=None, arguments=None):
+    code = body.get('code') or body.get('error')
+    if tool_name == 'forget':
+        if code == 'not_found' or status == 404:
+            return {
+                'state': 'committed', 'expired': True, 'already_absent': True,
+                'id': (arguments or {}).get('fact_id', (arguments or {}).get('id')),
+                'confirmation': 'REMOTE_NOT_FOUND',
+            }
+    if body.get('reason') == 'entity_not_entity':
+        raise MemoryUnavailable('GBRAIN_ENTITY_NOT_ENTITY')
+    if tool_name == 'get_page' and code == 'page_not_found':
+        raise MemoryUnavailable('GBRAIN_NOT_FOUND')
+    if code in ('permission_denied', 'scope_denied', 'invalid_params', 'not_found', 'page_body_segmented', 'revision_conflict', 'secret_in_write'):
+        raise MemoryUnavailable('GBRAIN_' + code.upper())
+    raise MemoryUnavailable('GBRAIN_TOOL_FAILED')
+
+
+def _unwrap_internal_reply(status, body, *, tool_name=None, arguments=None):
+    if 200 <= status < 300 and body.get('ok') is not False:
         return body
-    if isinstance(result.get('content'), list):
-        part = next((item for item in result['content'] if isinstance(item, dict)
-                     and item.get('type') == 'text' and isinstance(item.get('text'), str)), None)
-        if part is not None:
-            try:
-                parsed = json.loads(part['text'])
-                if isinstance(parsed, dict):
-                    return parsed
-            except ValueError:
-                pass
-    return {}
-
-
-def _tool_data(result, *, tool_name=None, arguments=None):
-    for _ in range(5):
-        if not isinstance(result, dict):
-            break
-        if result.get('isError'):
-            body = _extract_error_body(result)
-            if tool_name == 'forget':
-                if body.get('code') == 'forget_requires_owner' or body.get('canonical') == 'forget_requires_owner':
-                    raise MemoryUnavailable('GBRAIN_NATIVE_OWNER_REVIEW_REQUIRED')
-                if body.get('code') == 'not_found':
-                    return {'state': 'committed', 'expired': True, 'already_absent': True,
-                            'id': (arguments or {}).get('fact_id', (arguments or {}).get('id')), 'confirmation': 'REMOTE_NOT_FOUND'}
-            # Keep only stable, non-sensitive protocol classifications; never persist remote text or payload.
-            if body.get('reason') == 'entity_not_entity':
-                raise MemoryUnavailable('GBRAIN_ENTITY_NOT_ENTITY')
-            code = body.get('code')
-            if tool_name == 'get_page' and code == 'page_not_found':
-                raise MemoryUnavailable('GBRAIN_NOT_FOUND')
-            if code in ('permission_denied', 'scope_denied', 'invalid_params', 'not_found', 'page_body_segmented', 'revision_conflict'):
-                raise MemoryUnavailable('GBRAIN_' + code.upper())
-            raise MemoryUnavailable('GBRAIN_TOOL_FAILED')
-        if 'structuredContent' in result:
-            result = result['structuredContent']
-        elif 'result' in result:
-            result = result['result']
-        elif isinstance(result.get('content'), list):
-            part = next((item for item in result['content'] if isinstance(item, dict)
-                         and item.get('type') == 'text' and isinstance(item.get('text'), str)), None)
-            if part is None:
-                break
-            result = json.loads(part['text'])
-        else:
-            return result
-    raise MemoryUnavailable('GBRAIN_TOOL_REPLY_INVALID')
+    return _handle_error_response(status, body, tool_name=tool_name, arguments=arguments)
 
 
 def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
+    """Execute a native GBrain memory operation over the internal direct JSON API."""
     try:
-        endpoint, token_url, client_id, secret, scope = _configuration(configuration)
-        if name in ('remember', 'forget', 'put_page', 'get_write_request') and 'write' not in scope.split():
+        transport = _configuration(configuration)
+        _kind, _target, read_only = transport
+        if read_only and name in ('remember', 'forget', 'put_page'):
             raise MemoryUnavailable('GBRAIN_WRITE_SCOPE_REQUIRED')
         values = os.environ if configuration is None else configuration
         timeout = int(values.get('GBRAIN_TIMEOUT_SECONDS') or '120')
         if not 1 <= timeout <= 300:
             raise MemoryUnavailable('GBRAIN_INVALID_TIMEOUT')
-        deadline = time.monotonic() + timeout
-        with requests.Session() as session:
-            key = (endpoint, token_url, client_id, hashlib.sha256(secret.encode()).digest(), scope, source_id)
-            token = _access_token(session, key, token_url, client_id, secret, scope, timeout, deadline)
-            headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/json, text/event-stream',
-                       'MCP-Protocol-Version': PROTOCOL}
 
-            def rpc(method, params, *, notification=False):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise MemoryUnavailable('GBRAIN_RESPONSE_TIMED_OUT')
-                request_id = str(uuid4())
-                payload = {'jsonrpc': '2.0', 'method': method, 'params': params}
-                if not notification:
-                    payload['id'] = request_id
-                with session.post(endpoint, json=payload, headers=headers, timeout=(min(4, remaining), remaining),
-                                  stream=True, allow_redirects=False) as response:
-                    _rate_limit(response, key)
-                    if response.status_code == 401:
-                        _invalidate_grant(key, token)
-                    if not 200 <= response.status_code < 300:
-                        raise MemoryUnavailable('GBRAIN_MCP_UNAVAILABLE')
-                    if response.headers.get('Mcp-Session-Id'):
-                        headers['Mcp-Session-Id'] = response.headers['Mcp-Session-Id']
-                    if notification:
-                        return None
-                    body = _rpc_body(response, request_id, deadline)
-                    if not isinstance(body, dict) or body.get('id') != request_id or 'error' in body:
-                        raise MemoryUnavailable('GBRAIN_RPC_INVALID')
-                    return body.get('result')
+        if name is None:
+            status, body = _http_request(transport, 'GET', '/internal/v1/health', None, timeout)
+            data = _unwrap_internal_reply(status, body, tool_name=None)
+            tools = data.get('supported_tools') if isinstance(data.get('supported_tools'), list) else []
+            return {
+                'tools': len(tools),
+                'names': sorted(set(t for t in tools if isinstance(t, str))),
+                'complete': True,
+                'protocol': f"internal-v{data.get('api_version', 1)}",
+                'transport': data.get('transport'),
+                'degraded': bool(data.get('degraded')),
+            }
 
-            initialized = rpc('initialize', {'protocolVersion': PROTOCOL, 'capabilities': {},
-                              'clientInfo': {'name': 'OpenMausBot Alpha-X', 'version': '1'}})
-            if not isinstance(initialized, dict) or not isinstance(initialized.get('protocolVersion'), str):
-                raise MemoryUnavailable('GBRAIN_INITIALIZE_INVALID')
-            headers['MCP-Protocol-Version'] = initialized['protocolVersion']
-            rpc('notifications/initialized', {}, notification=True)
-            if name is None:
-                tools = []
-                cursor = None
-                while len(tools) < 1000:
-                    listing = rpc('tools/list', {'cursor': cursor} if cursor else {})
-                    if not isinstance(listing, dict) or not isinstance(listing.get('tools'), list):
-                        raise MemoryUnavailable('GBRAIN_TOOL_REPLY_INVALID')
-                    tools.extend(tool['name'] for tool in listing['tools'] if isinstance(tool, dict) and isinstance(tool.get('name'), str))
-                    cursor = listing.get('nextCursor')
-                    if not isinstance(cursor, str) or not cursor:
-                        cursor = None
-                        break
-                names = sorted(set(tools))
-                return {'tools': len(names), 'names': names, 'complete': cursor is None,
-                        'protocol': initialized['protocolVersion']}
-            args = recall_arguments(arguments) if name == 'recall' else dict(arguments or {})
-            # The default GBrain forget tool binds the fact to the caller's source and rejects source_id.
-            if name == 'forget' and source_id == SOURCE:
-                args['fact_id'] = str(args.pop('id'))
-            elif source_id is not None and name not in ('whoami', 'sources_list', 'get_write_request'):
-                args['source_id'] = source_id
-            return _tool_data(rpc('tools/call', {'name': name, 'arguments': args}), tool_name=name, arguments=args)
+        args = recall_arguments(arguments) if name == 'recall' else dict(arguments or {})
+        effective_source = source_id or SOURCE
+        explicit_scope = args.pop('scope', None) if isinstance(args.get('scope'), dict) else None
+
+        if name == 'remember':
+            entity = args.get('entity')
+            visibility = args.get('visibility')
+            scope = explicit_scope or build_internal_scope(entity=entity, visibility=visibility, source_id=effective_source)
+            payload = {
+                'scope': scope,
+                'kind': 'fact',
+                'request_id': args.get('request_id') or str(uuid4()),
+                'fact': args.get('fact'),
+                'provenance': args.get('provenance'),
+                'visibility': scope['visibility'],
+                'fact_kind': args.get('kind', 'belief'),
+                'infer_entity': bool(args.get('infer_entity', False)),
+                'content_origin': args.get('content_origin', 'inferred'),
+            }
+            if entity:
+                payload['entity'] = entity
+            for key in ('valid_from', 'ttl', 'replaces', 'session_id'):
+                if args.get(key) is not None:
+                    payload[key] = args[key]
+            status, body = _http_request(transport, 'POST', '/internal/v1/memories/write', payload, timeout)
+            return _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
+
+        if name == 'put_page':
+            slug = args.get('slug')
+            scope = explicit_scope or build_internal_scope(entity=slug, visibility=args.get('visibility'), source_id=effective_source)
+            payload = {
+                'scope': scope,
+                'kind': 'document',
+                'slug': slug,
+                'content': args.get('content'),
+                'request_id': args.get('request_id') or str(uuid4()),
+                'content_origin': args.get('content_origin', 'inferred'),
+                'wait_ms': args.get('wait_ms', 30_000),
+            }
+            status, body = _http_request(transport, 'POST', '/internal/v1/memories/write', payload, timeout)
+            return _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
+
+        if name == 'get_write_request':
+            entity = args.get('entity')
+            scope = explicit_scope or build_internal_scope(entity=entity, visibility=args.get('visibility'), source_id=effective_source)
+            payload = {'scope': scope, 'request_id': args.get('request_id')}
+            status, body = _http_request(transport, 'POST', '/internal/v1/memories/writes/check', payload, timeout)
+            return _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
+
+        if name == 'forget':
+            fact_id = str(args.get('fact_id') if args.get('fact_id') is not None else args.get('id', ''))
+            entity = args.get('entity')
+            visibility = args.get('visibility')
+            scope = explicit_scope or build_internal_scope(entity=entity, visibility=visibility, source_id=effective_source)
+            payload = {
+                'scope': scope,
+                'fact_id': fact_id,
+                'request_id': args.get('request_id') or str(uuid4()),
+                'reason': args.get('reason') or 'withdrawn',
+                'semantic_review': bool(args.get('semantic_review', False)),
+            }
+            status, body = _http_request(transport, 'POST', '/internal/v1/memories/withdraw', payload, timeout)
+            return _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
+
+        if name == 'recall':
+            entity = args.get('entity')
+            visibility = args.get('visibility')
+            scope = explicit_scope or build_internal_scope(entity=entity, visibility=visibility, source_id=effective_source)
+            payload = {'scope': scope, **args}
+            if isinstance(payload.get('query'), str) and payload['query'].strip():
+                payload.setdefault('relational', True)
+                payload.setdefault('crag', True)
+            status, body = _http_request(transport, 'POST', '/internal/v1/memories/recall', payload, timeout)
+            return _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
+
+        if name == 'get_page':
+            slug = args.get('slug')
+            scope = explicit_scope or build_internal_scope(entity=slug, visibility=args.get('visibility'), source_id=effective_source)
+            payload = {'scope': scope, **args}
+            status, body = _http_request(transport, 'POST', '/internal/v1/pages/get', payload, timeout)
+            return _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
+
+        if name == 'list_pages':
+            scope = explicit_scope or build_internal_scope(entity=args.get('slug_prefix'), visibility=args.get('visibility'), source_id=effective_source)
+            payload = {'scope': scope, **args}
+            status, body = _http_request(transport, 'POST', '/internal/v1/pages/list', payload, timeout)
+            return _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
+
+        if name == 'whoami':
+            status, body = _http_request(transport, 'GET', '/internal/v1/health', None, timeout)
+            data = _unwrap_internal_reply(status, body, tool_name=name)
+            return {
+                'transport': 'internal_direct',
+                'source_id': effective_source,
+                'scopes': ['read'] if read_only else ['read', 'write'],
+                'version': data.get('version'),
+            }
+
+        # Allowlisted read-only ops bridge (e.g. sources_list, entity, context_pack, delta)
+        scope = explicit_scope or build_internal_scope(source_id=effective_source)
+        status, body = _http_request(transport, 'POST', '/internal/v1/ops/call', {
+            'scope': scope,
+            'operation': name,
+            'arguments': args,
+        }, timeout)
+        data = _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
+        return data.get('result', data)
     except MemoryUnavailable:
         raise
-    except (requests.RequestException, ValueError, UnicodeError):
+    except (requests.RequestException, http.client.HTTPException, OSError, ValueError, UnicodeError):
         raise MemoryUnavailable('GBRAIN_TRANSPORT_UNAVAILABLE') from None
+
 
 # Optional owner-provisioned, read-only native inventory, not an MCP visibility bypass.
 # Upstream v0.60.411.0: facts, sources and persistence_requests.
@@ -347,7 +420,7 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
             retired_source = conn.execute(text("""
                 SELECT incarnation::text FROM public.sources WHERE id='alpha-x-research-index'
             """)).scalar_one_or_none()
-            retired_identity_verified = retired_source is None or bool(retired_pin and retired_source==retired_pin)
+            retired_identity_verified = retired_source is None or bool(retired_pin and retired_source == retired_pin)
             dedicated = {identities['adaptive_entity'], identities['classic_entity']}
             retired = {identities['retired_index_entity']}
             macro = set(identities['ecosystem_entities'])
@@ -356,15 +429,17 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
             for item in mappings:
                 entity = item['original_entity']
                 if item['origin_family'] == 'ecosystem_macro':
-                    if entity: macro.add(entity)
+                    if entity:
+                        macro.add(entity)
                 elif item['origin_family'] == 'retired_research_index':
-                    if entity: retired.add(entity)
+                    if entity:
+                        retired.add(entity)
                 elif entity:
                     dedicated.add(entity)
                 if item.get('remote_id') is not None:
                     ids.add(str(item['remote_id']))
-                    if item.get('original_source') in (SOURCE,'alpha-x-research-index'):
-                        known.add((item['original_source'],str(item['remote_id']),entity))
+                    if item.get('original_source') in (SOURCE, 'alpha-x-research-index'):
+                        known.add((item['original_source'], str(item['remote_id']), entity))
             args = {'dedicated': sorted(dedicated), 'retired': sorted(retired),
                     'macro': sorted(macro), 'ids': sorted(ids)}
             rows = conn.execute(text("""
@@ -380,20 +455,20 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
             active, private, retired_active, unknown_macro = 0, 0, 0, 0
             owner_review = []
             for row in rows:
-                slugs = {row['entity_slug'],row['source_markdown_slug']}
-                if slugs & macro and not slugs & (dedicated|retired) and row['id'] not in ids:
-                    if row['source_id']==SOURCE and row['id'] in other_macro_ids:
+                slugs = {row['entity_slug'], row['source_markdown_slug']}
+                if slugs & macro and not slugs & (dedicated | retired) and row['id'] not in ids:
+                    if row['source_id'] == SOURCE and row['id'] in other_macro_ids:
                         continue
                     unknown_macro += 1
                     continue
                 active += row['source_id'] == SOURCE
                 private += row['visibility'] == 'private'
                 retired_active += row['source_id'] == 'alpha-x-research-index'
-                identity = (row['source_id'],row['id'],row['entity_slug'])
-                if row['visibility']=='private' and identity in known and row['id'] not in other_macro_ids and (
-                        row['source_id']==SOURCE or retired_identity_verified):
-                    owner_review.append({'source_id':row['source_id'],'fact_id':row['id'],
-                                         'entity':row['entity_slug'],'status':'NATIVE_OWNER_REVIEW_REQUIRED'})
+                identity = (row['source_id'], row['id'], row['entity_slug'])
+                if row['visibility'] == 'private' and identity in known and row['id'] not in other_macro_ids and (
+                        row['source_id'] == SOURCE or retired_identity_verified):
+                    owner_review.append({'source_id': row['source_id'], 'fact_id': row['id'],
+                                         'entity': row['entity_slug'], 'status': 'NATIVE_OWNER_REVIEW_REQUIRED'})
             pending = conn.execute(text("""
                 SELECT count(*) FROM public.persistence_requests
                 WHERE source_id IN ('default','alpha-x-research-index')
@@ -405,10 +480,8 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
                       'retired_active': retired_active, 'unattributed_owner_facts': unknown_macro,
                       'pending_native_writes': pending,
                       'retired_identity_verified': retired_identity_verified,
-                      'owner_review': sorted(owner_review,key=lambda row:(row['source_id'],row['fact_id']))}
+                      'owner_review': sorted(owner_review, key=lambda row: (row['source_id'], row['fact_id']))}
             if include_withdrawals:
-                # Only consume a real native committed owner withdrawal and its
-                # existing fact identity; absence, TTL and supersession aren't proof.
                 proofs = conn.execute(text("""
                     SELECT DISTINCT ON (f.id) f.id::text AS id, f.source_id, f.entity_slug,
                            r.request_id::text AS request_id
@@ -424,10 +497,10 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
                       AND r.operation IN ('forget','forget_fact') AND r.state='committed'
                       AND r.outcome->>'expired'='true'
                     ORDER BY f.id,r.completed_at DESC,r.request_id
-                """),args).mappings().all()
+                """), args).mappings().all()
                 report['withdrawals'] = [dict(row) for row in proofs
-                    if (row['source_id'],row['id'],row['entity_slug']) in known
-                    and (row['source_id']==SOURCE or retired_identity_verified)]
+                    if (row['source_id'], row['id'], row['entity_slug']) in known
+                    and (row['source_id'] == SOURCE or retired_identity_verified)]
             return report
     except SQLAlchemyError:
         raise MemoryUnavailable('GBRAIN_NATIVE_INVENTORY_UNAVAILABLE') from None

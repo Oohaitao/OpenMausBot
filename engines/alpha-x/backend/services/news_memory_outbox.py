@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json
-from services.gbrain_client import MemoryRateLimited, MemoryUnavailable, call_memory_tool, committed_fact_receipt
+from services.gbrain_client import MemoryRateLimited, MemoryUnavailable, call_memory_tool, committed_fact_receipt, is_internal_configured
 from services.memory_epoch import MEMORY_SINCE
 from services.news_collection import write_engine
 from services.news_publication import owns_ecosystem_dispatch
@@ -42,8 +42,7 @@ def _macro_fact(payload):
 
 
 def deliver_macro_memory():
-    if (not owns_ecosystem_dispatch() or not os.getenv('GBRAIN_MCP_URL')
-            or 'write' not in os.getenv('GBRAIN_OAUTH_SCOPE', '').split()):
+    if not owns_ecosystem_dispatch() or not is_internal_configured() or os.getenv('GBRAIN_INTERNAL_READ_ONLY', '').strip().lower() == 'true':
         return
     now = int(time.time())
     with write_engine().begin() as connection:

@@ -123,13 +123,13 @@ def quant_runtime_configuration():
         'writers':('QUANT_COLLECTION_WRITE_DATABASE_URL','QUANT_FACTOR_WRITE_DATABASE_URL',
             'QUANT_STRATEGY_WRITE_DATABASE_URL','QUANT_TRADING_WRITE_DATABASE_URL','QUANT_MEMORY_WRITE_DATABASE_URL',
             'QUANT_NEWS_WRITE_DATABASE_URL','QUANT_SIGNAL_WRITE_DATABASE_URL'),
-        'memory':('GBRAIN_MCP_URL','GBRAIN_OAUTH_TOKEN_URL','GBRAIN_CLIENT_ID','GBRAIN_CLIENT_SECRET'),
+        'memory':('GBRAIN_INTERNAL_URL','GBRAIN_INTERNAL_SOCKET'),
         'roles':('QUANT_PROFESSIONAL_BINDINGS',)}
     flags=('GBRAIN_ENABLED','ADAPTIVE_MEMORY_ENABLED','QUANT_LIVE_EXECUTION_ENABLED','QUANT_OFFLINE_EXPERIENCE_EVALUATION_ENABLED')
     owners=('QUANT_RESEARCH_DISPATCH_OWNER','QUANT_ECOSYSTEM_DISPATCH_OWNER','QUANT_MATCHING_DISPATCH_OWNER','QUANT_SHADOW_DISPATCH_OWNER','QUANT_SHADOW_RISK_DISPATCH_OWNER',
         'QUANT_LIVE_EXECUTION_OWNER','QUANT_LIVE_CAPITAL_OWNER','QUANT_LIVE_RECONCILIATION_OWNER',
         'QUANT_LIVE_RISK_OBSERVATION_OWNER','QUANT_CLASSIC_REFLECTION_OWNER')
     return {'environment':'mainnet','market_source':get_primary_source(),'configuration_owner':'deployment',
-        'memory_source':'default','groups':{group:{key:bool((os.getenv(key) or (os.getenv('GBRAIN_TOKEN_URL') if key=='GBRAIN_OAUTH_TOKEN_URL' else '') or (os.getenv('GBRAIN_CREDENTIAL_FILE') if key in ('GBRAIN_CLIENT_ID','GBRAIN_CLIENT_SECRET') else '') or '').strip()) for key in keys} for group,keys in groups.items()},
+        'memory_source':'default','groups':{group:{key:bool((os.getenv(key) or '').strip()) for key in keys} for group,keys in groups.items()},
         'features':{key:os.getenv(key,'').lower() in ('true','1','yes','on') for key in flags},
         'owners':{key:'openmausbot' if os.getenv(key)=='openmausbot' else 'external' if os.getenv(key) else 'not_configured' for key in owners}}

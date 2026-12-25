@@ -32,22 +32,24 @@ async function quantServices(env: NodeJS.ProcessEnv): Promise<ProjectServiceStat
     checked.data.services.find((service) => service.id === id) ?? { id, status: "unknown" as const })];
 }
 
-async function gbrainService(raw: string | undefined): Promise<ProjectServiceStatus> {
+async function gbrainService(raw: string | undefined, internalUrl?: string): Promise<ProjectServiceStatus> {
   const id = "gbrain" as const;
-  const origin = URL.parse(raw?.trim() ?? "");
+  const target = raw?.trim() || internalUrl?.trim();
+  const origin = URL.parse(target ?? "");
   if (!origin || !["http:", "https:"].includes(origin.protocol) || origin.href !== `${origin.origin}/`) {
     return { id, status: "notConfigured" };
   }
+  const healthPath = !raw?.trim() && internalUrl?.trim() ? "/internal/v1/health" : "/health";
   const started = performance.now();
   try {
-    const response = await fetch(new URL("/health", origin), { redirect: "error", signal: AbortSignal.timeout(5_000) });
+    const response = await fetch(new URL(healthPath, origin), { redirect: "error", signal: AbortSignal.timeout(5_000) });
     if (!response.ok) {
       await response.body?.cancel();
       return { id, status: "unavailable" };
     }
     const health = await response.json() as { status?: unknown };
     const reported = typeof health?.status === "string" ? health.status.toLowerCase() : "";
-    return { id, status: ["ok", "healthy", "ready"].includes(reported) ? "available" : "unknown", latencyMs: Math.round(performance.now() - started) };
+    return { id, status: ["ok", "healthy", "ready", "degraded"].includes(reported) ? "available" : "unknown", latencyMs: Math.round(performance.now() - started) };
   } catch {
     return { id, status: "unavailable" };
   }
@@ -95,7 +97,7 @@ export function createProjectMonitoringRoutes(env: NodeJS.ProcessEnv = process.e
     if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Project monitoring requires workspace owner access." });
     res.setHeader("Cache-Control", "no-store");
     const [quant, gbrain, containers, network] = await Promise.all([
-      quantServices(env), gbrainService(env.PROJECT_GBRAIN_ORIGIN), containerResources(env), networkResources(),
+      quantServices(env), gbrainService(env.PROJECT_GBRAIN_ORIGIN, env.GBRAIN_INTERNAL_URL), containerResources(env), networkResources(),
     ]);
     return json(res, 200, {
       observedAt: new Date().toISOString(),

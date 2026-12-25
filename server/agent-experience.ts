@@ -164,7 +164,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
           }else if(row.withdrawn)row.expired=true;
         }
         if(row.withdrawn && !row.expired){
-          if(row.remote)await expirePrivateFact(client,{id:row.remote,requestId:requestId("withdraw:"+row.ref),reason:"Subject record withdrawn"});
+          if(row.remote)await expirePrivateFact(client,{id:row.remote,requestId:requestId("withdraw:"+row.ref),reason:"Subject record withdrawn",entity:row.entity});
           row.expired=true;
         }else if(!row.attempted)continue;
         delete row.error;
