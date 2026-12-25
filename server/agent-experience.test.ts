@@ -139,12 +139,18 @@ it("keeps independent calendar sections traceable through restart, selective cor
     const a=await history.add("a",{kind:"revision",at:start,source:"work/a",text:"Count publications at the destination."});
     const b=await history.add("a",{kind:"revision",at:start,source:"work/b",text:"Compare timestamps before interpreting a quote."});
     const ask=vi.fn(async(prompt:string)=>{
-      expect(prompt).toContain("Year: trace");
-      expect(prompt).toContain("Week: look");
+      const {windows,originals,navigation}=JSON.parse(prompt.split("\n").at(-1)!);
+      const level=ask.mock.calls.length-1;
+      expect(windows.map((w:{key:string})=>w.key)).toEqual([keys[level]]);
+      expect(originals.map((o:{ref:string})=>o.ref).sort()).toEqual([a!.ref,b!.ref].sort());
+      if(level){
+        expect(navigation.some((n:{window:string})=>n.window===keys[level-1])).toBe(true);
+        expect(JSON.stringify(navigation)).toContain("Check the delivery receipt.");
+      } else expect(navigation).toEqual([]);
       return JSON.stringify(keys.map(key=>({key,parts:[
         {refs:[a!.ref],summary:"Check the delivery receipt."},{refs:[b!.ref],summary:"Compare timestamps."}]})));
     });
-    await history.review("a",now,zone,ask);
+    for(let i=0;i<keys.length;i++)await history.review("a",now,zone,ask);
     expect(facts).toHaveLength(12);
     expect(history.scheduleReview("b",a!.ref,now+1)).toBeUndefined();
     expect(history.scheduleReview("a",b!.ref,now+1)?.reviewAt).toBe(now+1);
@@ -152,8 +158,8 @@ it("keeps independent calendar sections traceable through restart, selective cor
     expect(history.scheduleReview("a",a!.ref,now+2)?.reviewAt).toBe(now+2);
     const annual=facts.filter(f=>f.text.startsWith("Review year/")).map(f=>f.provenance.split("/")[1]);
     const reload=open();
-    await reload.review("a",now,zone,ask);
-    expect(ask).toHaveBeenCalledOnce();
+    await reload.review("a",now+1,zone,ask);
+    expect(ask).toHaveBeenCalledTimes(5);
     const once=vi.fn(async(prompt:string)=>{
       expect(prompt).toContain(a!.ref);
       expect(prompt).not.toContain(b!.ref);
@@ -162,16 +168,45 @@ it("keeps independent calendar sections traceable through restart, selective cor
     await reload.review("a",now+3,zone,once);
     await open().review("a",now+4,zone,once);
     expect(once).toHaveBeenCalledOnce();
-    const {items}=await reload.read("a",3000,{cutoff:now+1,refs:annual});
+    const {items}=await reload.read("a",3000,{cutoff:now+10,refs:annual});
     expect(items).toHaveLength(2);
     expect(items[0].links).toHaveLength(4);
     expect(items[0].links![0].version).toMatch(/^[0-9a-f]{64}$/);
     await reload.add("a",{kind:"correction",at:start+10,source:"chat/fix",replaces:a!.ref,text:"The mirror must also have a receipt."});
     expect(reload.visible("a",annual[0])).toBe(false);
     expect(reload.visible("a",annual[1])).toBe(true);
-    const remaining=await reload.read("a",3000,{cutoff:now+1,window:keys[4],zone});
+    const remaining=await reload.read("a",3000,{cutoff:now+10,window:keys[4],zone});
     expect(remaining.items.some(i=>i.ref===annual[1])).toBe(true);
     expect(remaining.items.some(i=>i.ref===annual[0])).toBe(false);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+it("resumes large windows with the verified prior section and never reuses a summary as evidence",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"personal-page-"));
+  const facts:Record<string,string>[]=[];
+  const client={configured:true,writable:true,rememberPrivate:async(i:Record<string,string>)=>{
+    facts.push({entity:i.entity,id:i.requestId,visibility:"private",text:i.fact,provenance:i.provenance});
+    return {id:i.requestId};
+  },personalFacts:async()=>facts};
+  try{
+    const open=()=>agentExperience(client as never,root,()=>true);
+    const history=open(),at=Date.now()-100,zone="Asia/Singapore",now=at+86400000;
+    const seen=new Set<string>();
+    for(let n=0;n<28;n++)await history.add("a",{kind:"experience",at,source:"chat/"+n,
+      text:"Check the original receipt before drawing a conclusion. ".repeat(20)+n});
+    for(let i=0;i<10 && seen.size<28;i++){
+      await open().review("a",now+i,zone,async prompt=>{
+        const {windows,originals,navigation}=JSON.parse(prompt.split("\n").at(-1)!);
+        if(i)expect(navigation.some((n:{summary:string})=>n.summary.includes("Read the primary receipt."))).toBe(true);
+        for(const item of originals){
+          expect(item.kind).toBe("experience");
+          expect(seen.has(item.ref)).toBe(false);
+          seen.add(item.ref);
+        }
+        return JSON.stringify([{key:windows[0].key,parts:[{refs:[originals[0].ref],summary:"Read the primary receipt."}]}]);
+      });
+    }
+    expect(seen.size).toBe(28);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
