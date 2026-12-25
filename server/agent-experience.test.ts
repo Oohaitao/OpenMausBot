@@ -355,3 +355,60 @@ it("syncs five-scale review segments and cascade-retired remote ids through GBra
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("passes real sharded entity (e.g. -1) to runConsolidation in review() and consolidate()", async () => {
+  const root = mkdtempSync(join(tmpdir(), "p2-shard-"));
+  const facts: Record<string, string>[] = [];
+  const runConsolidation = vi.fn(async (input: { entity: string }) => ({
+    source: "default" as const,
+    timezone: "Asia/Shanghai",
+    llmCalls: 0,
+    noop: false,
+    scalesRun: ["day"],
+    segmentsWritten: 1,
+    segments: [{ id: input.entity, scale: "day", window_key: "day/2026-12-20", segment_key: "k" }],
+    watermarks: [],
+  }));
+  const client = {
+    configured: true,
+    writable: true,
+    rememberPrivate: async (i: Record<string, string>) => {
+      facts.push({ entity: i.entity, id: i.requestId, visibility: "private", text: i.fact, provenance: i.provenance });
+      return { id: i.requestId };
+    },
+    personalFacts: async () => facts,
+    runConsolidation,
+  };
+  try {
+    const history = agentExperience(client as never, root, () => true);
+    const at = Date.now() - 100;
+    let lastItem: { ref: string } | undefined;
+    // Write 65 short items so all fit in one review batch and the 65th item lands on shard `-1`.
+    for (let i = 0; i < 65; i++) {
+      lastItem = await history.add("a", { kind: "revision", at, source: `work/shard/${i}`, text: `Note ${i}.` });
+    }
+    const shard1Entity = facts[64]!.entity;
+    expect(shard1Entity).toMatch(/-1$/);
+    const ask = vi.fn(async (prompt: string) => {
+      const { windows } = JSON.parse(prompt.split("\n").at(-1)!);
+      const w = windows[0] as { key: string; refs: string[] };
+      const chosen = w.refs.includes(lastItem!.ref) ? lastItem!.ref : w.refs[0]!;
+      return JSON.stringify([{
+        key: w.key,
+        parts: [{ refs: [chosen], summary: "Shard review summary." }],
+      }]);
+    });
+    for (let i = 0; i < 6 && !runConsolidation.mock.calls.some(c => c[0].entity === shard1Entity); i++) {
+      await history.review("a", at + 86400000, "Asia/Shanghai", ask);
+    }
+    expect(runConsolidation.mock.calls.some(c => c[0].entity === shard1Entity)).toBe(true);
+
+    runConsolidation.mockClear();
+    const merged = await history.consolidate("a", { scales: ["day"], timezone: "Asia/Shanghai" });
+    expect(runConsolidation).toHaveBeenCalledTimes(2);
+    expect(runConsolidation.mock.calls.map(c => c[0].entity)).toContain(shard1Entity);
+    expect(merged?.segmentsWritten).toBe(2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -1515,12 +1515,15 @@ def _ensure_entity_anchor_page(entity):
     _ANCHORED_ENTITIES.add(entity)
 
 
-def _remember_fact(entity,key,fact,provenance):
+def _remember_fact(entity,key,fact,provenance,*,reconcile=True):
     _ensure_entity_anchor_page(entity)
-    result=call_memory_tool('remember',{
+    args={
         'entity':entity,'infer_entity':False,'kind':'belief','visibility':'private',
         'content_origin':'inferred','provenance':provenance,
-        'request_id':str(uuid5(NAMESPACE_URL,key)),'fact':canonical_json(fact)})
+        'request_id':str(uuid5(NAMESPACE_URL,key)),'fact':canonical_json(fact)}
+    if reconcile is False:
+        args['reconcile']=False
+    result=call_memory_tool('remember',args)
     return committed_fact_receipt(result)
 
 
@@ -1570,7 +1573,7 @@ def _deliver_classic_pending(connection):
                     proof[key]!=task[key] for key in ('frozen_rule_hash','dataset_digest','result_digest')):
                 raise ValueError('VALIDATED_PATTERN_PROOF_MISMATCH')
         native=_remember_fact(f'alpha-arena-account-{item.account_id}',item.idempotency_key,fact,
-            'Alpha-Arena structured reflection; '+fact['provenance']['trade_id'][:200])
+            'Alpha-Arena structured reflection; '+fact['provenance']['trade_id'][:200],reconcile=False)
         payload=_delivery_receipt(payload,native['memory_id'],native=native)
     except MemoryUnavailable as failure:
         status='pending' if item.attempts+1<item.max_attempts else 'exhausted'
@@ -2530,7 +2533,7 @@ def deliver_pending_memory():
                     fact={**item.payload,'schema_version':'adaptive_memory_v2','memory_id':item.memory_id,
                         'account_id':item.account_id,'engine_type':item.engine_type,'type':item.memory_type,
                         'verification_status':item.verification_status,'evidence_ref':item.evidence_ref}
-                native=_remember_fact(item.entity,item.idempotency_key,fact,item.evidence_ref)
+                native=_remember_fact(item.entity,item.idempotency_key,fact,item.evidence_ref,reconcile=False)
                 remote_id=native['memory_id']
                 connection.execute(text('UPDATE adaptive_memory_records SET gbrain_id = :id WHERE id = :memory_id'),
                                    {'id': remote_id, 'memory_id': item.memory_id})

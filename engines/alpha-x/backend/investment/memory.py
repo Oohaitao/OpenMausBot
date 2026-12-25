@@ -60,7 +60,7 @@ def pool_memory(owner, request):
                 raise ValueError("INDEPENDENT_PARENTS_REQUIRED")
         payload = dict(memory_epoch=MEMORY_SINCE, pool=request.pool, layer=request.layer, at=request.at,
                        text=request.text, source=request.source, evidence=proof)
-        receipt = _remember_fact(entity, "investment:"+request.request, payload, request.source)
+        receipt = _remember_fact(entity, "investment:"+request.request, payload, request.source, reconcile=False)
         return dict(id=receipt["memory_id"], status=receipt["status"], entity=entity)
     data = call_memory_tool("recall", dict(entity=entity, query=request.query, limit=100,
                             budget_tokens=request.budget, budget_policy="facts_first", include_meta=True))

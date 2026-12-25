@@ -482,19 +482,34 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
         }
         if(!complete || correctionVersion(bot)!==version)continue;
         // Delegate five-scale calendar consolidation segments to GBrain natively when supported.
+        // Group by each cited row's actual sharded entity (e.g. -0, -1, -2) rather than hardcoding -0.
         const nativeRun=(client as Partial<Pick<Client,"runConsolidation">>).runConsolidation;
         if(nativeRun){
           const scaleName=key.split("/")[0];
           if(["day","week","month","quarter","year"].includes(scaleName)){
-            const syncParts:Array<{scale:string;window_key:string;summary:string;fact_ids:string[]}>=[];
+            const partsByEntity=new Map<string,Array<{scale:string;window_key:string;summary:string;fact_ids:string[]}>>();
             for(const value of parts){
               const part=value as {summary?:unknown;refs?:unknown}|null;
               if(typeof part?.summary!=="string" || !Array.isArray(part.refs))continue;
-              const factIds=[...new Set(part.refs.map(r=>rows.find(e=>e.ref===r)?.remote).filter((v):v is string=>Boolean(v)))];
-              if(factIds.length)syncParts.push({scale:scaleName,window_key:key,summary:part.summary.trim(),fact_ids:factIds});
+              const idsByEntity=new Map<string,Set<string>>();
+              for(const ref of part.refs){
+                const matched=rows.find(e=>e.ref===ref);
+                if(!matched?.remote)continue;
+                const ent=matched.entity || subject(bot)+"-0";
+                const bucket=idsByEntity.get(ent)??new Set<string>();
+                bucket.add(String(matched.remote));
+                idsByEntity.set(ent,bucket);
+              }
+              for(const [ent,idSet] of idsByEntity){
+                const list=partsByEntity.get(ent)??[];
+                list.push({scale:scaleName,window_key:key,summary:part.summary.trim(),fact_ids:[...idSet]});
+                partsByEntity.set(ent,list);
+              }
             }
-            if(syncParts.length){
-              await nativeRun({entity:subject(bot)+"-0",privateScope:true,scales:[scaleName],timezone:zone,now:new Date(now).toISOString(),parts:syncParts}).catch(()=>undefined);
+            for(const [ent,syncParts] of partsByEntity){
+              if(syncParts.length){
+                await nativeRun({entity:ent,privateScope:true,scales:[scaleName],timezone:zone,now:new Date(now).toISOString(),parts:syncParts}).catch(()=>undefined);
+              }
             }
           }
         }
@@ -517,11 +532,33 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       }
     }
   }
-  async function consolidate(bot:string,opts:{scales?:string[];timezone?:string;now?:string}={}){
+  async function consolidate(bot:string,opts:{entity?:string;scales?:string[];timezone?:string;now?:string}={}){
     if(!enabled(bot) || !client.configured)return null;
     const nativeRun=(client as Partial<Pick<Client,"runConsolidation">>).runConsolidation;
     if(!nativeRun)return null;
-    return nativeRun({entity:subject(bot)+"-0",privateScope:true,...opts});
+    const {entity:explicitEntity,...rest}=opts;
+    const entities=explicitEntity
+      ?[explicitEntity]
+      :[...new Set(book(bot).filter(e=>visible(bot,e.ref) && e.entity).map(e=>e.entity))];
+    const targets=entities.length?entities:[subject(bot)+"-0"];
+    if(targets.length===1){
+      return nativeRun({entity:targets[0]!,privateScope:true,...rest});
+    }
+    const results:NonNullable<Awaited<ReturnType<typeof nativeRun>>>[]=[];
+    for(const ent of targets){
+      const res=await nativeRun({entity:ent,privateScope:true,...rest});
+      if(res)results.push(res);
+    }
+    if(!results.length)return null;
+    return {
+      ...results[0]!,
+      llmCalls:results.reduce((s,r)=>s+(r.llmCalls??0),0),
+      noop:results.every(r=>r.noop),
+      scalesRun:[...new Set(results.flatMap(r=>r.scalesRun??[]))],
+      segmentsWritten:results.reduce((s,r)=>s+(r.segmentsWritten??0),0),
+      segments:results.flatMap(r=>r.segments??[]),
+      watermarks:results.flatMap(r=>r.watermarks??[]),
+    };
   }
   const hasSource=(bot:string,source:string)=>!enabled(bot) || book(bot).some(e=>e.source===source);
   return {add,read,workGuidance,visible,withdraw,flush,review,consolidate,hasSource,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod};

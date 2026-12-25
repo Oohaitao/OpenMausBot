@@ -178,3 +178,27 @@ class GBrainContractTests(unittest.TestCase):
         for _path, payload in calls:
             self.assertEqual(payload['scope']['domain'], 'account_private')
             self.assertEqual(payload['scope']['account_id'], '5')
+
+    def test_remember_fact_reconcile_false_passthrough(self):
+        from services import quant_memory
+
+        calls = []
+
+        def fake_call(tool, args, **kwargs):
+            calls.append((tool, args))
+            return {'id': '101', 'source_id': 'default', 'state': 'committed', 'status': 'inserted'}
+
+        with (
+            patch.object(quant_memory, '_ensure_entity_anchor_page'),
+            patch.object(quant_memory, 'call_memory_tool', side_effect=fake_call),
+        ):
+            receipt = quant_memory._remember_fact(
+                'alpha-adaptive-account-5',
+                'k-no-reconcile',
+                {'text': 'independent json record'},
+                'ev-5',
+                reconcile=False,
+            )
+            self.assertEqual(receipt['memory_id'], '101')
+            self.assertEqual(calls[0][0], 'remember')
+            self.assertIs(calls[0][1].get('reconcile'), False)
