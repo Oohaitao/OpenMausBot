@@ -795,7 +795,7 @@ describe("professional task door", () => {
     response_schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
   };
   const init = { professional: true };
-  it("adapts the existing Alpha-X SHADOW analysis contract once per window, retaining the role and real usage", async () => {
+  it("adapts the legacy SHADOW analysis contract once per window, retaining the role and real usage", async () => {
     const id = "37d02ce8-aa72-5aab-b157-f4231fe667b6"; // Imported analysis bot for fixture account 77.
     const model = { ...binding, execution_mode: "native" as const };
     let count = 0;

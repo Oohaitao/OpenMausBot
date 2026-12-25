@@ -8,7 +8,7 @@ const pathName = "/api/xbrain/application-bindings";
 const inputSchema = z.object({
   kind: z.enum(["published", "local"]),
   id: z.string().min(1).max(300),
-  target: z.enum(["x-brain", "alpha-x"]),
+  target: z.enum(["x-brain"]),
   enabled: z.boolean(),
 }).strict();
 

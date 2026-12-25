@@ -39,9 +39,13 @@ const LOCAL_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:local|in
 // GBrain owns tokenization, chunking, multi-vector retrieval and delivery.
 // This is a transport byte limit, not an embedding or document-token limit.
 export const personalEntity = (value?: string | null) => value?.startsWith("openmausbot-self-") === true;
+// Read-only compatibility guard for historical private facts already persisted in GBrain (e.g. 48 active alpha-adaptive-account-* facts).
+// Do not narrow or remove these patterns without a dedicated dual-read migration.
+export const LEGACY_PRIVATE_ENTITY_PATTERNS =
+  /(?:^|[/-])account-\d+(?:\/|$)|^quant\/equity\/owner-|^alpha-x-.*-owner-\d+$|^openmausbot-[a-f0-9]{28}$/i;
 // Account and subject inventories have separate readers. A shared index, link or cursor cannot grant access.
 const restrictedSlug = (value?: string | null) => personalEntity(value) ||
-  /(?:^|[/-])account-\d+(?:\/|$)|^quant\/equity\/owner-|^alpha-x-.*-owner-\d+$|^openmausbot-[a-f0-9]{28}$/i.test(value ?? "");
+  LEGACY_PRIVATE_ENTITY_PATTERNS.test(value ?? "");
 function publicPage(slug: string) {
   if (restrictedSlug(slug)) throw new Error("private_subject");
 }

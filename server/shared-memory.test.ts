@@ -326,7 +326,7 @@ describe("GBrain internal direct memory client contract", () => {
       return { ok: true, watermarks: [], segments: [], active_count: 1, invalidated_count: 1, authority_whitelist_count: 1 };
     });
 
-    const w = await memory.remember({ requestId, entity: "alpha-adaptive-account-1", provenance: "alpha-x/1", fact: "Updated risk cap" }, true);
+    const w = await memory.remember({ requestId, entity: "alpha-adaptive-account-1", provenance: "quant/1", fact: "Updated risk cap" }, true);
     expect(w).toMatchObject({ reconcileAction: "SUPERSEDE", supersededIds: ["9"], degradedReconcile: true });
 
     const fg = await memory.forgetPrivate({ id: "10", requestId, reason: "revoke", entity: "alpha-adaptive-account-1" });
@@ -415,5 +415,17 @@ describe("GBrain internal direct memory client contract", () => {
       "/internal/v1/memories/dialectic",
     ]);
     expect(calls[3]!.body.scope).toMatchObject({ domain: "peer_relation", subject_id: "bot-a", peer_id: "bot-b" });
+  });
+
+  it("keeps legacy private entity patterns blocked from shared reads", async () => {
+    const { memory, calls } = fixture(() => ({ ok: true, content: "secret" }));
+    for (const slug of [
+      "alpha-adaptive-account-1",
+      "alpha-arena-account-2",
+      "alpha-x-openmausbot-owner-3",
+    ]) {
+      await expect(memory.page(slug)).rejects.toThrow("private_subject");
+    }
+    expect(calls).toHaveLength(0);
   });
 });

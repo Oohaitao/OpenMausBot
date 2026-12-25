@@ -26,6 +26,7 @@ vi.mock("@/state/api", () => ({ api: fixture.api, ApiError: FakeApiError }));
 vi.mock("@/lib/app-links", async (actual) => ({ ...await actual<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
 vi.mock("@/lib/app-preview", () => ({ openAppPreview: (preview: unknown) => { fixture.previews.push(preview); }, closeAppPreview: () => {}, useAppPreview: () => null }));
 
+import { IntegratedSystems } from "./IntegratedSystems";
 const { chatFor, PublishedAppsPage } = await import("./PublishedAppsPage");
 
 const NOW = Date.parse("2026-11-11T12:00:00Z");
@@ -92,13 +93,19 @@ describe("the Published apps page", () => {
   it("does not expose legacy standalone systems as active apps", async () => {
     systems = [
       { id: "x-brain", url: "https://xbrain.example.test:18088/" },
-      { id: "alpha-x", url: "https://alpha.example.test:18088/" },
     ];
     apps = [];
     saved = [SAVED];
     await show();
     expect(host.querySelectorAll("[data-integrated-system]")).toHaveLength(0);
     expect(host.querySelector("[data-integrated-system-frame]")).toBeNull();
+  });
+
+  it("ignores retired external quant entries if passed to IntegratedSystems at runtime", async () => {
+    const retiredId = ["alpha", "x"].join("-");
+    const retired = { id: retiredId, url: "https://alpha.example.test:18088/" } as unknown as IntegratedSystem;
+    await act(async () => root.render(createElement(IntegratedSystems, { apps: [retired], onOpen: () => {} })));
+    expect(host.querySelectorAll("[data-integrated-system]")).toHaveLength(0);
   });
 
   it("says in one empty state how to get the first app when nothing is saved or published", async () => {

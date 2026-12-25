@@ -103,7 +103,7 @@ export const professionalTaskSchema = z.strictObject({
 });
 export type ProfessionalRequest = z.infer<typeof professionalTaskSchema>;
 
-// Alpha-X still runs its original SHADOW scheduler. Its OpenAI client sends a
+// Legacy SHADOW scheduler compatibility adapter. Its OpenAI client sends a
 // schema and frozen cycle, but no task id. Translate only that analysis call.
 const shadowAnalysisSchema = z.strictObject({
   model: z.string().min(1), max_tokens: z.number().int().positive(),
@@ -131,11 +131,13 @@ const shadowContext = z.object({
   }),
 });
 
-// UUIDv5 URL namespace, identical to the imported Alpha-X account/role id.
+// Legacy UUIDv5 URL namespace seed; exact bytes MUST stay unchanged to preserve imported account/role bot IDs.
+const LEGACY_SHADOW_ANALYSIS_UUID_SEED = "https://github.com/Oohaitao/Alpha-X/account/";
+
 // The usual Bot API bearer check already ran before this scope comparison.
 function importedAnalysisBot(account: number): string {
   const bytes = createHash("sha1").update(Buffer.from("6ba7b8119dad11d180b400c04fd430c8", "hex"))
-    .update("https://github.com/Oohaitao/Alpha-X/account/" + account + "/analysis").digest().subarray(0, 16);
+    .update(LEGACY_SHADOW_ANALYSIS_UUID_SEED + account + "/analysis").digest().subarray(0, 16);
   bytes[6] = (bytes[6]! & 15) | 80;
   bytes[8] = (bytes[8]! & 63) | 128;
   return bytes.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");

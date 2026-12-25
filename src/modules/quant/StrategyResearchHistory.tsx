@@ -11,7 +11,6 @@ import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { PythonLaboratory } from "./PythonLaboratory";
 import { QuantCampaignPanel } from "./QuantCampaignPanel";
-import { ClassicBacktestPanel } from "./ClassicBacktestPanel";
 
 const ITEMS = ["items"] as const;
 const DETAILS = ["steps", "experiments", "candidates"] as const;
@@ -42,7 +41,6 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
   const [sendingJobAction, setSendingJobAction] = useState(false);
   const [showPython, setShowPython] = useState(false);
   const [showCampaigns, setShowCampaigns] = useState(false);
-  const [showClassic, setShowClassic] = useState(false);
   const scope = account ? { account_id: String(account.id) } : null;
   const jobs = useQuantQuery<ResearchPage<QuantStrategyResearchJob>>(
     scope ? "/api/quant/strategy/research-jobs?account_id="+scope.account_id+"&"+nav.query : null, revision + localRevision, ITEMS);
@@ -275,10 +273,6 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
     {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowCampaigns(event.currentTarget.open)}>
       <summary className="cursor-pointer font-medium">{t("campaign.title")}</summary>
       {showCampaigns && <QuantCampaignPanel key={account.id} accountId={account.id} onSelectJob={setJobId} />}
-    </details>}
-    {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowClassic(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">{t("classic.title")}</summary>
-      {showClassic && <ClassicBacktestPanel key={account.id} accountId={account.id} onSelectJob={setJobId} />}
     </details>}
       </div>
     </details>

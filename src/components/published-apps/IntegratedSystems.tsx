@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, BrainCircuit, ChartNoAxesCombined, RefreshCw } from "lucide-react";
+import { ArrowUpRight, BrainCircuit, RefreshCw } from "lucide-react";
 import type { IntegratedSystem } from "../../../shared/published-apps";
 import { openExternalLink } from "@/lib/app-links";
 import { showable } from "@/lib/published-apps";
@@ -7,7 +7,6 @@ import { TOOL_PAGE_TITLE, ToolPage, ToolPageActions, ToolPageHeader } from "../T
 
 const systemInfo = {
   "x-brain": { title: "X-Brain", description: "智能体管理、任务编排与共享记忆", icon: BrainCircuit, tile: "bg-indigo-500/10 text-indigo-400" },
-  "alpha-x": { title: "Alpha-X", description: "量化交易、行情分析与策略研究", icon: ChartNoAxesCombined, tile: "bg-emerald-500/10 text-emerald-400" },
 };
 
 export function IntegratedSystems({ apps, onOpen }: { apps: IntegratedSystem[]; onOpen: (app: IntegratedSystem) => void }) {

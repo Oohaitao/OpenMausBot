@@ -1,6 +1,6 @@
 # Phase 1: GBrain Internal Native Direct API Cutover Guide
 
-This guide covers switching trusted intranet OpenMausBot (Node host) and Alpha-X (5 Python processes: `quant_api`, `news`, `research`, `shadow_cycle`, `memory`) from legacy internal MCP + OAuth + `docker exec` private-forget workarounds to GBrain's dedicated private-network internal direct HTTP/JSON API (`/internal/v1/...`).
+This guide covers switching trusted intranet OpenMausBot (Node host) and OpenMausBot Quant (5 Python processes: `quant_api`, `news`, `research`, `shadow_cycle`, `memory`) from legacy internal MCP + OAuth + `docker exec` private-forget workarounds to GBrain's dedicated private-network internal direct HTTP/JSON API (`/internal/v1/...`).
 
 ## What Changed
 
@@ -21,7 +21,7 @@ GBRAIN_INTERNAL_BIND=0.0.0.0
 # gbrain serve --http --port 30082 --bind 0.0.0.0 --internal-port 30083 --internal-bind 0.0.0.0
 ```
 
-On OpenMausBot Node host & `/etc/openmausbot/gbrain-internal.env` (shared by all 5 Alpha-X Python systemd units):
+On OpenMausBot Node host & `/etc/openmausbot/gbrain-internal.env` (shared by all 5 OpenMausBot Quant Python systemd units under `/opt/openmausbot/quant`):
 ```bash
 # Same host (Home-Intel):
 GBRAIN_INTERNAL_URL=http://127.0.0.1:30083
@@ -30,7 +30,7 @@ GBRAIN_INTERNAL_URL=http://127.0.0.1:30083
 GBRAIN_TIMEOUT_SECONDS=120
 ```
 
-> **CRITICAL SECURITY RULE**: **NEVER expose port `30083` to any public reverse proxy (nginx/Caddy public vhost), Cloudflare Tunnel, or WAN port forwarding.** GBrain rejects inbound public IPs and `CF-Connecting-IP` / `True-Client-IP` / public `X-Forwarded-For` headers with HTTP `403 private_network_only`, and OpenMausBot/Alpha-X clients refuse public IPs and public domains.
+> **CRITICAL SECURITY RULE**: **NEVER expose port `30083` to any public reverse proxy (nginx/Caddy public vhost), Cloudflare Tunnel, or WAN port forwarding.** GBrain rejects inbound public IPs and `CF-Connecting-IP` / `True-Client-IP` / public `X-Forwarded-For` headers with HTTP `403 private_network_only`, and OpenMausBot / OpenMausBot Quant clients refuse public IPs and public domains.
 
 ### Option B — Optional Local Unix Domain Socket (Same-Host Alternative)
 
@@ -46,9 +46,9 @@ GBRAIN_INTERNAL_SOCKET=/app/gbrain/gbrain_data/internal.sock
 GBRAIN_TIMEOUT_SECONDS=120
 ```
 
-## Alpha-X Systemd Drop-In Coverage (All 5 Processes)
+## OpenMausBot Quant Systemd Drop-In Coverage (All 5 Processes)
 
-All 5 services have systemd drop-in templates under `engines/alpha-x/deploy/systemd/` loading `EnvironmentFile=-/etc/openmausbot/gbrain-internal.env`:
+Repository source lives in `quant/` and deploys to `/opt/openmausbot/quant`. All 5 services have systemd drop-in templates under `deploy/systemd/quant/` loading `EnvironmentFile=-/etc/openmausbot/gbrain-internal.env`:
 
 | Service Unit | Drop-In Template |
 | :--- | :--- |
@@ -78,7 +78,7 @@ All 5 services have systemd drop-in templates under `engines/alpha-x/deploy/syst
    - LAN peer TCP: `curl -s http://<Home-Intel内网IP>:30083/internal/v1/health | jq .`
    - Optional Unix socket: `curl -s --unix-socket /app/gbrain/gbrain_data/internal.sock http://localhost/internal/v1/health | jq .`
 3. Create `/etc/openmausbot/gbrain-internal.env` with `GBRAIN_INTERNAL_URL=http://127.0.0.1:30083` (or `http://<Home-Intel内网IP>:30083` / `GBRAIN_INTERNAL_SOCKET`), install all 5 systemd drop-ins above, and update OpenMausBot Node env (removing legacy `GBRAIN_MCP_URL`, `GBRAIN_OAUTH_*`, `GBRAIN_CLIENT_*`, `GBRAIN_CREDENTIAL_FILE`, `OPENMAUSBOT_GBRAIN_CONTAINER`).
-4. Run `systemctl daemon-reload` and restart OpenMausBot + Alpha-X workers (`openmausbot-quant.target`).
+4. Run `systemctl daemon-reload` and restart OpenMausBot + Quant workers (`openmausbot-quant.target`).
 
 ## Rollback
 

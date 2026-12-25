@@ -142,7 +142,7 @@ export function QuantDiagnostics() {
         }
       />
 
-      {/* 5 Alpha-X KPI Cards */}
+      {/* 5 Quant KPI Cards */}
       <div className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-5">
         <QuantKpiTile label={qtr("Total Logs", "日志总量")} value={total} sub={qtr("Persisted events", "主库持久化事件")} tone="cyan" bars={[36, 52, 48, 72, 65, 88]} />
         <QuantKpiTile label={qtr("Success", "成功事件")} value={count("SUCCESS")} sub="SUCCESS" tone="mint" bars={[50, 62, 70, 66, 82, 92]} />

@@ -1,6 +1,6 @@
 import { useQuantParams, useRecordPage } from "./record-navigation";
 import { useRef, useState } from "react";
-import { FlaskConical, Cpu, ShieldCheck, Layers, History, FileCode2, Sparkles, Terminal, LineChart } from "lucide-react";
+import { FlaskConical, Cpu, ShieldCheck, Layers, History, FileCode2, Sparkles, Terminal } from "lucide-react";
 import type { QuantAccount } from "../../../shared/quant-market";
 import type { QuantStrategyDraftResult, QuantStrategyTemplate, QuantStrategyVersion } from "../../../shared/quant-strategy";
 import { intlLocale, t } from "@/lib/i18n";
@@ -12,7 +12,6 @@ import { StrategyEvidence } from "./StrategyEvidence";
 import { QuantMemoryHistory } from "../memory/QuantMemoryHistory";
 import { StrategyResearchHistory } from "./StrategyResearchHistory";
 import { PythonLaboratory } from "./PythonLaboratory";
-import { ClassicBacktestPanel } from "./ClassicBacktestPanel";
 import { QuantResearchSettings } from "./QuantResearchSettings";
 import { UsEquityStrategyWorkspace } from "./UsEquityResearchWorkspaces";
 import { quantAccountId, useQuantMarket } from "./location";
@@ -52,7 +51,7 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
     { id: "autonomous", label: qtr("Research", "自主研究", "自主研究") },
     { id: "python", label: qtr("Python Lab", "Python 实验室", "Python 實驗室") },
     { id: "candidates", label: qtr("Candidates", "候选策略", "候選策略") },
-    { id: "backtest", label: qtr("Backtest", "验证回测", "驗證回測") },
+    ...(equity ? [{ id: "backtest" as const, label: qtr("Backtest", "验证回测", "驗證回測") }] : []),
     { id: "approval", label: qtr("Approval", "策略审批", "策略審批") },
     { id: "pool", label: qtr("Strategy Pool", "策略池", "策略池") },
     { id: "history", label: qtr("Research Log", "研究记录", "研究記錄") },
@@ -201,13 +200,6 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
             <section className={SECTION}>
               <h3 className="flex items-center gap-2 font-semibold text-ink"><Terminal size={16} />{qtr("Python Laboratory", "Python 实验室")}</h3>
               {account ? <PythonLaboratory accountId={account.id} revision={revision} /> : <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
-            </section>
-          )}
-
-          {!equity && tab === "backtest" && (
-            <section className={SECTION}>
-              <h3 className="flex items-center gap-2 font-semibold text-ink"><LineChart size={16} />{qtr("Verification & Backtest", "验证回测")}</h3>
-              {account ? <ClassicBacktestPanel accountId={account.id} /> : <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
             </section>
           )}
 

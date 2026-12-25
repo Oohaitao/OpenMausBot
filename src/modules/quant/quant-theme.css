@@ -1,4 +1,4 @@
-/* V1.7 Alpha-X Command Center Theme & One-Click Quant Background Switcher.
+/* V1.7 OpenMausBot Quant Command Center Theme & One-Click Quant Background Switcher.
    Scoped strictly to `.quant-shell` so OpenMausBot chat/host skins remain untouched. */
 
 .quant-shell {
@@ -21,7 +21,7 @@
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* Default V1.7 Alpha-X Deep Obsidian-Navy Theme */
+/* Default V1.7 OpenMausBot Quant Deep Obsidian-Navy Theme */
 .quant-shell[data-quant-theme="obsidian"] {
   --color-app: #040d18;
   --color-panel: #050e1a;
@@ -165,7 +165,7 @@
   box-shadow: var(--qx-active-shadow);
 }
 
-/* Alpha-X Glowing Command Cards & KPI Tiles */
+/* OpenMausBot Quant Glowing Command Cards & KPI Tiles */
 .qx-card {
   background: var(--qx-surface-card);
   border: 1px solid var(--color-hairline);

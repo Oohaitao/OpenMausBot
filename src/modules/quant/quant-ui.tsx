@@ -58,8 +58,8 @@ const THEME_META: Record<QuantTheme, { en: string; zh: string; zhHant: string; s
     zh: "深海暗色",
     zhHant: "深海暗色",
     swatch: "#040d18",
-    descEn: "Alpha-X deep obsidian-navy command palette",
-    descZh: "Alpha-X 原型深海曜石蓝命令台背景",
+    descEn: "OpenMausBot Quant deep obsidian-navy command palette",
+    descZh: "量化命令台深海曜石蓝主题背景",
   },
   daylight: {
     en: "Daylight Light",

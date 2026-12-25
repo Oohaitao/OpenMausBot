@@ -27,7 +27,7 @@ export interface PublishedApp {
 /** Configured first-party system consoles. Unlike published bot sites, these
  * are independent applications with their own authentication and navigation. */
 export interface IntegratedSystem {
-  id: "x-brain" | "alpha-x";
+  id: "x-brain";
   url: string;
 }
 

@@ -124,7 +124,7 @@ function completenessTone(records: number, ratio: number): string {
 }
 
 export function CollectionWorkspace() {
-  // Unified Alpha-X Data Collection: Crypto & US Equity share identical controls, selected-only collection & daily completeness
+  // Unified Quant Data Collection: Crypto & US Equity share identical controls, selected-only collection & daily completeness
   const [source, setSource] = useState<QuantSource>();
   const [pairMode, setPairMode] = useState<"crypto" | "equity">("crypto");
   const [rangeDays, setRangeDays] = useState("7");
@@ -490,7 +490,7 @@ export function CollectionWorkspace() {
 
   return (
     <section className="qx-page qx-page-fit !gap-2">
-      {/* Alpha-X Top Title Row */}
+      {/* Quant Top Title Row */}
       <header className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-0.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-accent-border/45 bg-raised text-accent-text">
@@ -524,7 +524,7 @@ export function CollectionWorkspace() {
         </div>
       </header>
 
-      {/* Alpha-X 5 KPI Stat Cards */}
+      {/* Quant 5 KPI Stat Cards */}
       <div className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-5">
         <div className="qx-card flex items-center gap-2.5 px-3 py-2">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-accent-border/40 bg-raised text-accent-text">
@@ -600,7 +600,7 @@ export function CollectionWorkspace() {
         </div>
       </div>
 
-      {/* Alpha-X 主网数据源 Strip */}
+      {/* 量化中心主网数据源 Strip */}
       <div className="qx-card shrink-0 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
         <div className="min-w-0">
           <strong className="text-xs font-semibold text-ink sm:text-sm">{qtr("Mainnet Data Source", "主网数据源")}</strong>
@@ -672,7 +672,7 @@ export function CollectionWorkspace() {
         </p>
       )}
 
-      {/* Main Alpha-X 2-Column Adaptive Stage */}
+      {/* Main Quant 2-Column Adaptive Stage */}
       <div className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_clamp(265px,21cqw,325px)]">
         {/* LEFT MAIN PANEL — 100% Identical Controls & Completeness Layout for Both Crypto and US Equity */}
         <div className="qx-card flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden p-3">
@@ -1130,7 +1130,7 @@ export function CollectionWorkspace() {
           </div>
         </div>
 
-        {/* RIGHT SIDEBAR: 4 Compact Alpha-X Cards */}
+        {/* RIGHT SIDEBAR: 4 Compact Quant Cards */}
         <aside className="flex min-h-0 flex-col gap-2 overflow-auto pe-0.5">
           {/* Card 1: 存储与保留策略 */}
           <section className="qx-card shrink-0 space-y-1.5 p-3">

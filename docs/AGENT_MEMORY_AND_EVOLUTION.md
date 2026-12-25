@@ -35,7 +35,7 @@ OpenMausBot 是个人自用的 AI 原生投资与生活助手。**简单易用�
 | 截至 2026-12-23 22:02:59，102 次判断中 76 等待、21 未决、5 维持。105 个临时程序工作，97 成功。前三组候选覆盖 36 次，主要用于字段提取与对齐 | 先减少重复取数。[候选生成](../server/agency/records.ts#L6)只能提供线索。没有技能提名不能推断注册失败，观察限制不能解释全部零提案 |
 | 第 75–102 次均沿用 scan，无通用 outcome。25 次已有后续四根收盘，最多选出 11 段不重叠窗口。已有独立信号复盘 | [通用结算](../server/agency/outcome.ts#L11)依赖下一步，[巡查](../server/agency/planning.ts#L197)无截止。旧判断没有事前命题时不得事后补造 |
 | 同段 113 次记忆采纳，四条各 28 次。28 轮首请求均展示同三项方法候选。课题已变，关联待办仍带旧价位 | 修复 [问题绑定](../server/agency/planning.ts#L122)、[待办](../server/agency/reasoning.ts#L254)、[按题召回](../server/agency/recall.ts#L28) 和 [逐条表态](../server/agency/runner.ts#L38)。集中度不能证明记忆有益或无益 |
-| 负责人要求 3 分钟收盘，实际价格监控使用 15 分钟。21:51 的 3 分钟收盘破位，量比和主动卖出占比未达条件 | 有监控语义损失，不能推导漏单。核对 [条件](../server/agency/reasoning.ts#L15)、[监控来源](../server/agency/planning.ts#L171) 与 [行情接口](../engines/alpha-x/backend/investment/api.py#L94) |
+| 负责人要求 3 分钟收盘，实际价格监控使用 15 分钟。21:51 的 3 分钟收盘破位，量比和主动卖出占比未达条件 | 有监控语义损失，不能推导漏单。核对 [条件](../server/agency/reasoning.ts#L15)、[监控来源](../server/agency/planning.ts#L171) 与 [行情接口](../quant/investment/api.py#L94) |
 | 历史盲测 Astra 首轮主动取证 11/14，Luna 0/14。Astra 用量约 2.61 倍，两者均未形成正式研究。另 5 次对齐重放，错期引用 6/14 变为 0/15，动作未变 | 优先改反馈与工具表达，分开测模型、输入和工具。样本重叠且数量少，不能外推模型排名或收益 |
 | 隔离新闻故障中进程正常却漏稿。授权修复后原刊核对 6/6，镜像仍有旧稿重发 | 业务恢复、接续、去重、实际交付分别验证。生产无人值守自愈尚无完整证明 |
 
@@ -86,7 +86,7 @@ flowchart TB
 | 方法、公开研究、通用教训 | 共享知识实体，注明贡献者 | 沿用既有共享范围。先去除私聊、账户和执行细节，再形成独立共享材料 |
 | 资金与实盘教训 | 原账户实体、原工作和实际执行主体 | 账户私有。个人经历仅保存受限引用，跨账户与群聊不能通过摘要、标题或引用泄漏 |
 
-个人经历沿用私有可见性，增加主体归属。示意键 `agents/<botId>/episodes/<eventId>` 仅表示逻辑关系，先核对 GBrain 实体、事实、页面与现有客户端能否可靠过滤。当前 [共享客户端](../server/shared-memory.ts#L312) 已提示实体条件只过滤事实，语义检索还会返回其他文档片段。**不能只凭路径或向量相似度确认归属。** 搜索、目录、原文、派生摘要和回溯都要确认主体与来源范围。保持[共享入口](../server/agency/memory-sources.ts)和[账户入口](../engines/alpha-x/backend/investment/memory.py)独立，不将个人原文写入公开知识源。
+个人经历沿用私有可见性，增加主体归属。示意键 `agents/<botId>/episodes/<eventId>` 仅表示逻辑关系，先核对 GBrain 实体、事实、页面与现有客户端能否可靠过滤。当前 [共享客户端](../server/shared-memory.ts#L312) 已提示实体条件只过滤事实，语义检索还会返回其他文档片段。**不能只凭路径或向量相似度确认归属。** 搜索、目录、原文、派生摘要和回溯都要确认主体与来源范围。保持[共享入口](../server/agency/memory-sources.ts)和[账户入口](../quant/investment/memory.py)独立，不将个人原文写入公开知识源。
 
 换模型保留身份和经历，具体模型能力单独评价。更换负责人时按照工作对应的委托版本及真实执行身份追溯，明确交接事项。新负责人可依范围使用前任成果，不能认领前任经历。新建同名智能体不会自动继承，恢复原身份沿用原 ID。
 
@@ -178,7 +178,7 @@ AI 可以指定事件、产品、场所、周期、单位、时间基准、证�
 
 本人只需维护当前账户仓位与止损边界，交易名单可留空。非空限定新增研究目标与新增敞口，允许引用外围证据，已有持仓和保护持续覆盖。读取失败或无匹配不能当作空名单。AI 自主研究清单不得覆盖本人名单。风格由本人选择，不能以激进为由强制开仓。
 
-保留 [实际模式](../shared/agency.ts#L463)、[独立风险核算](../engines/alpha-x/backend/investment/risk.py) 和 [执行细则](INVESTMENT_AUTONOMY_UPGRADE.md#s14)。区分账户授权、委托限制、工作资格、事实完整性、提案、风险判定和真实执行回执。保留本人限制原文。角色说明不能切换交易模式。单次、复看、现金情景、观察零下单。资金缺失、过期或保护未核实按原执行规则处理。非核心观察警告不得伪装为交易所拒单。
+保留 [实际模式](../shared/agency.ts#L463)、[独立风险核算](../quant/investment/risk.py) 和 [执行细则](INVESTMENT_AUTONOMY_UPGRADE.md#s14)。区分账户授权、委托限制、工作资格、事实完整性、提案、风险判定和真实执行回执。保留本人限制原文。角色说明不能切换交易模式。单次、复看、现金情景、观察零下单。资金缺失、过期或保护未核实按原执行规则处理。非核心观察警告不得伪装为交易所拒单。
 
 不恢复第二套资金池额外限额。只有本人授权、已绑定且符合资格的持续正式委托可进入执行核验。真实执行保留一个写入方、先减后开、不静默截仓、幂等查单、止损保护、熔断和紧急通知。身份与记忆故障不得中断在途保护。开发验收始终不发真实订单。
 
@@ -188,7 +188,7 @@ AI 可以指定事件、产品、场所、周期、单位、时间基准、证�
 
 1. **先问是否可验证。** 例，同单位合约忽略其他调整，成交量 $V=O+C+T$，持仓量变化 $ΔOI=O-C$。双开、双平与换手三个量无法仅由两个观测唯一确定。AI 可以改问某组特征对下一时段风险是否有样本外增益。不得把一种可能解释写成唯一事实。
 2. **提供真实样本容量。** 30 天 BTC 3 分钟历史有 14,400 根。按当时审查的量比、主动成交与连续 OI 口径，事后可查齐 10,564 个位置，能证明下一根收盘前可见的有 972 个。叠加量比、主动卖出与正 OI 条件分别剩 40 和 0。窗口有重叠，OI 是代理变量，属于容量分析。回填不能证明当时已知。区分历史重建、当时可见、真实执行三种证据。
-3. **规划可达的独立验证。** 默认 120 根 15 分钟线，70/30 切分后最多 36 根留出。曾用 28 份原件复算未来一小时，drift 留出 8 个，动量和反转各 2–3 个，费率滑点未知。现有动量算法理想条件下至少约 301 根才可能有 10 个留出样本。允许 AI 按需扩窗或换题。沿用 [study](../engines/alpha-x/backend/investment/research.py#L191) 与 [晋升](../server/agency/learning.ts#L15) 的样本、净成本、PSR 和事前独立性要求，单列资金费及未覆盖成本。探索用过的区间不得重复冒充新样本。
+3. **规划可达的独立验证。** 默认 120 根 15 分钟线，70/30 切分后最多 36 根留出。曾用 28 份原件复算未来一小时，drift 留出 8 个，动量和反转各 2–3 个，费率滑点未知。现有动量算法理想条件下至少约 301 根才可能有 10 个留出样本。允许 AI 按需扩窗或换题。沿用 [study](../quant/investment/research.py#L191) 与 [晋升](../server/agency/learning.ts#L15) 的样本、净成本、PSR 和事前独立性要求，单列资金费及未覆盖成本。探索用过的区间不得重复冒充新样本。
 4. **按证据选数学。** 有可结算概率时用 Brier 及同期基准，有同类独立结果才估计 Beta 可靠性与区间。按任务、模型版本和环境分组，重叠事件不增加独立次数。交易研究可用滚动留出、成本敏感性、多重试验与 DSR。连续查看结果须说明序贯假设。POMDP 用于表达竞争解释，信息价值兼顾当前和未来复用，避免重复计入。Bandit 等到有多种可用方法和真实反馈再评估，禁止探索性实盘。不编造概率、总分或最优参数。
 5. **检验增益。** 同一冻结任务做有无方法、记忆或反例的配对比较，$D_i=L_{旧,i}-L_{新,i}$，分列错期、漏报、错用、真实业务完成率。质量与风险可接受后再比较 Token、缓存命中、延迟、重复劳动和本人介入次数。缓存明细未知不能推算账单。100 倍只能对同质量、同口径的重复开销实测声明。离线增益仍需后续独立任务证明主动复用与适时拒用。
 
@@ -223,11 +223,11 @@ SOUL 只放稳定职责、相处共识、证据边界和工作自主权。真实
 |---|---|---|
 | P0-01 同一身份 | [bot-folder](../server/bot-folder.ts)、[index](../server/index.ts)、[runtime-host](../server/agency/runtime-host.ts)、[packet](../server/agency/packet.ts)、[委托消息](../server/agency/index.ts) | 共享一处身份读取。核对普通对话、Telegram 回复及后台首次和续轮的主体、身份版本和当前模式。模型变化不重建角色 |
 | P0-02 个人经历 | [memory-upkeep](../server/memory-upkeep.ts)、[shared-memory](../server/shared-memory.ts)、[knowledge](../server/agency/knowledge.ts)、[memory-sources](../server/agency/memory-sources.ts) | 复用已有账本与 GBrain 私有事实，完成一条带证据的聊天纠正和一条后台经历的双向恢复，验证并发、隔离与撤回。衔接 INV-P0-07、INV-P1-13 |
-| P0-03 观察与反馈 | [reasoning](../server/agency/reasoning.ts)、[planning](../server/agency/planning.ts)、[outcome](../server/agency/outcome.ts)、[api.py](../engines/alpha-x/backend/investment/api.py) | 3 分钟与 15 分钟同产品监控分别生效。scan 下可按原命题结算，重启不重复。先闭合首项课题再扩展。衔接 INV-P0-08 至 11、INV-P1-12 |
+| P0-03 观察与反馈 | [reasoning](../server/agency/reasoning.ts)、[planning](../server/agency/planning.ts)、[outcome](../server/agency/outcome.ts)、[api.py](../quant/investment/api.py) | 3 分钟与 15 分钟同产品监控分别生效。scan 下可按原命题结算，重启不重复。先闭合首项课题再扩展。衔接 INV-P0-08 至 11、INV-P1-12 |
 | P0-04 认知修订 | [recall](../server/agency/recall.ts)、[runner](../server/agency/runner.ts)、[memory-dream](../server/memory-dream.ts)、[learning](../server/agency/learning.ts) | 从真实事件解释旧认识、变化、反例和适用条件。用户修订即时优先。更新待办与问题绑定，去除背景逐条表态，保留关键理由 |
 | P0-05 自主回看 | [主动工作](../server/host/proactive.ts)、[ledger](../server/agency/ledger.ts)、[记录](../server/agency/records.ts) | 每位在任智能体可以按自身经历发现问题，读取原件，自行安排复审或终止。跳过无增量空转，保留暂停与一次性语义 |
 | P1-01 整合和遗忘 | 宿主现有整理调度、GBrain 召回与整合 | 五种窗口按增量整理，纠正传至上层，老事件能查回，低相关旧经历减少。先对照生产默认，不并建检索引擎 |
-| P1-02 研究和能力 | [research-jobs](../server/agency/research-jobs.ts)、[program](../engines/alpha-x/backend/investment/program.py)、[research](../engines/alpha-x/backend/investment/research.py)、技能库 | 自主课题跨多次判断推进。允许复用、创建、改进工具或证明不值得研究，按独立增益确认。衔接 INV-P1-02 至 06、09 至 11、14 至 15 |
+| P1-02 研究和能力 | [research-jobs](../server/agency/research-jobs.ts)、[program](../quant/investment/program.py)、[research](../quant/investment/research.py)、技能库 | 自主课题跨多次判断推进。允许复用、创建、改进工具或证明不值得研究，按独立增益确认。衔接 INV-P1-02 至 06、09 至 11、14 至 15 |
 | P1-03 跨模型与修复 | [repair](../server/agency/repair.ts)、[repair-runtime](../server/agency/repair-runtime.ts)、原生会话与实验入口 | 用隔离副本验证身份接续、正式请示、故障修复后原任务继续和下游无重复。衔接 INV-P0-02 至 06、INV-P1-07 至 08 |
 | P2 数学与效率 | [用量记录](../server/usage-ledger.ts)、现有评估和数学库 | 只保留对独立任务有可测收益的能力。无增益撤销，持久化优化按实际瓶颈决定 |
 

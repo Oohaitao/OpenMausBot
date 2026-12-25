@@ -1,4 +1,4 @@
-export type IntegrationTarget = "x-brain" | "alpha-x";
+export type IntegrationTarget = "x-brain";
 export type IntegrationKind = "published" | "local";
 export interface IntegrationBinding {
   kind: IntegrationKind;

@@ -223,11 +223,6 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
     body: researchCancel.omit({ job_id: true }).extend({ request_key: z.uuid() }) },
   "/api/quant/strategy/research-campaign-finalize": { upstream: "/strategy/research-campaign-finalize", account: true,
     body: researchCancel.omit({ job_id: true }).extend({ campaign_id: z.uuid(), accept_interrupted: z.boolean().optional() }) },
-  "/api/quant/strategy/classic-backtest": { upstream: "/strategy/classic-backtest", account: true,
-    body: z.object({ account_id: signalId, binding_id: signalId,
-      start_time_ms: z.number().int().positive(), end_time_ms: z.number().int().positive(),
-      initial_balance: z.number().positive(), slippage_percent: z.number().min(0).lt(100),
-      fee_rate: z.number().min(0).lt(100), request_key: z.string().min(1).max(120) }).strict() },
   "/api/quant/strategy/research-schedule": { upstream: "/strategy/research-schedule",
     body: z.object({ account_id: signalId, expected_revision: z.number().int().nonnegative(),
       enabled: z.boolean(), interval_hours: z.number().int().min(1).max(168),
@@ -252,7 +247,6 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
     z.object({ account_id: signalId, initialization_id: z.uuid() }).strict(), account: true },
   "/api/quant/memory/recall": { upstream: "/memory/recall", body: memoryRecall, account: true },
   "/api/quant/memory/revoke": {upstream:"/memory/revoke",body:z.object({account_id:signalId,memory_id:z.uuid()}).strict(),account:true},
-  "/api/quant/memory/retire-index": { upstream: "/memory/retire-index", body: z.object({ account_id: signalId, request_id: z.uuid().optional() }).strict(), account: true },
   "/api/quant/memory/research-candidate": { upstream: "/memory/research-candidate", body: researchCancel, account: true },
   "/api/quant/news/equity-corporate-actions/collect": { upstream: "/news/equity-corporate-actions/collect",
     account: true, body: corporateActionWindow },
@@ -371,12 +365,6 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/strategy/initialization": { upstream: "/strategy/initialization", query: strategyInitialization, account: true },
   "/api/quant/strategy/research-jobs": { upstream: "/strategy/research-jobs", query: researchList.extend({ summary: z.enum(["true", "false"]).optional(), overview: z.enum(["true", "false"]).optional() }), account: true },
   "/api/quant/strategy/research-campaigns": { upstream: "/strategy/research-campaigns", query: pagedAccount, account: true },
-  "/api/quant/strategy/classic-bindings": { upstream: "/strategy/classic-bindings", query: strategyAccount, account: true },
-  "/api/quant/strategy/classic-backtests": { upstream: "/strategy/classic-backtests",
-    query: strategyAccount.extend({ limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional(), offset: numericQuery.optional() }), account: true },
-  "/api/quant/strategy/classic-backtest": { upstream: "/strategy/classic-backtest",
-    query: strategyAccount.extend({ run_id: z.string().regex(/^[1-9][0-9]{0,9}$/),
-      limit: z.string().regex(/^(?:[1-9]|[1-9]\d|1\d\d|200)$/).optional(), offset: numericQuery.optional() }), account: true },
   "/api/quant/strategy/research-schedule": { upstream: "/strategy/research-schedule", query: strategyAccount, account: true },
   "/api/quant/strategy/research-configuration": { upstream: "/strategy/research-configuration", query: strategyAccount.extend({ market_type: marketType.optional() }), account: true },
   "/api/quant/strategy/python-lab": { upstream: "/strategy/python-lab", query: strategyAccount.extend({
@@ -649,9 +637,6 @@ const workbenchReads = {
   python_experiment: "/api/quant/strategy/python-experiment",
   python_artifacts: "/api/quant/strategy/python-artifacts",
   python_artifact: "/api/quant/strategy/python-artifact-preview",
-  classic_bindings: "/api/quant/strategy/classic-bindings",
-  classic_backtests: "/api/quant/strategy/classic-backtests",
-  classic_backtest: "/api/quant/strategy/classic-backtest",
 } as const;
 const workbenchWrites = {
   experience_freeze: "/api/quant/trading/experience-validation",
@@ -664,7 +649,6 @@ const workbenchWrites = {
   research_campaign_finalize: "/api/quant/strategy/research-campaign-finalize",
   backtest_submit: "/api/quant/strategy/backtest",
   revalidate_submit: "/api/quant/strategy/revalidate",
-  classic_backtest_submit: "/api/quant/strategy/classic-backtest",
   factor_freeze: "/api/quant/factors/snapshot-freeze",
   factor_materialize: "/api/quant/factors/materialize",
   factor_recompute: "/api/quant/factors/effectiveness-recompute",
@@ -818,7 +802,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error, action === "research_submit" ? "research_submit: request_id and request (account_id, factor_combinations, time window); use current research topic and existing settings" : undefined));
       const submission = action === "research_submit" || action === "backtest_submit"
         ? researchWindowPreview.safeParse(input.request)
-        : action === "classic_backtest_submit" || action === "revalidate_submit"
+        : action === "revalidate_submit"
           ? researchWindowPreview.safeParse(input) : undefined;
       const businessKind=action==="research_campaign_start"?"research_campaign":action==="experience_freeze"?"experience_validation":undefined;
       const body = submission?.success || businessKind ? { ...parsed.data, origin: deps.origin } : parsed.data;
@@ -847,7 +831,6 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
     const query = {
       ...input,
       ...(typeof input.account_id === "number" ? { account_id: String(input.account_id) } : {}),
-      ...(typeof input.run_id === "number" ? { run_id: String(input.run_id) } : {}),
       ...(typeof input.limit === "number" ? { limit: String(input.limit) } : {}),
       ...(typeof input.offset === "number" ? { offset: String(input.offset) } : {}),
     };
