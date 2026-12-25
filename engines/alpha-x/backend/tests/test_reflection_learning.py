@@ -135,27 +135,30 @@ class ReflectionLearningTest(TestCase):
         self.assertEqual(execution_outcome(row)['realized_net_pnl'], '4')
 
 class MemoryDeliveryTest(TestCase):
-    def test_limited_grants_are_not_refetched_for_every_record(self):
+    def test_internal_direct_api_propagates_rate_limit_without_oauth_token_exchange(self):
         from services import gbrain_client as client
         from unittest.mock import MagicMock
-        session = MagicMock()
-        reply = session.post.return_value.__enter__.return_value
-        reply.status_code = 200
-        key = ('api','oauth','id','digest','read','source')
-        def access(current):
-            return client._access_token(session, current, 'oauth', 'id', 'secret', 'read', 5, client.time.monotonic()+5)
-        with patch.object(client, '_grant', None), patch.object(client, '_cooldown', None), patch.object(
-                client, '_read', return_value=b'{"access_token":"short_lived","expires_in":90}'):
-            self.assertEqual(access(key), access(key))
-            self.assertEqual(session.post.call_count, 1)
-            other = (*key[:-1], 'other')
-            access(other)
-            self.assertEqual(session.post.call_count, 2)
-            client._invalidate_grant(other, 'short_lived')
-            reply.status_code = 429
-            reply.headers = {'Retry-After':'180'}
-            for _ in range(2):
-                with self.assertRaises(client.MemoryRateLimited) as error:
-                    access(other)
-                self.assertGreaterEqual(error.exception.retry_after, 179)
-            self.assertEqual(session.post.call_count, 3)
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 429
+        mock_resp.headers = {'Retry-After': '180'}
+        mock_resp.iter_content.return_value = [b'{"ok":false,"code":"rate_limited"}']
+        mock_resp.__enter__.return_value = mock_resp
+        mock_resp.__exit__.return_value = False
+
+        mock_session = MagicMock()
+        mock_session.request.return_value = mock_resp
+        mock_session.__enter__.return_value = mock_session
+        mock_session.__exit__.return_value = False
+
+        cfg = {'GBRAIN_INTERNAL_URL': 'http://192.168.1.50:30083'}
+        with patch('services.gbrain_client.requests.Session', return_value=mock_session):
+            with self.assertRaises(client.MemoryRateLimited) as error:
+                client.call_memory_tool('recall', {'entity': 'alpha-adaptive-account-7'}, configuration=cfg)
+            self.assertGreaterEqual(error.exception.retry_after, 179)
+
+        # Direct internal API must call /internal/v1/memories/recall directly with zero OAuth /token calls.
+        self.assertEqual(mock_session.request.call_count, 1)
+        args, _kwargs = mock_session.request.call_args
+        self.assertEqual(args[0], 'POST')
+        self.assertEqual(args[1], 'http://192.168.1.50:30083/internal/v1/memories/recall')

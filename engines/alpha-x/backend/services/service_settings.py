@@ -101,9 +101,9 @@ def settings_changes(groups, values):
             for field, value in fields.items():
                 if field in _SECRET_FIELDS and not value: continue
                 if service == 'gbrain' and field == 'endpoint' and value:
-                    url = urlsplit(value)
-                    if not url.hostname or url.username or url.password or url.query or url.fragment or url.scheme not in ('http','https') or url.hostname.lower() not in {'localhost','127.0.0.1','::1'}:
-                        raise HTTPException(422, 'Invalid GBrain internal loopback endpoint')
+                    from services.gbrain_client import is_allowed_internal_url
+                    if not is_allowed_internal_url(str(value)):
+                        raise HTTPException(422, 'Invalid GBrain internal private-network endpoint')
                 changes[_SERVICE_KEYS[service][field]] = str(value).lower() if isinstance(value, bool) else str(value)
     return changes
 

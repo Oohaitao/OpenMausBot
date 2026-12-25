@@ -29,10 +29,37 @@ function fixture(reply: (path: string, body: Record<string, unknown>, method: st
 afterEach(() => vi.unstubAllGlobals());
 
 describe("GBrain internal direct memory client contract", () => {
-  it("refuses non-loopback GBRAIN_INTERNAL_URL and supports read-only flag without OAuth", () => {
-    expect(createSharedMemory({ GBRAIN_INTERNAL_URL: "http://192.168.1.10:30083" }).configured).toBe(false);
-    expect(createSharedMemory({ GBRAIN_INTERNAL_URL: "https://brain.example.com" }).configured).toBe(false);
-    const ro = createSharedMemory({ GBRAIN_INTERNAL_URL: "http://127.0.0.1:30083", GBRAIN_INTERNAL_READ_ONLY: "true" });
+  it("allows loopback, private LAN/CGNAT/ULA IPs, *.local, container hostnames, and Unix sockets while refusing public IPs/domains", () => {
+    for (const allowed of [
+      "http://127.0.0.1:30083",
+      "http://localhost:30083",
+      "http://[::1]:30083",
+      "http://192.168.1.10:30083",
+      "http://10.0.0.5:30083",
+      "http://172.17.0.2:30083",
+      "http://100.64.1.5:30083",
+      "http://[fd00::1]:30083",
+      "http://home-intel.local:30083",
+      "http://gbrain:30083",
+      "http://host.docker.internal:30083",
+    ]) {
+      expect(createSharedMemory({ GBRAIN_INTERNAL_URL: allowed }).configured).toBe(true);
+    }
+
+    for (const refused of [
+      "http://8.8.8.8:30083",
+      "http://203.0.113.5:30083",
+      "http://172.32.0.1:30083",
+      "http://100.128.0.1:30083",
+      "http://0.0.0.0:30083",
+      "http://[2606:4700:4700::1111]:30083",
+      "https://brain.example.com",
+      "http://gbrain.oohaitao.com:30083",
+    ]) {
+      expect(createSharedMemory({ GBRAIN_INTERNAL_URL: refused }).configured).toBe(false);
+    }
+
+    const ro = createSharedMemory({ GBRAIN_INTERNAL_URL: "http://192.168.1.10:30083", GBRAIN_INTERNAL_READ_ONLY: "true" });
     expect(ro.configured).toBe(true);
     expect(ro.writable).toBe(false);
     const sock = createSharedMemory({ GBRAIN_INTERNAL_SOCKET: "/app/gbrain/gbrain_data/internal.sock" });

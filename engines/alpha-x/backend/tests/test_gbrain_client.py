@@ -35,17 +35,41 @@ class GBrainContractTests(unittest.TestCase):
             with self.assertRaises(MemoryUnavailable):
                 committed_fact_receipt({**result, **change})
 
-    def test_loopback_and_socket_configuration_only(self):
-        self.assertEqual(
-            _configuration({'GBRAIN_INTERNAL_URL': 'http://127.0.0.1:30083'}),
-            ('loopback_tcp', 'http://127.0.0.1:30083', False),
-        )
+    def test_private_network_and_socket_configuration_only(self):
+        for allowed in (
+            'http://127.0.0.1:30083',
+            'http://localhost:30083',
+            'http://[::1]:30083',
+            'http://192.168.1.50:30083',
+            'http://10.0.0.5:30083',
+            'http://172.17.0.2:30083',
+            'http://100.64.1.9:30083',
+            'http://[fd00::1]:30083',
+            'http://[fe80::1]:30083',
+            'http://home-intel.local:30083',
+            'http://gbrain:30083',
+            'http://host.docker.internal:30083',
+        ):
+            self.assertEqual(
+                _configuration({'GBRAIN_INTERNAL_URL': allowed}),
+                ('private_tcp', allowed, False),
+            )
         self.assertEqual(
             _configuration({'GBRAIN_INTERNAL_SOCKET': '/app/gbrain/gbrain_data/internal.sock'}),
             ('unix_socket', '/app/gbrain/gbrain_data/internal.sock', False),
         )
-        with self.assertRaisesRegex(MemoryUnavailable, '^GBRAIN_LOOPBACK_REQUIRED$'):
-            _configuration({'GBRAIN_INTERNAL_URL': 'http://192.168.1.50:30083'})
+        for refused in (
+            'http://8.8.8.8:30083',
+            'http://203.0.113.5:30083',
+            'http://172.32.0.1:30083',
+            'http://100.128.0.1:30083',
+            'http://0.0.0.0:30083',
+            'http://[2606:4700:4700::1111]:30083',
+            'https://brain.example.com',
+            'http://gbrain.oohaitao.com:30083',
+        ):
+            with self.assertRaisesRegex(MemoryUnavailable, '^GBRAIN_PRIVATE_NETWORK_REQUIRED$'):
+                _configuration({'GBRAIN_INTERNAL_URL': refused})
         with self.assertRaisesRegex(MemoryUnavailable, '^GBRAIN_NOT_CONFIGURED$'):
             _configuration({})
 

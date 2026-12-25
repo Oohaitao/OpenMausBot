@@ -1504,7 +1504,8 @@ def _ensure_entity_anchor_page(entity):
             raise
     created = call_memory_tool('put_page', {
         'slug': entity,
-        'content': f'---\ntype: entity\ntitle: Scoped Memory Anchor ({entity})\n---\n\n# Scoped Memory Anchor\n\nAccount-scoped anchor page for native private facts.\n',
+        'visibility': 'private',
+        'content': f'---\ntype: entity\nvisibility: private\ntitle: Scoped Memory Anchor ({entity})\n---\n\n# Scoped Memory Anchor\n\nAccount-scoped anchor page for native private facts.\n',
         'request_id': str(uuid5(NAMESPACE_URL, f'openmausbot:quant-entity-page:{entity}')),
         'content_origin': 'inferred',
         'reason': 'Anchor scoped quant memory entity for native private_facts authorization',

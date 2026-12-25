@@ -1,10 +1,13 @@
-"""GBrain native memory client over the local internal direct HTTP/JSON API.
+"""GBrain native memory client over the private-network internal direct HTTP/JSON API.
 
 Eliminates internal OAuth token exchange, MCP JSON-RPC ceremony, hidden-tool
-unlocking, and text-fence unwrapping. Connects exclusively over loopback TCP
-(`GBRAIN_INTERNAL_URL`) or a local Unix domain socket (`GBRAIN_INTERNAL_SOCKET`).
+unlocking, and text-fence unwrapping. Connects over private-network HTTP
+(`GBRAIN_INTERNAL_URL` — loopback, RFC1918 LAN, CGNAT/Tailscale, IPv6 ULA/link-local,
+`*.local`, or internal container hostnames; public IPs/domains are refused) or an
+optional local Unix domain socket (`GBRAIN_INTERNAL_SOCKET`).
 """
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -22,7 +25,21 @@ SOURCE = 'default'
 MAX_RESPONSE = 2 * 1024 * 1024
 RECALL_BUDGET = 8192
 RECALL_WINDOW = 1
-LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '::1'}
+
+_PRIVATE_V4_NETS = (
+    ipaddress.ip_network('127.0.0.0/8'),
+    ipaddress.ip_network('10.0.0.0/8'),
+    ipaddress.ip_network('172.16.0.0/12'),
+    ipaddress.ip_network('192.168.0.0/16'),
+    ipaddress.ip_network('100.64.0.0/10'),
+)
+_PRIVATE_V6_NETS = (
+    ipaddress.ip_network('::1/128'),
+    ipaddress.ip_network('fc00::/7'),
+    ipaddress.ip_network('fe80::/10'),
+)
+_SINGLE_LABEL_HOST_RE = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$', re.IGNORECASE)
+_LOCAL_DOMAIN_RE = re.compile(r'^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:local|internal)$', re.IGNORECASE)
 
 _AGENT_PRIVATE_RE = re.compile(r'^openmausbot-self-', re.IGNORECASE)
 _ACCOUNT_PRIVATE_RE = re.compile(
@@ -72,8 +89,53 @@ def committed_fact_receipt(result):
     return receipt
 
 
+def is_allowed_internal_host(raw_host):
+    """Allow loopback, RFC1918, CGNAT/Tailscale, IPv6 ULA/link-local, IPv4-mapped IPv6,
+    *.local, *.internal (incl. host.docker.internal), and single-label container hostnames;
+    refuse public IPs and public domains."""
+    if not isinstance(raw_host, str):
+        return False
+    host = raw_host.strip().lower()
+    if host.startswith('[') and host.endswith(']'):
+        host = host[1:-1]
+    host = host.rstrip('.')
+    if not host:
+        return False
+    zone_stripped = host.split('%', 1)[0]
+    try:
+        ip = ipaddress.ip_address(zone_stripped)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if ip.is_unspecified or ip.is_multicast:
+            return False
+        if isinstance(ip, ipaddress.IPv4Address):
+            return any(ip in net for net in _PRIVATE_V4_NETS)
+        return any(ip in net for net in _PRIVATE_V6_NETS)
+    if host in ('localhost', 'host.docker.internal'):
+        return True
+    if _LOCAL_DOMAIN_RE.match(host):
+        return True
+    if '.' not in host and _SINGLE_LABEL_HOST_RE.match(host):
+        return True
+    return False
+
+
+def is_allowed_internal_url(endpoint):
+    if not isinstance(endpoint, str) or not endpoint.strip():
+        return False
+    parsed = urlsplit(endpoint.strip())
+    if not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
+        return False
+    if parsed.scheme not in ('http', 'https'):
+        return False
+    return is_allowed_internal_host(parsed.hostname)
+
+
 def is_internal_configured(values=None):
-    """Return True when either GBRAIN_INTERNAL_SOCKET or loopback GBRAIN_INTERNAL_URL is set."""
+    """Return True when either GBRAIN_INTERNAL_SOCKET or GBRAIN_INTERNAL_URL is set."""
     get = os.getenv if values is None else values.get
     return bool((get('GBRAIN_INTERNAL_SOCKET') or '').strip() or (get('GBRAIN_INTERNAL_URL') or '').strip())
 
@@ -92,9 +154,9 @@ def _configuration(values=None):
     parsed = urlsplit(endpoint)
     if not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
         raise MemoryUnavailable('GBRAIN_INVALID_URL')
-    if parsed.scheme not in ('http', 'https') or parsed.hostname.lower() not in LOOPBACK_HOSTS:
-        raise MemoryUnavailable('GBRAIN_LOOPBACK_REQUIRED')
-    return ('loopback_tcp', endpoint.rstrip('/'), read_only)
+    if parsed.scheme not in ('http', 'https') or not is_allowed_internal_host(parsed.hostname):
+        raise MemoryUnavailable('GBRAIN_PRIVATE_NETWORK_REQUIRED')
+    return ('private_tcp', endpoint.rstrip('/'), read_only)
 
 
 def _extract_account_id(entity):
@@ -300,6 +362,7 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
                 'scope': scope,
                 'kind': 'document',
                 'slug': slug,
+                'visibility': scope['visibility'],
                 'content': args.get('content'),
                 'request_id': args.get('request_id') or str(uuid4()),
                 'content_origin': args.get('content_origin', 'inferred'),

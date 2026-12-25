@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { execFile } from "node:child_process";
+import http from "node:http";
 import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
 import { PROJECT_STORE_IDS, PROJECT_WORKER_IDS, type ProjectMonitoring, type ProjectServiceStatus } from "../../shared/project-monitoring.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { DATA_DIR } from "../config.ts";
 import { readLocalHostResources } from "../cloud-health.ts";
+import { privateNetworkUrl } from "../shared-memory.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 import { quantEngineConnection, readQuantEngine } from "./quant.ts";
 
@@ -32,24 +34,107 @@ async function quantServices(env: NodeJS.ProcessEnv): Promise<ProjectServiceStat
     checked.data.services.find((service) => service.id === id) ?? { id, status: "unknown" as const })];
 }
 
-async function gbrainService(raw: string | undefined, internalUrl?: string): Promise<ProjectServiceStatus> {
+function classifyHealthPayload(health: unknown, latencyMs: number): ProjectServiceStatus {
   const id = "gbrain" as const;
-  const target = raw?.trim() || internalUrl?.trim();
-  const origin = URL.parse(target ?? "");
-  if (!origin || !["http:", "https:"].includes(origin.protocol) || origin.href !== `${origin.origin}/`) {
+  const obj = health && typeof health === "object" ? health as { ok?: unknown; status?: unknown } : null;
+  const reported = typeof obj?.status === "string" ? obj.status.toLowerCase() : "";
+  if (obj?.ok === true || ["ok", "healthy", "ready", "degraded"].includes(reported)) {
+    return { id, status: "available", latencyMs };
+  }
+  return { id, status: "unknown", latencyMs };
+}
+
+function probeUnixHealth(socketPath: string): Promise<ProjectServiceStatus> {
+  const id = "gbrain" as const;
+  const started = performance.now();
+  return new Promise((resolve) => {
+    const req = http.request(
+      {
+        socketPath,
+        path: "/internal/v1/health",
+        method: "GET",
+        headers: { Accept: "application/json", "X-Gbrain-Internal-Caller": "openmausbot-monitor" },
+        timeout: 5_000,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer) => {
+          total += chunk.length;
+          if (total <= 256 * 1024) chunks.push(chunk);
+        });
+        res.on("end", () => {
+          const latencyMs = Math.round(performance.now() - started);
+          const status = res.statusCode ?? 0;
+          if (status < 200 || status >= 300) {
+            resolve({ id, status: "unavailable", latencyMs });
+            return;
+          }
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            resolve(classifyHealthPayload(parsed, latencyMs));
+          } catch {
+            resolve({ id, status: "unknown", latencyMs });
+          }
+        });
+      },
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      resolve({ id, status: "unavailable" });
+    });
+    req.on("error", () => resolve({ id, status: "unavailable" }));
+    req.end();
+  });
+}
+
+export async function gbrainService(
+  raw: string | undefined,
+  internalUrl?: string,
+  internalSocket?: string,
+): Promise<ProjectServiceStatus> {
+  const id = "gbrain" as const;
+  const explicitOrigin = raw?.trim();
+  const socketPath = internalSocket?.trim();
+  const internalRaw = internalUrl?.trim();
+
+  // 1. Optional local Unix domain socket probe (when PROJECT_GBRAIN_ORIGIN is not explicitly overriding)
+  if (!explicitOrigin && socketPath) {
+    if (socketPath.includes("\0") || socketPath.includes("\r") || socketPath.includes("\n")) {
+      return { id, status: "notConfigured" };
+    }
+    return probeUnixHealth(socketPath);
+  }
+
+  // 2. Private-network internal direct HTTP probe (/internal/v1/health) or explicit PROJECT_GBRAIN_ORIGIN (/health)
+  let probeUrl: URL | null = null;
+  if (explicitOrigin) {
+    const origin = URL.parse(explicitOrigin);
+    if (!origin || !["http:", "https:"].includes(origin.protocol) || origin.href !== `${origin.origin}/`) {
+      return { id, status: "notConfigured" };
+    }
+    probeUrl = new URL("/health", origin);
+  } else if (internalRaw) {
+    const internalOrigin = privateNetworkUrl(internalRaw);
+    if (!internalOrigin) return { id, status: "notConfigured" };
+    probeUrl = new URL("/internal/v1/health", internalOrigin);
+  } else {
     return { id, status: "notConfigured" };
   }
-  const healthPath = !raw?.trim() && internalUrl?.trim() ? "/internal/v1/health" : "/health";
+
   const started = performance.now();
   try {
-    const response = await fetch(new URL(healthPath, origin), { redirect: "error", signal: AbortSignal.timeout(5_000) });
+    const response = await fetch(probeUrl, {
+      redirect: "error",
+      headers: { Accept: "application/json", "X-Gbrain-Internal-Caller": "openmausbot-monitor" },
+      signal: AbortSignal.timeout(5_000),
+    });
     if (!response.ok) {
       await response.body?.cancel();
       return { id, status: "unavailable" };
     }
-    const health = await response.json() as { status?: unknown };
-    const reported = typeof health?.status === "string" ? health.status.toLowerCase() : "";
-    return { id, status: ["ok", "healthy", "ready", "degraded"].includes(reported) ? "available" : "unknown", latencyMs: Math.round(performance.now() - started) };
+    const health = await response.json();
+    return classifyHealthPayload(health, Math.round(performance.now() - started));
   } catch {
     return { id, status: "unavailable" };
   }
@@ -97,7 +182,10 @@ export function createProjectMonitoringRoutes(env: NodeJS.ProcessEnv = process.e
     if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Project monitoring requires workspace owner access." });
     res.setHeader("Cache-Control", "no-store");
     const [quant, gbrain, containers, network] = await Promise.all([
-      quantServices(env), gbrainService(env.PROJECT_GBRAIN_ORIGIN, env.GBRAIN_INTERNAL_URL), containerResources(env), networkResources(),
+      quantServices(env),
+      gbrainService(env.PROJECT_GBRAIN_ORIGIN, env.GBRAIN_INTERNAL_URL, env.GBRAIN_INTERNAL_SOCKET),
+      containerResources(env),
+      networkResources(),
     ]);
     return json(res, 200, {
       observedAt: new Date().toISOString(),

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import http from "node:http";
+import { isIP } from "node:net";
 import { z } from "zod";
 import { textTokens } from "./drivers/chat-context-room.ts";
 import type {
@@ -20,7 +21,8 @@ import { DURABLE_MEMORY_LAYERS, type DurableMemoryLayer } from "../shared/shared
 const SOURCE = "default" as const;
 const LIMIT = 20;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const SINGLE_LABEL_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+const LOCAL_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:local|internal)$/i;
 
 // GBrain owns tokenization, chunking, multi-vector retrieval and delivery.
 // This is a transport byte limit, not an embedding or document-token limit.
@@ -69,14 +71,71 @@ export interface InternalMemoryScope {
 }
 
 type InternalTransport =
-  | { kind: "loopback_tcp"; baseUrl: URL; readOnly: boolean }
+  | { kind: "private_tcp"; baseUrl: URL; readOnly: boolean }
   | { kind: "unix_socket"; socketPath: string; readOnly: boolean };
 
-function loopbackUrl(value: string | undefined): URL | null {
+function isPrivateIpv4(ip: string): boolean {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return false;
+  const nums = parts.map(p => Number(p));
+  if (nums.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = nums as [number, number, number, number];
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 10) return true; // 10.0.0.0/8 RFC1918
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT / Tailscale
+  return false;
+}
+
+function isPrivateIpv6(raw: string): boolean {
+  const ip = raw.toLowerCase().split("%")[0] ?? "";
+  if (ip === "::1" || ip === "0:0:0:0:0:0:0:1") return true;
+  if (ip === "::" || ip === "0:0:0:0:0:0:0:0") return false;
+  const mappedDec = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(ip);
+  if (mappedDec) return isPrivateIpv4(mappedDec[1]!);
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1]!, 16);
+    const lo = parseInt(mappedHex[2]!, 16);
+    return isPrivateIpv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+  }
+  const firstHextet = ip.split(":")[0] ?? "";
+  if (/^[0-9a-f]{1,4}$/.test(firstHextet)) {
+    const first = parseInt(firstHextet, 16);
+    if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  }
+  return false;
+}
+
+/**
+ * Private-network host allowlist for internal GBrain direct HTTP calls:
+ * allows loopback, RFC1918, CGNAT/Tailscale (100.64/10), IPv6 ULA/link-local,
+ * IPv4-mapped IPv6, `*.local`, `*.internal` (incl. `host.docker.internal`),
+ * and single-label internal container hostnames; refuses public IPs and public domains.
+ */
+export function isAllowedInternalHost(rawHost: string): boolean {
+  let host = rawHost.trim().toLowerCase();
+  if (!host) return false;
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  if (host.endsWith(".")) host = host.slice(0, -1);
+  if (!host) return false;
+  const zoneStripped = host.split("%")[0] ?? "";
+  const ipKind = isIP(zoneStripped);
+  if (ipKind === 4) return isPrivateIpv4(zoneStripped);
+  if (ipKind === 6) return isPrivateIpv6(host);
+  if (host === "localhost" || host === "host.docker.internal") return true;
+  if (LOCAL_DOMAIN_RE.test(host)) return true;
+  if (!host.includes(".") && SINGLE_LABEL_HOST_RE.test(host)) return true;
+  return false;
+}
+
+export function privateNetworkUrl(value: string | undefined): URL | null {
   const url = URL.parse(value?.trim() ?? "");
   if (!url || url.username || url.password || url.hash || url.search) return null;
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  return LOOPBACK_HOSTS.has(url.hostname.toLowerCase()) ? url : null;
+  return isAllowedInternalHost(url.hostname) ? url : null;
 }
 
 function gbrainInternalConfig(env: NodeJS.ProcessEnv): InternalTransport | null {
@@ -86,8 +145,8 @@ function gbrainInternalConfig(env: NodeJS.ProcessEnv): InternalTransport | null 
     if (socketPath.includes("\0") || socketPath.includes("\n") || socketPath.includes("\r")) return null;
     return { kind: "unix_socket", socketPath, readOnly };
   }
-  const baseUrl = loopbackUrl(env.GBRAIN_INTERNAL_URL);
-  return baseUrl ? { kind: "loopback_tcp", baseUrl, readOnly } : null;
+  const baseUrl = privateNetworkUrl(env.GBRAIN_INTERNAL_URL);
+  return baseUrl ? { kind: "private_tcp", baseUrl, readOnly } : null;
 }
 
 export const memoryWrite = z.object({
