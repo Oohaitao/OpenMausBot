@@ -59,14 +59,23 @@ export function reviewOpportunity(m:Mandate,firstNew:number,now:number){
     if(!question.view || question.disposition || !question.event.startsWith("outcome:"))continue;
     const view=m.views.find(v=>v.id===question.view);
     if(!view || view.withdrawn || view.scenario || view.revision!==version || view.outcome?.status!=="MARKET_ONLY" ||
-      !view.outcome.evidence || view.next.kind!=="scan" || view.reviewWindow?.pool!==profile.market.pool ||
+      !view.outcome.evidence || view.reviewWindow?.pool!==profile.market.pool ||
       now/1000<view.reviewWindow.until || now/1000-view.reviewWindow.until>view.reviewWindow.interval || view.subjects?.length!==1)continue;
     const source=m.work.find(w=>w.id===view.work);
     if(!source || source.once || source.revisit || source.observationOnly || source.trigger==="ask")continue;
     const subject=view.subjects[0];
     const topic=m.topics?.find(t=>t.id===subject.id && t.version===subject.version);
     if(!topic?.version || !topic.hypothesis || topic.owner!==profile.agent || !["active","waiting"].includes(topic.status) ||
-      topic.reviewAt && topic.reviewAt>now || m.work.some(w=>w.state==="waiting" && (w.topic===topic.id || w.original===view.id)))continue;
+      topic.reviewAt && topic.reviewAt>now)continue;
+    // A passive market watch can stay armed while its hypothesis is investigated.
+    // An owner request, scheduled review or live investigation still takes precedence.
+    const waiting=m.work.filter(w=>w.state==="waiting" && (w.topic===topic.id || w.original===view.id));
+    const marketWatch=["condition","bar","price"].includes(view.next.kind);
+    if(marketWatch){
+      if(!waiting.length || !waiting.every(w=>w.revision===version && w.topic===topic.id &&
+        w.topicVersion===topic.version && !w.stage && !w.once && !w.revisit && !w.scenario && !w.observationOnly &&
+        w.wake && ["condition","bar","price"].includes(w.wake.kind)))continue;
+    }else if(view.next.kind!=="scan" || waiting.length)continue;
     const regular=new Set(m.work.filter(w=>!w.stage && !w.once && !w.revisit && !w.observationOnly &&
       w.trigger!=="ask").map(w=>w.id));
     const recent=m.views.filter(v=>!v.withdrawn && !v.scenario && v.revision===version && v.at<=view.at &&
@@ -76,7 +85,8 @@ export function reviewOpportunity(m:Mandate,firstNew:number,now:number){
       recent[0].reviewWindow?.until===recent[1].reviewWindow?.until)continue;
     const event="research-feedback:"+topic.id+":"+topic.version;
     if(m.work.some(w=>w.event===event))continue;
-    const next=enqueue(m,event,"同一课题已取得新的到期结果。自行判断是否需要调查、调整或结束，说明依据与未知。",{
+    const focus=marketWatch?"原行情条件仍在监控。请独立判断反复等待是否有研究价值，沿用原条件时用 next.kind=scan。":"";
+    const next=enqueue(m,event,focus+"同一课题已取得新的到期结果。自行判断是否需要调查、调整或结束，说明依据与未知。",{
       trigger:"review",original:view.id,observationOnly:true,topic:topic.id,topicVersion:topic.version,question:question.id});
     receipt(m,next,{kind:"event",action:"新结果可供复审",status:"linked",ref:view.id,result:view.outcome.evidence});
     return next;

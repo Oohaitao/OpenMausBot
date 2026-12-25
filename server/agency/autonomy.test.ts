@@ -65,6 +65,43 @@ it("offers one research-only review of a newly settled question and drops it aft
   expect(investmentAgenda([m],"manager",now)).toHaveLength(0);
 });
 
+it("offers one read-only investigation while a real market condition remains armed",()=>{
+  const m=active(),now=3600000;
+  Object.assign(m.revisions[0].profile,{agent:"manager"});
+  m.topics=[{id:"t",owner:"manager",version:1,status:"waiting",question:"flow?",work:"w2",asset:"CRYPTO/BTC",
+    updated:1,refs:[],reason:"evidence",hypothesis:"flow precedes price"}];
+  m.work=[];
+  const wake={kind:"condition" as const,product:"BTC",reason:"flow",rule:{metric:"close" as const,operator:"gt" as const,threshold:1,window:1}};
+  for(const n of [1,2]){
+    const id="w"+n,view="v"+n;
+    m.work.push({id,event:id,task:"Review flow",at:n,state:"done",revision:3});
+    m.views.push({id:view,at:n,work:id,revision:3,action:"wait",next:wake,
+      subjects:[{id:"t",version:1,work:id}],reviewWindow:{...scope,bars:1,until:(2+n)*900},
+      outcome:{evidence:"original-"+n,status:"MARKET_ONLY",assessedAt:(2+n)*900000,baseline:"close",findings:[]},
+      uses:[],claim:"no confirmation",change:"",invalidation:"",counter:""});
+    m.questions.push({id:"q"+n,event:"outcome:"+view,at:n,view,text:"review"});
+  }
+  const watch:Work={id:"monitor",revision:3,at:2,event:"follow:v2:0",task:"flow",state:"waiting",
+    topic:"t",topicVersion:1,wake,original:"v2",wakeScope:observed().scope};
+  m.work.push(watch);
+  const prior=structuredClone(watch);
+  m.work.push({...watch,id:"owner",wake:{kind:"input",reason:"Ask owner"}});
+  expect(reviewOpportunity(m,1,now)).toBeUndefined();
+  m.work.pop();
+  watch.state="ready";
+  expect(reviewOpportunity(m,1,now)).toBeUndefined();
+  watch.state="waiting";
+  m.topics[0].version=2;
+  expect(reviewOpportunity(m,1,now)).toBeUndefined();
+  m.topics[0].version=1;
+  const review=reviewOpportunity(m,1,now);
+  expect(review).toMatchObject({question:"q2",topic:"t",topicVersion:1,observationOnly:true,trigger:"review"});
+  expect(formalWork(m,review!)).toBe(false);
+  expect(watch).toEqual(prior);
+  review!.state="done";
+  expect(reviewOpportunity(m,1,now)).toBeUndefined();
+});
+
 it("shows the experiment's actual directional horizon and fee coverage before research",()=>{
   const obs=observed();
   const bars=obs.instruments[0].data.bars!;

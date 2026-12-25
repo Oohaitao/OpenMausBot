@@ -207,6 +207,10 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
 
   async function step(m:Mandate,w:Work) {
     if(w.revision!==current(m).version){stopBranch(m,w,"委托已修订");ledger.save(m);return;}
+    if(w.topic && !w.stage && w.event.startsWith("research-feedback:") &&
+       !m.topics?.some(t=>t.id===w.topic && t.version===w.topicVersion)){
+      stopBranch(m,w,"原假设已更新，旧版本不再另行复审");ledger.save(m);return;
+    }
     if(w.topic && !w.stage && !m.topics?.some(t=>t.id===w.topic && ["waiting","active"].includes(t.status))){
       stopBranch(m,w,"原课题已暂停或结束");ledger.save(m);return;
     }
