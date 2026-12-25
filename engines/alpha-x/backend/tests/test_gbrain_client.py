@@ -202,3 +202,44 @@ class GBrainContractTests(unittest.TestCase):
             self.assertEqual(receipt['memory_id'], '101')
             self.assertEqual(calls[0][0], 'remember')
             self.assertIs(calls[0][1].get('reconcile'), False)
+
+    def test_phase3_endpoints_routing_and_peer_scope(self):
+        from services import gbrain_client
+
+        peer_scope = gbrain_client.build_internal_scope(
+            domain='peer_relation',
+            subject_id='alpha-x',
+            peer_id='chief-agent',
+            visibility='private',
+        )
+        self.assertEqual(peer_scope['domain'], 'peer_relation')
+        self.assertEqual(peer_scope['peer_id'], 'chief-agent')
+        self.assertEqual(peer_scope['visibility'], 'private')
+
+        calls = []
+
+        def fake_req(transport, method, path, payload, timeout):
+            calls.append((path, payload))
+            return 200, {'ok': True, 'api_version': 1}
+
+        cfg = {'GBRAIN_INTERNAL_URL': 'http://192.168.1.50:30083'}
+        with patch('services.gbrain_client._http_request', side_effect=fake_req):
+            gbrain_client.report_memory_utility({'entity': 'alpha-adaptive-account-5', 'task_id': 't1', 'events': [{'fact_id': '1', 'event_type': 'shown'}]}, configuration=cfg)
+            gbrain_client.get_memory_utility_stats({'entity': 'alpha-adaptive-account-5'}, configuration=cfg)
+            gbrain_client.triage_consolidation({'entity': 'alpha-adaptive-account-5'}, configuration=cfg)
+            gbrain_client.upsert_peer_profile({'scope': peer_scope, 'peer_role': 'peer', 'peer_id': 'chief-agent', 'summary': 'ok'}, configuration=cfg)
+            gbrain_client.get_peer_profile({'scope': peer_scope, 'peer_role': 'peer', 'peer_id': 'chief-agent'}, configuration=cfg)
+            gbrain_client.list_peer_profiles({'scope': peer_scope}, configuration=cfg)
+            gbrain_client.dialectic_recall({'entity': 'alpha-adaptive-account-5', 'query': '今年复盘'}, configuration=cfg)
+
+        self.assertEqual([c[0] for c in calls], [
+            '/internal/v1/memories/utility/report',
+            '/internal/v1/memories/utility/stats',
+            '/internal/v1/consolidation/triage',
+            '/internal/v1/peers/profile/upsert',
+            '/internal/v1/peers/profile/get',
+            '/internal/v1/peers/profile/list',
+            '/internal/v1/memories/dialectic',
+        ])
+        self.assertEqual(calls[3][1]['scope']['domain'], 'peer_relation')
+        self.assertEqual(calls[3][1]['scope']['peer_id'], 'chief-agent')

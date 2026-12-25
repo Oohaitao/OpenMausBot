@@ -171,7 +171,10 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
         const index=observations.findIndex(o=>o.evidence===evidence);
         if(index<0)observations.push(row);
         else observations[index]=row;
-        if(review.result==="refuted")k.reviewRequired=evidence;
+        if(review.result==="refuted"){
+          k.reviewRequired=evidence;
+          if(k.remote)recall.reportRefuted(m,"assess:"+v.id,[k]);
+        }
       }
       const work=m.work.find(row=>row.id===v.work)!;
       receipt(m,work,{kind:"memory",action:"核对原假设",ref,status:review.result,result:evidence});

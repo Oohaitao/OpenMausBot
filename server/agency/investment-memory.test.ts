@@ -4,10 +4,10 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {expect,it,vi} from "vitest";
 import type {Mandate,Observation,RecallItem,Report,Work} from "../../shared/agency.ts";
-import {memoryStartMs} from "../memory-epoch.ts";
+import {memoryEpoch,memoryStartMs} from "../memory-epoch.ts";
 import {macroEntity} from "./memory-sources.ts";
 import type {Host} from "./host.ts";
-import {newLedger} from "./ledger.ts";
+import {current,newLedger} from "./ledger.ts";
 import {investmentAgenda,ownerRequest,personalDecision,priorCounterexample} from "./continuity.ts";
 import {knowledgeBase} from "./knowledge.ts";
 import {runner} from "./runner.ts";
@@ -623,4 +623,39 @@ it("promotes verified independent exit samples only within the account and inval
     expect(kb.visibleRef(m,longs[0].id)).toBe(false);
     expect(kb.visibleRef(m,distant.id)).toBe(false);
   } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+it("emits non-blocking Phase 3 utility events (shown/cited/refuted) in agency recall without failing on outages", async () => {
+  const root = mkdtempSync(join(tmpdir(), "p3-agency-util-"));
+  const { ledger, m, w, obs } = fixture(root);
+  try {
+    const realEntity = "openmausbot-" + createHash("sha256").update(memoryEpoch + ":" + m.domain + ":" + (current(m).profile.market?.pool ?? m.id)).digest("hex").slice(0, 28);
+    const k = {
+      id: "k-1", request: "r-1", epoch: memoryEpoch, at: at - 1000, view: "v-1",
+      text: "Avoid chasing thin weekend breakouts.", source: "mandate/m/view/v-1/revision/1",
+      entity: realEntity, state: "committed" as const, remote: "777",
+      evidence: { domain: "account" as const, layer: "MEDIUM_TERM" as const, sources: ["s1"], work: w.id },
+    };
+    const reportUtility = vi.fn(async (_input: { events: Array<{ fact_id: string; event_type: string; task_id?: string }> }) => { throw new Error("gbrain_timeout"); });
+    const client = {
+      configured: true, writable: true,
+      reportUtility,
+      search: async () => ({ source: "default" as const, items: [{ id: "777", slug: null, title: null, text: k.text, provenance: k.source, kind: "fact" as const, visibility: "private" as const, entity: k.entity }] }),
+      mandateFacts: async () => ({ source: "default" as const, items: [{ id: "777", slug: null, title: null, text: k.text, provenance: k.source, kind: "fact" as const, visibility: "private" as const, entity: k.entity }] }),
+    };
+    const kb = knowledgeBase(ledger, client as never);
+    m.knowledge.push(k);
+    const work = { ...w, recall: undefined };
+    const rec = await kb.prepare(m, work, obs);
+    expect(rec.items.map(i => i.remote)).toEqual(["777"]);
+    kb.reportCited(m, work, [{ ref: k.id, use: "adopt" }, { ref: "other-rejected", use: "reject" }]);
+    kb.reportRefuted(m, "assess:1", [k]);
+    await new Promise(r => setTimeout(r, 20));
+    const events = reportUtility.mock.calls.flatMap(c => c[0].events);
+    expect(events).toContainEqual({ fact_id: "777", event_type: "shown", task_id: "work:" + work.id });
+    expect(events).toContainEqual({ fact_id: "777", event_type: "cited", task_id: "work:" + work.id });
+    expect(events).toContainEqual({ fact_id: "777", event_type: "refuted", task_id: "assess:1" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

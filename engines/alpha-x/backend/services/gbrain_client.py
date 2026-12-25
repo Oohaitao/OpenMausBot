@@ -180,7 +180,7 @@ def _is_account_private(entity):
     return isinstance(entity, str) and bool(_ACCOUNT_PRIVATE_RE.search(entity.strip()))
 
 
-def build_internal_scope(*, entity=None, visibility=None, source_id=SOURCE, account_id=None, subject_id=None, domain=None):
+def build_internal_scope(*, entity=None, visibility=None, source_id=SOURCE, account_id=None, subject_id=None, domain=None, peer_id=None):
     """Build the mandatory 5-dimension logical isolation scope envelope."""
     src = source_id or SOURCE
     ent = entity.strip() if isinstance(entity, str) and entity.strip() else None
@@ -190,6 +190,8 @@ def build_internal_scope(*, entity=None, visibility=None, source_id=SOURCE, acco
         scope = {'subject_id': subject_id or ent or 'alpha-x', 'domain': domain, 'visibility': vis, 'source_id': src}
         if domain == 'account_private':
             scope['account_id'] = str(account_id or _extract_account_id(ent) or subject_id or ent or 'alpha-x')
+        if domain == 'peer_relation' and peer_id is not None:
+            scope['peer_id'] = str(peer_id)
         if ent:
             scope['entity'] = ent
         return scope
@@ -437,6 +439,13 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
             'mental_model_refresh': '/internal/v1/mental-models/refresh',
             'consolidation_run': '/internal/v1/consolidation/run',
             'consolidation_status': '/internal/v1/consolidation/status',
+            'utility_report': '/internal/v1/memories/utility/report',
+            'utility_stats': '/internal/v1/memories/utility/stats',
+            'consolidation_triage': '/internal/v1/consolidation/triage',
+            'peer_profile_upsert': '/internal/v1/peers/profile/upsert',
+            'peer_profile_get': '/internal/v1/peers/profile/get',
+            'peer_profile_list': '/internal/v1/peers/profile/list',
+            'dialectic_recall': '/internal/v1/memories/dialectic',
         }
         if name in _PHASE2_PATHS:
             entity = args.get('entity')
@@ -496,6 +505,34 @@ def run_consolidation(arguments, *, configuration=None, source_id=SOURCE):
 
 def consolidation_status(arguments, *, configuration=None, source_id=SOURCE):
     return call_memory_tool('consolidation_status', arguments, configuration=configuration, source_id=source_id)
+
+
+def report_memory_utility(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('utility_report', arguments, configuration=configuration, source_id=source_id)
+
+
+def get_memory_utility_stats(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('utility_stats', arguments, configuration=configuration, source_id=source_id)
+
+
+def triage_consolidation(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('consolidation_triage', arguments, configuration=configuration, source_id=source_id)
+
+
+def upsert_peer_profile(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('peer_profile_upsert', arguments, configuration=configuration, source_id=source_id)
+
+
+def get_peer_profile(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('peer_profile_get', arguments, configuration=configuration, source_id=source_id)
+
+
+def list_peer_profiles(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('peer_profile_list', arguments, configuration=configuration, source_id=source_id)
+
+
+def dialectic_recall(arguments, *, configuration=None, source_id=SOURCE):
+    return call_memory_tool('dialectic_recall', arguments, configuration=configuration, source_id=source_id)
 
 
 # Optional owner-provisioned, read-only native inventory, not an MCP visibility bypass.

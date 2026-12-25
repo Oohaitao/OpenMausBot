@@ -43,6 +43,48 @@ function question(m:Mandate,w:Work,obs?:Observation) {
 export function recallService(ledger:Ledger,client:Client,host:Host|undefined,candidatesFor:(m:Mandate)=>Knowledge[]) {
   const shared=sharedSources(ledger,client);
   const enabled=(m:Mandate)=>current(m).profile.memory && client.configured;
+  function emitUtility(taskId:string,entries:Array<{remote?:string;domain?:string;entity?:string}>,eventType:"shown"|"cited"|"refuted"){
+    const report=(client as Partial<Pick<Client,"reportUtility">>).reportUtility;
+    if(!report || !client.configured || !entries.length)return;
+    const grouped=new Map<string,{entity?:string;privateScope:boolean;ids:Set<string>}>();
+    for(const entry of entries){
+      if(!entry.remote || !/^\d+$/.test(String(entry.remote)))continue;
+      const privateScope=entry.domain!=="shared";
+      const key=privateScope?`private:${entry.entity??""}`:`shared:${entry.entity??""}`;
+      const bucket=grouped.get(key)??{entity:entry.entity,privateScope,ids:new Set<string>()};
+      bucket.ids.add(String(entry.remote));
+      grouped.set(key,bucket);
+    }
+    for(const bucket of grouped.values()){
+      void report({
+        entity:bucket.entity,
+        privateScope:bucket.privateScope,
+        taskId,
+        events:[...bucket.ids].map(fact_id=>({fact_id,event_type:eventType,task_id:taskId})),
+      }).catch(()=>undefined);
+    }
+  }
+  function reportCited(m:Mandate,w:Work,uses:Array<{ref:string;use:string}>){
+    if(!enabled(m) || !w.recall?.items.length)return;
+    const adopted=new Set(uses.filter(u=>u.use!=="reject").map(u=>u.ref));
+    const entries=w.recall.items
+      .filter(i=>adopted.has(i.ref) && !i.invalid && !i.external)
+      .map(i=>{
+        const k=candidatesFor(m).find(c=>c.id===i.ref);
+        return {remote:i.remote,domain:i.domain,entity:k?.entity};
+      });
+    emitUtility("work:"+w.id,entries,"cited");
+  }
+  function reportRefuted(m:Mandate,taskId:string,items:Knowledge[]){
+    if(!enabled(m) || !items.length)return;
+    emitUtility(taskId,items.map(k=>({remote:k.remote,domain:k.evidence?.domain,entity:k.entity})),"refuted");
+  }
+  async function dialectic(m:Mandate,query:string,opts:{entity?:string;privateScope?:boolean;asOf?:string;knownAsOf?:string;timezone?:string;includeCold?:boolean}={}){
+    if(!enabled(m))return null;
+    const fn=(client as Partial<Pick<Client,"dialecticRecall">>).dialecticRecall;
+    if(!fn)return null;
+    return fn({query,...opts}).catch(()=>null);
+  }
   function visibleRef(m:Mandate,ref:string,w?:Work) {
     if(!enabled(m))return false;
     const item=w?.recall?.items.find(i=>i.ref===ref);
@@ -203,6 +245,12 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       const record=w.recall=initial(m,cutoff);
       const call=await search(m,record,question(m,w,obs),w);
       record.status=call.status;
+      if(record.items.length){
+        emitUtility("work:"+w.id,record.items.filter(i=>!i.external).map(i=>{
+          const k=candidatesFor(m).find(c=>c.id===i.ref);
+          return {remote:i.remote,domain:i.domain,entity:k?.entity};
+        }),"shown");
+      }
       receipt(m,w,{kind:"memory",action:"查找适用经验",status:call.status,result:ledger.artifact(call)});
     } else {
       for(const call of w.recall.calls??[])if(call.status==="searching"){
@@ -227,8 +275,17 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       });
     receipt(m,w,{kind:"memory",action:job.kind==="memory_read"?"读取共享原文":"自主补查记忆",
       status:result.status,result:ledger.artifact(result)});
+    if(job.kind==="memory_search" && "refs" in result && Array.isArray(result.refs) && result.refs.length){
+      const shown=record.items.filter(i=>!i.external && (result.refs as string[]).includes(i.ref));
+      if(shown.length){
+        emitUtility("work:"+w.id,shown.map(i=>{
+          const k=candidatesFor(m).find(c=>c.id===i.ref);
+          return {remote:i.remote,domain:i.domain,entity:k?.entity};
+        }),"shown");
+      }
+    }
     ledger.save(m);
     return result;
   }
-  return {recall,visibleRef,prepare,supplement,verify,ignore:shared.ignore};
+  return {recall,visibleRef,prepare,supplement,verify,ignore:shared.ignore,reportCited,reportRefuted,dialectic};
 }

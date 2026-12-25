@@ -235,6 +235,39 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
   }
   // The caller resolves this pair from two independent studies of the same frozen method.
   // A mention, a model's stated confidence or a second reading of the same event cannot reinforce it.
+  function emitUtility(bot:string,taskId:string,targetRows:Entry[],eventType:"shown"|"cited"|"refuted"|"independent_verified",extra?:{workId?:string;windowStart?:number;windowEnd?:number;evidenceRef?:string}){
+    const report=(client as Partial<Pick<Client,"reportUtility">>).reportUtility;
+    if(!report || !client.configured || !enabled(bot) || !targetRows.length)return;
+    const byEntity=new Map<string,Set<string>>();
+    for(const row of targetRows){
+      if(!row.remote || !/^\d+$/.test(String(row.remote)))continue;
+      const ent=row.entity || subject(bot)+"-0";
+      const set=byEntity.get(ent)??new Set<string>();
+      set.add(String(row.remote));
+      byEntity.set(ent,set);
+    }
+    for(const [ent,ids] of byEntity){
+      void report({
+        entity:ent,
+        privateScope:true,
+        taskId,
+        events:[...ids].map(fact_id=>({
+          fact_id,
+          event_type:eventType,
+          task_id:taskId,
+          ...(extra?.workId?{work_id:extra.workId}:{}),
+          ...(extra?.windowStart!==undefined?{window_start:extra.windowStart}:{}),
+          ...(extra?.windowEnd!==undefined?{window_end:extra.windowEnd}:{}),
+          ...(extra?.evidenceRef?{evidence_ref:extra.evidenceRef}:{}),
+        })),
+      }).catch(()=>undefined);
+    }
+  }
+  function reportCited(bot:string,taskId:string,refs:string[]){
+    if(!enabled(bot) || !refs.length)return;
+    const matched=book(bot).filter(e=>refs.includes(e.ref) && visible(bot,e.ref));
+    emitUtility(bot,taskId,matched,"cited");
+  }
   function validateMethod(bot:string,prior:string,proof:Validation){
     if(!enabled(bot))return;
     const [start,end]=proof.window;
@@ -245,6 +278,9 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
          (v.window[0]<end && v.window[1]>start)))return;
     (row.validations??=[]).push(proof);
     save(bot);
+    emitUtility(bot,"validate:"+proof.receipt,[row],"independent_verified",{
+      workId:proof.work,windowStart:start,windowEnd:end,evidenceRef:proof.receipt,
+    });
   }
   function retireMethod(bot:string,ref:string,source:string){
     if(!enabled(bot))return;
@@ -252,6 +288,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     if(!row)return;
     row.retiredBy=source;
     save(bot);
+    emitUtility(bot,"retire:"+ref+":"+source,[row],"refuted",{evidenceRef:source});
   }
   function revokeValidation(bot:string,receipt:string){
     if(!enabled(bot))return;
@@ -295,7 +332,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     const used=textTokens(text);
     return used<=budget?{text,used}:none;
   }
-  async function read(bot:string,budget:number,opts:{refs?:string[];cutoff?:number;query?:string;window?:string;zone?:string;liveCorrections?:boolean}={}){
+  async function read(bot:string,budget:number,opts:{refs?:string[];cutoff?:number;query?:string;window?:string;zone?:string;liveCorrections?:boolean;taskId?:string}={}){
     const items:Episode[]=[];
     let used=0;
     if(!enabled(bot) || budget<=0)return {items,used,status:"disabled"};
@@ -379,6 +416,11 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     }
     const status=book(bot).some(e=>e.failed && !e.withdrawn)?"failed":semanticGap || matches.length<new Set(preferred).size?"degraded":
       book(bot).some(e=>e.pending && !e.withdrawn)?"pending":"ready";
+    if(items.length && (opts.taskId || opts.query)){
+      const shownRows=book(bot).filter(e=>items.some(i=>i.ref===e.ref));
+      const taskKey=opts.taskId??("read:"+hash(JSON.stringify([bot,opts.query??"",items.map(i=>i.ref).sort()])).slice(0,24));
+      emitUtility(bot,taskKey,shownRows,"shown");
+    }
     return {items,used,status};
   }
   // Calendar reviews consume only new primary events. A summary never becomes independent validation.
@@ -560,7 +602,33 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       watermarks:results.flatMap(r=>r.watermarks??[]),
     };
   }
+  async function dialectic(bot:string,query:string,opts:{entity?:string;asOf?:string;knownAsOf?:string;timezone?:string;includeCold?:boolean}={}){
+    if(!enabled(bot) || !client.configured)return null;
+    const fn=(client as Partial<Pick<Client,"dialecticRecall">>).dialecticRecall;
+    if(!fn)return null;
+    const target=opts.entity??book(bot).find(e=>visible(bot,e.ref) && e.entity)?.entity??(subject(bot)+"-0");
+    return fn({query,entity:target,privateScope:true,...opts}).catch(()=>null);
+  }
+  async function getPeerProfile(bot:string,peerId:string,opts:{peerRole?:"owner"|"self"|"peer";includeHistory?:boolean;knownAsOf?:string}={}){
+    if(!enabled(bot) || !client.configured)return null;
+    const fn=(client as Partial<Pick<Client,"getPeerProfile">>).getPeerProfile;
+    if(!fn)return null;
+    const role=opts.peerRole??"peer";
+    const scope=role==="peer"
+      ?{subject_id:subject(bot),peer_id:peerId,domain:"peer_relation" as const,visibility:"private" as const,source_id:"default" as const}
+      :{subject_id:subject(bot),domain:"agent_private" as const,visibility:"private" as const,source_id:"default" as const};
+    return fn({scope,peerRole:role,peerId,...opts}).catch(()=>null);
+  }
+  async function listPeerProfiles(bot:string,opts:{peerId?:string;peerRole?:"owner"|"self"|"peer";staleOnly?:boolean}={}){
+    if(!enabled(bot) || !client.configured)return null;
+    const fn=(client as Partial<Pick<Client,"listPeerProfiles">>).listPeerProfiles;
+    if(!fn)return null;
+    const scope=opts.peerId
+      ?{subject_id:subject(bot),peer_id:opts.peerId,domain:"peer_relation" as const,visibility:"private" as const,source_id:"default" as const}
+      :{subject_id:subject(bot),domain:"agent_private" as const,visibility:"private" as const,source_id:"default" as const};
+    return fn({scope,peerRole:opts.peerRole,staleOnly:opts.staleOnly}).catch(()=>null);
+  }
   const hasSource=(bot:string,source:string)=>!enabled(bot) || book(bot).some(e=>e.source===source);
-  return {add,read,workGuidance,visible,withdraw,flush,review,consolidate,hasSource,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod};
+  return {add,read,workGuidance,visible,withdraw,flush,review,consolidate,hasSource,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod,reportCited,dialectic,getPeerProfile,listPeerProfiles};
 }
 export type AgentExperience=ReturnType<typeof agentExperience>;

@@ -199,6 +199,11 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     }
     if(obs && p.memory && !w.revisit && !w.scenario && memory.state()==="ready")
       await memory.learn(m,view,obs).catch(()=>undefined);
+    if(p.memory && !w.revisit && !w.scenario){
+      memory.reportCited?.(m,w,view.uses);
+      const expRefs=view.uses.filter(u=>u.use!=="reject" && w.experienceRefs?.includes(u.ref)).map(u=>u.ref);
+      if(expRefs.length)host.experiences?.reportCited?.(p.agent,"work:"+w.id,expRefs);
+    }
     if(view.finding && obs && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&
       !capitalGap(view) && view.uses.length && view.action!=="unresolved" && view.risk && !view.risk.conflicts?.length &&
       ["NO_INTENT","OBSERVATION_WITHIN_LIMITS","OBSERVATION_WITH_WARNINGS"].includes(view.risk.status))

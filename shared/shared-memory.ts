@@ -144,6 +144,98 @@ export interface SharedMemoryConsolidationStatus {
   activeCount: number;
   invalidatedCount: number;
   authorityWhitelistCount: number;
+  triageSummary?: Record<string, unknown>;
+}
+
+export type SharedMemoryUtilityEventType = "shown" | "cited" | "refuted" | "independent_verified";
+
+export interface SharedMemoryUtilityEvent {
+  fact_id: string;
+  event_type: SharedMemoryUtilityEventType;
+  task_id?: string;
+  work_id?: string;
+  window_start?: string | number;
+  window_end?: string | number;
+  evidence_ref?: string;
+}
+
+export interface SharedMemoryUtilityReportResult {
+  source: "default";
+  reported: number;
+  deduplicated: number;
+  skippedOverlap: number;
+  coldArchivedIds: string[];
+  whitelistProtectedIds: string[];
+  results: Array<Record<string, unknown>>;
+}
+
+export interface SharedMemoryUtilityStats {
+  source: "default";
+  items: Array<Record<string, unknown>>;
+  total: number;
+  activeCount: number;
+  coldArchivedCount: number;
+  whitelistProtectedCount: number;
+  totalShown: number;
+  totalCited: number;
+  totalRefuted: number;
+  totalIndependentVerified: number;
+}
+
+export interface SharedMemoryTriageResult {
+  source: "default";
+  llmCalls: 0;
+  totalEvaluated: number;
+  keptIds: string[];
+  whitelistBypassIds: string[];
+  coldArchivedIds: string[];
+  skippedIds: string[];
+  reasonCounts: Record<string, number>;
+  decisions: Array<{ fact_id: string; triage_decision: string; reason: string }>;
+}
+
+export interface SharedMemoryPeerProfile {
+  id: string;
+  source_id: string;
+  domain: string;
+  subject_id: string;
+  authored_by: string;
+  peer_id: string;
+  peer_role: "owner" | "self" | "peer";
+  visibility: "private" | "world";
+  summary: string;
+  preferences: string[];
+  red_lines: string[];
+  capabilities: string[];
+  weaknesses: string[];
+  collaboration_agreements: string[];
+  reliability_evidence: Array<{ ref: string; outcome: "supported" | "refuted" | "inconclusive"; note: string; at?: string }>;
+  invalidation_conditions: string[];
+  supporting_refs: string[];
+  counterexample_refs: string[];
+  version: number;
+  stale: boolean;
+  stale_reason: string | null;
+  updated_at: string;
+}
+
+export interface SharedMemoryDialecticResult {
+  source: "default";
+  mode: "deterministic_zero_llm" | "external_synthesizer";
+  llmCalls: number;
+  sufficientEvidence: boolean;
+  synthesis: string;
+  evolutionTimeline: Array<{ at: string; stage: string; summary: string; refs: string[] }>;
+  supportingEvidence: Array<Record<string, unknown>>;
+  counterexamples: Array<Record<string, unknown>>;
+  openUncertainties: string[];
+  citations: Array<{ ref: string; kind: string; excerpt: string; at?: string }>;
+  mentalModels: Array<Record<string, unknown>>;
+  consolidationSegments: Array<Record<string, unknown>>;
+  peerProfiles: Array<Record<string, unknown>>;
+  temporalWindow: Record<string, unknown> | null;
+  verificationNotice?: { advisory: true; requires_current_fact_check: true; message: string };
+  degradedReasons: string[];
 }
 
 export interface SharedMemoryCapabilityFlags {

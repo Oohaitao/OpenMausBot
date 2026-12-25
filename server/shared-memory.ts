@@ -8,6 +8,7 @@ import type {
   SharedMemoryCascadeSummary,
   SharedMemoryConsolidationResult,
   SharedMemoryConsolidationStatus,
+  SharedMemoryDialecticResult,
   SharedMemoryDocumentReceipt,
   SharedMemoryCapabilityFlags,
   SharedMemoryExpandResult,
@@ -19,8 +20,13 @@ import type {
   SharedMemoryPage,
   SharedMemoryPageHistory,
   SharedMemoryPageRef,
+  SharedMemoryPeerProfile,
   SharedMemoryReceipt,
   SharedMemorySearch,
+  SharedMemoryTriageResult,
+  SharedMemoryUtilityEvent,
+  SharedMemoryUtilityReportResult,
+  SharedMemoryUtilityStats,
 } from "../shared/shared-memory.ts";
 import { DURABLE_MEMORY_LAYERS, type DurableMemoryLayer } from "../shared/shared-memory.ts";
 
@@ -73,6 +79,7 @@ export interface InternalMemoryScope {
   visibility: "private" | "world";
   source_id: string;
   account_id?: string;
+  peer_id?: string;
   entity?: string;
 }
 
@@ -1032,6 +1039,222 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         activeCount: Number(raw.active_count ?? 0),
         invalidatedCount: Number(raw.invalidated_count ?? 0),
         authorityWhitelistCount: Number(raw.authority_whitelist_count ?? 0),
+        ...(raw.triage_summary && typeof raw.triage_summary === "object" ? { triageSummary: raw.triage_summary as Record<string, unknown> } : {}),
+      };
+    },
+    // Phase 3 native cognitive endpoints (utility closed-loop, triage, symmetric peers, dialectic synthesis).
+    async reportUtility(opts: {
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      taskId?: string;
+      events: SharedMemoryUtilityEvent[];
+      coldShownThreshold?: number;
+      coldRefutedThreshold?: number;
+    }): Promise<SharedMemoryUtilityReportResult> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/memories/utility/report", {
+        scope,
+        ...(opts.taskId ? { task_id: opts.taskId } : {}),
+        events: opts.events,
+        ...(opts.coldShownThreshold !== undefined ? { cold_shown_threshold: opts.coldShownThreshold } : {}),
+        ...(opts.coldRefutedThreshold !== undefined ? { cold_refuted_threshold: opts.coldRefutedThreshold } : {}),
+      }));
+      return {
+        source: SOURCE,
+        reported: Number(raw.reported ?? 0),
+        deduplicated: Number(raw.deduplicated ?? 0),
+        skippedOverlap: Number(raw.skipped_overlap ?? 0),
+        coldArchivedIds: Array.isArray(raw.cold_archived_ids) ? raw.cold_archived_ids.map(String) : [],
+        whitelistProtectedIds: Array.isArray(raw.whitelist_protected_ids) ? raw.whitelist_protected_ids.map(String) : [],
+        results: Array.isArray(raw.results) ? raw.results as Array<Record<string, unknown>> : [],
+      };
+    },
+    async utilityStats(opts: {
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      factIds?: string[];
+      lifecycleState?: "active" | "cold_archived" | "all";
+      limit?: number;
+    } = {}): Promise<SharedMemoryUtilityStats> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/memories/utility/stats", {
+        scope,
+        ...(opts.factIds ? { fact_ids: opts.factIds } : {}),
+        ...(opts.lifecycleState ? { lifecycle_state: opts.lifecycleState } : {}),
+        ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+      }));
+      return {
+        source: SOURCE,
+        items: Array.isArray(raw.items) ? raw.items as Array<Record<string, unknown>> : [],
+        total: Number(raw.total ?? 0),
+        activeCount: Number(raw.active_count ?? 0),
+        coldArchivedCount: Number(raw.cold_archived_count ?? 0),
+        whitelistProtectedCount: Number(raw.whitelist_protected_count ?? 0),
+        totalShown: Number(raw.total_shown ?? 0),
+        totalCited: Number(raw.total_cited ?? 0),
+        totalRefuted: Number(raw.total_refuted ?? 0),
+        totalIndependentVerified: Number(raw.total_independent_verified ?? 0),
+      };
+    },
+    async triageConsolidation(opts: {
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      factIds?: string[];
+      sinceFactId?: number;
+      dryRun?: boolean;
+      reEvaluate?: boolean;
+      limit?: number;
+    } = {}): Promise<SharedMemoryTriageResult> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/consolidation/triage", {
+        scope,
+        ...(opts.entity ? { entity: opts.entity } : {}),
+        ...(opts.factIds ? { fact_ids: opts.factIds } : {}),
+        ...(opts.sinceFactId !== undefined ? { since_fact_id: opts.sinceFactId } : {}),
+        ...(opts.dryRun === true ? { dry_run: true } : {}),
+        ...(opts.reEvaluate === true ? { re_evaluate: true } : {}),
+        ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+      }));
+      return {
+        source: SOURCE,
+        llmCalls: 0,
+        totalEvaluated: Number(raw.total_evaluated ?? 0),
+        keptIds: Array.isArray(raw.kept_ids) ? raw.kept_ids.map(String) : [],
+        whitelistBypassIds: Array.isArray(raw.whitelist_bypass_ids) ? raw.whitelist_bypass_ids.map(String) : [],
+        coldArchivedIds: Array.isArray(raw.cold_archived_ids) ? raw.cold_archived_ids.map(String) : [],
+        skippedIds: Array.isArray(raw.skipped_ids) ? raw.skipped_ids.map(String) : [],
+        reasonCounts: (raw.reason_counts && typeof raw.reason_counts === "object" ? raw.reason_counts as Record<string, number> : {}),
+        decisions: Array.isArray(raw.decisions) ? raw.decisions as SharedMemoryTriageResult["decisions"] : [],
+      };
+    },
+    async upsertPeerProfile(opts: {
+      scope: InternalMemoryScope;
+      peerRole?: "owner" | "self" | "peer";
+      peerId?: string;
+      summary?: string;
+      preferences?: string[];
+      redLines?: string[];
+      capabilities?: string[];
+      weaknesses?: string[];
+      collaborationAgreements?: string[];
+      reliabilityEvidence?: Array<{ ref: string; outcome: "supported" | "refuted" | "inconclusive"; note: string; at?: string }>;
+      invalidationConditions?: string[];
+      supportingRefs?: string[];
+      counterexampleRefs?: string[];
+      triggerEvent?: string;
+    }): Promise<{ profile: SharedMemoryPeerProfile; previousVersion: number }> {
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/peers/profile/upsert", {
+        scope: opts.scope,
+        ...(opts.peerRole ? { peer_role: opts.peerRole } : {}),
+        ...(opts.peerId ? { peer_id: opts.peerId } : {}),
+        ...(opts.summary !== undefined ? { summary: opts.summary } : {}),
+        ...(opts.preferences ? { preferences: opts.preferences } : {}),
+        ...(opts.redLines ? { red_lines: opts.redLines } : {}),
+        ...(opts.capabilities ? { capabilities: opts.capabilities } : {}),
+        ...(opts.weaknesses ? { weaknesses: opts.weaknesses } : {}),
+        ...(opts.collaborationAgreements ? { collaboration_agreements: opts.collaborationAgreements } : {}),
+        ...(opts.reliabilityEvidence ? { reliability_evidence: opts.reliabilityEvidence } : {}),
+        ...(opts.invalidationConditions ? { invalidation_conditions: opts.invalidationConditions } : {}),
+        ...(opts.supportingRefs ? { supporting_refs: opts.supportingRefs } : {}),
+        ...(opts.counterexampleRefs ? { counterexample_refs: opts.counterexampleRefs } : {}),
+        ...(opts.triggerEvent ? { trigger_event: opts.triggerEvent } : {}),
+      }));
+      return {
+        profile: raw.profile as SharedMemoryPeerProfile,
+        previousVersion: Number(raw.previous_version ?? 0),
+      };
+    },
+    async getPeerProfile(opts: {
+      scope: InternalMemoryScope;
+      id?: string;
+      peerRole?: "owner" | "self" | "peer";
+      peerId?: string;
+      includeHistory?: boolean;
+      knownAsOf?: string;
+    }): Promise<{ found: boolean; profile: SharedMemoryPeerProfile | null; versions?: Array<Record<string, unknown>> }> {
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/peers/profile/get", {
+        scope: opts.scope,
+        ...(opts.id ? { id: opts.id } : {}),
+        ...(opts.peerRole ? { peer_role: opts.peerRole } : {}),
+        ...(opts.peerId ? { peer_id: opts.peerId } : {}),
+        ...(opts.includeHistory === true ? { include_history: true } : {}),
+        ...(opts.knownAsOf ? { known_as_of: opts.knownAsOf } : {}),
+      }));
+      return {
+        found: raw.found === true,
+        profile: (raw.profile && typeof raw.profile === "object" ? raw.profile as SharedMemoryPeerProfile : null),
+        ...(Array.isArray(raw.versions) ? { versions: raw.versions as Array<Record<string, unknown>> } : {}),
+      };
+    },
+    async listPeerProfiles(opts: {
+      scope: InternalMemoryScope;
+      peerRole?: "owner" | "self" | "peer";
+      staleOnly?: boolean;
+      limit?: number;
+      offset?: number;
+    }): Promise<{ profiles: SharedMemoryPeerProfile[]; total: number }> {
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/peers/profile/list", {
+        scope: opts.scope,
+        ...(opts.peerRole ? { peer_role: opts.peerRole } : {}),
+        ...(opts.staleOnly === true ? { stale_only: true } : {}),
+        ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+        ...(opts.offset !== undefined ? { offset: opts.offset } : {}),
+      }));
+      return {
+        profiles: Array.isArray(raw.profiles) ? raw.profiles as SharedMemoryPeerProfile[] : [],
+        total: Number(raw.total ?? 0),
+      };
+    },
+    async dialecticRecall(opts: {
+      query: string;
+      entity?: string;
+      privateScope?: boolean;
+      scope?: InternalMemoryScope;
+      topic?: string;
+      timezone?: string;
+      asOf?: string;
+      knownAsOf?: string;
+      since?: string;
+      until?: string;
+      includeCold?: boolean;
+      includePeers?: boolean;
+      limit?: number;
+    }): Promise<SharedMemoryDialecticResult> {
+      const scope = opts.scope ?? (opts.entity ? scopeForEntity(opts.entity, opts.privateScope === true) : SHARED_SCOPE);
+      const raw = record.parse(await requestInternal("POST", "/internal/v1/memories/dialectic", {
+        scope,
+        query: opts.query,
+        ...(opts.entity ? { entity: opts.entity } : {}),
+        ...(opts.topic ? { topic: opts.topic } : {}),
+        ...(opts.timezone ? { timezone: opts.timezone } : {}),
+        ...(opts.asOf ? { as_of: opts.asOf } : {}),
+        ...(opts.knownAsOf ? { known_as_of: opts.knownAsOf } : {}),
+        ...(opts.since ? { since: opts.since } : {}),
+        ...(opts.until ? { until: opts.until } : {}),
+        ...(opts.includeCold === true ? { include_cold: true } : {}),
+        ...(opts.includePeers === false ? { include_peers: false } : {}),
+        ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+      }));
+      return {
+        source: SOURCE,
+        mode: raw.mode === "external_synthesizer" ? "external_synthesizer" : "deterministic_zero_llm",
+        llmCalls: Number(raw.llm_calls ?? 0),
+        sufficientEvidence: raw.sufficient_evidence === true,
+        synthesis: String(raw.synthesis ?? ""),
+        evolutionTimeline: Array.isArray(raw.evolution_timeline) ? raw.evolution_timeline as SharedMemoryDialecticResult["evolutionTimeline"] : [],
+        supportingEvidence: Array.isArray(raw.supporting_evidence) ? raw.supporting_evidence as Array<Record<string, unknown>> : [],
+        counterexamples: Array.isArray(raw.counterexamples) ? raw.counterexamples as Array<Record<string, unknown>> : [],
+        openUncertainties: Array.isArray(raw.open_uncertainties) ? raw.open_uncertainties.map(String) : [],
+        citations: Array.isArray(raw.citations) ? raw.citations as SharedMemoryDialecticResult["citations"] : [],
+        mentalModels: Array.isArray(raw.mental_models) ? raw.mental_models as Array<Record<string, unknown>> : [],
+        consolidationSegments: Array.isArray(raw.consolidation_segments) ? raw.consolidation_segments as Array<Record<string, unknown>> : [],
+        peerProfiles: Array.isArray(raw.peer_profiles) ? raw.peer_profiles as Array<Record<string, unknown>> : [],
+        temporalWindow: (raw.temporal_window && typeof raw.temporal_window === "object" ? raw.temporal_window as Record<string, unknown> : null),
+        ...(raw.verification_notice ? { verificationNotice: raw.verification_notice as SharedMemoryDialecticResult["verificationNotice"] } : {}),
+        degradedReasons: Array.isArray(raw.degraded_reasons) ? raw.degraded_reasons.map(String) : [],
       };
     },
   };

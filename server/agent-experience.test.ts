@@ -412,3 +412,60 @@ it("passes real sharded entity (e.g. -1) to runConsolidation in review() and con
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("emits non-blocking Phase 3 utility events (shown/cited/refuted/independent_verified) and degrades safely", async () => {
+  const root = mkdtempSync(join(tmpdir(), "p3-util-"));
+  const facts: Record<string, string>[] = [];
+  let seq = 100;
+  const reportUtility = vi.fn(async (_input: { events: Array<{ event_type: string }> }) => { throw new Error("gbrain_down"); });
+  const dialecticRecall = vi.fn(async () => ({
+    source: "default" as const,
+    mode: "deterministic_zero_llm" as const,
+    llmCalls: 0,
+    sufficientEvidence: true,
+    synthesis: "grounded",
+    evolutionTimeline: [],
+    supportingEvidence: [],
+    counterexamples: [],
+    openUncertainties: [],
+    citations: [],
+    mentalModels: [],
+    consolidationSegments: [],
+    peerProfiles: [],
+    temporalWindow: null,
+    degradedReasons: [],
+  }));
+  const client = {
+    configured: true,
+    writable: true,
+    rememberPrivate: async (i: Record<string, string>) => {
+      const id = String(++seq);
+      facts.push({ entity: i.entity, id, visibility: "private", text: i.fact, provenance: i.provenance });
+      return { id };
+    },
+    personalFacts: async () => facts,
+    reportUtility,
+    dialecticRecall,
+  };
+  try {
+    const history = agentExperience(client as never, root, () => true);
+    const at = Date.now() - 10_000;
+    const item = await history.add("a", { kind: "revision", at, source: "work/w1/view/v1/r1", text: "Check depth before breakout entries." });
+    // read() emits shown even when reportUtility rejects (no crash / no block)
+    const readRes = await history.read("a", 1200, { query: "depth breakout", taskId: "task-1" });
+    expect(readRes.items).toHaveLength(1);
+    history.reportCited("a", "task-1", [item!.ref]);
+    history.validateMethod("a", "r1", { receipt: "val-1", work: "w2", method: "m1", input: "ds1", at: at + 9000, window: [Math.floor(at / 1000) + 1, Math.floor(at / 1000) + 5] });
+    history.retireMethod("a", item!.ref, "counterexample");
+    await new Promise(r => setTimeout(r, 20));
+    const types = reportUtility.mock.calls.flatMap(c => (c[0] as { events: Array<{ event_type: string }> }).events.map(e => e.event_type));
+    expect(types).toContain("shown");
+    expect(types).toContain("cited");
+    expect(types).toContain("independent_verified");
+    expect(types).toContain("refuted");
+    const dia = await history.dialectic("a", "breakout depth");
+    expect(dia?.sufficientEvidence).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

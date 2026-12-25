@@ -365,4 +365,55 @@ describe("GBrain internal direct memory client contract", () => {
       "/internal/v1/consolidation/status",
     ]);
   });
+
+  it("routes Phase 3 utility, triage, symmetric peer profiles, and dialectic recall wrappers", async () => {
+    const { memory, calls } = fixture((path) => {
+      if (path === "/internal/v1/memories/utility/report") {
+        return { ok: true, reported: 1, deduplicated: 0, skipped_overlap: 0, cold_archived_ids: [], whitelist_protected_ids: ["10"], results: [] };
+      }
+      if (path === "/internal/v1/memories/utility/stats") {
+        return { ok: true, items: [], total: 0, active_count: 1, cold_archived_count: 0, whitelist_protected_count: 1, total_shown: 2, total_cited: 1, total_refuted: 0, total_independent_verified: 0 };
+      }
+      if (path === "/internal/v1/consolidation/triage") {
+        return { ok: true, llm_calls: 0, total_evaluated: 3, kept_ids: ["1"], whitelist_bypass_ids: ["2"], cold_archived_ids: ["3"], skipped_ids: [], reason_counts: {}, decisions: [] };
+      }
+      if (path === "/internal/v1/peers/profile/upsert") {
+        return { ok: true, previous_version: 0, profile: { id: "p-1", peer_id: "bot-b", peer_role: "peer", version: 1 } };
+      }
+      if (path === "/internal/v1/peers/profile/get") {
+        return { ok: true, found: true, profile: { id: "p-1", peer_id: "bot-b", peer_role: "peer", version: 1 } };
+      }
+      if (path === "/internal/v1/peers/profile/list") {
+        return { ok: true, profiles: [], total: 0 };
+      }
+      return { ok: true, mode: "deterministic_zero_llm", llm_calls: 0, sufficient_evidence: true, synthesis: "ok", evolution_timeline: [], supporting_evidence: [], counterexamples: [], open_uncertainties: [], citations: [], mental_models: [], consolidation_segments: [], peer_profiles: [], temporal_window: null, degraded_reasons: [] };
+    });
+    const peerScope = { subject_id: "bot-a", peer_id: "bot-b", domain: "peer_relation" as const, visibility: "private" as const, source_id: "default" };
+    const rep = await memory.reportUtility({ entity: "alpha-adaptive-account-1", privateScope: true, taskId: "t1", events: [{ fact_id: "10", event_type: "shown" }] });
+    expect(rep.reported).toBe(1);
+    expect(rep.whitelistProtectedIds).toEqual(["10"]);
+    const st = await memory.utilityStats({ entity: "alpha-adaptive-account-1", privateScope: true });
+    expect(st.totalShown).toBe(2);
+    const tri = await memory.triageConsolidation({ entity: "alpha-adaptive-account-1", privateScope: true });
+    expect(tri.coldArchivedIds).toEqual(["3"]);
+    const up = await memory.upsertPeerProfile({ scope: peerScope, peerRole: "peer", peerId: "bot-b", summary: "Peer B" });
+    expect(up.profile.id).toBe("p-1");
+    const gp = await memory.getPeerProfile({ scope: peerScope, peerRole: "peer", peerId: "bot-b" });
+    expect(gp.found).toBe(true);
+    const lp = await memory.listPeerProfiles({ scope: peerScope });
+    expect(lp.total).toBe(0);
+    const dia = await memory.dialecticRecall({ entity: "alpha-adaptive-account-1", privateScope: true, query: "今年复盘" });
+    expect(dia.sufficientEvidence).toBe(true);
+    expect(dia.llmCalls).toBe(0);
+    expect(calls.map(c => c.path)).toEqual([
+      "/internal/v1/memories/utility/report",
+      "/internal/v1/memories/utility/stats",
+      "/internal/v1/consolidation/triage",
+      "/internal/v1/peers/profile/upsert",
+      "/internal/v1/peers/profile/get",
+      "/internal/v1/peers/profile/list",
+      "/internal/v1/memories/dialectic",
+    ]);
+    expect(calls[3]!.body.scope).toMatchObject({ domain: "peer_relation", subject_id: "bot-a", peer_id: "bot-b" });
+  });
 });
