@@ -2,8 +2,8 @@
 
 > **维护者**：AGY（本文件由 AGY 独占维护，Codex 严禁修改）  
 > **Home-Intel 专属工作目录**：  
-> * OpenMausBot：`/agent/worktrees/agy-invest-dept`（分支：`agy/invest-dept-scout-and-quant`，起点：`de90347b8`）  
-> * GBrain：`/agent/worktrees/agy-gbrain-b07`（分支：`agy/fix-b07-skill-budget`，起点：`97ef08d2`）  
+> * OpenMausBot：`/agent/wt-agy-invest-dept`（分支：`agy/invest-dept-scout-and-quant`，起点：`de90347b8`）  
+> * GBrain：`/agent/wt-agy-gbrain-b07`（分支：`agy/fix-b07-skill-budget`，起点：`97ef08d2`）  
 > **主执行文档**：[PARALLEL_EXECUTION_PLAN_CODEX_AGY.md](PARALLEL_EXECUTION_PLAN_CODEX_AGY.md)  
 > **安全红线**：仅在各自 worktree 目录改码；真实数据验证仅限只读/`--dry-run`；严禁修改 Track A 独占文件、严禁覆盖 `/opt/openmausbot/quant` 或线上 `bots.json`/`/etc/systemd/`、严禁重启线上服务或下真实单。
 

@@ -1,10 +1,10 @@
 # Codex 开发与真实数据验证追踪文档（Track A）
 
 > **维护者**：Codex（本文件由 Codex 独占维护，AGY 严禁修改）  
-> **Home-Intel 专属工作目录**：`/agent/worktrees/codex-token`  
+> **Home-Intel 专属工作目录**：`/agent/wt-codex-token`  
 > **作业分支**：`codex/token-en-and-memory`（起点：`de90347b8`）  
 > **主执行文档**：[PARALLEL_EXECUTION_PLAN_CODEX_AGY.md](PARALLEL_EXECUTION_PLAN_CODEX_AGY.md)  
-> **安全红线**：仅在 `/agent/worktrees/codex-token` 内改码；真实数据验证仅限只读；严禁触碰 `quant/`、`gbrain`、线上 `/etc/systemd/`、`bots.json`、`/agent/OpenMausBot/native/release/` 或发起真实下单。
+> **安全红线**：仅在 `/agent/wt-codex-token` 内改码；真实数据验证仅限只读；严禁触碰 `quant/`、`gbrain`、线上 `/etc/systemd/`、`bots.json`、`/agent/OpenMausBot/native/release/` 或发起真实下单。
 
 ---
 

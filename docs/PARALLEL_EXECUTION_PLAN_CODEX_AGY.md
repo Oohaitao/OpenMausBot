@@ -14,13 +14,13 @@
 
 | 执行方 | Home-Intel 独立工作目录 | 绑定分支（已推送远端跟踪） | 仓库与起点基线 | 独占追踪文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Codex（Track A）** | `/agent/worktrees/codex-token` | `codex/token-en-and-memory` | `Oohaitao/OpenMausBot`（基于 `de90347b8` + 本文档） | `docs/CODEX_DEV_AND_VERIFICATION.md` |
-| **AGY（Track B · OpenMausBot）** | `/agent/worktrees/agy-invest-dept` | `agy/invest-dept-scout-and-quant` | `Oohaitao/OpenMausBot`（基于 `de90347b8` + 本文档） | `docs/AGY_DEV_AND_VERIFICATION.md` |
-| **AGY（Track B · GBrain）** | `/agent/worktrees/agy-gbrain-b07` | `agy/fix-b07-skill-budget` | `Oohaitao/gbrain`（基于 `97ef08d2`） | `docs/AGY_DEV_AND_VERIFICATION.md` |
+| **Codex（Track A）** | `/agent/wt-codex-token` | `codex/token-en-and-memory` | `Oohaitao/OpenMausBot`（基于 `de90347b8` + 本文档） | `docs/CODEX_DEV_AND_VERIFICATION.md` |
+| **AGY（Track B · OpenMausBot）** | `/agent/wt-agy-invest-dept` | `agy/invest-dept-scout-and-quant` | `Oohaitao/OpenMausBot`（基于 `de90347b8` + 本文档） | `docs/AGY_DEV_AND_VERIFICATION.md` |
+| **AGY（Track B · GBrain）** | `/agent/wt-agy-gbrain-b07` | `agy/fix-b07-skill-budget` | `Oohaitao/gbrain`（基于 `97ef08d2`） | `docs/AGY_DEV_AND_VERIFICATION.md` |
 
 **环境依赖已配齐**：
 * OpenMausBot 两个 worktree 均已软链 `node_modules`（可直接运行 `./node_modules/.bin/tsc`、`./node_modules/.bin/vitest`、`pnpm build:server`）；Python 统一调用 `/opt/openmausbot/quant/.venv/bin/python`；
-* GBrain worktree 已软链 `node_modules`（可通过 `docker run --rm -v /agent/worktrees/agy-gbrain-b07:/work -v /app/gbrain/source-code/node_modules:/app/gbrain/source-code/node_modules:ro -w /work oven/bun:1 bun test ...` 运行）。
+* GBrain worktree 已软链 `node_modules`（可通过 `docker run --rm -v /agent/wt-agy-gbrain-b07:/work -v /app/gbrain/source-code/node_modules:/app/gbrain/source-code/node_modules:ro -w /work oven/bun:1 bun test ...` 运行）。
 
 ---
 
@@ -135,7 +135,7 @@ export function parseMarketScoutDecision(rawText: string): MarketScoutDecision;
 
 ---
 
-## 五、Track A：Codex 执行任务（目录 `/agent/worktrees/codex-token`，分支 `codex/token-en-and-memory`）
+## 五、Track A：Codex 执行任务（目录 `/agent/wt-codex-token`，分支 `codex/token-en-and-memory`）
 
 ### A1. 内部提示词与 11 工具纯英文重写 + 去重瘦身（`server/agency/reasoning.ts`）
 * 将 `instructions`、`investmentGuide`、`styleGuide`、`lifeGuide` 及全部 11 个工具的 `description` / 参数说明改写为精简纯英文；
@@ -164,28 +164,28 @@ export function parseMarketScoutDecision(rawText: string): MarketScoutDecision;
 
 ---
 
-## 六、Track B：AGY 执行任务（目录 `/agent/worktrees/agy-invest-dept` & `/agent/worktrees/agy-gbrain-b07`）
+## 六、Track B：AGY 执行任务（目录 `/agent/wt-agy-invest-dept` & `/agent/wt-agy-gbrain-b07`）
 
-### B1. 投资部门组织治理模块（`/agent/worktrees/agy-invest-dept`：`server/agency/department-policy.ts` + `.test.ts`）
+### B1. 投资部门组织治理模块（`/agent/wt-agy-invest-dept`：`server/agency/department-policy.ts` + `.test.ts`）
 * 复用 `shared/department-reach.ts` 实现契约 1：`filterAllowedCollaborators`（默认 `reach = "chiefs"`）与 `canMutateInvestmentPortfolio`；
 * 编写完整 Vitest 覆盖 CEO / VP（大总管 `managedSections`）跨部门通达、投资部长 ↔ 投资部小弟直通、小弟跨部门找研发运维被 `through-own-chief` 拦阻、小弟禁止 `propose`/改 `monitors`。
 
-### B2. 确定性空转门禁 + 监控护栏 + 盘面哨兵小弟（`/agent/worktrees/agy-invest-dept`：`server/agency/market-scout.ts` + `.test.ts`）
+### B2. 确定性空转门禁 + 监控护栏 + 盘面哨兵小弟（`/agent/wt-agy-invest-dept`：`server/agency/market-scout.ts` + `.test.ts`）
 * 严格实现契约 2：
   * `shouldSkipIdleScan`：常规 `scan` 在无持仓、无新情报、无到期复盘且价格变动 `< 0.35%`、OI `< 1.0%`、资金费率 `< 0.0001`、`taker_buy_ratio ∈ [0.42, 0.58]` 时返回 `skip: true`（缺字段不误跳）；
   * `evaluateMonitorGuardrail`：单标的活跃 180s 条件监控上限 `3` 个、相邻阈值最小价差 `>= 0.35%`、同标的常规条件唤醒冷却 `900s`（持仓硬止损/风险/重大突发情报豁免）；
   * `buildMarketScoutPrompt` / `parseMarketScoutDecision`：纯英文 `< 1,500` Token、零重型工具、`quiet`/`escalate` 严格 JSON 解析、轻量模型白名单与禁用模型硬校验；
 * 使用 `Home-Intel` 真实委托账本 `/var/lib/openmausbot/.openmausbot/mandates/0e771901-8415-4b20-a420-bec466b2cb4b.json` 的历史 `scan` 与 7 个扎堆 3m 监控记录做只读回放验证（统计真实可跳过比例与冷却拦截效果，不修改原文件）。
 
-### B3. 投资部门编制档案与幂等配置脚本（`/agent/worktrees/agy-invest-dept`）
+### B3. 投资部门编制档案与幂等配置脚本（`/agent/wt-agy-invest-dept`）
 * 新增 `docs/agent-profiles/investment-department.md`（CEO=主人、VP=大总管 `1087aacb`、投资部部长=投资负责人 `4cdd601e`、情报专员=情报负责人 `5b86b511`、盘面哨兵 `market-scout`、研发运维=`c94f93c3`；附精简英文 `SOUL.md`）；
 * 新增 `scripts/configure-investment-department.mjs`（默认 `--dry-run`，仅显式 `--apply` 时才写入目标文件，保留原 4 个 `botId`、模型与会话），直接在真实 `/var/lib/openmausbot/.openmausbot/bots.json` 上跑 `--dry-run` 验证输出 diff（**严禁带 `--apply` 写入生产文件**）。
 
 ### B4. 修通 `quant/` 遗留 Python 单测 + GBrain `B07` 子预算修复
-1. **`/agent/worktrees/agy-invest-dept/quant/`**：
+1. **`/agent/wt-agy-invest-dept/quant/`**：
    * 修通遗留的 3 个 Python 单测（`test_gbrain_client.py`、`test_investment_memory.py`、`test_news_publication_schema.py`），不削弱 5D 校验与漏采检测边界；
    * 使用 `/opt/openmausbot/quant/.venv/bin/python` 跑通全部 `quant/tests/test_*.py`（0 failures / 0 errors），并对真实 PostgreSQL/ClickHouse 做只读检查核验短窗口 `taker_buy_ratio`（`F05`）与存量风险计算（`T03`）。
-2. **`/agent/worktrees/agy-gbrain-b07`（分支 `agy/fix-b07-skill-budget`）**：
+2. **`/agent/wt-agy-gbrain-b07`（分支 `agy/fix-b07-skill-budget`）**：
    * 修复 `src/internal-api/disclosure.ts:546-554`，使技能子预算 `min(250, floor(budgetTokens * 0.25))` 成为硬上限，防止首条技能突破 25% 挤占记忆配额；
    * 在 `test/internal-api-phase2.test.ts` 补充小预算（`budget_tokens: 160`）回归测试，通过 `oven/bun:1` 跑通全部 3 个 `internal-api*.test.ts`；
    * 对真实线上 `:30083`（只读查询）核对当前 L0 返回结构兼容性。
