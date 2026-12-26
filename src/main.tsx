@@ -43,14 +43,34 @@ const PAGES_WITHOUT_THE_APP = new Set(["/home", "/pair", "/desktop-viewer", "/lo
 // A chunk the server no longer serves (a redeploy mid-session) reloads the tab instead of leaving it on the error page.
 startStaleChunkGuard();
 const loadApp = () => import("./App").catch((error: unknown) => ({ default: (): never => { throw error; } }));
+const loadTradeShell = () => import("./modules/personal/TradeShell").catch((error: unknown) => ({ TradeShell: (): never => { throw error; } }));
 // 旧版分享链接使用根路径，先保留原参数交给智能体会话接续。
 if (location.pathname === "/" && new URLSearchParams(location.search).has("thread")) {
   history.replaceState(history.state, "", "/agents" + location.search + location.hash);
 }
-const withTheApp = !PAGES_WITHOUT_THE_APP.has(location.pathname);
+// 旧版 /quant 与 #quant 直链先归一到 /trade，直接进入轻量交易壳而无需预先加载聊天模块。
+const legacyQuantMatch = /^#quant(?:\/([^?]*))?(?:\?(.*))?$/.exec(location.hash);
+const legacyQuantPath = /^\/quant(?:\/([^/?]*))?\/?$/.exec(location.pathname);
+if (legacyQuantMatch || legacyQuantPath) {
+  const page = legacyQuantMatch?.[1] ?? legacyQuantPath?.[1] ?? "trader";
+  const query = new URLSearchParams(legacyQuantMatch?.[2] ?? (legacyQuantPath ? location.search : ""));
+  const aliases: Record<string, string> = {
+    settings: "settings", risk: "settings", exchanges: "settings", macro: "macro",
+    collection: "collection", diagnostics: "settings", strategy: "lab", signals: "signals", factors: "lab", attribution: "lab",
+  };
+  let target = aliases[page] ?? "home";
+  if (page === "risk" || page === "exchanges") query.set("section", page);
+  if (page === "diagnostics") query.set("section", "runtime");
+  if (target === "lab") query.set("kind", page === "strategy" ? "studies" : page === "attribution" ? "outcomes" : "values");
+  if (query.get("section") === "records") target = "records";
+  history.replaceState(history.state, "", "/trade#" + target + (query.size ? "?" + query.toString() : ""));
+}
+const directTrade = /^\/trade\/?$/.test(location.pathname);
+const withTheApp = !PAGES_WITHOUT_THE_APP.has(location.pathname) && !directTrade;
 // Asked before the app's scripts, so it isn't queued behind them on a browser's few connections per server.
 if (withTheApp) startFirstSnapshot();
 const appPage = withTheApp ? loadApp() : null;
+const tradePage = directTrade ? loadTradeShell() : null;
 if (appPage) startDesktopLaunchMarks();
 
 /** A team's name as its server describes itself to anyone (the descriptor's label), null when it can't say. */
@@ -110,6 +130,11 @@ async function chooseRoot(): Promise<React.ReactNode> {
     const rev = query.get("rev");
     return <LocalAppWindow id={query.get("id") ?? ""} revision={rev && /^\d{1,6}$/.test(rev) ? Number(rev) : undefined}
       embedOrigin={location.pathname.endsWith("/embed") ? webOrigin(query.get("parentOrigin")) ?? undefined : undefined} />;
+  }
+  if (directTrade) {
+    const { TradeShell } = await (tradePage ?? loadTradeShell());
+    void loadTheme();
+    return <TradeShell />;
   }
   const { default: App } = await (appPage ?? loadApp());
   void loadTheme();

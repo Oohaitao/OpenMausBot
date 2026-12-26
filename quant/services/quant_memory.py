@@ -26,6 +26,80 @@ CLASSIC_OPERATIONS = ('remember_trade_lesson', 'remember_pattern', 'correct_memo
 CLEANUP_STATUS_CONFIRMED = 'CONFIRMED'
 CLEANUP_STATUS_PENDING_CONFIRMATION = 'PENDING_CONFIRMATION'
 CLEANUP_STATUS_FAILED = 'FAILED'
+MEMORY_EVENT_CHANNEL = 'openmausbot_memory_events'
+
+
+def notify_memory_event(connection, kind, *, account_id=None):
+    """Emit a transactional PostgreSQL NOTIFY inside the caller's active transaction."""
+    dialect = getattr(connection, 'dialect', None)
+    if dialect is None or getattr(dialect, 'name', None) != 'postgresql':
+        return False
+    payload = canonical_json({
+        'kind': kind,
+        'account_id': account_id,
+        'at': int(time.time()),
+    })
+    connection.execute(text("SELECT pg_notify(:channel, :payload)"), {
+        'channel': MEMORY_EVENT_CHANNEL,
+        'payload': payload,
+    })
+    return True
+
+
+def next_memory_work_due():
+    """Lightweight read-only probe checking whether high-priority or pending memory work is due."""
+    now = int(time.time())
+    with read_engine().connect() as connection:
+        row = connection.execute(text(f"""
+            SELECT
+                (EXISTS (
+                    SELECT 1 FROM pending_memory_receipts p
+                    JOIN accounts a ON a.id = p.account_id
+                    JOIN users u ON u.id = a.user_id
+                    WHERE p.operation = 'adaptive_forget' AND p.status = 'pending'
+                      AND p.payload ->> 'producer' = 'OpenMausBot'
+                      AND p.payload ->> 'source_id' = 'default'
+                      AND p.attempts < p.max_attempts
+                      AND p.next_attempt_at <= timezone('UTC', now())
+                      AND NOT a.is_deleted AND u.is_active = 'true'
+                ) OR EXISTS (
+                    SELECT 1 FROM ecosystem_memory_outbox o
+                    JOIN accounts a ON a.id = o.account_id AND a.user_id = o.owner_id
+                    JOIN users u ON u.id = a.user_id
+                    WHERE o.state = 'DELETION_PENDING' AND o.next_attempt_at <= :now
+                      AND o.receipt ->> 'memory_epoch' = '{MEMORY_SINCE}'
+                      AND COALESCE(o.receipt ->> 'memory_id', '') <> ''
+                      AND NOT a.is_deleted AND u.is_active = 'true'
+                ) OR EXISTS (
+                    SELECT 1 FROM pending_memory_receipts r
+                    JOIN adaptive_memory_records m ON m.id = (r.payload ->> 'adaptive_memory_id')
+                        AND m.account_id = r.account_id
+                    WHERE r.operation = 'adaptive_remember' AND r.status = 'pending'
+                      AND m.created_at >= :since AND r.payload ->> 'memory_epoch' = :epoch
+                      AND r.payload ->> 'source_id' = 'default'
+                      AND r.payload ->> 'producer' = 'OpenMausBot'
+                      AND r.next_attempt_at <= timezone('UTC', now())
+                )) AS due_now,
+                LEAST(
+                    (SELECT EXTRACT(EPOCH FROM min(next_attempt_at))::bigint
+                     FROM pending_memory_receipts
+                     WHERE status = 'pending' AND operation IN ('adaptive_forget', 'adaptive_remember')
+                       AND payload ->> 'producer' = 'OpenMausBot'
+                       AND payload ->> 'source_id' = 'default'
+                       AND attempts < max_attempts
+                       AND next_attempt_at > timezone('UTC', now())),
+                    (SELECT min(next_attempt_at)::bigint
+                     FROM ecosystem_memory_outbox
+                     WHERE state = 'DELETION_PENDING'
+                       AND receipt ->> 'memory_epoch' = '{MEMORY_SINCE}'
+                       AND COALESCE(receipt ->> 'memory_id', '') <> ''
+                       AND next_attempt_at > :now)
+                ) AS next_due_at
+        """), {'now': now, 'since': MEMORY_SINCE, 'epoch': str(MEMORY_SINCE)}).mappings().one()
+        return {
+            'due_now': bool(row['due_now']),
+            'next_due_at': int(row['next_due_at']) if row['next_due_at'] is not None else None,
+        }
 
 
 def _adaptive_entity(account_id):
@@ -1351,6 +1425,7 @@ def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, o
     '''), {'id': receipt_id, 'account': account_id, 'key': identity,
            'payload': canonical_json({'adaptive_memory_id': record['id'], 'source_id': SOURCE, 'memory_epoch': MEMORY_SINCE,
                                       'owner_id': owner_id, 'producer': 'OpenMausBot'})})
+    notify_memory_event(connection, 'pending', account_id=account_id)
     return {'status': 'QUEUED', 'memory_id': record['id'], 'receipt_id': receipt_id}
 
 
@@ -1526,6 +1601,7 @@ def _revoke_memory_in_connection(connection, owner, account, memory_id, *, clean
           AND payload->>'adaptive_memory_id'=:id AND COALESCE(payload->>'producer','')=''
           AND COALESCE(payload->>'source_id',payload->>'index_source','default')='default'
     """), {**args, 'key': key, 'payload': canonical_json({**forget_payload, 'legacy_receipt_adopted': True})})
+    notify_memory_event(connection, 'revoke', account_id=account)
     receipt = connection.execute(text("SELECT id,status,error_code FROM pending_memory_receipts WHERE account_id=:account AND idempotency_key=:key"),
                                  {'account': account, 'key': key}).mappings().one()
     return {'memory_id': memory_id, 'revoked_at': row['revoked_at'] or now,
@@ -2134,6 +2210,8 @@ def cleanup_account_memories(owner_id, account_id, *, request_id=None, reason='A
                         SET state = 'DELETION_PENDING', next_attempt_at = :now, receipt = CAST(:receipt AS json)
                         WHERE id = :id
                     """), {'id': row['id'], 'now': now, 'receipt': canonical_json(receipt)})
+        if include_classic or include_ecosystem:
+            notify_memory_event(connection, 'forget', account_id=account_id)
 
     if execute_remote:
         _reconcile_native_owner_withdrawals(owner_id, account_id)

@@ -17,7 +17,7 @@ const CollectionWorkspace=lazy(()=>import("../quant/CollectionWorkspace").then(m
 const SignalWorkspace=lazy(()=>import("../quant/SignalWorkspace").then(m=>({default:m.SignalWorkspace})));
 const MacroWorkspace=lazy(()=>import("../quant/MacroWorkspace").then(m=>({default:m.MacroWorkspace})));
 
-export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
+export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount=0}:{embedded?:boolean;onOpenChat?:(path?:string)=>void;unreadCount?:number;alertCount?:number}={}) {
   useEffect(()=>{
     const previous=document.title;
     document.title="交易系统 · OpenMausBot";
@@ -101,7 +101,7 @@ export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
       <a href="#signals" aria-current={signals?"page":undefined}>信号系统</a>
       <a href="#macro" aria-current={macro?"page":undefined}>宏观情报</a>
       <a href="#collection" aria-current={collection?"page":undefined}>数据采集</a>
-      <a href="#settings" aria-current={settings?"page":undefined}>系统设置</a>{!embedded && <a href="/agents">智能体</a>}</nav>
+      <a href="#settings" aria-current={settings?"page":undefined}>系统设置</a>{!embedded && <a href="/agents" className="om-chat-link" onClick={onOpenChat?(e)=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();onOpenChat("/agents");}:undefined}>智能体{(unreadCount>0||alertCount>0) && <span className="om-chat-badge" data-alert={alertCount>0||undefined} aria-label={`${unreadCount} 条未读，${alertCount} 条未读告警`}>{unreadCount+alertCount>99?"99+":unreadCount+alertCount}</span>}</a>}</nav>
     <PauseLive/>
     <button type="button" aria-label="交易配置" title="交易配置" className="tx-settings" onClick={()=>open("settings")}><Settings2/><span>交易配置</span></button>
   </div></header>

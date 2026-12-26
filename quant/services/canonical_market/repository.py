@@ -154,6 +154,112 @@ class MarketDataRepository:
             timestamp = "ts"
         return list(self.client.query(f"SELECT * FROM {table} FINAL WHERE {condition} AND {timestamp}>=fromUnixTimestamp({{start:Int64}}) AND {timestamp}<fromUnixTimestamp({{end:Int64}}) ORDER BY {timestamp} DESC LIMIT {{limit:UInt32}}", parameters={"symbol": symbol, "start": int(start_ts), "end": int(end_ts), "limit": limit}).named_results())
 
+    def orderbook_depth_records(self, symbol, start_ts, end_ts, *, limit=60):
+        """Read only the fields required by DEPTH_RATIO over a bounded half-open window.
+
+        Uses argMax(..., version) grouped by ts to preserve ReplacingMergeTree(version)
+        deduplication on ORDER BY (symbol, ts) without FINAL's two-pass PREWHERE read inflation.
+        """
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000000:
+            raise ValueError('Record limit must be between 1 and 1000000')
+        start = int(utc_seconds(start_ts))
+        end = int(utc_seconds(end_ts))
+        sql = """SELECT ts,
+            argMax(last_observed_at, version) AS last_observed_at,
+            argMax(sample_count, version) AS sample_count,
+            argMax(bid_depth_avg, version) AS bid_depth_avg,
+            argMax(ask_depth_avg, version) AS ask_depth_avg
+            FROM market_orderbook_1m
+            WHERE symbol={symbol:String}
+              AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+            GROUP BY ts
+            ORDER BY ts DESC
+            LIMIT {limit:UInt32}"""
+        return list(self.client.query(sql, parameters={
+            "symbol": symbol, "start": start, "end": end, "limit": limit,
+        }).named_results())
+
+    def klines_history_revision(self, symbol, end_ts):
+        """Return a compact version digest of all closed 1m candles strictly before end_ts."""
+        rows = self.client.query("""SELECT count() AS bar_count,
+            minOrNull(toUnixTimestamp(ts)) AS first_ts,
+            maxOrNull(toUnixTimestamp(ts)) AS last_ts,
+            maxOrNull(version) AS max_version,
+            groupBitXor(version) AS xor_version
+            FROM market_klines_1m FINAL
+            WHERE symbol={symbol:String} AND is_closed=1
+              AND ts<fromUnixTimestamp({end:Int64})""",
+            parameters={"symbol": symbol, "end": int(end_ts)}).named_results()
+        items = list(rows)
+        if not items:
+            return None
+        row = items[0]
+        return {
+            'bar_count': int(row['bar_count'] or 0),
+            'first_ts': int(row['first_ts']) if row['first_ts'] is not None else None,
+            'last_ts': int(row['last_ts']) if row['last_ts'] is not None else None,
+            'max_version': int(row['max_version']) if row['max_version'] is not None else None,
+            'xor_version': int(row['xor_version']) if row['xor_version'] is not None else None,
+        }
+
+    def microstructure_window_revision(self, symbol, start_ts, end_ts):
+        """Return compact version digests for flow, OI/funding boundary, and last-minute orderbook."""
+        start = int(start_ts)
+        end = int(end_ts)
+        def _digest(sql, params):
+            items = list(self.client.query(sql, parameters=params).named_results())
+            if not items:
+                return None
+            row = items[0]
+            return {
+                'count': int(row['row_count'] or 0),
+                'max_version': int(row['max_version']) if row['max_version'] is not None else None,
+                'xor_version': int(row['xor_version']) if row['xor_version'] is not None else None,
+            }
+        return {
+            'flow': _digest(
+                """SELECT count() AS row_count, maxOrNull(version) AS max_version, groupBitXor(version) AS xor_version
+                   FROM market_flow_1m FINAL
+                   WHERE symbol={symbol:String} AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})""",
+                {"symbol": symbol, "start": start, "end": end},
+            ),
+            'asset': _digest(
+                """SELECT count() AS row_count, maxOrNull(version) AS max_version, groupBitXor(version) AS xor_version
+                   FROM market_asset_metrics FINAL
+                   WHERE symbol={symbol:String} AND ts>=fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})""",
+                {"symbol": symbol, "start": start - 60, "end": end},
+            ),
+            'orderbook': _digest(
+                """SELECT count() AS row_count, maxOrNull(version) AS max_version, groupBitXor(version) AS xor_version
+                   FROM market_orderbook_1m FINAL
+                   WHERE symbol={symbol:String} AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})""",
+                {"symbol": symbol, "start": end - 60, "end": end},
+            ),
+        }
+
+    def latest_closed_minute_ready(self, symbols, bar_end):
+        """Return the set of symbols with both closed 1m candle and 1m flow at bar_end - 60."""
+        items = [s for s in dict.fromkeys(symbols) if isinstance(s, str) and s]
+        if not items:
+            return set()
+        minute_ts = int(bar_end) - 60
+        kline_rows = self.client.query(
+            """SELECT DISTINCT symbol FROM market_klines_1m FINAL
+               WHERE symbol IN {symbols:Array(String)} AND is_closed=1
+                 AND ts=fromUnixTimestamp({ts:Int64})""",
+            parameters={"symbols": items, "ts": minute_ts},
+        ).result_rows
+        kline_ready = {row[0] for row in kline_rows}
+        if not kline_ready:
+            return set()
+        flow_rows = self.client.query(
+            """SELECT DISTINCT symbol FROM market_flow_1m FINAL
+               WHERE symbol IN {symbols:Array(String)}
+                 AND ts=fromUnixTimestamp({ts:Int64})""",
+            parameters={"symbols": sorted(kline_ready), "ts": minute_ts},
+        ).result_rows
+        return {row[0] for row in flow_rows}
+
     def aggregate_flow_range(self, symbol, interval, start_ts, end_ts):
         """Aggregate base quantities, never averages of minute ratios or cumulative CVD."""
         from .timeframe_aggregation_service import interval_minutes

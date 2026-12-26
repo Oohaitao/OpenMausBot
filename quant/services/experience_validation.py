@@ -10,6 +10,7 @@ from database.connection import read_engine
 from services.account_scope import require_owned_account
 from services.evidence_hash import digest,canonical_json
 from services.native_reflection import FrozenRule,epoch,evaluate_frozen_rule,synthetic_episode,validate_canonical_bars,ReflectionResult
+from services.quant_memory import notify_memory_event
 
 DAY=86400
 MAX_SNAPSHOTS=2000
@@ -274,6 +275,7 @@ class ExperienceValidationService:
             VALUES(:id,:account,:key,'remember_pattern',CAST(:payload AS json),'pending',0,3,timezone('UTC',now()),timezone('UTC',now()),timezone('UTC',now()))
             ON CONFLICT(idempotency_key) DO NOTHING
         """),args)
+        notify_memory_event(connection, 'pending', account_id=account_id)
         receipt=connection.execute(text("""
             SELECT id,status,payload FROM pending_memory_receipts WHERE account_id=:account AND idempotency_key=:key
         """),args).mappings().one()

@@ -1,5 +1,5 @@
 import { productName } from "@/lib/brand";
-import { en, loadLocalePack, localeChoices, localePacks, locales, type LocaleKey, type LocalePack } from "@/locales";
+import { isSelfContainedPack, loadLocalePack, localeChoices, localePacks, locales, type LocaleKey, type LocalePack } from "@/locales";
 
 export function resolveLocale(tag: string | undefined, available: ReadonlySet<string>): string {
   if (!tag) return "en";
@@ -30,13 +30,23 @@ export function setLocale(tag: string | undefined): string {
  * language it shows. Resolves to the locale shown. */
 export async function loadLocale(tag: string | undefined): Promise<string> {
   const asked = ++switches;
-  await loadLocalePack(resolveLocale(tag, knownLocales())).catch(() => undefined);
+  const resolved = resolveLocale(tag, knownLocales());
+  try {
+    await loadLocalePack(resolved);
+  } catch {
+    if (resolved !== "en") await loadLocalePack("en").catch(() => undefined);
+  }
   return asked === switches ? show(resolveLocale(tag, new Set(Object.keys(locales)))) : active;
 }
 
+function currentPack(): LocalePack {
+  return activePack ?? locales.en ?? {};
+}
+
 function show(resolved: string): string {
-  const changed = resolved !== active || (locales[resolved] ?? en) !== activePack;
-  activePack = locales[resolved] ?? en;
+  const nextPack = locales[resolved] ?? locales.en ?? null;
+  const changed = resolved !== active || nextPack !== activePack;
+  activePack = nextPack;
   active = resolved;
   if (changed) for (const listener of localeListeners) listener();
   // Screen readers choose pronunciation from <html lang>, and index.html ships "en".
@@ -87,26 +97,41 @@ export function intlLocale(system: string | undefined = globalThis.navigator?.la
 }
 
 let active = "en";
-let activePack: LocalePack = en;
+let activePack: LocalePack | null = null;
 let switches = 0;
+
+/** Validates whether `key` is a known catalog key against English or a self-contained active pack. */
+export function hasLocaleKey(key: string | undefined): key is LocaleKey {
+  if (!key) return false;
+  if (locales.en) return Object.hasOwn(locales.en, key);
+  if (activePack && isSelfContainedPack(active)) return Object.hasOwn(activePack, key);
+  return Object.hasOwn(currentPack(), key);
+}
 
 export function tFromServer(key: string | undefined, fallback: string, params?: Record<string, string | number>): string;
 export function tFromServer(key: string | undefined, fallback: string | undefined, params?: Record<string, string | number>): string | undefined;
 export function tFromServer(key: string | undefined, fallback: string | undefined, params?: Record<string, string | number>): string | undefined {
-  if (!key || !Object.hasOwn(en, key)) return fallback;
-  const template = activePack[key as LocaleKey] ?? en[key as LocaleKey];
+  if (!key || !hasLocaleKey(key)) return fallback;
+  const template = currentPack()[key] ?? locales.en?.[key];
+  if (!template) return fallback;
   const unfilled = [...template.matchAll(/\{(\w+)\}/g)].some(([, name]) => !params || !Object.hasOwn(params, name!));
-  return unfilled ? fallback : t(key as LocaleKey, params);
+  return unfilled ? fallback : t(key, params);
 }
 
 export function activePackComplete(): boolean {
-  return activePack !== en && Object.keys(en).every((key) => Object.hasOwn(activePack, key));
+  const pack = currentPack();
+  if (active === "en") return false;
+  const base = locales.en;
+  if (base) {
+    return pack !== base && Object.keys(base).every((key) => Object.hasOwn(pack, key));
+  }
+  return isSelfContainedPack(active);
 }
 
 /** `{app}` is the product's name as a person reads it (productName) unless `params` names it. A key neither the
  * active pack nor English carries shows itself: a dynamic call site must not unmount the view it renders. */
 export function t(key: LocaleKey, params?: Record<string, string | number>): string {
-  const template = activePack[key] ?? en[key] ?? key;
+  const template = currentPack()[key] ?? locales.en?.[key] ?? key;
   if (!params && !template.includes("{app}")) return template;
   return template.replace(/\{(\w+)\}/g, (match, name: string) =>
     params && name in params ? String(params[name]) : name === "app" ? productName() : match,
