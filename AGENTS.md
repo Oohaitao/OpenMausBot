@@ -3,7 +3,7 @@
 OpenMausBot 是个人自用的 AI 原生投资与生活助手。唯一源码基准为 GitHub `main`，唯一开发与运行目录为 `Home-Intel` 的 `/agent/OpenMausBot`（不再维护或同步 Windows 本地副本）。
 
 ## 1. 在役文档与提速边界
-- **唯一在役优化方案**：[投资判断修复与性能优化方案](docs/OPENMAUSBOT_REPAIR_AND_PERFORMANCE_PLAN.md)；部门编制见 [investment-department.md](docs/agent-profiles/investment-department.md)。
+- **核心在役文档**：终极目标与验收北极星见 [NORTH_STAR.md](docs/NORTH_STAR.md)（按需查阅，无需每次开工通读）；当前施工方案见 [OPENMAUSBOT_REPAIR_AND_PERFORMANCE_PLAN.md](docs/OPENMAUSBOT_REPAIR_AND_PERFORMANCE_PLAN.md)；部门编制见 [investment-department.md](docs/agent-profiles/investment-department.md)。
 - **禁止通读无关文档**：开工只读与当前任务直接相关的源码与测试文件，不要扫描历史文档或无用上游文档。
 - **定向高并发验证**：全部改动完成后一次性执行类型检查与定向单测，严禁跑全仓 `vitest --no-cache` 或自建 `.a/` 复现修复前基线日志：
   - `tsc -p tsconfig.server.build.json --noEmit && tsc -p tsconfig.server.json --noEmit`
