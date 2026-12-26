@@ -248,6 +248,8 @@ def capital(connection, owner, group):
             read_error=read_error,
             read_diagnostics=dict(elapsed_ms=elapsed_ms, attempts=attempts, retries=retries,
                                   stage=stage, budget_exhausted=bool(getattr(exc, "budget_exhausted", False)),
+                                  rejected_after_budget=bool(getattr(exc, "rejected_after_budget", False)),
+                                  blocking_elapsed_ms=getattr(exc, "blocking_elapsed_ms", None),
                                   time_unit="UTC_SECONDS"),
         )
     now = int(time())

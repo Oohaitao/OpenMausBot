@@ -5,7 +5,11 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from cryptography.fernet import InvalidToken
-from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout as RequestsTimeout
+from requests.exceptions import (
+    ConnectionError as RequestsConnectionError,
+    JSONDecodeError as RequestsJSONDecodeError,
+    Timeout as RequestsTimeout,
+)
 
 from investment import facts
 from services import trading_market_capital as tmc
@@ -65,6 +69,7 @@ class TestCapitalObservation(unittest.TestCase):
             (ValueError("EXCHANGE_HTTP_400:code=-1021 Timestamp outside recvWindow"), "TIMESTAMP_DRIFT", True, 400, -1021),
             (ValueError("EXCHANGE_HTTP_503:code=-1001 Internal error"), "UPSTREAM_5XX", True, 503, -1001),
             (json.JSONDecodeError("Expecting value", "{bad", 1), "DECODE", False, None, None),
+            (RequestsJSONDecodeError("Expecting value", "{bad", 0), "DECODE", False, None, None),
             (KeyError("accountEquity"), "DECODE", False, None, None),
             (ValueError("BINANCE_POSITION_SHAPE_INVALID"), "DECODE", False, None, None),
             (ValueError("EXCHANGE_HTTP_400:code=-1121 Invalid symbol"), "VENUE_REJECTED", False, 400, -1121),
@@ -151,6 +156,7 @@ class TestCapitalObservation(unittest.TestCase):
         for exc, expected_cat in (
             (InvalidToken(), "AUTH"),
             (ValueError("EXCHANGE_HTTP_401:code=-2015 Invalid"), "AUTH"),
+            (RequestsJSONDecodeError("Expecting value", "{bad", 0), "DECODE"),
         ):
             calls = []
 
@@ -163,6 +169,8 @@ class TestCapitalObservation(unittest.TestCase):
                     tmc.observe_binance({}, _sleep_fn=lambda _: None)
             self.assertEqual(ctx.exception.category, expected_cat)
             self.assertFalse(ctx.exception.retryable)
+            if expected_cat == "DECODE":
+                self.assertIsInstance(exc, OSError)
             self.assertEqual(ctx.exception.attempts, 1)
             self.assertEqual(len(calls), 1)
 
@@ -398,6 +406,72 @@ class TestCapitalObservation(unittest.TestCase):
             obs = tmc.observe_binance({}, _sleep_fn=lambda _: None, total_budget_sec=10.0)
         self.assertEqual(obs["read_diagnostics"]["budget_ms"], 10000.0)
         self.assertFalse(obs["read_diagnostics"]["budget_exhausted"])
+
+    def test_a06_over_budget_blocking_callback_rejected_not_ok(self):
+        # 1. Direct _read_with_retry rejects a synchronous 20ms callback under a 5ms budget
+        def slow_ok():
+            time.sleep(0.020)
+            return {"ok": True}
+
+        with self.assertRaises(tmc.CapitalReadError) as ctx:
+            tmc._read_with_retry(
+                slow_ok,
+                stage="account",
+                max_attempts=2,
+                sleep_fn=lambda _: None,
+                deadline=time.monotonic() + 0.005,
+            )
+        self.assertEqual(ctx.exception.category, "TIMEOUT")
+        self.assertEqual(ctx.exception.attempts, 1)
+        self.assertTrue(ctx.exception.budget_exhausted)
+        self.assertTrue(ctx.exception.rejected_after_budget)
+        self.assertIsNotNone(ctx.exception.blocking_elapsed_ms)
+        self.assertGreaterEqual(ctx.exception.blocking_elapsed_ms, 15.0)
+
+        # 2. Required stage via facts.capital surfaces UNAVAILABLE + rejected_after_budget
+        def slow_account_get(url):
+            if url.endswith("/papi/v1/account"):
+                time.sleep(0.020)
+                return _valid_account()
+            return []
+
+        conn = MagicMock()
+        orig_observe = tmc.observe_binance
+        with patch.object(tmc, "_binance_reader", return_value=slow_account_get), \
+             patch.object(facts, "account_limits", return_value=_policy()), \
+             patch.object(facts, "bound_wallet", return_value={}), \
+             patch.object(facts, "observe_binance", side_effect=lambda w: orig_observe(w, _sleep_fn=lambda _: None, total_budget_sec=0.005)):
+            cap = facts.capital(conn, 1, _group(markets=("CRYPTO",)))
+        self.assertEqual(cap["status"], "UNAVAILABLE")
+        self.assertEqual(cap["read_error"]["category"], "TIMEOUT")
+        self.assertTrue(cap["read_diagnostics"]["budget_exhausted"])
+        self.assertTrue(cap["read_diagnostics"]["rejected_after_budget"])
+        self.assertIsNotNone(cap["read_diagnostics"]["blocking_elapsed_ms"])
+        self.assertGreaterEqual(cap["read_diagnostics"]["blocking_elapsed_ms"], 15.0)
+
+        # 3. Last optional stage (um_algo_orders) exceeding 5ms budget is UNAVAILABLE, never OK
+        def slow_algo_get(url):
+            if url.endswith("/papi/v1/account"):
+                return _valid_account()
+            if url.endswith("/papi/v1/um/algo/openAlgoOrders"):
+                time.sleep(0.020)
+                return []
+            return []
+
+        with patch.object(tmc, "_binance_reader", return_value=slow_algo_get):
+            obs = tmc.observe_binance({}, _sleep_fn=lambda _: None, total_budget_sec=0.005)
+        algo_stage = obs["read_diagnostics"]["stages"]["um_algo_orders"]
+        self.assertEqual(algo_stage["status"], "UNAVAILABLE")
+        self.assertTrue(algo_stage["budget_exhausted"])
+        self.assertTrue(algo_stage["rejected_after_budget"])
+        self.assertIsNotNone(algo_stage["blocking_elapsed_ms"])
+        self.assertGreaterEqual(algo_stage["blocking_elapsed_ms"], 15.0)
+        self.assertEqual(algo_stage["error"]["category"], "TIMEOUT")
+        self.assertEqual(obs["market_coverage"]["binance_um_algo_orders"]["status"], "UNAVAILABLE")
+        self.assertIn("BINANCE_UM_ALGO_ORDERS_UNAVAILABLE", obs["blockers"])
+        self.assertTrue(obs["read_diagnostics"]["budget_exhausted"])
+        self.assertTrue(obs["read_diagnostics"]["rejected_after_budget"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,13 @@ from time import monotonic, sleep, time, time_ns
 from urllib.parse import urlencode
 
 from cryptography.fernet import InvalidToken
-from requests.exceptions import ConnectionError as RequestsConnectionError, RequestException, Timeout as RequestsTimeout
+from requests.exceptions import (
+    ConnectionError as RequestsConnectionError,
+    InvalidJSONError as RequestsInvalidJSONError,
+    JSONDecodeError as RequestsJSONDecodeError,
+    RequestException,
+    Timeout as RequestsTimeout,
+)
 from sqlalchemy import text
 
 from database.connection import read_engine
@@ -316,7 +322,8 @@ class CapitalReadError(ValueError):
     """Sanitized capital read failure carrying classification and retry telemetry."""
 
     def __init__(self, category, *, stage=None, retryable=False, http_status=None,
-                 venue_code=None, attempts=1, elapsed_ms=0.0, budget_exhausted=False):
+                 venue_code=None, attempts=1, elapsed_ms=0.0, budget_exhausted=False,
+                 rejected_after_budget=False, blocking_elapsed_ms=None):
         super().__init__(f'CAPITAL_READ_{category}:{stage or "unknown"}')
         self.category = category
         self.stage = stage
@@ -326,6 +333,10 @@ class CapitalReadError(ValueError):
         self.attempts = int(attempts)
         self.elapsed_ms = round(float(elapsed_ms), 1)
         self.budget_exhausted = bool(budget_exhausted)
+        self.rejected_after_budget = bool(rejected_after_budget)
+        self.blocking_elapsed_ms = (
+            None if blocking_elapsed_ms is None else round(float(blocking_elapsed_ms), 1)
+        )
 
     def to_dict(self):
         return {
@@ -355,10 +366,10 @@ def classify_capital_error(exc, *, stage=None):
         category, retryable = 'TIMEOUT', True
     elif isinstance(exc, InvalidToken) or 'QUANT_CREDENTIAL_ENCRYPTION_KEY_MISSING' in message:
         category, retryable = 'AUTH', False
+    elif isinstance(exc, (RequestsJSONDecodeError, RequestsInvalidJSONError, json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError, InvalidOperation)):
+        category, retryable = 'DECODE', False
     elif isinstance(exc, (RequestsConnectionError, OSError)):
         category, retryable = 'NETWORK', True
-    elif isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError, InvalidOperation)):
-        category, retryable = 'DECODE', False
     else:
         match = _HTTP_ERROR_RE.match(message)
         if match:
@@ -407,21 +418,17 @@ def _read_with_retry(fn, *, stage, max_attempts=3, delays=(0.25, 0.75),
                 budget_exhausted=True,
             )
         attempts += 1
+        call_started = monotonic()
         try:
             value = fn()
-            elapsed = round((monotonic() - started) * 1000.0, 1)
-            return value, {
-                'status': 'OK',
-                'attempts': attempts,
-                'retries': attempts - 1,
-                'elapsed_ms': elapsed,
-            }
         except (CapitalReadError, RequestException, InvalidToken, ValueError, KeyError, TypeError, OSError, InvalidOperation) as exc:
+            finished = monotonic()
+            blocking_ms = round((finished - call_started) * 1000.0, 1)
             info = classify_capital_error(exc, stage=stage)
             last_info = info
-            budget_out = deadline is not None and monotonic() >= deadline
+            budget_out = deadline is not None and finished >= deadline
             if not info['retryable'] or attempts >= max_attempts or budget_out:
-                elapsed = round((monotonic() - started) * 1000.0, 1)
+                elapsed = round((finished - started) * 1000.0, 1)
                 raise CapitalReadError(
                     'TIMEOUT' if budget_out and info['retryable'] else info['category'],
                     stage=stage,
@@ -431,6 +438,8 @@ def _read_with_retry(fn, *, stage, max_attempts=3, delays=(0.25, 0.75),
                     attempts=attempts,
                     elapsed_ms=elapsed,
                     budget_exhausted=budget_out,
+                    rejected_after_budget=False,
+                    blocking_elapsed_ms=blocking_ms,
                 ) from None
             if info['category'] == 'TIMESTAMP_DRIFT' and on_timestamp_drift is not None:
                 if deadline is None or monotonic() < deadline:
@@ -455,6 +464,29 @@ def _read_with_retry(fn, *, stage, max_attempts=3, delays=(0.25, 0.75),
                     ) from None
             if delay > 0:
                 sleep_fn(delay)
+        else:
+            finished = monotonic()
+            elapsed = round((finished - started) * 1000.0, 1)
+            blocking_ms = round((finished - call_started) * 1000.0, 1)
+            if deadline is not None and finished >= deadline:
+                raise CapitalReadError(
+                    'TIMEOUT',
+                    stage=stage,
+                    retryable=True,
+                    attempts=attempts,
+                    elapsed_ms=elapsed,
+                    budget_exhausted=True,
+                    rejected_after_budget=True,
+                    blocking_elapsed_ms=blocking_ms,
+                )
+            return value, {
+                'status': 'OK',
+                'attempts': attempts,
+                'retries': attempts - 1,
+                'elapsed_ms': elapsed,
+                'blocking_elapsed_ms': blocking_ms,
+                'rejected_after_budget': False,
+            }
     elapsed = round((monotonic() - started) * 1000.0, 1)
     raise CapitalReadError(
         (last_info or {}).get('category', 'UNKNOWN'),
@@ -525,6 +557,7 @@ def observe_binance(wallet, *, _sleep_fn=sleep, total_budget_sec=CAPITAL_READ_TO
     session_close = None
     resync_fn = None
     budget_exhausted = False
+    rejected_after_budget = False
 
     try:
         if _binance_reader is not _DEFAULT_BINANCE_READER:
@@ -657,21 +690,32 @@ def observe_binance(wallet, *, _sleep_fn=sleep, total_budget_sec=CAPITAL_READ_TO
             if isinstance(exc, CapitalReadError):
                 if exc.budget_exhausted:
                     budget_exhausted = True
+                if exc.rejected_after_budget:
+                    rejected_after_budget = True
                 algo_err = exc.to_dict()
                 stages['um_algo_orders'] = {
                     'status': 'UNAVAILABLE',
                     'attempts': exc.attempts,
                     'retries': max(0, exc.attempts - 1),
                     'elapsed_ms': exc.elapsed_ms,
+                    'blocking_elapsed_ms': exc.blocking_elapsed_ms,
+                    'budget_exhausted': exc.budget_exhausted,
+                    'rejected_after_budget': exc.rejected_after_budget,
                     'error': algo_err,
                 }
             else:
+                algo_budget_out = bool(deadline is not None and monotonic() >= deadline)
+                if algo_budget_out:
+                    budget_exhausted = True
                 algo_err = classify_capital_error(exc, stage='um_algo_orders')
                 stages['um_algo_orders'] = {
                     'status': 'UNAVAILABLE',
                     'attempts': 1,
                     'retries': 0,
                     'elapsed_ms': 0.0,
+                    'blocking_elapsed_ms': None,
+                    'budget_exhausted': algo_budget_out,
+                    'rejected_after_budget': False,
                     'error': algo_err,
                 }
             errors.append('BINANCE_UM_ALGO_ORDERS_UNAVAILABLE')
@@ -707,6 +751,9 @@ def observe_binance(wallet, *, _sleep_fn=sleep, total_budget_sec=CAPITAL_READ_TO
             'binance_coin_m': {'status': 'UNCOVERED', 'reason': 'SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED'},
             'binance_cross_margin': {'status': 'UNCOVERED', 'reason': 'SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED'},
         }
+        overall_finished = monotonic()
+        if deadline is not None and overall_finished >= deadline:
+            budget_exhausted = True
         # UM is not the complete portfolio: do not count omitted spot holdings,
         # COIN-M positions, or cash/margin commitments as zero.
         return {'balance_scope': 'BINANCE_PORTFOLIO_MARGIN_ACCOUNT',
@@ -718,9 +765,10 @@ def observe_binance(wallet, *, _sleep_fn=sleep, total_budget_sec=CAPITAL_READ_TO
                 'unobserved_markets': unobserved_markets,
                 'market_coverage': market_coverage,
                 'read_diagnostics': {
-                    'elapsed_ms': round((monotonic() - overall_start) * 1000.0, 1),
+                    'elapsed_ms': round((overall_finished - overall_start) * 1000.0, 1),
                     'budget_ms': round(budget_sec * 1000.0, 1) if budget_sec is not None else None,
                     'budget_exhausted': budget_exhausted,
+                    'rejected_after_budget': rejected_after_budget,
                     'attempts': total_attempts,
                     'retries': total_retries,
                     'stages': stages,
