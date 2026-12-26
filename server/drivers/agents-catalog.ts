@@ -34,6 +34,7 @@ import { QUANT_FACTOR_TOOL, QUANT_FACTOR_TOOL_DEFINITION } from "./agents-quant-
 import { GBRAIN_MEMORY_TOOL, GBRAIN_MEMORY_TOOL_DEFINITION } from "./agents-gbrain-memory.ts";
 import { QUANT_MEMORY_TOOL, QUANT_MEMORY_TOOL_DEFINITION } from "./agents-quant-memory.ts";
 import { QUANT_WORKBENCH_TOOL, QUANT_WORKBENCH_TOOL_DEFINITION } from "./agents-quant-workbench.ts";
+import { NAUTILUS_SIM_TOOL, NAUTILUS_SIM_TOOL_DEFINITION } from "./agents-nautilus-sim.ts";
 import { SHARE_TOOL_DEFINITIONS } from "./agents-share-tool.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
 import { advertisedSchema } from "./agents-schema.ts"; import { withoutToolsOff } from "./agents-tool-groups.ts";
@@ -899,6 +900,7 @@ const TOOL_DEFINITIONS = [
   QUANT_MEMORY_TOOL_DEFINITION,
   GBRAIN_MEMORY_TOOL_DEFINITION,
   QUANT_WORKBENCH_TOOL_DEFINITION,
+  NAUTILUS_SIM_TOOL_DEFINITION,
 ].map((tool) => {
   const annotations = agentToolAnnotations(tool.name);
   return annotations ? { ...tool, annotations } : tool;
@@ -957,7 +959,7 @@ function catalogTools(profile: CatalogProfile) {
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
     ((profile.memoryEnabled !== false && profile.quantMarket === true) || tool.name !== QUANT_MEMORY_TOOL) &&
     ((profile.memoryEnabled !== false && profile.gbrainMemory === true && !profile.room) || tool.name !== GBRAIN_MEMORY_TOOL) &&
-    (profile.quantMarket === true || ![QUANT_MARKET_TOOL, QUANT_FACTOR_TOOL, QUANT_NEWS_SIGNAL_TOOL, QUANT_WORKBENCH_TOOL].some((name) => name === tool.name)) &&
+    (profile.quantMarket === true || ![QUANT_MARKET_TOOL, QUANT_FACTOR_TOOL, QUANT_NEWS_SIGNAL_TOOL, QUANT_WORKBENCH_TOOL, NAUTILUS_SIM_TOOL].some((name) => name === tool.name)) &&
     (profile.computerSelection === true || tool.name !== "select_computer") &&
     (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.videoGeneration === true || !VIDEO_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&

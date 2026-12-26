@@ -31,6 +31,7 @@ import { callQuantFactorTool, QUANT_FACTOR_TOOL } from "./agents-quant-factor.ts
 import { callGBrainMemoryTool, GBRAIN_MEMORY_TOOL } from "./agents-gbrain-memory.ts";
 import { callQuantMemoryTool, QUANT_MEMORY_TOOL } from "./agents-quant-memory.ts";
 import { callQuantWorkbenchTool, QUANT_WORKBENCH_TOOL } from "./agents-quant-workbench.ts";
+import { callNautilusSimTool, NAUTILUS_SIM_TOOL } from "./agents-nautilus-sim.ts";
 import { callBurstTool } from "./agents-burst-tool.ts";
 import { callComputerAskTool, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-ask-tool.ts";
 import { callMediaTool, MEDIA_TOOL_NAMES } from "./agents-media-tools.ts";
@@ -237,6 +238,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (name === QUANT_MEMORY_TOOL) return callQuantMemoryTool(args, context);
   if (name === GBRAIN_MEMORY_TOOL) return callGBrainMemoryTool(args, context);
   if (name === QUANT_WORKBENCH_TOOL) return callQuantWorkbenchTool(args, context);
+  if (name === NAUTILUS_SIM_TOOL) return callNautilusSimTool(args, context);
   if (WAIT_TOOL_NAMES.has(name)) return callWaitTool(name, args, context); if (CHECK_BACK_TOOL_NAMES.has(name)) return callCheckBackTool(args, context); if (BOARD_TOOL_NAMES.has(name)) return callBoardTool(name, args, context);
   if (name === USAGE_LIMITS_TOOL) return callUsageLimitsTool(context, args);
   if (COMPUTER_ASK_TOOL_NAMES.has(name)) return callComputerAskTool(args, context);

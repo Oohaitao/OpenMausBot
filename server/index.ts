@@ -523,6 +523,9 @@ import { createSharedMemory } from "./shared-memory.ts";
 import { createGBrainMemoryToolRoute } from "./routes/gbrain-memory-tool.ts";
 import { createQuantMemoryToolRoute } from "./routes/quant-memory-tool.ts";
 import { createQuantNewsSignalToolRoute } from "./routes/quant-news-signal-tool.ts";
+import { createNautilusSimToolRoute } from "./routes/nautilus-sim-tool.ts";
+import { createInvestmentHooks, isInvestmentDepartmentBot } from "./agency/investment-hooks.ts";
+import { canMutateInvestmentPortfolio } from "./agency/department-policy.ts";
 import { browserIsThePlace, chosenPin, cloudPlaceRefusal, computerSelectionPrompt, computerSkippedNote, computerToolsRefusal, handoffUsesOwnCloud, isHandedWork, failedOnHostPath, openBrowserBeside, ownCloudStateWithin, parseSurface, pinSource, PlaceUnavailableError, placeUnavailable, resolveSurface, surfaceLabel, surfaceOfComputerKind, surfacePrompt, thisComputerSwitch, type ComputerWant, type PlaceSource, type Surface } from "./surface.ts"; import { chatComputer, runCloudComputerOwner, runComputerPin, type RunCloudComputerDeps } from "./routine-computer.ts"; import type { RoutineComputer } from "../shared/routines.ts";
 import { cloudRefusal, type PlaceRow } from "../shared/place-view.ts";
 import { cloudFailureOf, cloudLimitFields, cloudLimitText } from "./boat-limit.ts";
@@ -1512,7 +1515,7 @@ utilityParentPort?.on("message", (event) => {
   }
 });
 
-const burgerDesk = createBurgerDesk({ enabled: () => skillBurgerEnabled(cfg), replayToken: (token) => { const turn = internalCapabilities.get(token); return turn?.kind === "computer" ? mintInternalCapability({ ...turn, replay: true }, { perTurn: true }) : null; } }); const savedSteps = createSavedSteps({ desk: burgerDesk, enabled: () => savedStepsEnabled(cfg), bot: (id) => store.bot(id), publish: (event) => bus.publish(event), engines: { get: (threadId) => runningTurnEngines.get(threadId), set: (threadId, engine) => { runningTurnEngines.set(threadId, engine); } }, stopped: (threadId) => directRequestOwners.get(threadId)?.stopped === true, generation: (threadId) => directTurnGenerationByThread.get(threadId), patchMessage: (threadId, messageId, patch) => { store.patchMessage(threadId, messageId, patch); }, withholdHandoff: (threadId) => handoffs.withhold(threadId), contextChanged: (botId, threadId) => { const owner = store.bot(botId); if (owner) markTaskContextExternallyUpdated(owner, threadId); } });
+const burgerDesk = createBurgerDesk({ enabled: () => skillBurgerEnabled(cfg), replayToken: (token) => { const turn = internalCapabilities.get(token); return turn?.kind === "computer" ? mintInternalCapability({ ...turn, replay: true }, { perTurn: true }) : null; } }); const savedSteps = createSavedSteps({ desk: burgerDesk, enabled: () => savedStepsEnabled(cfg), bot: (id) => store.bot(id) ?? undefined, publish: (event) => bus.publish(event), engines: { get: (threadId) => runningTurnEngines.get(threadId), set: (threadId, engine) => { runningTurnEngines.set(threadId, engine); } }, stopped: (threadId) => directRequestOwners.get(threadId)?.stopped === true, generation: (threadId) => directTurnGenerationByThread.get(threadId), patchMessage: (threadId, messageId, patch) => { store.patchMessage(threadId, messageId, patch); }, withholdHandoff: (threadId) => handoffs.withhold(threadId), contextChanged: (botId, threadId) => { const owner = store.bot(botId); if (owner) markTaskContextExternallyUpdated(owner, threadId); } });
 const quickFallback = new QuickModelFallback({ file: join(DATA_DIR, "refused-quick-models.json"), publish: (event) => { if (!savedSteps.dispatch.take(event)) bus.publish(event); }, stopped: (threadId) => directRequestOwners.get(threadId)?.stopped === true });
 const bus = new EventBus(undefined, (event) => quickFallback.take(event) || savedSteps.dispatch.take(event));
 bus.attach(registry.instances()); bus.subscribe((event) => savedSteps.observe(event));
@@ -1823,7 +1826,7 @@ const phoneProxyPath = SPAWNED_PROXIES.phone;
 const researchAvailability = createResearchAvailability({ credential: () => researchCredential(cfg.treg?.key) }); researchAvailability.available(); const localVmAvailability = createLocalVmAvailability(() => containerRuntimeStatus()); // at once, sharing Local VM recovery's read: a turn's tools never change once known
 function quantMarketForBot(bot: BotRecord | undefined): boolean {
   if (!bot || !quantEngineConnection() || serverTurnedOff(bot.toolsOff, "data")) return false;
-  return chiefLevel(bot) || quantProfessionalRole(bot.id) !== undefined;
+  return chiefLevel(bot) || quantProfessionalRole(bot.id) !== undefined || isInvestmentDepartmentBot(bot);
 }
 
 function quantProfessionalBinding(botId: string) {
@@ -12652,8 +12655,9 @@ const {host:investmentHost,planInvestmentExecution}=investmentRuntime({
   checkBudget:()=>assertWithinBudget(cfg,DATA_DIR),
   bookUsage:(row,reported,thread)=>bookTurnUsage(row,reported,thread,{}),
 });
+const investmentHooks = createInvestmentHooks({ bot: (id) => store.bot(id) ?? undefined, departmentReach: "chiefs", host: investmentHost });
 const personal = agency(DATA_DIR,{...investmentHost,hostRecovery,experiences:privateExperiences},sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
-  ()=>quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS));
+  ()=>quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS), investmentHooks);
 reportHostIssue=personal.repair.hostIncident;
 ROUTES.push(personal.route);
 telegram = createTelegramHost({
@@ -13616,6 +13620,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         createQuantNewsSignalToolRoute({ ...ownedQuantToolScope,
           consumption: (owner, digest) => quantProfessionalRole(internalSender.id) === "news" &&
             privateOwner(internalSender.id, internalCapability.threadId) ? personal.consumption(owner, digest) : undefined,
+        }),
+        createNautilusSimToolRoute({
+          allowed: () => quantMarketForBot(internalSender) && isInvestmentDepartmentBot(internalSender) && !store.groupByThread(internalCapability.threadId) && !outsideWorkStaysHere(internalCapability.threadId) && !cloudGuestDriven(internalCapability.threadId),
+          canWrite: () => canMutateInvestmentPortfolio(internalSender),
+          callerId: () => internalSender.id,
+          read: readInternalBody,
+          active: requireActiveInternalCapability,
+          signal: ownedQuantToolScope.signal,
         }),
         createQuantWorkbenchToolRoute({ ...ownedQuantToolScope,
           professionalRoles: quantProfessionalRoster, enrichRecord: enrichTradingRecord,

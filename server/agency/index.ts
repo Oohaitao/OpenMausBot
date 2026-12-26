@@ -20,7 +20,7 @@ import { knowledgeBase } from "./knowledge.ts";
 import { attach, cancelActive, creation, current, enqueue, id, latest, market, newLedger,
   profileSchema, question, receipt, revise, selection, topic } from "./ledger.ts";
 import { request, understand, resolveInvestmentScope, type StartReceipt } from "./intake.ts";
-import { runner } from "./runner.ts";
+import { runner, type InvestmentHooks } from "./runner.ts";
 import { efficiency } from "./efficiency.ts";
 import { createRepairs } from "./repair.ts";
 import { searchInvestments } from "./records.ts";
@@ -100,7 +100,7 @@ function recentDecisions(refs: Mandate[], channel: Topic, q: string) {
 }
 
 export function agency(dataDir: string, api: Omit<Host,"defaults">, client: ReturnType<typeof createSharedMemory>,
-  allowed:(auth:RequestAuth)=>boolean, owner:()=>number|undefined) {
+  allowed:(auth:RequestAuth)=>boolean, owner:()=>number|undefined, hooks?: InvestmentHooks) {
   const ledger=newLedger(dataDir);
   const settings=join(dataDir,"mandate-settings.json");
   let lastKnown:ReturnType<typeof defaultsSchema.parse>|undefined;
@@ -119,7 +119,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
   const knowledge=knowledgeBase(ledger,client,host);
   host.checkMemory=knowledge.checkMemory;
   const repair=createRepairs(ledger,host,(m:Mandate):void=>{void runtime.pump(m);},owner);
-  const runtime=runner(ledger,host,knowledge,repair);
+  const runtime=runner(ledger,host,knowledge,repair,undefined,hooks);
   const list=()=>ledger.all().filter(m=>m.owner===owner() || (m.owner===undefined && m.domain!=="investment"));
   const tool=<T>(name:string,data?:object)=>{
     const user=owner();
