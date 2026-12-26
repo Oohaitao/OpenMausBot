@@ -47,7 +47,7 @@ function windowOf(rows:Sample[]):EfficiencyWindow{
 }
 
 // 自查与页面使用同一分组口径。模型实例相同，也不能混用不同模型和推理强度。
-function comparisonKey(m:Mandate,w:Work,calls:Pick<Receipt,"source"|"model"|"actualModel">[]){
+export function comparisonKey(m:Mandate,w:Work,calls:Pick<Receipt,"source"|"model"|"actualModel">[]){
   const scope=w.context!;
   const profile=m.revisions.find(v=>v.version===w.revision)?.profile;
   const models=new Set(calls.map(r=>JSON.stringify([r.source,r.model?.instanceId,r.model?.model,

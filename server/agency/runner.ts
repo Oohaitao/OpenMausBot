@@ -1,3 +1,4 @@
+import {recordComparison} from "./quality-comparison.ts";
 import {recordMethods} from "./method-proof.ts";
 import {checkReviewWindows} from "./feedback.ts";
 import {offerReview,recordFeedback} from "./work-review.ts";
@@ -240,6 +241,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     if(obs){
       recordFeedback(m,w,view,obs,ledger);
       recordMethods(ledger,m,view);
+      recordComparison(ledger,m,w,view,obs);
     }
     if(host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
     if(!w.scenario && !w.revisit) {

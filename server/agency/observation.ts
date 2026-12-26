@@ -362,10 +362,13 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     }
     if(!due && !updates.length && cursor===(m.signalCursor??0) && macroAt===prior?.macroAt)return;
     let result:Discovery|undefined,problem:string|undefined;
+    let started=0,elapsedMs=0;
     if(due){
       try {
         const selected=await scope(m,context);
+        started=Date.now();
         result=await host.tool<Discovery>(m.owner,"discover",{context:selected.context,after:Math.floor(last/1000),probe:true,limit:50});
+        elapsedMs=Math.max(0,Date.now()-started);
       } catch(e) {problem=shortError(e);}
     }
     if(changed())return;
@@ -415,7 +418,10 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
           if(anchors.length)w.anchors=[...new Set([...w.anchors??[],...anchors])];
           receipt(m,w,{kind:"event",action:"情报影响核对",status:"linked",result:ledger.artifact({news,topics:topics.map(t=>t.id)})});
         }
-        if(result)receipt(m,w,{kind:"tool",action:"自主巡查",status:"returned",result:ledger.artifact(result)});
+        if(result){
+          const entry=receipt(m,w,{kind:"tool",action:"自主巡查",status:"returned",result:ledger.artifact(result),elapsedMs});
+          Object.assign(entry,{startedAtMs:started});
+        }
         if(signals.length)receipt(m,w,{kind:"event",action:"信号池唤醒",status:"triggered",
           ref:signals.map(e=>e.ref).join(","),result:ledger.artifact(signals)});
       }

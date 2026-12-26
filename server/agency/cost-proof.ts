@@ -1,0 +1,92 @@
+import { investmentMode, type Bar, type Observation, type Receipt, type Report, type Risk, type Work } from "../../shared/agency.ts";
+import type { AuditSource } from "./audit-source.ts";
+import { marketProof } from "./feedback-audit.ts";
+import { packetSnapshot } from "./packet.ts";
+import { modelAction } from "./reasoning.ts";
+import { checkReportReferences } from "./references.ts";
+
+const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+
+export function originalAnswer(source:AuditSource,w:Work,r:Receipt){
+  if(!r.input || !r.result || r.status!=="received" || w.id!==r.work || r.kind!=="model")return;
+  const packet=packetSnapshot(source.original<{messages:Parameters<typeof packetSnapshot>[0]}>(r.input).messages);
+  const answer=modelAction(source.original<Parameters<typeof modelAction>[0]>(r.result),"investment");
+  if(answer.kind!=="report")return;
+  const known=new Set([...Object.keys(packet.shown),...packet.results.map(x=>String(x.ref)),
+    ...packet.pending.map(q=>q.id),...packet.prior?[packet.prior.id]:[],...packet.cited?[packet.cited.id]:[]]);
+  for(const item of w.recall?.items??[])if(item.invalid)known.delete(item.ref);
+  checkReportReferences(source.mandate,w,answer,known,packet.available,packet.access?.memory);
+  return answer;
+}
+
+function originalRisk(source:AuditSource,w:Work,v:Report,o:Observation,receipts:Receipt[]){
+  const risk=v.risk,mode=risk?.modeState,grant=risk?.accountGrant;
+  const profile=source.mandate.revisions.find(r=>r.version===w.revision)?.profile;
+  if(!risk || !mode || !grant || !profile || risk.snapshot_id!==o.id || risk.status!=="NO_INTENT" ||
+    risk.orders_sent!==0 || risk.conflicts?.length || v.intent || v.execution || v.executions?.length ||
+    !same(grant,o.accountGrant) || !same(mode,investmentMode(profile,mode.tracking,grant,w,undefined,v.at)))return false;
+  const row=receipts.findLast(r=>r.kind==="tool" && r.status==="returned" && r.action==="risk" && r.at<=(w.finished??v.at));
+  if(!row?.input || !row.result || source.original<{snapshot:string}>(row.input).snapshot!==v.snapshot)return false;
+  const raw=source.original<Risk>(row.result);
+  const {modeState,...signed}=risk;
+  return same(signed,raw);
+}
+
+type Revision={basis:string;product:string;original:Bar;later:Bar;asOf:number;interval:number};
+function checkedRevision(source:AuditSource,v:Report,obs:Observation,children:Work[]){
+  const m=source.mandate;
+  const reviews=v.assessments?.filter(a=>a.result!=="inconclusive" && a.reason.trim())??[];
+  return reviews.some(a=>{
+    const id=m.questions.find(q=>q.id===a.ref)?.view??a.ref;
+    const prior=m.views.find(p=>p.id===id && p.at<v.at && !p.withdrawn && p.revision===v.revision);
+    if(!prior?.outcome?.evidence || prior.reviewWindow?.pool!==obs.scope.pool ||
+      prior.reviewWindow.interval!==obs.scope.interval || !marketProof(source,prior,obs.as_of))return false;
+    return prior.corrections?.some(c=>{
+      if(c.effect!=="changed" || c.at>obs.as_of || c.at*1000<prior.outcome!.assessedAt)return false;
+      const revision=source.original<Revision>(c.evidence);
+      if(revision.basis!==prior.outcome!.evidence || revision.product!==c.product || revision.asOf!==c.at ||
+        revision.interval!==obs.scope.interval || revision.later?.close_at!==c.close ||
+        revision.original?.close_at!==c.close || revision.later.available_at>c.at || revision.later.c===revision.original.c)return false;
+      return children.some(child=>{
+        if(child.stage!=="evidence" || !child.artifact || child.at<c.at*1000 ||
+          !a.refs.includes(child.id) || !v.uses.some(u=>u.ref===child.id && u.use!=="cite"))return false;
+        const supplement=source.original<Observation>(child.artifact);
+        return supplement.origin===obs.id && supplement.as_of===obs.as_of && supplement.scope.pool===obs.scope.pool &&
+          supplement.scope.interval===revision.interval && supplement.instruments.some(i=>i.product.id===c.product &&
+            i.data.bars?.some(bar=>same(bar,revision.later)));
+      });
+    });
+  });
+}
+
+export function verifiedDecision(source:AuditSource,w:Work,v:Report,rows:Receipt[],until:number){
+  const m=source.mandate;
+  if(v.at>=until || v.work!==w.id || v.revision!==w.revision || w.state!=="done" || !w.finished ||
+    w.finished>=until || !w.artifact || !v.snapshot || v.snapshot!==w.snapshot || v.withdrawn || v.scenario ||
+    w.revisit || !["wait","hold"].includes(v.action) || !v.uses.length || v.uses.some(u=>!u.reason?.trim()) ||
+    !v.claim?.trim() || !v.counter?.trim() || !v.invalidation?.trim() || !v.next?.reason?.trim() || v.next.kind==="none")return;
+  const own=rows.filter(r=>r.work===w.id && r.at<until);
+  const recorded=own.filter(r=>r.kind==="event" && r.status==="recorded" && r.ref===v.id && r.result===w.artifact);
+  const last=own.findLast(r=>r.kind==="model" && r.at<=v.at && r.trigger!=="intake");
+  if(recorded.length!==1 || !last || last.at+(last.elapsedMs??0)>w.finished)return;
+  const saved=source.original<Report>(w.artifact);
+  const observation=source.original<Observation>(v.snapshot);
+  if(saved.id!==v.id || saved.work!==w.id || saved.at!==v.at || saved.revision!==v.revision ||
+    saved.snapshot!==v.snapshot || !same(saved.risk,v.risk) || observation.as_of*1000>v.at ||
+    !same(saved.reviewWindow,v.reviewWindow) || !originalRisk(source,w,v,observation,own))return;
+  const answer=originalAnswer(source,w,last);
+  const fields=["action","counter","claim","invalidation","uses","next","assessments"] as const;
+  if(!answer || !fields.every(key=>same(saved[key],v[key]) && same(answer[key],v[key])))return;
+  const children=m.work.filter(c=>c.parent===w.id && v.uses.some(u=>c.id===u.ref));
+  if(children.some(c=>!c.artifact || c.revision!==w.revision || c.state!=="done" || !c.finished ||
+    c.finished>v.at || !source.original(c.artifact)))return;
+  const delivery=own.filter(r=>r.kind==="message" && r.ref===v.id);
+  const silent=own.filter(r=>r.kind==="event" && r.ref===v.id && r.status==="silent").length;
+  if(!(silent===1 && !delivery.length || !silent && delivery.length===1 && delivery[0].status==="sent"))return;
+  const settled=marketProof(source,v,(until-1)/1000);
+  const answered=m.questions.some(q=>q.answer===v.id && q.state==="answered" && !q.mergedInto &&
+    q.at<=v.at && q.reason?.trim() && q.refs?.length && q.refs.every(ref=>v.uses.some(u=>u.ref===ref)));
+  return {outcome:!settled?"pending":v.action==="wait"?"verified_wait":answered?"solved":"unresolved",
+    settledAt:settled?v.outcome!.assessedAt:undefined,silent:!!silent,citations:v.uses.length,
+    freshCounterexample:checkedRevision(source,v,observation,children),observation};
+}

@@ -1,0 +1,112 @@
+import { expect, it } from "vitest";
+import { accounting } from "./accounting.ts";
+import { auditSource } from "./audit-source.ts";
+import { costAudit } from "./cost-audit.ts";
+import { indexUsage, joinedRequests, requestSpend } from "./request-accounting.ts";
+import { comparisonEvidence, frozenComparison, lossVersion, pairedLoss, scoutGate, type QualityCost } from "./quality-comparison.ts";
+
+it("requires measured scout costs, strict savings, and critical coverage without a single miss",()=>{
+  const baseline={S:10,C:100,p:0.5,critical:1,missed:0};
+  expect(scoutGate(baseline)).toEqual({cost:60,expand:true,reason:"eligible"});
+  for(const sample of [undefined,{...baseline,S:NaN},{...baseline,p:0.9},{...baseline,critical:0},
+    {...baseline,missed:1},{...baseline,S:-1},{...baseline,p:-1}]){
+    expect(scoutGate(sample).expand).toBe(false);
+  }
+});
+
+it("keeps a paired loss separate from the quality, evidence and cost gates",()=>{
+  const candidate=(id:string,start:number):QualityCost=>({
+    freeze:{at:(start+2)*1000,policy:lossVersion,from:start,until:start+10,input:id,counter:id,view:id,
+      cutoff:start,required:["bars"],report:id,group:"same",task:{scope:"same",started:start*1000,
+        event:id,work:id,origin:undefined,roots:[id],question:id,topic:undefined,mandate:"same"}},
+    tokens:500,usd:0.1,elapsedMs:1000,tools:2,memoryCalls:2,manual:0,duplicates:0,recurrences:0,failures:0,
+    settledAt:(start+11)*1000,quality:true,freshCounterexample:true});
+  const old={...candidate("old",10),tokens:750,tools:3,duplicates:1};
+  const next=candidate("new",30);
+  expect(pairedLoss(old,next)).toMatchObject({D:250,tools:1,duplicates:1,expand:true});
+  for(const change of [{tokens:800},{tokens:null},{quality:false},{manual:1},{duplicates:1},{failures:1},
+    {memoryCalls:3},{recurrences:1},{usd:null},{usd:0.2},{elapsedMs:null},{tools:4},{freshCounterexample:false}])
+    expect(pairedLoss(old,{...next,...change})?.expand).toBe(false);
+  for(const change of [{from:19},{input:"old"},{policy:"late"},{required:[]},{group:"cheaper"},
+    {task:{...next.freeze.task,origin:"old"}},{task:{...next.freeze.task,question:"old"}}])
+    expect(pairedLoss(old,{...next,freeze:{...next.freeze,...change}})).toBeUndefined();
+  expect(pairedLoss(old,candidate("same",20))).toBeUndefined();
+});
+
+const db=process.env.OMB_L4_AUDIT_DB;
+const from=Date.parse("2026-12-26T15:39:26Z"),until=Date.parse("2026-12-26T17:49:08Z");
+it.runIf(db)("counts all calls exactly once including the blocked origin and overlapping investigation",()=>{
+  const source=auditSource(db!);
+  const audit=costAudit(source,from,until);
+  expect(audit.checked).toBe(86);
+  expect(audit.chain).toMatchObject({
+    all:{requests:15,input:207428,output:7293,tokens:214721,unknownUsage:0,measuredMs:209118,
+      unknownCost:15,reportedUsd:null,costUsd:null},
+    correction:{requests:4,tokens:61944},attention:{requests:6,tokens:106385},
+    intersection:{requests:1,tokens:17467},union:{requests:9,tokens:150862},
+    cache:{subsequent:12,reported:12,hits:12,cachedInput:158753,denominator:185786},
+    failed:{requests:0},retry:{requests:0},unconfirmed:{requests:0},scout:{requests:0},auxiliary:{requests:0}});
+  expect(audit.integrity).toMatchObject({invalid:0,conflicts:0,missingMonths:[],unmatched:0,orphans:0,unverified:0});
+  expect(audit.summary).toMatchObject({problems:2,effective:2,solved:0,waiting:2,perResult:107360.5});
+  expect(audit.results.map(r=>[r.works,r.spend.tokens,r.citations,r.stats.meteredInvocations,r.silent,
+    r.stats.blocks,r.stats.recurrences,r.stats.sent,r.stats.duplicateReads])).toEqual([
+    [2,191609,[8],10,1,1,1,0,0],[1,23112,[3],3,1,0,0,0,0]]);
+  expect(audit.strata).toHaveLength(2);
+  expect(audit.comparison).toMatchObject({candidates:0,pairs:[]});
+  const totals=accounting([source.mandate],from,until,source.usage(from,until));
+  expect(totals.byWork.map(w=>w.tokens)).toEqual([85224,106385,23112]);
+  expect(totals.chain).toEqual(audit.chain);
+  expect(totals.triage).toMatchObject({scans:2,applicable:0,bypass:2});
+});
+
+it.runIf(db)("preserves a crossing chain, an immature market result and a zero-result denominator",()=>{
+  const source=auditSource(db!);
+  const split=Date.parse("2026-12-26T17:24:00Z");
+  const a=costAudit(source,from,split),b=costAudit(source,split,until);
+  expect(a.summary).toMatchObject({total:85224,effective:0,crosses:1,perResult:null});
+  expect(b.summary).toMatchObject({total:129497,crosses:1,perResult:null});
+  const before=costAudit(source,from,Date.parse("2026-12-26T17:30:06Z"));
+  expect(before.summary).toMatchObject({pending:1,effective:0,perResult:null});
+  expect(costAudit(source,from,before.until+1).summary.waiting).toBe(1);
+  const edge=Date.parse(source.usage(from,until)[0].endedAt!)+1;
+  const after=costAudit(source,edge,until);
+  expect(after.chain.all).toMatchObject({requests:14,unknownUsage:0});
+  expect(after.integrity.unmatched).toBe(0);
+  expect(()=>source.usageWindow(until,from)).toThrow("Invalid UTC window");
+});
+
+it.runIf(db)("detects conflicting usage and misplaced links without discarding separate invocation IDs",()=>{
+  const source=auditSource(db!),m=source.mandate;
+  const [a,b,...rest]=source.usage(from,until);
+  const duplicates=indexUsage([a,a,{...a,input:a.input+1},b,...rest]);
+  expect(duplicates.duplicates).toBe(2);
+  expect(duplicates.conflicts).toBe(1);
+  const joined=joinedRequests(m,from,until,duplicates);
+  expect(requestSpend(joined.rows).tokens).toBe(214721);
+  const swapped={...a,investment:{...a.investment!,work:"mismatch"}};
+  const mismatch=joinedRequests(m,from,until,indexUsage([swapped,b,...rest]));
+  expect(mismatch).toMatchObject({invalid:1,unmatched:1,orphans:1});
+  expect(requestSpend(mismatch.rows).unknownUsage).toBe(1);
+  const several=indexUsage([{...b,investment:a.investment},a]);
+  expect(several.linked.get(a.investment!.receipt)?.length).toBe(2);
+  const calls=joinedRequests(m,from,until,several).rows.filter(r=>r.sample);
+  expect(calls.length).toBe(2);
+  expect(new Set(calls.map(r=>r.key)).size).toBe(2);
+  expect(requestSpend(calls).tokens).toBe(a.input+a.output+b.input+b.output);
+});
+
+it.runIf(db)("keeps paid calls with a pending receipt unconfirmed and never marks the historical sample as frozen",()=>{
+  const source=auditSource(db!),m=source.mandate;
+  const start=Date.parse("2026-12-20T00:00:00Z");
+  const x=accounting([m],start,until,source.usage(start,until));
+  expect(x.chain.unconfirmed.requests).toBeGreaterThan(0);
+  expect(x.chain.failed.unknownUsage).toBeGreaterThan(0);
+  expect(x.chain.retry.requests).toBeGreaterThan(0);
+  expect(x.chain.all.costUsd).toBeNull();
+  const v=m.views.filter(r=>r.at>=from && r.at<until).at(-1)!;
+  const w=m.work.find(r=>r.id===v.work)!;
+  const obs=source.original<import("../../shared/agency.ts").Observation>(v.snapshot!);
+  const models=m.receipts.filter(r=>r.kind==="model" && r.work===v.work);
+  expect(!!comparisonEvidence(m,w,v,obs,models)).toBe(true);
+  expect(frozenComparison(m,w,v,obs,source.original)).toBeUndefined();
+});
