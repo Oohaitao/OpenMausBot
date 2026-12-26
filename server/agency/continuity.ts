@@ -50,6 +50,13 @@ export function workAttention(m:Mandate,w:Work,obs:Observation){
   };
 }
 
+export function stallEvidence(m:Mandate,w:Work){
+  const evidence=[w.snapshot,w.wakeEvidence,w.evidence,w.attached,w.tradeListRevision,w.topicVersion,w.correctionVersion,
+    w.recall?.items.map(i=>[i.ref,i.invalid,i.external?.revision]),w.anchors,
+    m.work.filter(a=>a.parent===w.id && a.artifact && a.stage!=="repair").map(a=>a.artifact).sort()];
+  return createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
+}
+
 // An inspection is a new read-only question. It never repeats the failed action or
 // makes a fresh model call merely to probe a provider's exhausted quota.
 export function attendStall(m:Mandate,now:number,startedAt:number){
@@ -67,15 +74,17 @@ export function attendStall(m:Mandate,now:number,startedAt:number){
     const failure=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.status==="blocked");
     if(!failure || failure.at<startedAt || now-failure.at<60_000 || /额度|退避|熔断中|503|quota|rate.limit/i.test(w.problem??""))continue;
     const reason=diagnosisOf(failure);
-    if(reason && (reason.repeated || ["external","authorization","identity","upstream"].includes(reason.category)))continue;
-    const evidence=[w.snapshot,w.evidence,w.attached,w.tradeListRevision,w.topicVersion,w.correctionVersion,
-      w.recall?.items.map(i=>[i.ref,i.invalid]),w.anchors,
-      m.work.filter(a=>a.parent===w.id && a.artifact).map(a=>a.artifact)];
-    const cause=reason?[reason.code,reason.field,reason.stage]:w.problem??failure.action;
+    if(reason && ["external","authorization","identity","upstream","risk","evidence"].includes(reason.category))continue;
+    const evidence=stallEvidence(m,w);
+    const frozen=(failure as typeof failure & {stallEvidence?:string}).stallEvidence;
+    if(reason?.repeated && (!frozen || frozen===evidence))continue;
+    const cause=reason?[reason.code,reason.field?.replace(/\[\d+\]/g,"[]"),reason.stage]:w.problem??failure.action;
     const signature=createHash("sha256").update(JSON.stringify([cause,evidence])).digest("hex");
     const prefix=["attention",version,w.question??w.id].join(":");
-    const event=prefix+":"+signature;
+    const event=prefix+":v2:"+signature;
     if(m.work.some(a=>a.event===event || a.event===["attention",version,w.question??failure.id,w.topicVersion??0].join(":")))continue;
+    if(!frozen && m.receipts.some(r=>r.status==="attention" && r.ref===failure.id &&
+      m.work.some(a=>a.id===r.work && a.event.startsWith(prefix+":") && !a.event.includes(":v2:"))))continue;
     key=event;failed=w;ref=failure.id;
     break;
   }

@@ -110,6 +110,7 @@ export function nativeExecution(deps:Dependencies) {
     if(prior && (!task || task.threadId!==prior.threadId || prior.botId!==request.executor || prior.taskId!==key))
       return {job:{...prior,status:"unknown"},error:"原生任务绑定已变化，请核对原件"};
     if(!bot)throw new Error("未找到原受托智能体");
+    if(!task && request.lookupOnly)throw new Error("原委派回执缺失，未再次交办");
     if(!task){
       if(store.bots.some(b=>b.id!==bot.id && b.tasks?.some(t=>t.creationKey===key)))
         throw new Error("该项工作已交给其他智能体，请从原任务核对结果");

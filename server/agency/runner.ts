@@ -6,7 +6,7 @@ import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts"
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
-import { appliedFeedback, authoredDecision, priorCounterexample, reviewOpportunity, attendStall } from "./continuity.ts";
+import { appliedFeedback, authoredDecision, priorCounterexample, reviewOpportunity, attendStall, stallEvidence } from "./continuity.ts";
 import { cancelActive, current, enqueue, id, latest, question, receipt, topicFocus, type Ledger } from "./ledger.ts";
 import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
@@ -453,7 +453,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         const problem=shortError(error);
         const failure=receipt(m,w,{kind:"event",action:problem,status:"blocked",ref:origin?.id,
           input:origin?.result,result:ledger.artifact(diagnosis)});
-        Object.assign(failure,{diagnosis});
+        Object.assign(failure,{diagnosis,stallEvidence:stallEvidence(m,w)});
         if(diagnosis.code==="report_action" && origin?.input && origin.result && !w.once && !w.revisit && !w.scenario &&
           !w.stage && m.domain==="investment" && !m.receipts.some(r=>r.action==="沿用原答复" && r.ref===origin.id)){
           const guide=ledger.read<{messages:{role:string;content:string}[]}>(origin.input).messages.find(t=>t.role==="system");

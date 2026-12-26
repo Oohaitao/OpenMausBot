@@ -11,6 +11,7 @@ export type Attribution = {
 export type NativeRequest = {
   id:string; agent:string; executor:string; kind:"cli"|"delegate"; text:string; title:string;
   attribution?:Attribution;
+  lookupOnly?:boolean;
   difficulty?:"normal"|"medium"|"complex"; engine?:CliEngine; data?:object;
 };
 export type NativeOutput = {

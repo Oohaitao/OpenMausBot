@@ -91,9 +91,12 @@ export function incidentKey(m:Mandate,w:Work,s:Spec) {
   const {source,field,product}=s.check;
   const profile=m.revisions.at(-1)!.profile;
   const channel=w.replyTo??profile.delivery;
+  const context=w.context??profile.market;
   const dependency=source==="inference"?[w.override?.instanceId,w.override?.model]:
     source==="telegram"?[channel?.account,channel?.chat,channel?.topic]:
-    source==="cli"?[field,profile.agent]:product?[profile.market?.pool,product]:undefined;
+    source==="cli"?[field,profile.agent]:
+    source==="capital" || source==="catalog"?[context?.pool,product,[...w.targetMarkets??[]].sort()]:
+    product?[context?.pool,product,context?.interval]:undefined;
   return JSON.stringify([m.owner,s.service,source,dependency,field,s.scope.trim().replace(/\s+/g," ")]);
 }
 
@@ -110,8 +113,22 @@ export function repairOutcome(m:Mandate,w:Work,c:RepairChange):RepairChange["fol
   if(!parent || parent.state==="cancelled")return {state:"inactive"};
   const view=m.views.find(v=>v.work===parent.id && !v.withdrawn);
   if(!view)return {state:parent.state==="blocked" || parent.state==="unknown"?"blocked":"pending"};
-  const delivery=m.receipts.findLast(r=>r.work===parent.id && r.kind==="message" && r.ref===view.id);
+  const messages=m.receipts.filter(r=>r.work===parent.id && r.kind==="message" && r.ref===view.id);
   const queued=[m.delivery,...m.pendingDeliveries??[]].find(d=>d?.view===view.id);
-  return {state:"completed",view:view.id,delivery:delivery?.status??queued?.state??
-    (m.receipts.some(r=>r.ref===view.id && r.status==="silent")?"silent":"not_requested")};
+  const silent=m.receipts.some(r=>r.work===parent.id && r.ref===view.id && r.status==="silent");
+  const delivery=messages.at(-1)?.status??queued?.state??(silent?"silent":"not_requested");
+  if(c.status==="restored"){
+    const returned=m.receipts.filter(r=>r.work===parent.id && r.kind==="event" && r.ref===c.id && r.status==="received");
+    const result=m.receipts.find(r=>r.work===parent.id && r.status==="recorded" && r.ref===view.id && r.result);
+    const sent=messages.filter(r=>r.status==="sent");
+    if(parent.id!==w.parent || parent.revision!==w.revision || view.revision!==w.revision ||
+      !c.result?.restored || !c.reading || c.result.target!==c.live?.version || !result ||
+      c.check.source!=="telegram" && (c.resumed!==parent.id || returned.length!==1 || returned[0].at>view.at) ||
+      parent.state!=="done" || sent.length>1 || view.execution && ["PENDING","PARTIAL","TRIPPED"].includes(view.execution.status) ||
+      ["unknown","failed"].includes(delivery))return {state:"blocked",view:view.id,delivery};
+    if(!["sent","silent","not_requested"].includes(delivery) ||
+      delivery==="not_requested" && (parent.replyTo || m.revisions.at(-1)?.profile.delivery))
+      return {state:"pending",view:view.id,delivery};
+  }
+  return {state:"completed",view:view.id,delivery};
 }
