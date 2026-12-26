@@ -59,8 +59,13 @@ def load_mandate_readonly(db_path: str | Path) -> dict[str, Any]:
     if not resolved.is_file():
         raise FileNotFoundError(f"Mandate DB not found: {resolved}")
     uri = f"file:{resolved.as_posix()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0, isolation_level=None)
+    in_tx = False
     try:
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA query_only = ON")
+        conn.execute("BEGIN")
+        in_tx = True
         user_version = conn.execute("PRAGMA user_version").fetchone()[0]
         if user_version != 1:
             raise ValueError(f"Unsupported mandate DB user_version={user_version}")
@@ -127,8 +132,14 @@ def load_mandate_readonly(db_path: str | Path) -> dict[str, Any]:
         mandate["work"] = works
         mandate["receipts"] = receipts
         mandate["_head"] = head
+        mandate["_snapshot_consistent"] = True
         return mandate
     finally:
+        if in_tx:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
         conn.close()
 
 
@@ -776,20 +787,166 @@ def _cohort_key(task: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
+def verify_frozen_methods_from_ledger(
+    mandate: dict[str, Any],
+    objects_dir: str | Path,
+) -> dict[str, Any]:
+    """A05: Directly audit C05 `冻结研究方法` receipts, studies, and SHA-256 digests from raw storage."""
+    obj_root = Path(objects_dir)
+    receipts = mandate.get("receipts") or []
+    knowledge = mandate.get("knowledge") or []
+    views = {v["id"]: v for v in mandate.get("views") or []}
+    work_by_id = {w["id"]: w for w in mandate.get("work") or []}
+    frozen_rows = [r for r in receipts if r.get("action") == "冻结研究方法"]
+
+    verified_samples = []
+    invalid_samples = []
+    for row in frozen_rows:
+        issues: list[str] = []
+        res_hash = row.get("result")
+        inp_hash = row.get("input")
+        if not isinstance(res_hash, str) or len(res_hash) != 64:
+            issues.append("missing_freeze_digest")
+            invalid_samples.append({"receipt": str(row.get("id") or "")[:8], "issues": issues})
+            continue
+        res_path = obj_root / res_hash
+        if not res_path.is_file():
+            issues.append("freeze_object_missing")
+            invalid_samples.append({"receipt": str(row.get("id") or "")[:8], "issues": issues})
+            continue
+        raw = res_path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != res_hash:
+            issues.append("freeze_digest_mismatch")
+            invalid_samples.append({"receipt": str(row.get("id") or "")[:8], "issues": issues})
+            continue
+        try:
+            sample = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            issues.append("freeze_object_invalid_json")
+            invalid_samples.append({"receipt": str(row.get("id") or "")[:8], "issues": issues})
+            continue
+        if isinstance(inp_hash, str) and len(inp_hash) == 64:
+            inp_path = obj_root / inp_hash
+            if not inp_path.is_file() or hashlib.sha256(inp_path.read_bytes()).hexdigest() != inp_hash:
+                issues.append("job_artifact_digest_invalid")
+        start = int(sample.get("start") or 0)
+        end = int(sample.get("end") or 0)
+        cutoff = int(sample.get("cutoff") or 0)
+        if not (0 < start < end <= cutoff):
+            issues.append("invalid_sample_chronology")
+        view_obj = views.get(sample.get("view"))
+        if not view_obj or view_obj.get("withdrawn"):
+            issues.append("view_missing_or_withdrawn")
+        if any(
+            k.get("view") == sample.get("view") and (k.get("withdrawn") or k.get("reviewRequired"))
+            for k in knowledge
+        ):
+            issues.append("knowledge_withdrawn_or_review_required")
+        if issues:
+            invalid_samples.append({"receipt": str(row.get("id") or "")[:8], "issues": issues})
+        else:
+            verified_samples.append({
+                "receipt": str(row.get("id") or "")[:8],
+                "status": row.get("status"),
+                "freeze_at_ms": int(row.get("at") or 0),
+                "method": sample.get("method"),
+                "version": sample.get("version"),
+                "signature": sample.get("signature"),
+                "criterion": sample.get("criterion"),
+                "input": sample.get("input"),
+                "observation": sample.get("observation"),
+                "question": sample.get("question"),
+                "start": start,
+                "end": end,
+                "cutoff": cutoff,
+                "stance": sample.get("stance"),
+                "qualified": bool(sample.get("qualified")),
+                "negative": bool(sample.get("negative")),
+                "roots": ((sample.get("identity") or {}).get("roots") or []),
+            })
+
+    # Find genuine independent non-overlapping pairs inside the ledger itself
+    independent_pairs = []
+    for i, a in enumerate(verified_samples):
+        if a["status"] != "frozen" or a["stance"] != "adopt" or not a["qualified"] or a["negative"]:
+            continue
+        for b in verified_samples[i + 1:]:
+            if b["method"] != a["method"] or b["version"] != a["version"] or b["signature"] != a["signature"]:
+                continue
+            if b["criterion"] != a["criterion"] or b["stance"] != "adopt":
+                continue
+            if b["input"] == a["input"] or b["observation"] == a["observation"] or b["question"] == a["question"]:
+                continue
+            if not (a["end"] <= b["start"] and a["freeze_at_ms"] <= b["start"] * 1000):
+                continue
+            if set(a["roots"]) & set(b["roots"]):
+                continue
+            independent_pairs.append({
+                "earlier": a["receipt"],
+                "later": b["receipt"],
+                "method": str(a["method"])[:12],
+                "both_qualified": bool(a["qualified"] and b["qualified"]),
+                "negative": bool(b["negative"]),
+            })
+
+    return {
+        "frozen_receipts_total": len(frozen_rows),
+        "studies_total": len(mandate.get("studies") or []),
+        "verified_samples": len(verified_samples),
+        "invalid_samples": invalid_samples,
+        "independent_pairs": independent_pairs,
+        "independent_pair_count": len(independent_pairs),
+    }
+
+
+REQUIRED_L4_DIMENSIONS = (
+    "frozen_method",
+    "independent_problem",
+    "independent_input",
+    "non_overlapping_window",
+    "evidence_digest_verified",
+    "costs_and_slippage",
+    "quality_and_risk",
+    "full_cost_accounting",
+    "error_recurrence",
+    "user_intervention",
+    "not_withdrawn_or_invalidated",
+    "sample_sufficiency",
+)
+
+
 def evaluate_non_overlapping_windows_and_gain(
     candidates: list[dict[str, Any]] | None = None,
     *,
     market_scout: dict[str, Any] | None = None,
+    objects_dir: str | Path | None = None,
+    min_pairs: int = 2,
 ) -> dict[str, Any]:
-    """Check independent non-overlapping Task A / Task B pairs and paired loss difference D = L_old - L_new."""
+    """A05: Strict 12-dimension L4 gate separating math gain from accepted L4 evidence.
+
+    Never accepts bare `{loss_old, loss_new}` with omitted booleans as L4 success.
+    """
+    obj_root = Path(objects_dir) if objects_dir else None
+
     if not candidates:
         return {
             "verdict": "PENDING_OBSERVATION",
+            "l4_accepted": False,
             "reason": "no_independent_frozen_task_b_pairs",
+            "math_gain": {
+                "d_values": [],
+                "mean_d": None,
+                "median_d": None,
+                "positive_share": None,
+                "positive": None,
+            },
             "pair_count": 0,
             "comparable_pairs": 0,
             "incomparable_pairs": 0,
             "non_overlapping_pairs": 0,
+            "valid_verified_pairs": 0,
+            "min_pairs_required": min_pairs,
+            "missing_evidence_dimensions": list(REQUIRED_L4_DIMENSIONS),
             "d_values": [],
             "mean_d": None,
             "median_d": None,
@@ -798,49 +955,192 @@ def evaluate_non_overlapping_windows_and_gain(
         }
 
     d_values: list[float] = []
-    rejected_reasons: list[str] = []
     incomparable = 0
     non_overlapping = 0
-    quality_degraded = 0
+    negative_or_degraded = 0
+    valid_verified = 0
+    missing_dims_all: set[str] = set()
     pair_details = []
 
     for pair in candidates:
         task_a = pair.get("task_a") or {}
         task_b = pair.get("task_b") or {}
-        freeze_at = int(pair.get("freeze_at_ms") or 0)
+        freeze_at = pair.get("freeze_at_ms")
+        checks: dict[str, str] = {}
         issues: list[str] = []
 
-        if _cohort_key(task_a) != _cohort_key(task_b):
-            issues.append("INCOMPARABLE_COHORT")
+        # Cohort comparability check
+        cohort_ok = _cohort_key(task_a) == _cohort_key(task_b)
+        if not cohort_ok:
             incomparable += 1
-        if task_a.get("problem_id") == task_b.get("problem_id"):
-            issues.append("SAME_ORIGINAL_PROBLEM")
-        if task_b.get("is_attention_child"):
-            issues.append("ATTENTION_CHILD_NOT_INDEPENDENT")
-        a_start, a_end = int(task_a.get("window_start_ms") or 0), int(task_a.get("window_end_ms") or 0)
-        b_start, b_end = int(task_b.get("window_start_ms") or 0), int(task_b.get("window_end_ms") or 0)
-        b_started = int(task_b.get("started_at_ms") or b_start)
-        if b_start < a_end or b_started < freeze_at or (a_start < b_end and b_start < a_end):
-            issues.append("OVERLAPPING_OR_PRE_FREEZE_WINDOW")
+            issues.append("INCOMPARABLE_COHORT")
+
+        # 1. frozen_method
+        freeze_digest = pair.get("freeze_digest")
+        freeze_receipt = pair.get("freeze_receipt_id")
+        method_ok = (
+            bool(pair.get("method_id"))
+            and bool(pair.get("method_version"))
+            and _is_finite_num(freeze_at) and int(freeze_at) > 0
+            and bool(freeze_receipt or freeze_digest)
+        )
+        if method_ok and obj_root is not None and isinstance(freeze_digest, str) and len(freeze_digest) == 64:
+            fpath = obj_root / freeze_digest
+            if not fpath.is_file() or hashlib.sha256(fpath.read_bytes()).hexdigest() != freeze_digest:
+                method_ok = False
+                issues.append("FREEZE_DIGEST_INVALID")
+        checks["frozen_method"] = "PASS" if method_ok else "MISSING"
+
+        # 2. independent_problem
+        pa, pb = task_a.get("problem_id"), task_b.get("problem_id")
+        ra, rb = task_a.get("root_id"), task_b.get("root_id")
+        if task_b.get("is_attention_child") is True or (pa and pb and pa == pb) or (ra and rb and ra == rb):
+            checks["independent_problem"] = "FAIL"
+            issues.append("PROBLEM_NOT_INDEPENDENT")
+        elif pa and pb and task_b.get("is_attention_child") is False:
+            checks["independent_problem"] = "PASS"
         else:
-            non_overlapping += 1
+            checks["independent_problem"] = "MISSING"
 
-        if task_b.get("quality_degraded") or task_b.get("risk_degraded"):
+        # 3. independent_input
+        ia, ib = task_a.get("input_digest"), task_b.get("input_digest")
+        oa, ob = task_a.get("observation_digest"), task_b.get("observation_digest")
+        if (ia and ib and ia == ib) or (oa and ob and oa == ob):
+            checks["independent_input"] = "FAIL"
+            issues.append("INPUT_NOT_INDEPENDENT")
+        elif ia and ib and oa and ob:
+            checks["independent_input"] = "PASS"
+        else:
+            checks["independent_input"] = "MISSING"
+
+        # 4. non_overlapping_window
+        a_s, a_e = task_a.get("window_start_ms"), task_a.get("window_end_ms")
+        b_s, b_e = task_b.get("window_start_ms"), task_b.get("window_end_ms")
+        b_started = task_b.get("started_at_ms", b_s)
+        a_cutoff = task_a.get("cutoff_ms", a_e)
+        if all(_is_finite_num(v) for v in (a_s, a_e, b_s, b_e, b_started, a_cutoff, freeze_at)):
+            a_si, a_ei, b_si, b_ei = int(a_s), int(a_e), int(b_s), int(b_e)
+            if (
+                a_si < a_ei and b_si < b_ei
+                and a_ei <= b_si
+                and int(a_cutoff) <= int(freeze_at) <= int(b_started)
+            ):
+                checks["non_overlapping_window"] = "PASS"
+                non_overlapping += 1
+            else:
+                checks["non_overlapping_window"] = "FAIL"
+                issues.append("OVERLAPPING_OR_PRE_FREEZE_WINDOW")
+        else:
+            checks["non_overlapping_window"] = "MISSING"
+
+        # 5. evidence_digest_verified (never defaulted True)
+        if pair.get("evidence_digest_verified") is True and pair.get("pit_violation_count") == 0:
+            checks["evidence_digest_verified"] = "PASS"
+        elif pair.get("evidence_digest_verified") is False or (
+            _is_finite_num(pair.get("pit_violation_count")) and int(pair["pit_violation_count"]) > 0
+        ):
+            checks["evidence_digest_verified"] = "FAIL"
+            negative_or_degraded += 1
+            issues.append("EVIDENCE_DIGEST_OR_PIT_FAILED")
+        else:
+            checks["evidence_digest_verified"] = "MISSING"
+
+        # 6. costs_and_slippage
+        costs_ok = all(
+            _is_finite_num(pair.get(k)) and float(pair[k]) >= 0
+            for k in ("fee_bps", "slippage_bps")
+        ) and bool(pair.get("cost_basis"))
+        checks["costs_and_slippage"] = "PASS" if costs_ok else "MISSING"
+
+        # 7. quality_and_risk (never defaulted safe)
+        qv, rv = pair.get("quality_verified"), pair.get("risk_verified")
+        qd, rd = pair.get("quality_degraded"), pair.get("risk_degraded")
+        if qd is True or rd is True:
+            checks["quality_and_risk"] = "FAIL"
+            negative_or_degraded += 1
             issues.append("QUALITY_OR_RISK_DEGRADED")
-            quality_degraded += 1
+        elif qv is True and rv is True and qd is False and rd is False:
+            checks["quality_and_risk"] = "PASS"
+        else:
+            checks["quality_and_risk"] = "MISSING"
 
-        l_old = pair.get("loss_old")
-        l_new = pair.get("loss_new")
+        # 8. full_cost_accounting
+        fcv = pair.get("full_cost_verified")
+        ua, ub = pair.get("unknown_usage_a"), pair.get("unknown_usage_b")
+        if fcv is True and ua == 0 and ub == 0:
+            checks["full_cost_accounting"] = "PASS"
+        elif (_is_finite_num(ua) and int(ua) > 0) or (_is_finite_num(ub) and int(ub) > 0):
+            checks["full_cost_accounting"] = "MISSING"
+            issues.append("UNKNOWN_USAGE_PRESENT")
+        else:
+            checks["full_cost_accounting"] = "MISSING"
+
+        # 9. error_recurrence
+        er_old, er_new = pair.get("error_recurrence_old"), pair.get("error_recurrence_new")
+        if _is_finite_num(er_old) and _is_finite_num(er_new):
+            if float(er_new) <= float(er_old):
+                checks["error_recurrence"] = "PASS"
+            else:
+                checks["error_recurrence"] = "FAIL"
+                negative_or_degraded += 1
+                issues.append("ERROR_RECURRENCE_INCREASED")
+        else:
+            checks["error_recurrence"] = "MISSING"
+
+        # 10. user_intervention
+        ui_old, ui_new = pair.get("manual_resumes_old"), pair.get("manual_resumes_new")
+        if _is_finite_num(ui_old) and _is_finite_num(ui_new):
+            if int(ui_new) <= int(ui_old):
+                checks["user_intervention"] = "PASS"
+            else:
+                checks["user_intervention"] = "FAIL"
+                negative_or_degraded += 1
+                issues.append("USER_INTERVENTION_INCREASED")
+        else:
+            checks["user_intervention"] = "MISSING"
+
+        # 11. not_withdrawn_or_invalidated
+        wd, sup, rr = pair.get("withdrawn"), pair.get("superseded"), pair.get("review_required")
+        if wd is True or sup is True or rr is True:
+            checks["not_withdrawn_or_invalidated"] = "FAIL"
+            negative_or_degraded += 1
+            issues.append("METHOD_WITHDRAWN_OR_INVALIDATED")
+        elif wd is False and sup is False and rr is False:
+            checks["not_withdrawn_or_invalidated"] = "PASS"
+        else:
+            checks["not_withdrawn_or_invalidated"] = "MISSING"
+
+        # Math gain is ALWAYS tracked separately from L4 acceptance
+        l_old, l_new = pair.get("loss_old"), pair.get("loss_new")
         d_val = None
         if _is_finite_num(l_old) and _is_finite_num(l_new):
             d_val = float(l_old) - float(l_new)
-            if not issues or issues == ["QUALITY_OR_RISK_DEGRADED"]:
-                d_values.append(d_val)
+            d_values.append(d_val)
+            if d_val <= 0:
+                negative_or_degraded += 1
+                issues.append("NON_POSITIVE_MATH_GAIN")
         else:
             issues.append("MISSING_LOSS_VALUES")
 
-        rejected_reasons.extend(issues)
-        pair_details.append({"id": pair.get("id"), "d": round(d_val, 6) if d_val is not None else None, "issues": issues})
+        pair_missing = [k for k, v in checks.items() if v == "MISSING"]
+        pair_failed = [k for k, v in checks.items() if v == "FAIL"]
+        missing_dims_all.update(pair_missing)
+        if cohort_ok and not pair_missing and not pair_failed and d_val is not None and d_val > 0:
+            valid_verified += 1
+
+        pair_details.append({
+            "id": pair.get("id"),
+            "d": round(d_val, 6) if d_val is not None else None,
+            "checks": checks,
+            "missing_dimensions": pair_missing,
+            "failed_dimensions": pair_failed,
+            "issues": issues,
+        })
+
+    # 12. sample_sufficiency
+    sample_ok = valid_verified >= min_pairs
+    if not sample_ok:
+        missing_dims_all.add("sample_sufficiency")
 
     comparable = len(candidates) - incomparable
     mean_d = (sum(d_values) / len(d_values)) if d_values else None
@@ -851,30 +1151,47 @@ def evaluate_non_overlapping_windows_and_gain(
     ) if sorted_d else None
     positive_share = (sum(1 for d in d_values if d > 0) / len(d_values)) if d_values else None
 
-    if comparable == 0:
-        verdict = "REJECT_INCOMPARABLE"
-    elif quality_degraded > 0 or (mean_d is not None and mean_d <= 0):
-        verdict = "REJECT_NEGATIVE_GAIN"
-    elif not d_values or non_overlapping == 0 or len(d_values) < len(candidates) or any(r in ("SAME_ORIGINAL_PROBLEM", "ATTENTION_CHILD_NOT_INDEPENDENT", "OVERLAPPING_OR_PRE_FREEZE_WINDOW") for r in rejected_reasons):
-        verdict = "PENDING_OBSERVATION"
-    else:
-        verdict = "VALIDATED_POSITIVE_GAIN"
-
-    return {
-        "verdict": verdict,
-        "pair_count": len(candidates),
-        "comparable_pairs": comparable,
-        "incomparable_pairs": incomparable,
-        "non_overlapping_pairs": non_overlapping,
-        "quality_degraded_pairs": quality_degraded,
+    math_gain = {
         "d_values": [round(x, 6) for x in d_values],
         "mean_d": round(mean_d, 6) if mean_d is not None else None,
         "median_d": round(median_d, 6) if median_d is not None else None,
         "positive_share": round(positive_share, 4) if positive_share is not None else None,
+        "positive": (mean_d is not None and mean_d > 0) if d_values else None,
+    }
+
+    if comparable == 0:
+        verdict = "REJECT_INCOMPARABLE"
+        reason = "no_comparable_cohort_pairs"
+    elif negative_or_degraded > 0 or (mean_d is not None and mean_d <= 0):
+        verdict = "REJECT_NEGATIVE_GAIN"
+        reason = "negative_gain_or_quality_risk_regression"
+    elif missing_dims_all or not sample_ok:
+        verdict = "PENDING_OBSERVATION"
+        reason = "insufficient_sample_size" if (not [d for d in missing_dims_all if d != "sample_sufficiency"] and not sample_ok) else "missing_required_evidence"
+    else:
+        verdict = "VALIDATED_POSITIVE_GAIN"
+        reason = "all_12_l4_dimensions_verified"
+
+    return {
+        "verdict": verdict,
+        "l4_accepted": verdict == "VALIDATED_POSITIVE_GAIN",
+        "reason": reason,
+        "math_gain": math_gain,
+        "pair_count": len(candidates),
+        "comparable_pairs": comparable,
+        "incomparable_pairs": incomparable,
+        "non_overlapping_pairs": non_overlapping,
+        "valid_verified_pairs": valid_verified,
+        "min_pairs_required": min_pairs,
+        "negative_or_degraded_count": negative_or_degraded,
+        "missing_evidence_dimensions": sorted(missing_dims_all),
+        "d_values": math_gain["d_values"],
+        "mean_d": math_gain["mean_d"],
+        "median_d": math_gain["median_d"],
+        "positive_share": math_gain["positive_share"],
         "pairs": pair_details,
         "market_scout_gate": _evaluate_scout_gate(market_scout),
     }
-
 
 def _evaluate_scout_gate(scout: dict[str, Any] | None) -> dict[str, Any]:
     if not scout:
@@ -1346,7 +1663,7 @@ def verify_l4_evidence(
             scout_spec = payload.get("market_scout")
         elif isinstance(payload, list):
             candidates = payload
-    method_gain = evaluate_non_overlapping_windows_and_gain(candidates, market_scout=scout_spec)
+    method_gain = evaluate_non_overlapping_windows_and_gain(candidates, market_scout=scout_spec, objects_dir=objects_dir)
 
     return {
         "verifier": "verify_l4_evidence/1",
@@ -1365,6 +1682,7 @@ def verify_l4_evidence(
         "error_recurrence": {"window": recurrence_window, "all_history": recurrence_all},
         "historical_inventory": inventory,
         "integrity_and_pit": integrity,
+        "frozen_methods_audit": verify_frozen_methods_from_ledger(mandate, objects_dir),
         "method_gain_evaluation": method_gain,
         **({"historical_quality_a04": analyze_historical_quality(mandate, objects_dir, inv_cutoff)} if include_a04 else {}),
     }
