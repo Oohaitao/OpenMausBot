@@ -99,7 +99,7 @@ class TestNewsPublicationSchema(unittest.TestCase):
         from services.news_collection import collect_pass, source_id
         feed = {"url": "https://example.org/feed"}
         items = [NewsItem("Old", "https://example.org/a"), NewsItem("New", "https://example.org/b")]
-        rows = [dict(source_domain=item.source_domain, source_url=item.source_url) for item in items]
+        rows = [dict(id=idx + 1, source_domain=item.source_domain, source_url=item.source_url, fetched_at=datetime(2026, 12, 21, 9, 0, tzinfo=timezone.utc)) for idx, item in enumerate(items)]
         db = engine.return_value.begin.return_value.__enter__.return_value
         db.execute.return_value.mappings.return_value = rows[:1]
         incoming = items + [items[0], NewsItem("Unusable", "invalid")]
@@ -129,7 +129,9 @@ class TestNewsPublicationSchema(unittest.TestCase):
             self.assertFalse(sample["failures"])
             adapter.return_value.fetch.side_effect = TimeoutError()
             self.assertFalse(collect_pass({}, statuses))
-            self.assertNotIn("coverage", sample)
+            self.assertEqual(sample["error"], "request")
+            self.assertEqual(sample["coverage"]["streak"], 0)
+            self.assertIn("recovered", sample["coverage"])
 
     def test_macro_release_and_shared_lesson_are_bound_to_public_evidence(self):
         conn = MagicMock()

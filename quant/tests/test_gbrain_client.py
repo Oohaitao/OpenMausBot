@@ -248,8 +248,10 @@ class GBrainContractTests(unittest.TestCase):
         from services import gbrain_client
         import quant_api, market_worker, factor_worker, signal_worker, news_worker, memory_worker  # noqa: F401
 
+        with self.assertRaisesRegex(ValueError, 'GBRAIN_SCOPE_DENIED'):
+            gbrain_client.build_internal_scope(domain='agent_private')
         self.assertEqual(
-            gbrain_client.build_internal_scope(domain='agent_private')['subject_id'],
+            gbrain_client.build_internal_scope(domain='agent_private', subject_id='quant')['subject_id'],
             'quant',
         )
         for entity in (
