@@ -1,3 +1,4 @@
+import {recordMethods} from "./method-proof.ts";
 import {checkReviewWindows} from "./feedback.ts";
 import {offerReview,recordFeedback} from "./work-review.ts";
 import {statedInConversation} from "../memory-capture.ts";
@@ -236,7 +237,10 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     m.views.push(view);
     w.state="done";w.finished=Date.now();w.artifact=ledger.artifact(view);
     receipt(m,w,{kind:"event",action:"保存判断",status:"recorded",ref:view.id,result:w.artifact});
-    if(obs)recordFeedback(m,w,view,obs,ledger);
+    if(obs){
+      recordFeedback(m,w,view,obs,ledger);
+      recordMethods(ledger,m,view);
+    }
     if(host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
     if(!w.scenario && !w.revisit) {
       if(w.once) {

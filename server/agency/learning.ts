@@ -2,11 +2,10 @@ import {createHash} from "node:crypto";
 import type {Knowledge, Mandate, MemoryEvidence, Observation, Report, Study, Work} from "../../shared/agency.ts";
 import {memoryStartMs} from "../memory-epoch.ts";
 import {current,type Ledger} from "./ledger.ts";
+import { studyMethod as method } from "./method-proof.ts";
 
-export type Lesson={text:string; evidence:MemoryEvidence};
+export type Lesson={text:string; evidence:MemoryEvidence; samples?:[string,string]};
 const hash=(input:unknown)=>createHash("sha256").update(JSON.stringify(input)).digest("hex");
-const method=(s:Study)=>hash([s.product.id,s.interval,s.horizon_bars,s.method,s.method_version,s.experiment,
-  s.fee_bps_per_side,s.slippage_bps_per_side,s.cost_evidence?.slippage_source,s.cost_evidence?.fee_source,s.library]);
 const adopted=(v:Report,ref:string)=>v.uses.some(u=>u.ref===ref && u.use==="adopt" && u.reason.trim());
 const eligible=(m:Mandate,v:Report)=>v.at>=memoryStartMs && !v.scenario && !v.withdrawn &&
   !m.work.find(w=>w.id===v.work)?.revisit;
@@ -16,6 +15,8 @@ const distinct=(a:number[],b:number[])=>a.length===2 && b.length===2 && a[0]<a[1
 export function independentStudy(s:Study,previous:Study[]) {
   const h=s.holdout;
   if(!s.sample_bounds || !s.holdout_ranges.length || s.at<memoryStartMs || !(Number(h.n)>=10) ||
+    ![h.n,h.after_fee_slippage,h.psr].every(n=>Number.isFinite(Number(n))) || Number(h.psr)>1 ||
+    !Number.isInteger(Number(h.n)) || s.cost_evidence && (s.cost_evidence.as_of*1000>s.at || s.cost_evidence.realized!==false) ||
     !(Number(h.after_fee_slippage)>0) || !(Number(h.psr)>=0.95) || s.unknowns.some(x=>x!=="FUNDING_SETTLEMENT_NOT_INCLUDED") ||
     !s.holdout_ranges.every(([start,end],i,ranges)=>start<end && (!i || ranges[i-1][1]<=start)))return;
   const from=s.holdout_ranges[0][0],to=s.holdout_ranges.at(-1)![1];
@@ -25,7 +26,8 @@ export function independentStudy(s:Study,previous:Study[]) {
     p.product.id===s.product.id && p.interval===s.interval);
   if(observed.some(p=>p.sample_bounds && !distinct([from,to],p.sample_bounds)))return;
   const prior=observed.filter(p=>p.at<s.at && method(s)===method(p));
-  return prior.find(p=>p.parent!==s.parent && (!s.input || p.input!==s.input) && p.at<=from*1000 && p.sample_bounds && p.sample_bounds[1]<=from);
+  return prior.find(p=>p.parent!==s.parent && (!s.questionId || p.questionId!==s.questionId) &&
+    (!s.input || !!p.input && p.input!==s.input) && p.at<=from*1000 && p.sample_bounds && p.sample_bounds[1]<=from);
 }
 
 export function synthesize(k:Knowledge,all:Knowledge[]):Lesson|undefined {
@@ -37,14 +39,22 @@ export function synthesize(k:Knowledge,all:Knowledge[]):Lesson|undefined {
   // The fixed method can be shared. The observations supporting the two validations cannot.
   const inputs=new Set(e.validationSources??e.sources);
   if(!inputs.size)return;
-  const candidate=all.find(a=>sameScope(a) && a.id!==k.id && a.remote!==k.remote && a.evidence?.layer==="LONG_TERM" && a.evidence.method===e.method &&
+  const replication=e.replication;
+  const independent=(a:Knowledge)=>{
+    const prior=a.evidence?.replication;
+    if(!replication && !prior)return true;
+    if(!prior || !replication || a.at>=k.at || !a.evidence?.window || a.evidence.window[1]>e.window![0])return false;
+    return [prior,replication].every(p=>p.first!==p.second && new Set(p.roots).size===2 && new Set(p.basis).size===2) &&
+      !prior.roots.some(root=>replication.roots.includes(root)) && !prior.basis.some(ref=>replication.basis.includes(ref));
+  };
+  const candidate=all.find(a=>sameScope(a) && independent(a) && a.id!==k.id && a.remote!==k.remote && a.evidence?.layer==="LONG_TERM" && a.evidence.method===e.method &&
     a.evidence.work && a.evidence.work!==e.work && a.evidence.window && distinct(a.evidence.window,e.window!) &&
     a.evidence.sources.length && !(a.evidence.validationSources??a.evidence.sources).some(ref=>inputs.has(ref)) &&
     a.evidence.market===e.market && a.evidence.interval===e.interval && a.evidence.domain===e.domain);
   if(!candidate || all.some(a=>sameScope(a) && a.evidence?.layer==="DISTANT_TERM" && a.evidence.method===e.method &&
     a.evidence.interval===e.interval && a.evidence.market===e.market && a.evidence.domain===e.domain))return;
   return {text:"Replicated across independent tasks. "+k.text+" Apply only to the original market and interval while evidence remains valid.",
-    evidence:{...e,layer:"DISTANT_TERM",parents:[candidate.id,k.id],sources:[candidate.source,k.source],
+    evidence:{...e,replication:undefined,layer:"DISTANT_TERM",parents:[candidate.id,k.id],sources:[candidate.source,k.source],
       validationSources:[...(candidate.evidence!.validationSources??candidate.evidence!.sources),...inputs]}};
 }
 
@@ -139,7 +149,7 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
     if(!prior)continue;
     const market=s.product.market;
     const boundary=(s.cost_evidence?.slippage_source==="entry_deviation_stress_per_side"?"Adverse entry-tolerance stress on each side, not realized slippage. ":"")+"Revalidate if costs change, funding is missing or the holdout edge disappears.";
-    result.push({text:market+" · "+s.product.symbol+" · "+s.interval+"s · "+s.method+" "+s.method_version+
+    result.push({samples:[prior.work,s.work],text:market+" · "+s.product.symbol+" · "+s.interval+"s · "+s.method+" "+s.method_version+
       ". Horizon "+s.horizon_bars+" bars. Independent holdout n="+s.holdout.n+", mean net of fees and slippage "+s.holdout.after_fee_slippage+
       ". Rule "+JSON.stringify(s.experiment??s.method)+". Through "+new Date(s.holdout_ranges.at(-1)![1]*1000).toISOString()+". "+boundary,
       evidence:{domain:"shared",layer:"LONG_TERM",work:v.work,method:method(s),market,interval:s.interval,boundary,
@@ -167,7 +177,7 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
         p.market===market && p.interval===period).sort((a,b)=>b!.to-a!.to)[0];
     if(!prior)continue;
     const boundary="Revalidate on field, unit, code or environment changes.";
-    result.push({text:market+" · "+period+"s · skill version "+skill.source.slice(0,12)+
+    result.push({samples:[prior.work,w.id],text:market+" · "+period+"s · skill version "+skill.source.slice(0,12)+
       " ran on distinct datasets and was adopted. Required fields "+skill.inputs.requiredFields.join(", ")+
       ". Data through "+new Date(sample.to*1000).toISOString()+". Computational evidence only. Profitability unknown. "+boundary,
       evidence:{domain:"shared",layer:"LONG_TERM",method:hash([skill.source,skill.runtime,skill.signature]),work:v.work,

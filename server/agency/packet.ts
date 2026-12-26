@@ -5,7 +5,7 @@ import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
 import { appliedFeedback, authoredDecision, priorCounterexample, workAttention } from "./continuity.ts";
-import { methodCandidates,researchTrail,workAuthor } from "./records.ts";
+import { availableMethod, methodCandidates,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { evidenceAccess, memoryDirectory, sameCutoff, wakeWindow, type Access } from "./evidence-access.ts";
 import { monitorPolicy } from "./market-scout.ts";
@@ -853,6 +853,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w)){
       invisible.add(k.ref);
       delete shown[k.ref];
+    }
+    for(const job of m.work){
+      if(job.stage!=="program" || job.parent===w.id || !Object.hasOwn(shown,job.id) && !packet.available.includes(job.id))continue;
+      if(!availableMethod(m,job)){
+        invisible.add(job.id);
+        delete shown[job.id];
+      }
     }
     const available=packet.available.filter(key=>!invisible.has(key));
     if(w.correctionVersion && w.correctionVersion!==host.experiences?.correctionVersion?.(current(m).profile.agent))

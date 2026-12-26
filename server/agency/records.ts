@@ -30,15 +30,26 @@ export function researchTrail(m:Mandate,w:Work,obs:Observation){
     question:a.task.slice(0,120)}));
 }
 
+export function availableMethod(m:Mandate,w:Work){
+  if(!w.parent)return w.stage==="program" && w.state==="done" && !!w.artifact &&
+    !m.knowledge.some(k=>k.evidence?.sources.includes(w.id) && (k.withdrawn || k.reviewRequired));
+  const report=m.views.find(v=>v.work===w.parent);
+  return !!report && !report.withdrawn && !report.scenario && !report.corrections?.some(c=>c.effect!=="same") &&
+    !report.uses.some(u=>u.ref===w.id && u.use==="reject") &&
+    !m.knowledge.some(k=>k.view===report.id && (k.reviewRequired || k.withdrawn));
+}
+
 // Heuristic discovery only. Similar input fields never authorize reusing a calculation.
 export function methodCandidates(m:Mandate,currentWork:string) {
   const groups=new Map<string,{work:string;examples:Set<string>;count:number;task:string;fields:string[];operations:string[]}>();
-  const allowed=new Set(m.work.filter(w=>!w.stage && !w.revisit && !w.scenario &&
+  const active=m.work.find(w=>w.id===currentWork);
+  const allowed=new Set(m.work.filter(w=>!w.stage && !w.revisit && !w.scenario && !w.once && w.state==="done" &&
+    (!active || (w.finished??w.at)<active.at) && !w.observationOnly && w.trigger!=="attention" &&
     m.revisions.find(r=>r.version===w.revision)?.profile.market?.pool===current(m).profile.market?.pool &&
-    !m.views.some(v=>v.work===w.id && v.withdrawn)).map(w=>w.id));
+    m.views.some(v=>v.work===w.id && !v.withdrawn)).map(w=>w.id));
   for(const w of m.work){
     if(w.stage!=="program" || w.state!=="done" || !w.parent || !allowed.has(w.parent) || w.parent===currentWork || !w.artifact ||
-       typeof w.inputs?.code!=="string" || w.inputs.saveAs || w.revisit || w.scenario)continue;
+       typeof w.inputs?.code!=="string" || w.inputs.saveAs || w.revisit || w.scenario || !availableMethod(m,w))continue;
     const code=w.inputs.code;
     const fields=[...new Set(code.match(/\b(?:factors|derivatives|signals|book|bars|funding_rate|open_interest|mark_price|factor_name|volume|close_at|closedUTC)\b/g))].sort();
     const operations=[...new Set(code.match(/\b(?:mean|median|std|stdev|sum|pct_change|corr|quantile|percentile|slope|qtmath|min|max)\b|[*/%]/g))].sort();
@@ -50,7 +61,7 @@ export function methodCandidates(m:Mandate,currentWork:string) {
   }
   return [...groups.values()].filter(g=>g.examples.size>1).sort((a,b)=>b.count-a.count).slice(0,3)
     .map(({work,examples,count,fields,operations,task})=>({ref:work,fields,operations,count,works:examples.size,
-      question:task.slice(0,140),hint:operations.length?"核对方法和适用口径":"可尝试直接取字段"}));
+      question:task.slice(0,140),hint:operations.length?"Verify method and units":"Consider fields"}));
 }
 
 const query=z.object({

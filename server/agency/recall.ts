@@ -97,7 +97,9 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     const item=w?.recall?.items.find(i=>i.ref===ref);
     if(item?.invalid || item && item.at>(w?.recall?.cutoff??Infinity))return false;
     if(item?.external)return !shared.ignored(m,shared.keyOf(item)!);
-    return candidatesFor(m).some(k=>k.id===ref);
+    return candidatesFor(m).some(k=>k.id===ref && (!item ||
+      k.remote===item.remote && k.source===item.source && k.text===item.text &&
+      k.at<=(w?.recall?.cutoff??Infinity) && (!item.domain || item.domain===(k.evidence?.domain??"account"))));
   }
   type Hint=NonNullable<WorkRecall["hints"]>[number];
   const notice="Verify original IDs and current evidence before relying on history.";

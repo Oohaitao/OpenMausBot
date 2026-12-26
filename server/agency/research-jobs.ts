@@ -9,6 +9,7 @@ import { memoryDirectory, resolveSource, sameCutoff, type Access } from "./evide
 import { recordUsage, triggerOf } from "./efficiency.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import type { Job } from "./reasoning.ts";
+import { availableMethod } from "./records.ts";
 import { fieldBatches, fieldKey, projectFields, type FieldJob } from "./field-batch.ts";
 
 export const ready=(m:Mandate,w:Work)=>canRun(m,w) && w.state==="running" && current(m).version===w.revision;
@@ -110,7 +111,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
           const origin=m.work.find(a=>a.id===ref && a.stage==="program" && a.state==="done");
           const sample=shown[ref] as {code?:string;codeHash?:string}|undefined;
           if(!origin?.artifact || !sample?.code || sample.code!==origin.inputs?.code ||
-            m.views.some(v=>v.work===origin.parent && v.withdrawn) ||
+            !availableMethod(m,origin) ||
             sample.codeHash!==createHash("sha256").update(sample.code).digest("hex") ||
             ledger.read<{code_hash:string}>(origin.artifact).code_hash!==sample.codeHash)
             throw new AnswerIssue("reference","Read the original method and check the version before reusing it.",[ref],"unread_original",path+"fromMethod");
@@ -199,6 +200,11 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       if(q)q.study=study.id;
       m.studies.push(study);w.artifact=ledger.artifact(study);
       return;
+    }
+    if(job.kind==="program" && job.fromMethod){
+      const origin=m.work.find(a=>a.id===job.fromMethod && a.stage==="program" && a.state==="done");
+      if(!origin || origin.inputs?.code!==job.code || !availableMethod(m,origin))
+        throw new AnswerIssue("reference","The method source is no longer valid.",[job.fromMethod],"revoked","fromMethod");
     }
     const registry=skills(m);
     const prior=job.kind==="skill"?registry.find(({skill:s})=>s.name===job.name && s.version===job.version && s.status==="available"):undefined;

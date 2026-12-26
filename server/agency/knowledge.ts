@@ -1,3 +1,5 @@
+import {supportedKnowledge,invalidateDependents} from "./knowledge-links.ts";
+import { methodPair } from "./method-proof.ts";
 import {accountEvidence,confirmAccount} from "./account-memory.ts";
 import {isEnglishMemory} from "../memory-language.ts";
 import { createHash } from "node:crypto";
@@ -33,22 +35,13 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
 
   function candidatesFor(m:Mandate) {
     const entries=ledger.all().filter(other=>other.owner===m.owner && other.domain===m.domain);
-    // A lesson may have been saved by a later assignment than the one that owns the skill.
-    const retired=new Set(entries.flatMap(a=>a.skills?.filter(s=>s.status!=="available").map(s=>s.work)??[]));
-    const all=entries.flatMap(other=>other.knowledge.filter(k=>visible(m,k) &&
-      !k.evidence?.sources.some(ref=>retired.has(ref))));
-    const byId=new Map(all.map(k=>[k.id,k]));
-    function supported(k:Knowledge):boolean {
-      return !k.evidence?.parents || k.evidence.parents.every(ref=>{
-        const parent=byId.get(ref);
-        return !!parent && supported(parent);
-      });
-    }
-    return all.filter(supported);
+    return supportedKnowledge(entries,k=>visible(m,k));
   }
   const recall=recallService(ledger,client,host,candidatesFor);
 
-  async function withdraw(m: Mandate, k: Knowledge, reason: string) {
+  async function withdraw(m: Mandate, k: Knowledge, reason: string,seen=new Set<string>()) {
+    if(seen.has(k.id))return;
+    seen.add(k.id);
     if (k.epoch !== memoryEpoch || k.at < memoryStartMs || !k.remote) throw new Error("该记忆仅供历史查询");
     if (k.state === "withdrawn") return;
     // Revoke visibility before any network call, including all dependent principles.
@@ -59,9 +52,12 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     const author=m.revisions.find(r=>r.version===m.views.find(v=>v.id===k.view)?.revision)?.profile.agent;
     if(author && k.evidence?.layer==="LONG_TERM")host?.experiences?.revokeValidation(author,k.id);
     ledger.save(m);
-    for(const other of ledger.all().filter(a=>a.owner===m.owner && a.domain===m.domain)){
-      for(const child of other.knowledge.filter(a=>a.state!=="withdrawn" && a.evidence?.parents?.includes(k.id)))
-        await withdraw(other,child,"依据已撤回").catch(()=>undefined);
+    const books=ledger.all().filter(a=>a.owner===m.owner && a.domain===m.domain);
+    for(const affected of invalidateDependents(books,k,k.id))ledger.save(affected);
+    for(const other of books){
+      for(const child of other.knowledge.filter(a=>a.state!=="withdrawn" &&
+        (a.evidence?.parents?.includes(k.id) || a.evidence?.sources.includes(k.id))))
+        await withdraw(other,child,"依据已撤回",seen).catch(()=>undefined);
     }
     const input={id:k.remote,requestId:k.withdrawalRequest,reason:k.reason};
     let remoteEntity=k.entity;
@@ -91,6 +87,8 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
       throw new Error("资金证据不完整，暂不写入账户经验");
     if(!shared && m.domain==="investment" && v.snapshot &&
       ledger.read<Observation>(v.snapshot).scope.pool!==current(m).profile.market?.pool)throw new Error("原判断属于其他账户");
+    if(evidence?.layer==="DISTANT_TERM" && new Set(evidence.parents).size<2)
+      throw new Error("缺少独立验证来源，暂不晋升");
     if(evidence?.parents && !evidence.parents.every(ref=>recall.visibleRef(m,ref)))throw new Error("晋升依据已失效");
     if (!current(m).profile.memory || state() !== "ready") throw new Error("未启用记忆写入");
     if (v.at < memoryStartMs || v.withdrawn || (replacing && !owned(m,replacing))) throw new Error("原始来源已失效");
@@ -155,6 +153,13 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     return k;
   }
   async function rememberLesson(m:Mandate,v:Report,lesson:Lesson) {
+    if(lesson.samples){
+      const [first,second]=lesson.samples;
+      const prior=ledger.all().find(book=>book.owner===m.owner && book.domain===m.domain && book.work.some(w=>w.id===first));
+      const pair=prior && methodPair(ledger,m,first,second,prior);
+      if(!pair)return;
+      lesson.evidence.replication=pair;
+    }
     const k=await publish(m,v,lesson.text,undefined,lesson.evidence);
     const e=k.evidence;
     // Only a frozen, independently tested method can extend retention of the author's own prior episode.
@@ -168,7 +173,8 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
           window:e.window,input:study.input,at:v.at});
       }
     }
-    const principle=synthesize(k,candidatesFor(m));
+    const candidates=candidatesFor(m);
+    const principle=candidates.includes(k)?synthesize(k,candidates):undefined;
     if(principle)await publish(m,v,principle.text,undefined,principle.evidence);
     return k;
   }
@@ -194,6 +200,8 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
         else observations[index]=row;
         if(review.result==="refuted"){
           k.reviewRequired=evidence;
+          const affected=invalidateDependents(ledger.all().filter(b=>b.owner===m.owner && b.domain===m.domain),k,evidence);
+          for(const book of affected)if(book!==m)ledger.save(book);
           if(k.remote)recall.reportRefuted(m,v.work,k,evidence);
         }
       }
@@ -221,6 +229,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     const normalized=(s:string)=>s.trim().toLowerCase().replace(/[\s，。；、？！,.]+/g,"");
     const method=createHash("sha256").update(JSON.stringify([obs.scope.pool,obs.scope.interval,topic?.asset,
       topic?.id,normalized(topic?.hypothesis || v.finding),topic?.invalidation,obs.scope.products.toSorted()])).digest("hex");
+    if(m.knowledge.some(k=>k.evidence?.method===method && (k.withdrawn || k.reviewRequired)))return;
     const same=m.knowledge.find(k=>k.evidence?.domain==="account" && k.evidence.layer==="MEDIUM_TERM" &&
       k.evidence.method===method && !k.withdrawn && k.state==="committed");
     if(same){
@@ -253,6 +262,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
       if(visible(m,k)){ v.signalReview.lesson=k.id;return; }
     }
     const saved=await rememberLesson(m,v,lesson);
+    if(!saved)return;
     v.signalReview.lesson=saved.id;
     for(const k of same)if(k!==saved && k.state==="unconfirmed"){
       k.state="superseded";

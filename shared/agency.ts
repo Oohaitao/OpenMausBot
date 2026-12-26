@@ -407,6 +407,7 @@ export type WorkRecall = {
 export type MemoryEvidence = {layer:MemoryLayer; domain:"shared"|"account"; sources:string[];
   method?:string; window?:number[]; market?:string; interval?:number; boundary?:string; parents?:string[]; work?:string;
   product?:string; costs?:{fees:Record<string,string>[];adverseBps:number[];benchmarkBps:number};
+  replication?:{first:string;second:string;basis:string[];roots:string[]};
   signals?:string[]; validationSources?:string[]; validation?:{method:string;sample:number;probability:number}};
 export type Knowledge = {
   evidence?:MemoryEvidence; children?:string[]; links?:Record<string,string>;
