@@ -395,9 +395,9 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
           wake.revision===revision.version && (sameClose || !wake.topic && !wake.question &&
           (!focused || fresh.every(e=>e.products.includes(focused))));
         const existing=compatible && wake.state==="ready"?wake:undefined;
-        const task=signals.length?"盘中信号池命中。核对数值、窗口和影响，说明采纳或拒绝的依据。":
-          macro?"情报负责人已发布新报告。核对相关课题、报道时点与最新行情，说明是否改变判断。":
-          "新事实已到，请判断是否值得调查或影响了已有判断。无实质变化可安静等待。";
+        const task=signals.length?"Assess this signal, its window and counterevidence. Explain adoption or rejection.":
+          macro?"Check the intelligence lead's publication time, affected topics and current market impact.":
+          "Evaluate new evidence and investigate material changes. Wait if appropriate.";
         const w=existing??enqueue(m,event,task,{trigger:signals.length?"signal":"scan",original:view.id});
         w.scanEvents=[...w.scanEvents??[],...fresh];
         if(!existing)question(m,w,w.task,w.original);

@@ -150,10 +150,11 @@ describe("GBrain internal direct memory client contract", () => {
       ok: true,
       facts: [
         { source_id: "default", id: 1, entity_slug: "format", fact: "before", superseded_by: 2 },
-        { source_id: "default", id: 2, entity_slug: "format", fact: "current" },
+        { source_id: "default", id: 2, entity_slug: "format", visibility:"world", fact: "current" },
+        { source_id: "default", id: 6, entity_slug: "format", fact: "unverified visibility" },
         { source_id: "default", id: 3, entity_slug: "different", fact: "unrelated" },
         { source_id: "default", id: 4, entity_slug: "format", fact: "withdrawn", expired_at: "2026-12-15" },
-        { source_id: "default", id: 5, entity_slug: "format", fact: longText },
+        { source_id: "default", id: 5, entity_slug: "format", visibility:"world", fact: longText },
       ],
       results: [{ source_id: "default", slug, chunk: "another project" }],
       budget_used: 6100,
@@ -309,7 +310,7 @@ describe("GBrain internal direct memory client contract", () => {
         };
       }
       if (path === "/internal/v1/memories/index") {
-        return { ok: true, disclosure_level: "L0", items: [{ id: "fact:10" }], skills: [{ name: "check-depth" }], total: 1, budget_tokens: 400, budget_used: 120, dropped_count: 0, temporal_window: { local_start: "2026-12-24" }, verification_notice: { advisory: true, requires_current_fact_check: true, message: "verify" } };
+        return { ok: true, disclosure_level: "L0", items: [{ id: "fact:10" }], skills: [{ name: "check-depth", estimated_tokens: 100 }], total: 1, budget_tokens: 400, budget_used: 120, dropped_count: 0, temporal_window: { local_start: "2026-12-24" }, verification_notice: { advisory: true, requires_current_fact_check: true, message: "verify" } };
       }
       if (path === "/internal/v1/memories/expand") {
         return { ok: true, disclosure_level: "L2", items: [{ id: "fact:10", full_content: "full" }], total: 1, denied_count: 0 };
@@ -333,7 +334,7 @@ describe("GBrain internal direct memory client contract", () => {
     expect(fg.affectedDerived?.consolidationSegments).toHaveLength(1);
     expect(fg.affectedDerived?.mentalModels[0].stale).toBe(true);
 
-    const idx = await memory.indexMemories({ query: "昨天风控", entity: "alpha-adaptive-account-1", privateScope: true, budgetTokens: 400 });
+    const idx = await memory.indexMemories({ query: "yesterday risk", entity: "alpha-adaptive-account-1", privateScope: true, budgetTokens: 400 });
     expect(idx.disclosureLevel).toBe("L0");
     expect(idx.skills).toHaveLength(1);
     expect(idx.temporalWindow?.local_start).toBe("2026-12-24");
@@ -402,7 +403,7 @@ describe("GBrain internal direct memory client contract", () => {
     expect(gp.found).toBe(true);
     const lp = await memory.listPeerProfiles({ scope: peerScope });
     expect(lp.total).toBe(0);
-    const dia = await memory.dialecticRecall({ entity: "alpha-adaptive-account-1", privateScope: true, query: "今年复盘" });
+    const dia = await memory.dialecticRecall({ entity: "alpha-adaptive-account-1", privateScope: true, query: "this year review" });
     expect(dia.sufficientEvidence).toBe(true);
     expect(dia.llmCalls).toBe(0);
     expect(calls.map(c => c.path)).toEqual([
@@ -415,6 +416,15 @@ describe("GBrain internal direct memory client contract", () => {
       "/internal/v1/memories/dialectic",
     ]);
     expect(calls[3]!.body.scope).toMatchObject({ domain: "peer_relation", subject_id: "bot-a", peer_id: "bot-b" });
+  });
+
+  it("does not spend a sub-80 balance or overrun the first skill allocation",async()=>{
+    const {memory,calls}=fixture(()=>({ok:true,items:[],skills:[
+      {name:"oversize",estimated_tokens:41},{name:"fits",estimated_tokens:40},{name:"extra",estimated_tokens:1}
+    ]}));
+    await expect(memory.worldIndex("risk",79)).rejects.toThrow("gbrain_budget_exhausted");
+    expect(calls).toHaveLength(0);
+    expect((await memory.indexMemories({query:"risk",budgetTokens:160})).skills.map(s=>s.name)).toEqual(["fits"]);
   });
 
   it("keeps legacy private entity patterns blocked from shared reads", async () => {

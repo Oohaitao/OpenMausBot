@@ -152,6 +152,8 @@ export type Report = {
   work: string;
   revision: number;
   at: number;
+  /** English working conclusion. claim remains the original owner-facing summary. */
+  thesis?:string;
   claim: string;
   counter: string;
   change: string;
@@ -363,6 +365,8 @@ export type Receipt = {
   ref?: string;
   model?: ModelSelection;
   actualModel?: string;
+  /** Safety boundary of a resumable, append-only investment conversation. */
+  promptBoundary?:string;
   identityVersion?:string;
   usage?: { input: number; output: number; cachedInput?: number; reasoning?:number; cacheWrite?:number };
   retry?:{failures:number;after:number;trippedAt?:number};
@@ -388,13 +392,14 @@ export type MemoryCandidate = {
   status:"available"|"read"|"changed"|"unverified"|"ignored"|"too_large";
 };
 export type RecallCall = {
-  query:string; status:string; reserved:number; charged:number; estimated:number; remote?:number;
+  query:string; complex?:boolean; status:string; reserved:number; charged:number; estimated:number; remote?:number;
   dropped:number; skipped?:string[]; refs:string[];
 };
 export type WorkRecall = {
   referenceSkill?:{ref:string;version:string;revision:string;files:unknown};
-  hints?:{ref:string;summary:string;counter?:boolean;version?:string;entity?:string;at?:number}[];
+  hints?:{ref:string;summary:string;counter?:boolean;version?:string;entity?:string;at?:number;local?:string}[];
   notice?:string;
+  timeline?:{at:string;stage:string;refs:string[]}[];
   key:string; status:string; items:RecallItem[]; candidates?:MemoryCandidate[]; calls?:RecallCall[];
   tokens?:number; budget?:number; cutoff?:number;
 };

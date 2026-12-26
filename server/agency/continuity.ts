@@ -66,7 +66,7 @@ export function attendStall(m:Mandate,now:number,startedAt:number){
   if(failed && (!ref || now-ref.at<60_000 || /额度|退避|熔断中|503|quota|rate.limit/i.test(failed.problem??"")))return;
   const key=["attention",version,failed?.question??ref?.id??"scan",failed?.topicVersion??(failed?0:m.scan!.at)].join(":");
   if(m.work.some(w=>w.event===key))return;
-  const work=enqueue(m,key,"检查本委托停滞的原因，核实当前证据、可用能力和待办，独立决定补查、请示或暂缓。不得重发旧动作。",
+  const work=enqueue(m,key,"Investigate the stalled mandate. Check evidence, tools and open work. Decide whether to investigate further, escalate or defer. Never repeat past actions.",
     {trigger:"attention",observationOnly:true,original:last?.id,anchors:failed?.question?[failed.question]:undefined});
   receipt(m,work,{kind:"event",action:"原问题停滞",status:"attention",ref:ref?.id??last?.id});
   return work;
@@ -109,8 +109,8 @@ export function reviewOpportunity(m:Mandate,firstNew:number,now:number){
       recent[0].reviewWindow?.until===recent[1].reviewWindow?.until)continue;
     const event="research-feedback:"+topic.id+":"+topic.version;
     if(m.work.some(w=>w.event===event))continue;
-    const focus=marketWatch?"原行情条件仍在监控。请独立判断反复等待是否有研究价值，沿用原条件时用 next.kind=scan。":"";
-    const next=enqueue(m,event,focus+"同一课题已取得新的到期结果。自行判断是否需要调查、调整或结束，说明依据与未知。",{
+    const focus=marketWatch?"The original market alert remains active. Assess repeated waits. Set next.kind=scan to keep the existing alert. ":"";
+    const next=enqueue(m,event,focus+"New results are due for this topic. Decide whether to investigate, update or close it. Explain evidence and uncertainties.",{
       trigger:"review",original:view.id,observationOnly:true,topic:topic.id,topicVersion:topic.version,question:question.id});
     receipt(m,next,{kind:"event",action:"新结果可供复审",status:"linked",ref:view.id,result:view.outcome.evidence});
     return next;

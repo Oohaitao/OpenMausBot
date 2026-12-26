@@ -19,6 +19,17 @@ export function accountEvidence(ledger:Ledger,m:Mandate,k:Knowledge) {
     expected_entity:k.accountReceipt?.entity};
 }
 
+// Match the account entity selected by quant for this exact pool and account set.
+// A local pool hash or an unbound receipt must never grant private inventory access.
+export function accountIndexEntity(ledger:Ledger,m:Mandate,k:Knowledge,obs:Observation) {
+  const {accounts,pool,expected_entity}=accountEvidence(ledger,m,k);
+  const active=obs.portfolio.accounts.map(a=>a.id).sort((a,b)=>a-b);
+  const entity="alpha-adaptive-account-"+accounts[0];
+  if(obs.scope.pool!==pool || active.join()!==accounts.join() || expected_entity && expected_entity!==entity)
+    throw new Error("account_binding_changed");
+  return entity;
+}
+
 export async function confirmAccount(ledger:Ledger,host:Host,m:Mandate,k:Knowledge,retryingWithdrawal=false) {
   const proof=accountEvidence(ledger,m,k);
   const result=await host.tool<{id:string;entity:string;requestId:string}>(m.owner!,"memory",{

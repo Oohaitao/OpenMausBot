@@ -30,7 +30,8 @@ export function reviewPublication(ledger:Ledger,m:Mandate,e:DiscoveryEvent) {
   const affected=affectedViews(m,e.revision.original);
   const last=affected.at(-1);
   if(!last)return false;
-  const task="情报负责人已"+(e.revision.kind==="withdrawal"?"撤回":"更正")+"旧报告。核对新原件对原判断的影响，保留原时点结论，仅复核。";
+  const task="The intelligence lead "+(e.revision.kind==="withdrawal"?"withdrew":"corrected")+
+    " a report. Review the new evidence against the original decisions. Preserve their historical conclusions. Review only.";
   const w=enqueue(m,event,task,{trigger:"scan",original:last.id,observationOnly:true,scanEvents:[e],
     linkedViews:affected.map(v=>v.id)});
   question(m,w,task,last.id);

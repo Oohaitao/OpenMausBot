@@ -10,7 +10,9 @@ afterEach(() => vi.unstubAllGlobals());
 describe("project-monitoring gbrainService probe", () => {
   it("probes /internal/v1/health over private LAN GBRAIN_INTERNAL_URL without returning notConfigured", async () => {
     const requestedUrls: string[] = [];
-    vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0]) => {
+    vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?:RequestInit) => {
+      expect(init?.redirect).toBe("error");
+      expect(init?.headers).toMatchObject({"X-Gbrain-Internal-Caller":"openmausbot-monitor"});
       requestedUrls.push(String(input));
       return Response.json({ ok: true, status: "ok", api_version: 1 });
     });
@@ -21,6 +23,7 @@ describe("project-monitoring gbrainService probe", () => {
 
     const publicRejected = await gbrainService(undefined, "http://8.8.8.8:30083");
     expect(publicRejected.status).toBe("notConfigured");
+    expect(requestedUrls).toHaveLength(1);
   });
 
   it("probes /internal/v1/health over GBRAIN_INTERNAL_SOCKET without returning notConfigured", async () => {

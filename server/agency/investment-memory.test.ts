@@ -9,6 +9,7 @@ import {macroEntity} from "./memory-sources.ts";
 import type {Host} from "./host.ts";
 import {current,newLedger} from "./ledger.ts";
 import {investmentAgenda,ownerRequest,personalDecision,priorCounterexample} from "./continuity.ts";
+import {packetSnapshot} from "./packet.ts";
 import {knowledgeBase} from "./knowledge.ts";
 import {runner} from "./runner.ts";
 import {offerReview,reviewWork} from "./work-review.ts";
@@ -17,11 +18,12 @@ import {executionLessons,learned,synthesize} from "./learning.ts";
 
 const slug="openmausbot/memory/long-term/";
 const at=Date.now()-60000;
+const emptyIndex=async()=>({items:[],skills:[],budgetUsed:0});
 const market={pool:"one",products:["BTC"],interval:900,include:["bars"],required:[]};
 const product={id:"BTC",market:"CRYPTO",symbol:"BTCUSDT",venue:"binance",kind:"PERPETUAL",currency:"USDT"};
 function fixture(root:string) {
   const ledger=newLedger(root);
-  const obs={as_of:Math.floor(at/1000),scope:market,portfolio:{accounts:[]},instruments:[{product,data:{bars:[]}}]} as unknown as Observation;
+  const obs={as_of:Math.floor(at/1000),scope:market,portfolio:{accounts:[{id:7}]},instruments:[{product,data:{bars:[]}}]} as unknown as Observation;
   const w={id:"work",task:"评估流动性",event:"ask",revision:1,at,state:"ready",snapshot:ledger.artifact(obs),once:true} as Work;
   const m={id:"m",owner:1,domain:"investment",status:"active",work:[w],views:[],attachments:[],receipts:[],
     questions:[],knowledge:[],studies:[],revisions:[{version:1,profile:{goal:"判断风险",agent:"i",memory:true,market}}]} as unknown as Mandate;
@@ -33,7 +35,8 @@ it("keeps a later refutation on the reviewed hypothesis without counting it twic
   const root=mkdtempSync(join(tmpdir(),"omb-assessment-"));
   try {
     const {ledger,m,w,obs}=fixture(root);
-    const tool=vi.fn(async()=>({id:"local",status:"inserted"}));
+    let n=0;
+    const tool=vi.fn(async()=>({id:String(++n),entity:"alpha-adaptive-account-7",requestId:"req"+n,status:"inserted"}));
     const kb=knowledgeBase(ledger,{configured:true,writable:true} as never,{tool} as unknown as Host);
     const prior={id:"first",at,work:w.id,snapshot:w.snapshot,claim:"待验证假设",uses:[],
       outcome:{status:"MARKET_ONLY",assessedAt:at+1}} as unknown as Report;
@@ -165,7 +168,10 @@ it("offers fresh counterevidence to idle review even before a first self memory,
     m.work.push(work);m.views.push(base,check);
     ledger.save(m);
     const add=vi.fn(async()=>({ref:"self-ref",status:"committed"}));
-    const memory={add,read:async()=>({items:[],status:"ready"}),correctionVersion:()=>"original",hasSource:()=>false} as never;
+    const profile={ref:"profile-ref",author:"i",kind:"owner",basis:"owner correction",text:"Distinguish origin from receipt."};
+    const memory={add,read:async()=>({items:[],used:0,status:"ready"}),views:async()=>[profile],
+      visible:(bot:string,ref:string)=>bot==="i" && ref===profile.ref,reportShown:vi.fn(),
+      correctionVersion:()=>"original",hasSource:()=>false} as never;
     const ask=vi.fn(async(_prompt:string)=>JSON.stringify({before:"I assumed direction.",after:"I will test both explanations.",
       reason:"The close contradicted my forecast.",boundary:"This signal only.",invalidIf:"Trade data resolve direction."}));
     const review=(bot="i")=>reviewWork([m],ledger,memory,bot,Date.now(),ask);
@@ -192,6 +198,8 @@ it("offers fresh counterevidence to idle review even before a first self memory,
     const saved=again.all()[0]!;
     await reviewWork([saved],again,memory,"i",Date.now(),ask);
     expect(ask.mock.calls[0]?.[0]).toContain("Later evidence disagreed.");
+    expect(ask.mock.calls[0]?.[0]).toContain(JSON.stringify(profile));
+    expect(ask.mock.calls[0]?.[0]).toContain("Never infer permissions");
     expect(add).toHaveBeenCalledWith("i",expect.objectContaining({kind:"revision",category:"incident",source:"work/after/view/check/v1/before"}));
     const after=newLedger(root);
     await reviewWork(after.all(),after,memory,"i",Date.now(),ask);
@@ -272,13 +280,15 @@ it("continues a topic across a restart and model change, preserving the author w
     m.work.push({id:"future",event:"scan",revision:2,task:"Check the evidence",at,state:"running",topic:"flow",snapshot:w.snapshot});
     ledger.save(m);
     const reopened=newLedger(root),current=reopened.get("m")!,next=current.work.at(-1)!;
+    next.activeRead=["directory.history"];
     const read=vi.fn(async(_bot:string)=>({status:"ready",used:15,items:[{ref:"self-1",text:"Verify timing.",source:"chat/1"}]}));
     const infer=vi.fn(async(_bot:string,_model:unknown,request:{messages:{content:string}[]})=>{
       const packet=JSON.parse(request.messages.at(-1)!.content);
       expect(packet.handover.sources[0]).toMatchObject({view:"v",owner:"i",selected:"first",actual:"provider-one",receipt:"origin"});
       expect(packet.identity.botId).toBe("i");
       expect(packet.topics[0]).toMatchObject({id:"flow",version:2,condition:topic.condition});
-      expect(packet.history[0]).toMatchObject({source:"study",author:{owner:"i",receipt:"origin"}});
+      expect(packet.available).toContain("directory.history");
+      expect(packet.shown["directory.history"][0]).toMatchObject({source:"study",author:{owner:"i",receipt:"origin"}});
       expect(packet.shown["self-1"].source).toBe("chat/1");
       expect(packet.shown.reviewResult).toMatchObject({question:"due",ownFeedback:true,author:{owner:"i",actual:"provider-one"},
         outcome:{evidence:"settled"},originalSubjects:[{id:"flow",version:2}]});
@@ -335,22 +345,24 @@ it("uses only supplied windows in a real packet, excludes private and later sour
     let revision="r1",running=false;
     const docs=["news","macro","counter","future"].map(name=>({kind:"document",slug:slug+name,
       text:"命中窗口 "+name,title:name,memoryLayer:"LONG_TERM",delivery:{revision:"r1",unit:"window",chunk_ids:[23]}}));
-    const client={configured:true,writable:true,forget:vi.fn(),
+    const client={configured:true,writable:true,forget:vi.fn(),worldIndex:emptyIndex,
       search:vi.fn(async()=>({budgetUsed:650,items:[...docs,{...docs[0],kind:"fact",id:"9",visibility:"private",text:"他人账户"}]})),
       page:vi.fn(async(path:string,_cursor:unknown,bytes:{offset:number})=>({page:{slug:path,title:path.slice(slug.length),
         memoryLayer:"LONG_TERM",revision,content:bytes.offset?"第二段":"第一段",byteStart:bytes.offset,byteEnd:bytes.offset+9,
         totalBytes:18,nextCursor:bytes.offset?undefined:"opaque"}})),
       pageMetadata:async(path:string)=>({slug:path,updatedAt:new Date(path.endsWith("future")?at+10000:at-10000).toISOString()})};
     const kb=knowledgeBase(ledger,client as never);
-    const infer=vi.fn(async(_agent:string,_model:unknown,input:{messages:{content:string}[]})=>{
+    const infer=vi.fn(async(_agent:string,_model:unknown,input:{messages:Parameters<typeof packetSnapshot>[0]})=>{
       expect(input.messages[0].content).toContain("Test role");
-      const packet=JSON.parse(input.messages.at(-1)!.content);
+      const packet=packetSnapshot(input.messages) as
+        ReturnType<typeof packetSnapshot> & {memory:{reportRefs:string[];earlier:RecallItem[];candidates:{ref:string}[]}};
       expect(packet.identity).toEqual({botId:"i",version:"one"});
-      const items=(Object.values(packet.shown) as RecallItem[]).filter(i=>i.external);
+      const prior=new Set(packet.memory.earlier.map(i=>i.ref));
+      const items=(Object.values(packet.shown) as RecallItem[]).filter(i=>i.external && !prior.has(i.ref));
       const turn=infer.mock.calls.length;
       expect(packet.memory.reportRefs.sort()).toEqual([...items,...packet.memory.earlier].map(i=>i.ref).sort());
       const refs=turn===1?[packet.memory.candidates[0].ref]:items.map(i=>i.ref);
-      if(turn===2)return {text:"",toolCalls:[{name:"memory_read",arguments:JSON.stringify({ref:items[0].ref})}]};
+      if(turn===2)return {text:"",toolCalls:[{id:"read-1",name:"memory_read",arguments:JSON.stringify({ref:items[0].ref})}]};
       if(turn===3)return {text:JSON.stringify({kind:"memory_read",ref:items.find(i=>i.original)!.ref,next:true})};
       if(turn===4){
         expect(packet.memory.earlier[0].text).toBe("第一段");
@@ -391,6 +403,44 @@ it("uses only supplied windows in a real packet, excludes private and later sour
   } finally {rmSync(root,{recursive:true,force:true});}
 });
 
+it("recovers a large review in the original patrol via one correction before admitting an assessment",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-patrol-review-"));
+  try{
+    const {ledger,m,w,obs}=fixture(root);
+    Object.assign(w,{once:false,trigger:"scan",event:"scan:new",context:obs.scope});
+    const before=obs.as_of*1000-3000;
+    const claim="Check the earlier market premise. ".repeat(30);
+    m.work.push({...w,id:"earlier",state:"done",at:before,finished:before});
+    m.views.push({id:"previous",work:"earlier",revision:1,at:before,action:"wait",claim,uses:[],
+      outcome:{status:"MARKET_ONLY",assessedAt:before+1000,evidence:"settled",baseline:"close",findings:[]}} as unknown as Report);
+    m.questions.push({id:"due",view:"previous",event:"outcome:previous",at:before+1000,text:"Check premise"});
+    ledger.save(m);
+    const calls:ReturnType<typeof packetSnapshot>[]=[];
+    let running=false;
+    const host={defaults:()=>undefined,available:()=>running,agents:()=>[{id:"i",model:{model:"test"}}],
+      infer:async(_agent:string,_model:unknown,input:{messages:Parameters<typeof packetSnapshot>[0]})=>{
+        calls.push(packetSnapshot(input.messages));
+        return {text:JSON.stringify({kind:"report",action:"wait",claim:"继续观察",
+          next:{kind:"scan",reason:"Need fresh facts"},uses:[{ref:"capital",use:"adopt",reason:"Check limits"}],
+          assessments:[{ref:"due",result:"inconclusive",refs:["reviewResult"],reason:"No independent result"}]})};
+      },tool:vi.fn(async()=>({status:"NO_INTENT",orders_sent:0,blockers:[]}))};
+    const kb=knowledgeBase(ledger,{configured:false} as never);
+    const runtime=runner(ledger,host as unknown as Host,kb,{tick:()=>{}} as never);
+    runtime.start();running=true;
+    try{await runtime.pump(m);}finally{runtime.stop();}
+    expect(w.problem).toBeUndefined();
+    expect(w.state).toBe("done");
+    expect(calls).toHaveLength(2);
+    expect(calls[0].shown.reviewResult).toMatchObject({readBeforeAssessment:"due"});
+    expect(calls[0].shown.due).toBeUndefined();
+    expect(calls[1].shown.due).toMatchObject({claim});
+    expect(calls[1].shown.reviewResult).not.toHaveProperty("readBeforeAssessment");
+    expect(m.receipts.filter(r=>r.status==="correcting")).toHaveLength(1);
+    expect(host.tool).toHaveBeenCalledOnce();
+    expect(m.views.at(-1)?.assessments).toMatchObject([{ref:"due",result:"inconclusive"}]);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 it("recalls the published macro lesson once by provenance when search only finds its entity page",async()=>{
   const root=mkdtempSync(join(tmpdir(),"omb-macro-"));
   try {
@@ -400,13 +450,15 @@ it("recalls the published macro lesson once by provenance when search only finds
     w.scanEvents=[event,{...event,id:"two"}];
     const fact={kind:"fact",visibility:"world",entity:macroEntity,id:"42",provenance:"macro:digest-1",
       createdAt:new Date(at-5000).toISOString(),text:"核对报价与报道时间",memoryLayer:"MEDIUM_TERM"};
-    const client={configured:true,search:async()=>({budgetUsed:900,items:[
+    const client={configured:true,worldIndex:emptyIndex,search:async()=>({budgetUsed:900,items:[
       {kind:"document",slug:macroEntity,memoryLayer:"MEDIUM_TERM",text:"实体页"}]}),
       worldFacts:vi.fn(async()=>({complete:true,items:[fact,{...fact,id:"43",provenance:"macro:unrelated"},
         {...fact,id:"44",visibility:"private"},{...fact,id:"45",createdAt:new Date(at+10000).toISOString()}]}))};
     const kb=knowledgeBase(ledger,client as never);
     const recall=await kb.prepare(m,w,obs);
-    expect(client.worldFacts).toHaveBeenCalledExactlyOnceWith(macroEntity);
+    const patrol={...w,id:"patrol",event:"scan",trigger:"scan" as const,once:false,recall:undefined};
+    expect((await kb.prepare(m,patrol,obs)).items).toEqual([]);
+    expect(client.worldFacts).toHaveBeenCalledExactlyOnceWith(macroEntity,obs.as_of*1000+999);
     expect(recall.status).toBe("recalled");
     expect(recall.items.map(i=>i.remote)).toEqual(["42"]);
     expect(recall.tokens).toBeLessThanOrEqual(3600);
@@ -422,9 +474,13 @@ it("rechecks unlayered world facts by identity and excludes private, future and 
     const fact={kind:"fact",entity:"macro-source",id:"8",visibility:"world",text:"公开通胀口径更正",
       createdAt:new Date(at-10000).toISOString()};
     const activeWorldFact=vi.fn(async()=>fact as typeof fact|null);
-    const kb=knowledgeBase(ledger,{configured:true,activeWorldFact,search:async()=>({items:[fact,
-      {...fact,id:"9",visibility:"private"},{...fact,id:"10",createdAt:new Date(at+10000).toISOString()},
-      {...fact,id:"11",createdAt:new Date(memoryStartMs-1000).toISOString()}]})} as never);
+    const hits=[fact,{...fact,id:"9",visibility:"private"},{...fact,id:"10",createdAt:new Date(at+10000).toISOString()},
+      {...fact,id:"11",createdAt:new Date(memoryStartMs-1000).toISOString()}];
+    const kb=knowledgeBase(ledger,{configured:true,activeWorldFact,search:async()=>({items:hits}),
+      worldIndex:async()=>({skills:[],items:hits.filter(h=>h.visibility==="world").map(h=>({
+        id:"fact:"+h.id,entity_slug:h.entity,ingested_at:h.createdAt,score:1,summary:"Inflation revision"}))}),
+      expandMemories:async({ids}:{ids:string[]})=>({items:ids.map(id=>({id,level:"L2",full_content:fact.text,
+        anchor:{fact_id:id.slice(5),entity_slug:fact.entity}}))})} as never);
     const recall=await kb.prepare(m,w,obs);
     expect(recall.items.map(i=>i.remote)).toEqual(["8"]);
     expect(recall.status).toBe("recalled");
@@ -446,17 +502,17 @@ it("reserves one normal or complex budget across parallel research, corrections 
   try {
     const {ledger,m,w,obs}=fixture(root);
     const search=vi.fn(async(_q:string,_entity:string|undefined,n:number)=>({items:[],budgetUsed:Math.min(n,3300)}));
-    const kb=knowledgeBase(ledger,{configured:true,search} as never);
+    const kb=knowledgeBase(ledger,{configured:true,worldIndex:emptyIndex,search} as never);
     await kb.prepare(m,w,obs);
-    await Promise.all(["反例","跨市场"].map(query=>kb.supplement(m,w,{kind:"memory_search",query})));
+    await Promise.all(["counterexample","cross market"].map(query=>kb.supplement(m,w,{kind:"memory_search",query})));
     expect(w.memoryRecallBudget?.used).toEqual(6700);
     const restored=newLedger(root),next=restored.get("m")!,resumed=next.work[0];
-    const b=knowledgeBase(restored,{configured:true,search} as never);
+    const b=knowledgeBase(restored,{configured:true,worldIndex:emptyIndex,search} as never);
     await b.prepare(next,resumed,obs);
-    await b.supplement(next,resumed,{kind:"memory_search",query:"查时点"});
+    await b.supplement(next,resumed,{kind:"memory_search",query:"as of date"});
     expect(resumed.memoryRecallBudget?.used).toEqual(7000);
-    expect(await b.supplement(next,resumed,{kind:"memory_search",query:"无余额"})).toMatchObject({status:"budget"});
-    await b.supplement(next,resumed,{kind:"memory_search",query:"复杂比较",complex:true});
+    expect(await b.supplement(next,resumed,{kind:"memory_search",query:"no budget"})).toMatchObject({status:"budget"});
+    await b.supplement(next,resumed,{kind:"memory_search",query:"cross period comparison",complex:true});
     expect(resumed.memoryRecallBudget).toMatchObject({used:9000,ceiling:9000});
     expect(search.mock.calls.map(c=>c[2])).toEqual([3600,3600,100,300,2000]);
   } finally {rmSync(root,{recursive:true,force:true});}
@@ -490,7 +546,7 @@ it("learns a single sourced counterexample from merged triggers only after the f
     expect(priorSignals(m,later,quotes)).toEqual([]);
     expect(v.execution).toBeUndefined();
     const rememberAnchored=vi.fn(async()=>({id:"f",status:"inserted"}));
-    const kb=knowledgeBase(ledger,{configured:true,writable:true,rememberAnchored,
+    const kb=knowledgeBase(ledger,{configured:true,writable:true,worldIndex:emptyIndex,rememberAnchored,
       search:async(_q:string,anchor?:string)=>({items:anchor?[{id:"f",visibility:"world",text:m.knowledge[0].text}]:[]})} as never);
     await kb.learnSignal(m,v);await kb.learnSignal(m,v);
     expect(rememberAnchored).toHaveBeenCalledTimes(1);
@@ -586,7 +642,7 @@ it("promotes verified independent exit samples only within the account and inval
     const {ledger,m,obs}=fixture(root);
     const writes:string[]=[];
     const host={tool:vi.fn(async(_owner:number,_name:string,input:{action:string;layer:string})=>{
-      writes.push(input.layer);return {id:String(writes.length),status:"inserted"};
+      writes.push(input.layer);return {id:String(writes.length),entity:"alpha-adaptive-account-7",requestId:"r"+writes.length,status:"inserted"};
     })};
     const kb=knowledgeBase(ledger,{configured:true,writable:true,forget:vi.fn(async()=>({state:"committed"}))} as never,host as unknown as Host);
     for(let n=1;n<=12;n++) {
@@ -597,7 +653,7 @@ it("promotes verified independent exit samples only within the account and inval
         action:"propose",uses:[],next:{kind:"none",reason:"成交复盘"},
         intent:{id:"intent"+n,pool:"one",accounts:[7],expiresAt:ms+5000,
           targets:[{product:"BTC",weight:0,stop:null,max_risk:null,exit:"退出"}]},
-        snapshot:ledger.artifact({...obs,as_of:Math.floor(ms/1000)}),
+        snapshot:ledger.artifact({...obs,scope:{...obs.scope,slippageBps:5},as_of:Math.floor(ms/1000)}),
         executions:[{event:n,at:ms+2000,result:{status:"EXECUTED",orders:[{symbol:"BTCUSDT",side:"SELL",order:String(n),
           client:"order"+n,state:"FILLED",amount:"99",reduce:true,quantity:"1",reference:"100",average:"99",fees:{USDT:"0.1"}}]}}]};
       m.views.push(v);
@@ -637,24 +693,28 @@ it("emits non-blocking Phase 3 utility events (shown/cited/refuted) in agency re
       evidence: { domain: "account" as const, layer: "MEDIUM_TERM" as const, sources: ["s1"], work: w.id },
     };
     const reportUtility = vi.fn(async (_input: { events: Array<{ fact_id: string; event_type: string; task_id?: string }> }) => { throw new Error("gbrain_timeout"); });
-    const client = {
-      configured: true, writable: true,
-      reportUtility,
-      search: async () => ({ source: "default" as const, items: [{ id: "777", slug: null, title: null, text: k.text, provenance: k.source, kind: "fact" as const, visibility: "private" as const, entity: k.entity }] }),
-      mandateFacts: async () => ({ source: "default" as const, items: [{ id: "777", slug: null, title: null, text: k.text, provenance: k.source, kind: "fact" as const, visibility: "private" as const, entity: k.entity }] }),
-    };
-    const kb = knowledgeBase(ledger, client as never);
-    m.knowledge.push(k);
-    const work = { ...w, recall: undefined };
-    const rec = await kb.prepare(m, work, obs);
-    expect(rec.items.map(i => i.remote)).toEqual(["777"]);
-    kb.reportCited(m, work, [{ ref: k.id, use: "adopt" }, { ref: "other-rejected", use: "reject" }]);
-    kb.reportRefuted(m, "assess:1", [k]);
-    await new Promise(r => setTimeout(r, 20));
+    const client={configured:true,writable:true,sendUtility:reportUtility,worldIndex:emptyIndex,search:async()=>({items:[]})};
+    const entity="alpha-adaptive-account-7";
+    const host={tool:vi.fn(async(_owner:number,_name:string,input:{action:string})=>
+      input.action==="confirm"?{id:"777",requestId:"native",entity}:
+        {ids:["777"],layers:{777:"MEDIUM_TERM"},entity,accounts:[7],
+         proofs:{777:{source:k.source,digest:createHash("sha256").update(k.text).digest("hex")}}})};
+    const kb=knowledgeBase(ledger,client as never,host as unknown as Host);
+    m.views.push({id:k.view,revision:1,work:w.id,snapshot:w.snapshot,at:k.at} as Report);
+    m.knowledge.push({...k,accountReceipt:{entity,requestId:"native"}});
+    const rec=await kb.prepare(m,w,obs);
+    expect(rec.items.map(i=>i.remote)).toEqual(["777"]);
+    expect(reportUtility).not.toHaveBeenCalled();
+    rec.items[0].sent="accepted";
+    kb.reportShown(m,w,"accepted");
+    kb.reportCited(m,w,[{ref:k.id,use:"adopt"},{ref:"other-rejected",use:"reject"}]);
+    kb.reportRefuted(m,w.id,m.knowledge[0],"assess:1");
+    await vi.waitFor(()=>expect(reportUtility).toHaveBeenCalledTimes(3));
+    expect(reportUtility.mock.calls.every(([arg])=>"entity" in arg && arg.entity===entity)).toBe(true);
     const events = reportUtility.mock.calls.flatMap(c => c[0].events);
-    expect(events).toContainEqual({ fact_id: "777", event_type: "shown", task_id: "work:" + work.id });
-    expect(events).toContainEqual({ fact_id: "777", event_type: "cited", task_id: "work:" + work.id });
-    expect(events).toContainEqual({ fact_id: "777", event_type: "refuted", task_id: "assess:1" });
+    expect(events).toContainEqual({ fact_id: "777", event_type: "shown", task_id: "work:" + w.id });
+    expect(events).toContainEqual({ fact_id: "777", event_type: "cited", task_id: "work:" + w.id });
+    expect(events).toContainEqual({ fact_id: "777", event_type: "refuted", task_id: "work:"+w.id,evidence_ref:"assess:1" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -39,6 +39,8 @@ export function createGBrainMemoryToolRoute(deps:{
     const parsed=input.safeParse(await deps.read());
     if(!parsed.success)return json(res,400,{error:"Invalid GBrain memory arguments: "+parsed.error.issues.map(issue=>`${issue.path.join(".")||"arguments"}: ${issue.message}`).join("; ")+". search uses query and optional entity/budget_tokens; list accepts optional layer; read requires slug.",errorKey:"serverError.memory.arguments"});
     const args=parsed.data;
+    if("query" in args && args.query && !isEnglishMemory(args.query))
+      return json(res,400,{error:"Use concise English retrieval terms. Keep original IDs verbatim."});
     if(args.action==="personal_history" || args.action==="personal_views" || args.action==="index" || args.action==="expand"){
       const privateRead=args.action==="personal_history" || args.action==="personal_views";
       if(privateRead?!subject:!deps.allowed())return json(res,403,{error:"Memory scope unavailable."});
@@ -79,8 +81,10 @@ export function createGBrainMemoryToolRoute(deps:{
         catch{return json(res,404,{error:"No personal receipt for that reference."});}
       }
       const reservation=deps.reserveRecall?.(Math.min(1200,args.budget_tokens??1200));
+      if((reservation?.tokens??args.budget_tokens??1200)<80)
+        return json(res,200,{items:[],status:"budget",taskRecallBudget:reservation?.settle(0)});
       try{
-        const result=await subject.experiences.read(subject.bot,reservation?.tokens??1200,
+        const result=await subject.experiences.read(subject.bot,reservation?.tokens??Math.min(1200,args.budget_tokens??1200),
           {refs:args.id?[args.id]:undefined,query:args.query,window:args.window,zone:subject.zone});
         deps.active();
         if(deps.personal?.()?.bot!==subject.bot)throw new Error("owner_changed");
@@ -96,7 +100,8 @@ export function createGBrainMemoryToolRoute(deps:{
     if(args.action==="remember" && !isEnglishMemory(args.fact) || args.action==="document" && !isEnglishMemory(args.content))
       return json(res,400,{error:"Write memory in English and reference originals by ID."});
     const reservation=args.action==="search"?deps.reserveRecall?.(args.budget_tokens??7000):undefined;
-    if(reservation && reservation.tokens<1)return json(res,200,{source:"default",items:[],status:"BUDGET_EXHAUSTED",taskRecallBudget:reservation.settle(0),note:"Reuse recalled evidence; original documents remain accessible by slug."});
+    if(args.action==="search" && (reservation?.tokens??args.budget_tokens??7000)<80)
+      return json(res,200,{source:"default",items:[],status:"BUDGET_EXHAUSTED",taskRecallBudget:reservation?.settle(0),note:"Reuse recalled evidence; original documents remain accessible by slug."});
     try{
       const result=await (args.action==="search"?memory.search(args.query,args.entity,reservation?.tokens??args.budget_tokens??7000):
         args.action==="list"?memory.list(args.layer):

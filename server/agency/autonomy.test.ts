@@ -4,6 +4,8 @@ import {professionalFailure} from "../drivers/openai-professional.ts";
 import {createRepairs} from "./repair.ts";
 import {operationStatus} from "./ledger.ts";
 import {observePublications} from "../host/publication-recovery.ts";
+import {continuePublication} from "../host/publication-review.ts";
+import type {NativeRequest} from "./host.ts";
 import {repairOutcome,type HostIssues} from "../host/repair-coordination.ts";
 import {createInferenceBreaker} from "./inference-breaker.ts";
 import {marketWakes} from "./market-wakes.ts";
@@ -431,10 +433,12 @@ it("keeps tracking, protection and uncertain delivery separate from a saved inve
   expect(operationStatus(m)).toMatchObject({tracking:"已暂停",unknown:0,delivery:"已送达 Telegram"});
 });
 
-it("isolates official news incidents, ignores old runs and provider outages, then needs a verified new result",()=>{
+it("isolates official news incidents, ignores old runs and provider outages, then needs a verified new result",async()=>{
   const book:HostIssues={id:"repairs",domain:"host",owner:1,recent:[],work:[],receipts:[]};
   const portfolio=active();
-  const ledger={all:()=>[portfolio],save:vi.fn(),artifact:vi.fn(()=>"receipt")};
+  const artifacts=new Map<string,unknown>();
+  const ledger={all:()=>[portfolio],save:vi.fn(),read:(key:string)=>artifacts.get(key),
+    artifact:(value:unknown)=>{const key="proof-"+artifacts.size;artifacts.set(key,value);return key;}};
   const failed=(id:number,error_code="PROFESSIONAL_SCHEMA_MISMATCH")=>({id:String(id),state:"FAILED",labels:false,
     finished_at:new Date(id*1000).toISOString(),error_code,verified:false});
   const read=(jobs:ReturnType<typeof failed>[])=>observePublications(ledger as never,book,{jobs,agent:"lead",as_of:book.publicationsFrom?14:10});
@@ -446,23 +450,46 @@ it("isolates official news incidents, ignores old runs and provider outages, the
   const review=(items:typeof jobs)=>observePublications(ledger as never,book,{jobs:items,agent:"lead",as_of:20});
   review(jobs);review(jobs);
   expect(book.work).toHaveLength(1);
-  const change=book.work[0].repair!;
-  expect(change).toMatchObject({status:"pending",refs:["14","15"]});
-  change.status="restored";change.followup={state:"pending"};book.work[0].finished=16000;
+  const incident=book.work[0];
+  expect(incident.repair).toBeUndefined();
+  expect(incident.publicationCheck).toMatchObject({phase:"discovery",candidate:{status:"pending",refs:["14","15"]}});
+  const native=vi.fn(async(request:NativeRequest)=>{
+    const {phase,proof}=incident.publicationCheck!;
+    const decision=phase==="discovery"?"report":phase==="coordination"?"request":"verified";
+    return {job:{botId:request.executor,status:"done"},text:JSON.stringify({decision,basis:"Checked receipt",proof})};
+  });
+  const host={native,newsLead:()=>"lead",repairHost:()=>({team:()=>({chief:"chief"})})};
+  const advance=()=>continuePublication(host as never,ledger as never,book,incident);
+  await advance();
+  expect(incident.repair).toBeUndefined();
+  expect(incident.publicationCheck?.phase).toBe("coordination");
+  await advance();
+  const change=incident.repair!;
+  expect(change.status).toBe("pending");
+  expect(change.refs.slice(0,2)).toEqual(["14","15"]);
+  change.task={chief:"chief",agent:"engineer",thread:"thread",sendId:"send",submitted:15500};
+  change.status="restored";change.followup={state:"pending"};incident.finished=16000;
   review([{...failed(17),state:"COMPLETED"}]);
   expect(change.followup.state).toBe("pending");
   const valid={...failed(18),state:"COMPLETED",verified:true,digest_id:"d",created_at:new Date(15000).toISOString()};
   review([valid]);
   expect(change.followup.state).toBe("pending");
   review([{...valid,created_at:new Date(17000).toISOString()} as typeof jobs[number]]);
-  expect(change.followup).toEqual({state:"completed",delivery:"published",digest:"d"});
+  expect(change.followup).toEqual({state:"pending",view:"18",delivery:"published",digest:"d"});
   portfolio.work[0].scanEvents=[{kind:"news",source:"情报负责人",ref:"other"} as never];
   review([]);
   expect(change.followup.delivery).toBe("published");
   portfolio.work[0].scanEvents[0].ref="d";
   review([]);review([]);
   expect(change.followup.delivery).toBe("received");
-  expect(book.receipts.filter(r=>r.status==="received")).toHaveLength(1);
+  expect(change.followup.state).toBe("pending");
+  expect(incident.publicationCheck?.phase).toBe("verify");
+  expect(book.receipts.filter(r=>r.kind==="event" && r.status==="received")).toHaveLength(1);
+  await advance();await advance();
+  expect(native.mock.calls.map(([request])=>request.executor)).toEqual(["lead","chief","lead"]);
+  expect(change.followup.state).toBe("completed");
+  expect(book.receipts.filter(r=>r.status==="reflection_available").map(r=>r.ref))
+    .toEqual(["engineering","coordination","intelligence"].map(role=>"business/"+role+"/"+incident.id));
 });
 
 it("shares one decision for repeated native failures without opening an investment mandate or replaying work",async()=>{
@@ -518,7 +545,7 @@ it("compares waiting only with the same model, effort, data coverage and window"
       next:{kind:"scan",reason:"新证据"},outcome:i===0?{status:"MARKET_ONLY"}:undefined} as never);
     m.receipts.push({work:id,kind:"model",at:i,id:"r"+i,action:"负责人判断",status:"received",source:"api",model});
   }
-  expect(efficiencyAdvice(m,w)?.note).toContain("都选择等待");
+  expect(efficiencyAdvice(m,w)?.note).toContain("Repeated waits");
   expect(efficiency([m]).unchanged).toBe(0);
   for(const override of [{...model,instanceId:"second"},{...model,model:"other"},{...model,variant:"low"}])
     expect(efficiencyAdvice(m,{...w,override})).toBeUndefined();
@@ -543,7 +570,7 @@ it("keeps inconclusive judgments separate from topic edits and notices persisten
   expect(efficiencyAdvice(m,w)).toBeUndefined();
   m.views[1].signalReview={status:"observed"} as never;
   const advice=efficiencyAdvice(m,w);
-  expect(advice?.note).toContain("持续等待或未决");
+  expect(advice?.note).toContain("Repeated waits");
   expect(advice?.current).toMatchObject({inconclusive:2,progress:0,results:0});
   expect(advice?.prior.reviewed).toBe(1);
   m.views[1].outcome={status:"MARKET_ONLY"} as never;

@@ -1,8 +1,9 @@
 import {createHash} from "node:crypto";
-import {accountEvidence,confirmAccount} from "./account-memory.ts";
+import {accountEvidence,accountIndexEntity,confirmAccount} from "./account-memory.ts";
 import {topicFocus} from "./ledger.ts";
 import type {Knowledge, Mandate, Observation, RecallCall, RecallItem, Work, WorkRecall} from "../../shared/agency.ts";
-import type {createSharedMemory} from "../shared-memory.ts";
+import {routineWork,triggerOf} from "./efficiency.ts";
+import {englishCue,type createSharedMemory} from "../shared-memory.ts";
 import {memoryEpoch,memoryStartMs} from "../memory-epoch.ts";
 import {reserveTaskRecall} from "../tool-usage-learning.ts";
 import {textTokens} from "../drivers/chat-context-room.ts";
@@ -28,18 +29,16 @@ function matchesFact(k:Knowledge,value:string) {
   return !!fence && value===header+fence+"text\n"+k.text+"\n"+fence;
 }
 
-function question(m:Mandate,w:Work,obs?:Observation) {
-  const profile=current(m).profile;
-  const market=obs?.instruments.slice(0,8).map(({product,quote})=>{
-    const move=quote?.ticker?.change_pct_24h;
-    return [product.market,product.venue,product.symbol,product.kind,move==null?"":move>0?"上涨":move<0?"回落":"横盘"].join(" ");
-  });
-  const held=obs?.portfolio.positions?.map(p=>String((p as {venue_symbol?:string}).venue_symbol??"")).filter(Boolean);
+// Keep owner goals, task prose and private portfolio details out of retrieval.
+export function question(m:Mandate,w:Work,obs?:Observation) {
   const {topic}=topicFocus(m,w,obs);
-  const counter=topic?.counter??m.views.find(v=>v.id===w.original)?.counter;
-  return [profile.goal,topic?.question,topic?.hypothesis,w.task,counter && '反例与失效条件 '+counter,w.hit?.product,...w.scanEvents?.map(e=>e.title)??[],...market??[],
-    obs && obs.scope.interval+" 秒",held?.length?"已有持仓 "+held.join(" "):"",obs?.portfolio.orders?.length?"存在挂单":""]
-    .filter(Boolean).join(" · ");
+  const counter=topic?.counter??m.views.find(v=>v.id===w.original && !v.withdrawn)?.counter;
+  const symbols=obs?.instruments.slice(0,8).map(i=>i.product.symbol)??[];
+  const triggers=w.scanEvents?.filter(e=>!obs || e.available_at<=obs.as_of).slice(0,3)
+    .flatMap(e=>[e.kind,e.symbol,e.metric,englishCue(e.title,48)])??[];
+  const terms=[...symbols,w.hit?.product,triggerOf(w),topic?.question,topic?.hypothesis,counter,...triggers]
+    .map(s=>englishCue(s,84)).filter(Boolean);
+  return [...new Set(terms)].join(" ").slice(0,440).trim() || "market evidence";
 }
 
 export function recallService(ledger:Ledger,client:Client,host:Host|undefined,candidatesFor:(m:Mandate)=>Knowledge[]) {
@@ -77,7 +76,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
   }
   function reportRefuted(m:Mandate,work:string,k:Knowledge,evidence:string){
     const w=m.work.find(item=>item.id===work);
-    if(!w || !host || !enabled(m) || !client.writable)return;
+    if(!w || !host || !enabled(m) || !client.writable || !client.sendUtility)return;
     void confirmAccount(ledger,host,m,k).then(accountEntity=>{
       emitUtility(m,w,[{...row(k),accountEntity}],"refuted",evidence);
     }).catch(()=>{
@@ -88,7 +87,10 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     if(!enabled(m))return null;
     const fn=(client as Partial<Pick<Client,"dialecticRecall">>).dialecticRecall;
     if(!fn)return null;
-    return fn({query,...opts}).catch(()=>null);
+    const terms=englishCue(query,440);
+    if(!/[a-z]/i.test(terms))return null;
+    const response=await fn({query:terms,includePeers:false,...opts}).catch(()=>null);
+    return response?.mode==="deterministic_zero_llm" && response.llmCalls===0?response:null;
   }
   function visibleRef(m:Mandate,ref:string,w?:Work) {
     if(!enabled(m))return false;
@@ -97,23 +99,69 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     if(item?.external)return !shared.ignored(m,shared.keyOf(item)!);
     return candidatesFor(m).some(k=>k.id===ref);
   }
+  type Hint=NonNullable<WorkRecall["hints"]>[number];
+  const notice="Verify original IDs and current evidence before relying on history.";
+  function addHint(record:WorkRecall,call:RecallCall,hint:Hint,remaining:number) {
+    if(record.hints?.some(h=>h.ref===hint.ref))return remaining;
+    const size=textTokens(JSON.stringify(hint));
+    if(size>remaining || size+call.estimated>call.reserved){call.dropped++;return remaining;}
+    (record.hints??=[]).push(hint);
+    call.estimated+=size;
+    return remaining-size;
+  }
+
+  // A routine scan reads directories only. Private facts must also match the
+  // frozen account set, local epoch, visible parents and the ledger's remote ID.
+  async function localIndex(m:Mandate,obs:Observation,rows:Knowledge[],anchor:string,
+    tokens:number,record:WorkRecall,call:RecallCall):Promise<Batch> {
+    const until=record.cutoff!,when=new Date(until).toISOString();
+    let unverified=0;
+    const eligible=new Map<string,Knowledge>();
+    let entity=anchor;
+    for(const k of rows){
+      try{
+        if(anchor==="account")entity=accountIndexEntity(ledger,m,k,obs);
+        if(k.remote)eligible.set("fact:"+k.remote,k);
+      }catch{unverified++;}
+    }
+    if(!eligible.size)return {items:[],unverified};
+    const privateScope=rows[0].evidence?.domain!=="shared";
+    const result=await client.indexMemories({entity,privateScope,query:call.query,budgetTokens:tokens,
+      includeSkills:false,asOf:when,knownAsOf:when,timezone:"Asia/Singapore"});
+    record.notice=result.verificationNotice?.message??record.notice??notice;
+    let remaining=tokens;
+    for(const entry of result.items){
+      const ref=String(entry.id),k=eligible.get(ref);
+      const at=Date.parse(String(entry.ingested_at));
+      if(!k || entry.entity_slug!==entity || entry.domain!==(privateScope?"account_private":"shared_knowledge") ||
+        entry.is_invalidated || entry.is_withdrawn || entry.expired_at || entry.superseded_by ||
+        entry.lifecycle_state==="cold_archived" || !(at>=memoryStartMs && at<=until) ||
+        !(Number(entry.score)>0) || !visibleRef(m,k.id))continue;
+      // Do not forward serialized account envelopes, holdings or request IDs.
+      const summary=privateScope?englishCue(k.evidence?.method,72)||"Account lesson":
+        englishCue(String(entry.summary??""),112)||"Research method";
+      remaining=addHint(record,call,{ref,local:k.id,entity,at,summary,counter:entry.is_counterexample===true},remaining);
+    }
+    return {items:[],unverified,remote:result.budgetUsed,dropped:result.droppedCount};
+  }
   async function globalSearch(m:Mandate,query:string,tokens:number,until:number,events:Work["scanEvents"],
-    record:WorkRecall,call:RecallCall,explicit:boolean,complex:boolean):Promise<Batch> {
+    record:WorkRecall,call:RecallCall,explicit:boolean,complex:boolean,directory:boolean):Promise<Batch> {
     const time=new Date(until).toISOString();
-    const indexBudget=Math.min(explicit?800:480,Math.floor(tokens/2));
+    const indexBudget=directory?tokens:Math.min(explicit?800:480,Math.floor(tokens/2));
     const [result,index,history]=await Promise.all([
-      client.search(query,undefined,tokens,{asOf:time,knownAsOf:time,timezone:"Asia/Singapore"}),
-      indexBudget>=80?client.worldIndex(query,indexBudget,until,explicit).catch(()=>undefined):undefined,
+      directory?undefined:client.search(query,undefined,tokens,{asOf:time,knownAsOf:time,timezone:"Asia/Singapore"}),
+      indexBudget>=80?client.worldIndex(query,indexBudget,until,explicit):undefined,
       explicit && complex?dialectic(m,query,{asOf:time,knownAsOf:time,timezone:"Asia/Singapore"}):null,
     ]);
+    const found=result?.items??[];
     // 语义搜索可能被同一账户的旧复盘占满。只沿正式情报原件核对同一版本的共享经验。
     const reports=new Set(events?.filter(e=>e.kind==="news" && e.source==="情报负责人" && e.ref &&
       e.available_at*1000<=until).map(e=>"macro:"+e.ref));
-    const matches=(h:typeof result.items[number])=>h.kind==="fact" && h.entity===macroEntity && h.visibility==="world" &&
+    const matches=(h:typeof found[number])=>h.kind==="fact" && h.entity===macroEntity && h.visibility==="world" &&
       !!h.provenance && reports.has(h.provenance);
     let unverified=0,outside=0;
-    const linked=result.items.filter(matches);
-    if(reports.size>new Set(linked.map(h=>h.provenance)).size){
+    const linked=found.filter(matches);
+    if(!directory && reports.size>new Set(linked.map(h=>h.provenance)).size){
       try {
         const inventory=await client.worldFacts(macroEntity,until);
         for(const h of inventory.items)if(matches(h) && !linked.some(item=>item.id===h.id))linked.push(h);
@@ -128,7 +176,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     // inventory into the prompt. Keep the semantic document results and linked reports.
     const rankable=new Map(index?.items.map(h=>[String(h.id),h]));
     const historical=new Set(history?.citations.filter(c=>c.kind==="fact").map(c=>c.ref));
-    const hits=[...linked,...result.items.filter(i=>!matches(i) && (i.kind==="document" ||
+    const hits=[...linked,...found.filter(i=>!matches(i) && (i.kind==="document" ||
       (index?rankable.has("fact:"+i.id) && (Number(rankable.get("fact:"+i.id)?.score)>0 || historical.has("fact:"+i.id)):
         i.relevance!=null)))].filter(i=>shared.admissible(m,i) &&
       !(i.kind==="fact" && i.id && managed.has(i.id)));
@@ -142,15 +190,28 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
         if(!skill && (!(at>=memoryStartMs && at<=until) || managed.has(ref.slice(5)) ||
           /\/investment-\d+$/.test(String(h.entity_slug)) || shared.ignored(m,"fact/"+ref.slice(5)) ||
           !(Number(h.score)>0 || historical.has(ref))))continue;
-        const hint={ref,summary:String(h.summary),at,...skill?{version:String(h.version)}:
+        const hint={ref,summary:englishCue(String(h.summary??""),120)||"Read the original",at,...skill?{version:String(h.version)}:
           {counter:h.is_counterexample===true,entity:String(h.entity_slug)}};
-        const size=textTokens(JSON.stringify(hint));
-        if(size>available || size+call.estimated>call.reserved)continue;
-        (record.hints??=[]).push(hint);
-        available-=size;
-        call.estimated+=size;
+        available=addHint(record,call,hint,available);
       }
-      if(record.hints?.length)record.notice=index.verificationNotice?.message??"Check original IDs and current evidence before relying on history.";
+      record.notice=index.verificationNotice?.message??record.notice??notice;
+      // Only return temporal pointers whose citations survived this scope and
+      // cutoff. No synthesis, quotations or inferred ownership travel via L0.
+      if(history){
+        const allowed=new Set(record.hints?.filter(h=>!h.local && historical.has(h.ref)).map(h=>h.ref));
+        const timeline=[];
+        for(const {at,stage,refs} of history.evolutionTimeline){
+          if(!refs?.length || !refs.every(r=>allowed.has(r)) || !(Date.parse(at)<=until))continue;
+          const step={at,stage:englishCue(stage,48),refs};
+          const size=textTokens(JSON.stringify(step));
+          if(size>available || size+call.estimated>call.reserved)continue;
+          available-=size;
+          call.estimated+=size;
+          timeline.push(step);
+        }
+        record.timeline=timeline;
+        record.notice=history.verificationNotice?.message??record.notice;
+      }
     }
     const docs=hits.filter(h=>h.kind==="document").sort((a,b)=>(b.relevance??0)-(a.relevance??0) ||
       priority[a.memoryLayer!]-priority[b.memoryLayer!]).filter((h,n,all)=>all.findIndex(x=>x.slug===h.slug)===n);
@@ -181,8 +242,9 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       } catch {unverified++;return undefined;}
     }));
     for(const item of originals)if(item)items.push(item);
-    return {items,linked:new Set(linked.flatMap(h=>h.id?[h.id]:[])),remote:result.budgetUsed,dropped:(result.droppedCount??0)+Math.max(0,docs.length-4),
-      degraded:result.degraded,unverified,outside};
+    return {items,linked:new Set(linked.flatMap(h=>h.id?[h.id]:[])),remote:result?.budgetUsed??index?.budgetUsed,
+      dropped:(result?.droppedCount??index?.droppedCount??0)+Math.max(0,docs.length-4),
+      degraded:result?.degraded,unverified,outside};
   }
   async function anchored(m:Mandate,query:string,anchor:string,rows:Knowledge[],tokens:number,until:number):Promise<Batch> {
     if(anchor==="account") {
@@ -214,11 +276,17 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       hit.visibility===(k.evidence?.domain==="shared"?"world":"private")).map(k=>({...row(k),relevance:hit.relevance})));
     return {items,remote:found.remoteUsed??(!found.budgetBasis?found.budgetUsed:undefined),dropped:found.droppedCount,degraded:found.degraded};
   }
-  async function search(m:Mandate,record:WorkRecall,query:string,w?:Work,complex=false) {
-    const call:RecallCall={query,status:"searching",reserved:0,charged:0,estimated:0,dropped:0,refs:[]};
+  async function search(m:Mandate,record:WorkRecall,input:string,w?:Work,complex=false,obs?:Observation) {
+    const query=englishCue(input,440);
+    const routine=!!w && routineWork(m,w);
+    const frozen=routine && !obs && w.snapshot?ledger.read<Observation>(w.snapshot):obs;
+    const directory=routine && !!frozen;
+    const crossPeriod=complex && !routine;
+    const call:RecallCall={query,complex:crossPeriod,status:"searching",reserved:0,charged:0,estimated:0,dropped:0,refs:[]};
+    if(!query || !/[a-z]/i.test(query))return {...call,status:"english_query_required"};
     const calls=record.calls??=[];
     if(!enabled(m))return {...call,status:current(m).profile.memory?"unavailable":"disabled"};
-    if(calls.some(c=>c.query===query && c.status!=="unavailable" && c.status!=="budget"))return {...call,status:"reused"};
+    if(calls.some(c=>c.query===query && !!c.complex===crossPeriod && c.status!=="unavailable" && c.status!=="budget"))return {...call,status:"reused"};
     const groups=new Map<string,Knowledge[]>();
     if(m.domain==="investment")groups.set("global",[]);
     for(const k of candidatesFor(m)) {
@@ -229,19 +297,24 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     if(!groups.size)return {...call,status:"empty"};
     calls.push(call);
     const target:Pick<Work,"at"|"memoryRecallBudget">=w??{at:Date.now()};
-    const reservation=reserveTaskRecall(target.at,complex?9000:!w?7000:3600,()=>target.memoryRecallBudget,
+    const hintsBefore=record.hints?.length??0;
+    const reservation=reserveTaskRecall(target.at,directory?640:crossPeriod?9000:!w?7000:3600,()=>target.memoryRecallBudget,
       state=>{target.memoryRecallBudget=state;record.budget=state.ceiling;record.tokens=state.used;if(w)ledger.save(m);});
     call.reserved=reservation.tokens;
-    if(!call.reserved){call.status=record.status="budget";return call;}
+    if(call.reserved<80){reservation.settle(0);call.status=record.status="budget";return call;}
     const until=record.cutoff!;
     let failed=0,remoteKnown=true,remote=0,unverified=0,outside=0;
-    const pending=[...groups.entries()];
+    const pending=[...groups.entries()].slice(0,Math.floor(call.reserved/80));
+    call.dropped+=groups.size-pending.length;
     // Reserve once, then split across the actual sources. No branch gets a second full allowance.
     const batches=await Promise.all(pending.map(async([anchor,rows],index)=>{
       const tokens=Math.floor(call.reserved/pending.length)+(index<call.reserved%pending.length?1:0);
       if(!tokens)return [];
       try {
-        const batch=anchor==="global"?await globalSearch(m,query,tokens,until,calls.length===1?w?.scanEvents:undefined,record,call,calls.length>1,complex):await anchored(m,query,anchor,rows,tokens,until);
+        const batch=anchor==="global"
+          ?await globalSearch(m,query,tokens,until,calls.length===1?w?.scanEvents:undefined,record,call,calls.length>1,crossPeriod,directory)
+          :directory?await localIndex(m,frozen,rows,anchor,tokens,record,call)
+          :await anchored(m,query,anchor,rows,tokens,until);
         if(batch.degraded)call.status="degraded";
         unverified+=batch.unverified??0;
         outside+=batch.outside??0;
@@ -279,7 +352,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     if(remoteKnown)call.remote=remote;
     call.charged=Math.min(call.reserved,Math.max(remote,call.estimated));
     call.status=failed===pending.length?"unavailable":failed || call.status==="degraded"?"degraded":
-      unverified?"unverified":call.refs.length?"recalled":call.dropped?"budget":"no_visible_match";
+      unverified?"unverified":call.refs.length?"recalled":(record.hints?.length??0)>hintsBefore?"indexed":call.dropped?"budget":"no_visible_match";
     call.dropped+=outside+unverified;
     if(outside)(call.skipped??=[]).push(outside+" 条不在本次可见时间内");
     if(unverified)(call.skipped??=[]).push(unverified+" 条原文或版本未核实");
@@ -296,6 +369,25 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     record.status=(await search(m,record,query)).status;
     return record;
   }
+  async function openLocal(m:Mandate,hint:Hint,k:Knowledge,cutoff:number){
+    if(!hint.entity || hint.ref!=="fact:"+k.remote || hint.local!==k.id || k.at>cutoff || !visibleRef(m,k.id))return;
+    if(k.evidence?.domain==="account" && host){
+      // Quant confirms the current account set and the original write receipt,
+      // then checks the exact L2 body, epoch, pool, layer and source.
+      const accountEntity=await confirmAccount(ledger,host,m,k);
+      if(accountEntity===hint.entity && visibleRef(m,k.id))return {...row(k),accountEntity};
+      return;
+    }
+    if(hint.entity!==k.entity)return;
+    const time=new Date(cutoff).toISOString();
+    const opened=await client.expandMemories({ids:[hint.ref],entity:k.entity,level:"L2",
+      privateScope:k.evidence?.domain!=="shared",asOf:time,knownAsOf:time});
+    const entry=opened.items.find(e=>e.id===hint.ref && e.level==="L2");
+    const a=entry?.anchor as Record<string,unknown>|undefined;
+    if(entry && !opened.deniedCount && a?.entity_slug===k.entity && !a.is_invalidated && !a.superseded_by &&
+       !a.is_withdrawn && !a.expired_at && hint.ref==="fact:"+a.fact_id && typeof entry.full_content==="string" &&
+       matchesFact(k,entry.full_content) && visibleRef(m,k.id))return row(k);
+  }
   async function verify(m:Mandate,w:Work) {
     if(!w.recall)return;
     if(enabled(m))await shared.check(m,w.recall);
@@ -307,6 +399,12 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     }
     for(const c of w.recall.candidates??[])if(shared.ignored(m,c.slug))c.status="ignored";
     const visible=candidatesFor(m);
+    if(w.recall.hints)w.recall.hints=w.recall.hints.filter(h=>h.local?visible.some(k=>k.id===h.local &&
+      h.ref==="fact:"+k.remote):!h.ref.startsWith("fact:") || !shared.ignored(m,"fact/"+h.ref.slice(5)));
+    if(w.recall.timeline){
+      const allowed=new Set(w.recall.hints?.map(h=>h.ref));
+      w.recall.timeline=w.recall.timeline.filter(step=>step.refs.every(ref=>allowed.has(ref)));
+    }
     const owned=w.recall.items.filter(i=>!i.external && (!i.invalid || i.invalid==="unverified"));
     const groups=new Map<string,RecallItem[]>();
     for(const item of owned){
@@ -317,8 +415,18 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     }
     await Promise.all([...groups].map(async([key,items])=>{
       const rows=visible.filter(k=>items.some(i=>i.ref===k.id));
-      const currentBatch=await anchored(m,"",key,rows,9000,Date.now()).catch(()=>null);
+      const hints=w.recall!.hints??[];
+      const ranked=rows.filter(k=>!hints.some(h=>h.local===k.id));
+      const currentBatch=ranked.length?await anchored(m,"",key,ranked,9000,Date.now()).catch(()=>null):null;
       for(const item of items){
+        const hint=hints.find(h=>h.local===item.ref);
+        if(hint){
+          const k=rows.find(r=>r.id===item.ref && r.remote===item.remote && r.text===item.text);
+          const fresh=k && await openLocal(m,hint,k,Date.now()).catch(()=>undefined);
+          if(!fresh || item.accountEntity!==fresh.accountEntity)item.invalid="unverified";
+          else delete item.invalid;
+          continue;
+        }
         let match=currentBatch?.items.find(i=>i.ref===item.ref && i.remote===item.remote && i.text===item.text);
         // Selection and validity are different questions. An already delivered original
         // can fall outside the next ranking or budget. Never expand an unseen candidate.
@@ -351,7 +459,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     }
     if(!w.recall) {
       const record=w.recall=initial(m,cutoff);
-      const call=await search(m,record,question(m,w,obs),w);
+      const call=await search(m,record,question(m,w,obs),w,false,obs);
       record.status=call.status;
 
       receipt(m,w,{kind:"memory",action:"查找适用经验",status:call.status,result:ledger.artifact(call)});
@@ -374,11 +482,26 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       return true;
     }
     async function expand(ref:string,next:boolean){
+      const remaining=w.memoryRecallBudget?(w.memoryRecallBudget.ceiling-w.memoryRecallBudget.used):
+        (record.budget??7000)-(record.tokens??0);
+      if(remaining<80)return {status:"budget"};
       const hint=record.hints?.find(h=>h.ref===ref);
       if(!hint)return shared.read(m,record,ref,next,item=>charge(estimate(item)));
       if(next || w.revisit && ref.startsWith("skill:") || w.scenario && ref.startsWith("skill:"))return {status:"unavailable"};
+      if(hint.local){
+        const k=candidatesFor(m).find(k=>k.id===hint.local);
+        if(!k || !hint.at || hint.at>record.cutoff!)return {status:"unavailable"};
+        const prior=record.items.find(i=>i.ref===k.id);
+        if(prior)return {status:prior.invalid??"already_read",ref:k.id};
+        const item=await openLocal(m,hint,k,record.cutoff!).catch(()=>undefined);
+        if(!item)return {status:"unverified"};
+        if(!charge(estimate(item)))return {status:"budget"};
+        record.items.push(item);
+        return {status:"read",ref:item.ref};
+      }
       const opened=await client.expandWorld(ref,"L2",record.cutoff).catch(()=>null);
       if(!opened?.complete || !enabled(m))return {status:"unverified"};
+      record.notice=opened.verificationNotice?.message??record.notice??notice;
       if(opened.kind==="skill"){
         if(!hint.version || hint.version!==String(opened.entry.version))return {status:"changed"};
         const skill={ref,version:hint.version,revision:String(opened.entry.revision),files:opened.entry.files};
