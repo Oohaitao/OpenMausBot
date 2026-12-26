@@ -1,4 +1,5 @@
 """Independent canonical collection and durable backfill entry point."""
+import json
 import logging
 import os
 import time
@@ -9,7 +10,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database.connection import read_engine
 from services.canonical_market.flow import watch_binance, watch_hyperliquid
-from services.canonical_market.realtime_cache import COLLECTION_WORKER_KEY, read_cache, write_cache
+from services.canonical_market.realtime_cache import COLLECTION_WORKER_KEY, market_redis, read_cache, write_cache
+from redis.exceptions import RedisError
 from services.canonical_market.source import get_primary_source
 from services.collection_jobs import (
     EXPECTED_COLLECTOR_ERRORS,
@@ -26,6 +28,7 @@ MARKET_WORKER_ERRORS = (*EXPECTED_COLLECTOR_ERRORS, SQLAlchemyError, OSError)
 
 
 def collect_recent(source, symbols, collector):
+    closed_at = int(time.time()) // 60 * 60
     outcomes = []
     for symbol in symbols:
         try:
@@ -44,7 +47,20 @@ def collect_recent(source, symbols, collector):
                     log.warning('Canonical %s observation failed source=%s symbol=%s error=%s',
                                 kind, source, symbol, type(error).__name__)
                     outcomes[-1][f'{kind}_error'] = type(error).__name__
-    write_cache(f'market:collector:mainnet:{source}', {'observed_at': int(time.time()), 'symbols': outcomes}, 180)
+    ready_at = time.time()
+    payload = {'observed_at': int(ready_at), 'closed_at': closed_at, 'ready_at': ready_at, 'symbols': outcomes}
+    write_cache(f'market:collector:mainnet:{source}', payload, 180)
+    try:
+        client = market_redis()
+        if client is not None:
+            client.publish(f'quant:market:ready:{source}', json.dumps({
+                'source': source,
+                'closed_at': closed_at,
+                'ready_at': ready_at,
+                'symbols': [item['symbol'] for item in outcomes if 'error' not in item],
+            }))
+    except RedisError as error:
+        log.warning('Market ready notification unavailable: %s', type(error).__name__)
 
 
 def process_collection_jobs(source, repair=False):

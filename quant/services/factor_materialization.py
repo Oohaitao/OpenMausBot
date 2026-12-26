@@ -1,7 +1,10 @@
 
 """Reconstruct registered factors against the existing canonical closed-bar store."""
+import hashlib
 import math
 import time
+from functools import cache
+from pathlib import Path
 
 from sqlalchemy import Column, DateTime, Float, Integer, MetaData, String, Table, func
 from sqlalchemy.dialects.postgresql import insert
@@ -12,7 +15,8 @@ from services.canonical_market.timeframe_aggregation_service import interval_min
 from services.factor_market_evidence import HistoricalMarketEvidenceService
 from services.factor_expression_engine import factor_expression_engine, parse_expression
 from services.factor_registry import FACTOR_BY_NAME, FACTOR_REGISTRY
-from services.factor_reads import active_custom_factors, lock_factor_catalog
+from services.evidence_hash import digest
+from services.factor_reads import active_custom_factors, factor_definition_hash, lock_factor_catalog
 from services.factor_series import RECONSTRUCTED, extract_derived_series, extract_technical_series, warmup_bars
 from services.research_budget import check_budget
 from services.technical_indicators import calculate_indicators
@@ -28,6 +32,102 @@ _FACTOR_VALUES = Table(
 
 _IDENTITY = ('exchange', 'symbol', 'period', 'factor_name', 'timestamp')
 _FULL_SERIES_FUNCTIONS = {'RANK', 'ZSCORE'}
+MICROSTRUCTURE_FACTORS = frozenset(d['name'] for d in FACTOR_REGISTRY if d['compute_type'] == 'microstructure')
+_ENGINE_VERSION_TAG = 'factor-engine-v2'
+_ENGINE_FILES = (
+    'factor_materialization.py',
+    'factor_expression_engine.py',
+    'factor_series.py',
+    'technical_indicators.py',
+    'factor_market_evidence.py',
+    'factor_registry.py',
+)
+
+
+@cache
+def factor_engine_version():
+    """Content-addressed fingerprint of the factor engine code for cache invalidation."""
+    services_dir = Path(__file__).resolve().parent
+    file_hashes = {}
+    for name in _ENGINE_FILES:
+        path = services_dir / name
+        if path.is_file():
+            file_hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return digest({'tag': _ENGINE_VERSION_TAG, 'files': file_hashes})
+
+
+def factor_definitions_version(custom_factors=()):
+    """Deterministic version digest covering built-in and active custom factor definitions."""
+    builtins = sorted(
+        (d['name'], factor_definition_hash(d))
+        for d in FACTOR_REGISTRY
+    )
+    customs = sorted(
+        (
+            str(d['name']),
+            str(d.get('category', '')),
+            str(d.get('expression', '')),
+            bool(d.get('is_active', True)),
+        )
+        for d in custom_factors
+        if len(str(d.get('name', ''))) <= 80
+    )
+    return digest({'builtins': builtins, 'customs': customs})
+
+
+def classify_missing_gaps(missing):
+    """Split missing factor records into stable history/expression gaps vs retryable gaps."""
+    insufficient_history = []
+    deterministic_error = []
+    retryable_gap = []
+    for item in missing:
+        reason = item.get('reason')
+        name = item.get('name')
+        if reason == 'insufficient_closed_bars':
+            insufficient_history.append(item)
+        elif reason == 'expression_error':
+            deterministic_error.append(item)
+        elif reason == 'missing_closed_bucket' or name in MICROSTRUCTURE_FACTORS:
+            retryable_gap.append(item)
+        else:
+            retryable_gap.append(item)
+    return {
+        'insufficient_history': insufficient_history,
+        'deterministic_error': deterministic_error,
+        'retryable_gap': retryable_gap,
+    }
+
+
+def build_input_fingerprint(
+    source,
+    symbol,
+    period,
+    bar_end,
+    history_revision,
+    definitions_version,
+    engine_version,
+    *,
+    micro_revision=None,
+):
+    """Build the input version fingerprint used to skip unchanged factor recomputations.
+
+    Returns None when any required version input cannot be confirmed so callers fall back
+    to the full calculation path.
+    """
+    if history_revision is None or not definitions_version or not engine_version:
+        return None
+    payload = {
+        'source': source,
+        'symbol': symbol,
+        'period': period,
+        'bar_end': int(bar_end),
+        'history_revision': history_revision,
+        'definitions_version': definitions_version,
+        'engine_version': engine_version,
+    }
+    if micro_revision is not None:
+        payload['micro_revision'] = micro_revision
+    return digest(payload)
 
 
 def _segments(bars, width):
