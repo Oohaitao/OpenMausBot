@@ -3,12 +3,16 @@
 One observation per verified venue identity, separate from the USD shadow ledger.
 Incomplete scopes are explicit instead of assigning an unknown balance to zero.
 """
+import hmac
 import json
+import re
+from decimal import InvalidOperation
 from hashlib import sha256
-from time import time
+from time import monotonic, sleep, time, time_ns
+from urllib.parse import urlencode
 
 from cryptography.fernet import InvalidToken
-from requests.exceptions import RequestException
+from requests.exceptions import ConnectionError as RequestsConnectionError, RequestException, Timeout as RequestsTimeout
 from sqlalchemy import text
 
 from database.connection import read_engine
@@ -16,9 +20,12 @@ from services.account_scope import require_owned_account
 from services.trading_execution_identity import _wallet
 from services.trading_venue_positions import (
     _binance_reader, _hyperliquid_info, _hyperliquid_address, _payload,
-    BINANCE_PORTFOLIO_URL, BINANCE_POSITION_RISK, BINANCE_SPOT_URL, HYPERLIQUID_INFO,
-    REQUEST_TIMEOUT, canonical_identity,
+    BINANCE_PORTFOLIO_URL, BINANCE_POSITION_RISK, BINANCE_SPOT_URL, BINANCE_TIME_URL,
+    HYPERLIQUID_INFO, REQUEST_TIMEOUT, canonical_identity, existing_cipher,
 )
+
+_DEFAULT_BINANCE_READER = _binance_reader
+_HTTP_ERROR_RE = re.compile(r'^EXCHANGE_HTTP_(\d{3})(?::code=(-?\d+))?')
 from services.trading_plans.position_kernel import decimal
 from services.canonical_market.source import instrument_catalog, instrument_id
 from services.canonical_market.equity_market import conversion_at
@@ -304,49 +311,365 @@ def binance_other_exposure(wallet, usdt_usd):
     return holdings
 
 
-def observe_binance(wallet):
-    get=_binance_reader(wallet,synchronize=True)
-    account=get(BINANCE_PORTFOLIO_URL+'/papi/v1/account')
-    observed=int(time())
-    balance=binance_account_summary(account,observed)
-    positions=[]
-    for row in get(BINANCE_POSITION_RISK):
-        q=decimal(row['positionAmt'])
-        if q:
-            positions.append({**native_position('binance',row['symbol'],q,row.get('markPrice'),int(time())),
-                              'position_side':row.get('positionSide'),
-                              'entry_price':optional_decimal(row.get('entryPrice')),
-                              'venue_reported_notional':optional_decimal(row.get('notional')),
-                              'venue_reported_unrealized_pnl':optional_decimal(row.get('unRealizedProfit')),
-                              'venue_reported_margin':optional_decimal(row.get('initialMargin')),
-                              'pnl_currency':next((c for c in ('USDT','USDC') if row['symbol'].endswith(c)),None)})
-    orders=[]
-    for row in get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/openOrders'):
-        remaining=max(decimal(0),decimal(row['origQty'])-decimal(row.get('executedQty','0')))
-        orders.append(native_order('binance',row['symbol'],row['orderId'],remaining,row.get('price'),row.get('reduceOnly'),
-            side=row.get('side'),position_side=row.get('positionSide'),order_type=row.get('type'),
-            trigger_price=row.get('stopPrice'),close_position=row.get('closePosition'),
-            price_kind='LIMIT' if row.get('type')=='LIMIT' else 'OTHER'))
-    errors=[]
+class CapitalReadError(ValueError):
+    """Sanitized capital read failure carrying classification and retry telemetry."""
+
+    def __init__(self, category, *, stage=None, retryable=False, http_status=None,
+                 venue_code=None, attempts=1, elapsed_ms=0.0):
+        super().__init__(f'CAPITAL_READ_{category}:{stage or "unknown"}')
+        self.category = category
+        self.stage = stage
+        self.retryable = bool(retryable)
+        self.http_status = http_status
+        self.venue_code = venue_code
+        self.attempts = int(attempts)
+        self.elapsed_ms = round(float(elapsed_ms), 1)
+
+    def to_dict(self):
+        return {
+            'category': self.category,
+            'retryable': self.retryable,
+            'stage': self.stage,
+            'http_status': self.http_status,
+            'venue_code': self.venue_code,
+        }
+
+
+def classify_capital_error(exc, *, stage=None):
+    """Classify a read failure safely without exposing secrets, URLs or raw payloads."""
+    if isinstance(exc, CapitalReadError):
+        info = exc.to_dict()
+        if stage is not None and not info.get('stage'):
+            info['stage'] = stage
+        return info
+
+    http_status = None
+    venue_code = None
+    category = 'UNKNOWN'
+    retryable = False
+    message = str(exc)
+
+    if isinstance(exc, (RequestsTimeout, TimeoutError)):
+        category, retryable = 'TIMEOUT', True
+    elif isinstance(exc, InvalidToken) or 'QUANT_CREDENTIAL_ENCRYPTION_KEY_MISSING' in message:
+        category, retryable = 'AUTH', False
+    elif isinstance(exc, (RequestsConnectionError, OSError)):
+        category, retryable = 'NETWORK', True
+    elif isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError, InvalidOperation)):
+        category, retryable = 'DECODE', False
+    else:
+        match = _HTTP_ERROR_RE.match(message)
+        if match:
+            http_status = int(match.group(1))
+            if match.group(2) is not None:
+                venue_code = int(match.group(2))
+            if http_status in (429, 418) or venue_code in (-1003, -1015):
+                category, retryable = 'RATE_LIMITED', True
+            elif venue_code == -1021:
+                category, retryable = 'TIMESTAMP_DRIFT', True
+            elif http_status in (401, 403) or venue_code in (-2014, -2015, -1022):
+                category, retryable = 'AUTH', False
+            elif 500 <= http_status < 600 or venue_code == -1001:
+                category, retryable = 'UPSTREAM_5XX', True
+            elif 400 <= http_status < 500:
+                category, retryable = 'VENUE_REJECTED', False
+        elif isinstance(exc, ValueError) and (
+            'INVALID' in message or 'DECODE' in message or 'SHAPE' in message
+        ):
+            category, retryable = 'DECODE', False
+
+    return {
+        'category': category,
+        'retryable': retryable,
+        'stage': stage,
+        'http_status': http_status,
+        'venue_code': venue_code,
+    }
+
+
+def _read_with_retry(fn, *, stage, max_attempts=3, delays=(0.25, 0.75),
+                     on_timestamp_drift=None, sleep_fn=sleep):
+    """Execute a read-only exchange call with bounded retries for transient errors."""
+    started = monotonic()
+    attempts = 0
+    last_info = None
+    while attempts < max_attempts:
+        attempts += 1
+        try:
+            value = fn()
+            elapsed = round((monotonic() - started) * 1000.0, 1)
+            return value, {
+                'status': 'OK',
+                'attempts': attempts,
+                'retries': attempts - 1,
+                'elapsed_ms': elapsed,
+            }
+        except (CapitalReadError, RequestException, InvalidToken, ValueError, KeyError, TypeError, OSError, InvalidOperation) as exc:
+            info = classify_capital_error(exc, stage=stage)
+            last_info = info
+            if not info['retryable'] or attempts >= max_attempts:
+                elapsed = round((monotonic() - started) * 1000.0, 1)
+                raise CapitalReadError(
+                    info['category'],
+                    stage=stage,
+                    retryable=info['retryable'],
+                    http_status=info['http_status'],
+                    venue_code=info['venue_code'],
+                    attempts=attempts,
+                    elapsed_ms=elapsed,
+                ) from None
+            if info['category'] == 'TIMESTAMP_DRIFT' and on_timestamp_drift is not None:
+                try:
+                    on_timestamp_drift()
+                except (RequestException, ValueError, KeyError, TypeError, OSError):
+                    pass
+            delay = delays[min(attempts - 1, len(delays) - 1)] if delays else 0.0
+            if delay > 0:
+                sleep_fn(delay)
+    elapsed = round((monotonic() - started) * 1000.0, 1)
+    raise CapitalReadError(
+        (last_info or {}).get('category', 'UNKNOWN'),
+        stage=stage,
+        retryable=bool((last_info or {}).get('retryable')),
+        http_status=(last_info or {}).get('http_status'),
+        venue_code=(last_info or {}).get('venue_code'),
+        attempts=attempts,
+        elapsed_ms=elapsed,
+    )
+
+
+def _binance_session_reader(wallet, *, timeout=REQUEST_TIMEOUT, recv_window=10000):
+    """Connection-pooled Binance read-only helper with explicit timestamp resync."""
+    cipher = existing_cipher()
+    key = cipher.decrypt(wallet['api_key_encrypted'].encode()).decode()
+    secret = cipher.decrypt(wallet['secret_key_encrypted'].encode())
+    session = requests.Session()
+    state = {'offset': 0}
+
+    def sync():
+        started = time_ns() // 1_000_000
+        reply = _payload(session.get(BINANCE_TIME_URL, timeout=timeout, allow_redirects=False))
+        state['offset'] = int(reply['serverTime']) - (started + time_ns() // 1_000_000) // 2
+        return state['offset']
+
+    def get(url, **parameters):
+        query = urlencode({
+            **parameters,
+            'timestamp': time_ns() // 1_000_000 + state['offset'],
+            'recvWindow': recv_window,
+        })
+        signature = hmac.digest(secret, query.encode(), 'sha256').hex()
+        return _payload(session.get(
+            url,
+            params=query + '&signature=' + signature,
+            headers={'X-MBX-APIKEY': key},
+            timeout=timeout,
+            allow_redirects=False,
+        ))
+
+    def close():
+        session.close()
+
+    return get, sync, close
+
+
+def observe_binance(wallet, *, _sleep_fn=sleep):
+    overall_start = monotonic()
+    stages = {}
+    session_close = None
+    resync_fn = None
+
     try:
-        reply=get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/algo/openAlgoOrders')
-        for row in reply['orders'] if isinstance(reply,dict) else reply:
-            orders.append(native_order('binance',row['symbol'],row['algoId'],row.get('quantity'),
-                                       row.get('price'),row.get('reduceOnly'),
-                                       side=row.get('side'),position_side=row.get('positionSide'),
-                                       order_type=row.get('orderType') or row.get('type'),
-                                       trigger_price=row.get('triggerPrice') or row.get('stopPrice'),
-                                       close_position=row.get('closePosition'),
-                                       price_kind='CONDITIONAL',order_scope='ALGO'))
-    except (RequestException,ValueError,KeyError,TypeError):
-        errors.append('BINANCE_UM_ALGO_ORDERS_UNAVAILABLE')
-    # UM is not the complete portfolio: do not count omitted spot holdings,
-    # COIN-M positions, or cash/margin commitments as zero.
-    return {'balance_scope':'BINANCE_PORTFOLIO_MARGIN_ACCOUNT',
-            **balance,
-            'positions':positions,'orders':orders,'position_scope':'BINANCE_UM',
-            'um_unrealized_pnl_by_currency':_um_pnl_by_currency(positions),
-            'coverage_complete':False,'blockers':['SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED',*errors]}
+        if _binance_reader is not _DEFAULT_BINANCE_READER:
+            get, stages['time_sync'] = _read_with_retry(
+                lambda: _binance_reader(wallet, synchronize=True),
+                stage='time_sync',
+                max_attempts=3,
+                sleep_fn=_sleep_fn,
+            )
+        else:
+            get, resync_fn, session_close = _binance_session_reader(wallet)
+            _, stages['time_sync'] = _read_with_retry(
+                resync_fn,
+                stage='time_sync',
+                max_attempts=3,
+                sleep_fn=_sleep_fn,
+            )
+
+        def fetch_account():
+            reply = get(BINANCE_PORTFOLIO_URL + '/papi/v1/account')
+            if not isinstance(reply, dict):
+                raise ValueError('BINANCE_ACCOUNT_SHAPE_INVALID')
+            return reply
+
+        account, stages['account'] = _read_with_retry(
+            fetch_account,
+            stage='account',
+            max_attempts=3,
+            on_timestamp_drift=resync_fn,
+            sleep_fn=_sleep_fn,
+        )
+        observed = int(time())
+        balance = binance_account_summary(account, observed)
+
+        def fetch_positions():
+            reply = get(BINANCE_POSITION_RISK)
+            if not isinstance(reply, list):
+                raise ValueError('BINANCE_POSITION_SHAPE_INVALID')
+            return reply
+
+        pos_rows, stages['um_positions'] = _read_with_retry(
+            fetch_positions,
+            stage='um_positions',
+            max_attempts=3,
+            on_timestamp_drift=resync_fn,
+            sleep_fn=_sleep_fn,
+        )
+        pos_observed = int(time())
+        positions = []
+        for row in pos_rows:
+            if not isinstance(row, dict):
+                raise ValueError('BINANCE_POSITION_ROW_INVALID')
+            q = decimal(row['positionAmt'])
+            if q:
+                positions.append({**native_position('binance', row['symbol'], q, row.get('markPrice'), pos_observed),
+                                  'position_side': row.get('positionSide'),
+                                  'entry_price': optional_decimal(row.get('entryPrice')),
+                                  'venue_reported_notional': optional_decimal(row.get('notional')),
+                                  'venue_reported_unrealized_pnl': optional_decimal(row.get('unRealizedProfit')),
+                                  'venue_reported_margin': optional_decimal(row.get('initialMargin')),
+                                  'pnl_currency': next((c for c in ('USDT', 'USDC') if row['symbol'].endswith(c)), None)})
+
+        def fetch_open_orders():
+            reply = get(BINANCE_PORTFOLIO_URL + '/papi/v1/um/openOrders')
+            if not isinstance(reply, list):
+                raise ValueError('BINANCE_OPEN_ORDERS_SHAPE_INVALID')
+            return reply
+
+        open_rows, stages['um_open_orders'] = _read_with_retry(
+            fetch_open_orders,
+            stage='um_open_orders',
+            max_attempts=3,
+            on_timestamp_drift=resync_fn,
+            sleep_fn=_sleep_fn,
+        )
+        open_observed = int(time())
+        orders = []
+        for row in open_rows:
+            if not isinstance(row, dict):
+                raise ValueError('BINANCE_OPEN_ORDER_ROW_INVALID')
+            remaining = max(decimal(0), decimal(row['origQty']) - decimal(row.get('executedQty', '0')))
+            orders.append(native_order('binance', row['symbol'], row['orderId'], remaining, row.get('price'), row.get('reduceOnly'),
+                side=row.get('side'), position_side=row.get('positionSide'), order_type=row.get('type'),
+                trigger_price=row.get('stopPrice'), close_position=row.get('closePosition'),
+                price_kind='LIMIT' if row.get('type') == 'LIMIT' else 'OTHER'))
+
+        errors = []
+        algo_count = None
+        algo_observed = None
+        algo_err = None
+        try:
+            def fetch_algo_orders():
+                reply = get(BINANCE_PORTFOLIO_URL + '/papi/v1/um/algo/openAlgoOrders')
+                rows = reply['orders'] if isinstance(reply, dict) else reply
+                if not isinstance(rows, list):
+                    raise ValueError('BINANCE_ALGO_ORDERS_SHAPE_INVALID')
+                return rows
+
+            algo_rows, stages['um_algo_orders'] = _read_with_retry(
+                fetch_algo_orders,
+                stage='um_algo_orders',
+                max_attempts=2,
+                on_timestamp_drift=resync_fn,
+                sleep_fn=_sleep_fn,
+            )
+            parsed_algo = []
+            for row in algo_rows:
+                if not isinstance(row, dict):
+                    raise ValueError('BINANCE_ALGO_ORDER_ROW_INVALID')
+                parsed_algo.append(native_order('binance', row['symbol'], row['algoId'], row.get('quantity'),
+                                                row.get('price'), row.get('reduceOnly'),
+                                                side=row.get('side'), position_side=row.get('positionSide'),
+                                                order_type=row.get('orderType') or row.get('type'),
+                                                trigger_price=row.get('triggerPrice') or row.get('stopPrice'),
+                                                close_position=row.get('closePosition'),
+                                                price_kind='CONDITIONAL', order_scope='ALGO'))
+            orders.extend(parsed_algo)
+            algo_count = len(parsed_algo)
+            algo_observed = int(time())
+        except (CapitalReadError, RequestException, ValueError, KeyError, TypeError, OSError) as exc:
+            if isinstance(exc, CapitalReadError):
+                algo_err = exc.to_dict()
+                stages['um_algo_orders'] = {
+                    'status': 'UNAVAILABLE',
+                    'attempts': exc.attempts,
+                    'retries': max(0, exc.attempts - 1),
+                    'elapsed_ms': exc.elapsed_ms,
+                    'error': algo_err,
+                }
+            else:
+                algo_err = classify_capital_error(exc, stage='um_algo_orders')
+                stages['um_algo_orders'] = {
+                    'status': 'UNAVAILABLE',
+                    'attempts': 1,
+                    'retries': 0,
+                    'elapsed_ms': 0.0,
+                    'error': algo_err,
+                }
+            errors.append('BINANCE_UM_ALGO_ORDERS_UNAVAILABLE')
+
+        total_attempts = sum(int(s.get('attempts', 0)) for s in stages.values())
+        total_retries = sum(int(s.get('retries', 0)) for s in stages.values())
+        unobserved_markets = ['BINANCE_SPOT', 'BINANCE_COIN_M', 'BINANCE_CROSS_MARGIN']
+        if algo_err is not None:
+            unobserved_markets.append('BINANCE_UM_ALGO_ORDERS')
+        market_coverage = {
+            'account_equity': {
+                'status': 'AVAILABLE',
+                'scope': 'BINANCE_PORTFOLIO_MARGIN_ACCOUNT',
+                'observed_at': balance.get('balance_observed_at'),
+                'received_at': balance.get('balance_received_at'),
+            },
+            'binance_um_positions': {
+                'status': 'AVAILABLE',
+                'count': len(positions),
+                'observed_at': pos_observed,
+            },
+            'binance_um_regular_orders': {
+                'status': 'AVAILABLE',
+                'count': len(open_rows),
+                'observed_at': open_observed,
+            },
+            'binance_um_algo_orders': (
+                {'status': 'AVAILABLE', 'count': algo_count, 'observed_at': algo_observed}
+                if algo_err is None
+                else {'status': 'UNAVAILABLE', 'count': None, 'observed_at': None, 'error': algo_err}
+            ),
+            'binance_spot': {'status': 'UNCOVERED', 'reason': 'SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED'},
+            'binance_coin_m': {'status': 'UNCOVERED', 'reason': 'SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED'},
+            'binance_cross_margin': {'status': 'UNCOVERED', 'reason': 'SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED'},
+        }
+        # UM is not the complete portfolio: do not count omitted spot holdings,
+        # COIN-M positions, or cash/margin commitments as zero.
+        return {'balance_scope': 'BINANCE_PORTFOLIO_MARGIN_ACCOUNT',
+                **balance,
+                'positions': positions, 'orders': orders, 'position_scope': 'BINANCE_UM',
+                'um_unrealized_pnl_by_currency': _um_pnl_by_currency(positions),
+                'coverage_complete': False,
+                'observed_markets': ['BINANCE_UM'],
+                'unobserved_markets': unobserved_markets,
+                'market_coverage': market_coverage,
+                'read_diagnostics': {
+                    'elapsed_ms': round((monotonic() - overall_start) * 1000.0, 1),
+                    'attempts': total_attempts,
+                    'retries': total_retries,
+                    'stages': stages,
+                    'time_unit': 'UTC_SECONDS',
+                },
+                'blockers': ['SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED', *errors]}
+    finally:
+        if session_close is not None:
+            session_close()
 
 
 def observe_hyperliquid(wallet,dexes,collateral_tokens=None):

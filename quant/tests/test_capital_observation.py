@@ -1,0 +1,318 @@
+"""Unit tests for A01 capital observation error classification, retries and coverage."""
+import json
+import time
+import unittest
+from unittest.mock import MagicMock, patch
+
+from cryptography.fernet import InvalidToken
+from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout as RequestsTimeout
+
+from investment import facts
+from services import trading_market_capital as tmc
+
+
+def _valid_account(now_s=None, **overrides):
+    now_s = int(time.time()) if now_s is None else now_s
+    data = {
+        "accountEquity": "1000.0",
+        "actualEquity": "1000.0",
+        "totalAvailableBalance": "850.0",
+        "accountInitialMargin": "150.0",
+        "accountMaintMargin": "25.0",
+        "totalUnrealizedProfit": "0.0",
+        "accountStatus": "NORMAL",
+        "updateTime": now_s * 1000,
+    }
+    data.update(overrides)
+    return data
+
+
+def _group(markets=("CRYPTO", "US_EQUITY"), bound=True, venue="binance"):
+    return {
+        "id": "pool-test-a01",
+        "venue": venue,
+        "bound": bound,
+        "markets": list(markets),
+        "accounts": [{"id": 11, "market": m, "mode": "SHADOW", "leverage": 5, "currency": "USD"} for m in markets],
+    }
+
+
+def _policy():
+    return {
+        "margin_per_entry": 0.2,
+        "margin_total": 0.6,
+        "stop_min": 0.005,
+        "take_profit_min": 0.01,
+        "stop_risk": 0.1,
+        "max_leverage": 5,
+    }
+
+
+class TestCapitalObservation(unittest.TestCase):
+    def setUp(self):
+        facts._LAST_VALID_CAPITAL.clear()
+
+    def test_error_classification_is_sanitized(self):
+        cases = [
+            (RequestsTimeout("secret-key-should-not-leak"), "TIMEOUT", True, None, None),
+            (TimeoutError("socket timeout"), "TIMEOUT", True, None, None),
+            (RequestsConnectionError("reset by peer"), "NETWORK", True, None, None),
+            (InvalidToken(), "AUTH", False, None, None),
+            (ValueError("QUANT_CREDENTIAL_ENCRYPTION_KEY_MISSING: apiKey=abc"), "AUTH", False, None, None),
+            (ValueError("EXCHANGE_HTTP_401:code=-2015 Invalid API-key"), "AUTH", False, 401, -2015),
+            (ValueError("EXCHANGE_HTTP_403:Forbidden"), "AUTH", False, 403, None),
+            (ValueError("EXCHANGE_HTTP_429:code=-1003 Too many requests"), "RATE_LIMITED", True, 429, -1003),
+            (ValueError("EXCHANGE_HTTP_400:code=-1021 Timestamp outside recvWindow"), "TIMESTAMP_DRIFT", True, 400, -1021),
+            (ValueError("EXCHANGE_HTTP_503:code=-1001 Internal error"), "UPSTREAM_5XX", True, 503, -1001),
+            (json.JSONDecodeError("Expecting value", "{bad", 1), "DECODE", False, None, None),
+            (KeyError("accountEquity"), "DECODE", False, None, None),
+            (ValueError("BINANCE_POSITION_SHAPE_INVALID"), "DECODE", False, None, None),
+            (ValueError("EXCHANGE_HTTP_400:code=-1121 Invalid symbol"), "VENUE_REJECTED", False, 400, -1121),
+        ]
+        for exc, category, retryable, status, code in cases:
+            info = tmc.classify_capital_error(exc, stage="account")
+            self.assertEqual(info["category"], category, msg=repr(exc))
+            self.assertEqual(info["retryable"], retryable, msg=repr(exc))
+            self.assertEqual(info["stage"], "account")
+            self.assertEqual(info["http_status"], status)
+            self.assertEqual(info["venue_code"], code)
+            self.assertNotIn("secret-key", json.dumps(info))
+            self.assertNotIn("apiKey", json.dumps(info))
+            self.assertNotIn("Invalid API-key", json.dumps(info))
+
+    def test_observe_binance_retries_transient_errors_and_recovers(self):
+        sleeps = []
+        calls = {"account": 0, "pos": 0, "open": 0, "algo": 0}
+        now_s = int(time.time())
+
+        def fake_get(url):
+            if url.endswith("/papi/v1/account"):
+                calls["account"] += 1
+                if calls["account"] == 1:
+                    raise RequestsTimeout("transient timeout")
+                if calls["account"] == 2:
+                    raise ValueError("EXCHANGE_HTTP_429:code=-1003 Too many requests")
+                return _valid_account(now_s)
+            if url.endswith("/papi/v1/um/positionRisk"):
+                calls["pos"] += 1
+                if calls["pos"] == 1:
+                    raise ValueError("EXCHANGE_HTTP_503:code=-1001 Disconnected")
+                return []
+            if url.endswith("/papi/v1/um/openOrders"):
+                calls["open"] += 1
+                return []
+            if url.endswith("/papi/v1/um/algo/openAlgoOrders"):
+                calls["algo"] += 1
+                return []
+            raise AssertionError(url)
+
+        with patch.object(tmc, "_binance_reader", return_value=fake_get):
+            obs = tmc.observe_binance({}, _sleep_fn=sleeps.append)
+
+        self.assertEqual(calls, {"account": 3, "pos": 2, "open": 1, "algo": 1})
+        self.assertEqual(len(sleeps), 3)
+        self.assertFalse(obs["coverage_complete"])
+        self.assertIn("SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED", obs["blockers"])
+        self.assertNotIn("BINANCE_UM_ALGO_ORDERS_UNAVAILABLE", obs["blockers"])
+        self.assertEqual(obs["read_diagnostics"]["retries"], 3)
+        self.assertEqual(obs["read_diagnostics"]["time_unit"], "UTC_SECONDS")
+        self.assertEqual(obs["observed_markets"], ["BINANCE_UM"])
+        self.assertEqual(
+            obs["unobserved_markets"],
+            ["BINANCE_SPOT", "BINANCE_COIN_M", "BINANCE_CROSS_MARGIN"],
+        )
+        self.assertEqual(obs["market_coverage"]["binance_um_algo_orders"]["status"], "AVAILABLE")
+        self.assertEqual(obs["market_coverage"]["binance_spot"]["status"], "UNCOVERED")
+
+    def test_timestamp_drift_invokes_resync_before_retry(self):
+        resyncs = []
+        attempts = {"account": 0}
+        now_s = int(time.time())
+
+        def fake_get(url):
+            if url.endswith("/papi/v1/account"):
+                attempts["account"] += 1
+                if attempts["account"] == 1:
+                    raise ValueError("EXCHANGE_HTTP_400:code=-1021 Timestamp outside recvWindow")
+                return _valid_account(now_s)
+            return []
+
+        def fake_session_reader(_wallet, **_kw):
+            return fake_get, lambda: resyncs.append("resync") or 0, lambda: None
+
+        with patch.object(tmc, "_binance_session_reader", side_effect=fake_session_reader):
+            obs = tmc.observe_binance({}, _sleep_fn=lambda _: None)
+
+        self.assertEqual(resyncs, ["resync", "resync"])  # initial sync + drift resync
+        self.assertEqual(attempts["account"], 2)
+        self.assertEqual(obs["read_diagnostics"]["stages"]["account"]["retries"], 1)
+
+    def test_non_retryable_auth_and_decode_fail_fast(self):
+        for exc, expected_cat in (
+            (InvalidToken(), "AUTH"),
+            (ValueError("EXCHANGE_HTTP_401:code=-2015 Invalid"), "AUTH"),
+        ):
+            calls = []
+
+            def fake_get(url, _exc=exc, _calls=calls):
+                _calls.append(url)
+                raise _exc
+
+            with patch.object(tmc, "_binance_reader", return_value=fake_get):
+                with self.assertRaises(tmc.CapitalReadError) as ctx:
+                    tmc.observe_binance({}, _sleep_fn=lambda _: None)
+            self.assertEqual(ctx.exception.category, expected_cat)
+            self.assertFalse(ctx.exception.retryable)
+            self.assertEqual(ctx.exception.attempts, 1)
+            self.assertEqual(len(calls), 1)
+
+        # Malformed position payload must be DECODE, never silently treated as empty []
+        def bad_pos_get(url):
+            if url.endswith("/papi/v1/account"):
+                return _valid_account()
+            if url.endswith("/papi/v1/um/positionRisk"):
+                return {"unexpected": "dict"}
+            return []
+
+        with patch.object(tmc, "_binance_reader", return_value=bad_pos_get):
+            with self.assertRaises(tmc.CapitalReadError) as ctx:
+                tmc.observe_binance({}, _sleep_fn=lambda _: None)
+        self.assertEqual(ctx.exception.category, "DECODE")
+        self.assertEqual(ctx.exception.stage, "um_positions")
+
+    def test_algo_orders_unavailable_keeps_partial_status_and_marks_gap(self):
+        def fake_get(url):
+            if url.endswith("/papi/v1/account"):
+                return _valid_account()
+            if url.endswith("/papi/v1/um/algo/openAlgoOrders"):
+                raise RequestsTimeout("algo timeout")
+            return []
+
+        with patch.object(tmc, "_binance_reader", return_value=fake_get):
+            obs = tmc.observe_binance({}, _sleep_fn=lambda _: None)
+
+        self.assertFalse(obs["coverage_complete"])
+        self.assertIn("SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED", obs["blockers"])
+        self.assertIn("BINANCE_UM_ALGO_ORDERS_UNAVAILABLE", obs["blockers"])
+        self.assertIn("BINANCE_UM_ALGO_ORDERS", obs["unobserved_markets"])
+        algo_cov = obs["market_coverage"]["binance_um_algo_orders"]
+        self.assertEqual(algo_cov["status"], "UNAVAILABLE")
+        self.assertIsNone(algo_cov["count"])
+        self.assertEqual(algo_cov["error"]["category"], "TIMEOUT")
+
+    def test_capital_status_matrix(self):
+        conn = MagicMock()
+        now_s = int(time.time())
+        group = _group()
+
+        # 1. MISSING (unbound / unsupported venue)
+        with patch.object(facts, "account_limits", return_value=_policy()):
+            res_missing = facts.capital(conn, 1, _group(bound=False))
+        self.assertEqual(res_missing["status"], "MISSING")
+        self.assertEqual(res_missing["blockers"], ["NO_SUPPORTED_READ_CONNECTION"])
+        self.assertFalse(res_missing["coverage_complete"])
+        self.assertEqual(res_missing["coverage_status"], "UNAVAILABLE")
+        self.assertNotIn("positions", res_missing)
+        self.assertNotIn("orders", res_missing)
+
+        # 2. AVAILABLE + PARTIAL (empty UM positions must NEVER claim full coverage)
+        avail_obs = {
+            "balance_scope": "BINANCE_PORTFOLIO_MARGIN_ACCOUNT",
+            "position_scope": "BINANCE_UM",
+            "account_status": "NORMAL",
+            "balance_observed_at": now_s - 5,
+            "balance_received_at": now_s - 4,
+            "venue_reported_equity": "1000",
+            "venue_reported_available": "850",
+            "venue_reported_margin": "150",
+            "positions": [],
+            "orders": [],
+            "coverage_complete": False,
+            "blockers": ["SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED"],
+        }
+        with patch.object(facts, "account_limits", return_value=_policy()), \
+             patch.object(facts, "bound_wallet", return_value={}), \
+             patch.object(facts, "observe_binance", return_value=avail_obs):
+            res_avail = facts.capital(conn, 1, group)
+        self.assertEqual(res_avail["status"], "AVAILABLE")
+        self.assertEqual(res_avail["freshness"], "FRESH")
+        self.assertFalse(res_avail["coverage_complete"])
+        self.assertEqual(res_avail["coverage_status"], "PARTIAL")
+        self.assertEqual(res_avail["valid_until"], (now_s - 5) + 120)
+        self.assertEqual(res_avail["time_unit"], "UTC_SECONDS")
+        self.assertEqual(res_avail["pool_market_coverage"]["CRYPTO"]["status"], "PARTIAL")
+        self.assertEqual(res_avail["pool_market_coverage"]["US_EQUITY"]["status"], "UNCOVERED")
+        self.assertEqual(res_avail["last_valid_at"], now_s - 5)
+
+        # 3. UNAVAILABLE preserves diagnostic last_valid_at, NEVER replays balances/positions
+        err = tmc.CapitalReadError("TIMEOUT", stage="account", retryable=True, attempts=3, elapsed_ms=1520.0)
+        with patch.object(facts, "account_limits", return_value=_policy()), \
+             patch.object(facts, "bound_wallet", return_value={}), \
+             patch.object(facts, "observe_binance", side_effect=err):
+            res_unavail = facts.capital(conn, 1, group)
+        self.assertEqual(res_unavail["status"], "UNAVAILABLE")
+        self.assertEqual(res_unavail["blockers"], ["CAPITAL_READ_FAILED"])
+        self.assertEqual(res_unavail["read_error"]["category"], "TIMEOUT")
+        self.assertEqual(res_unavail["read_error"]["stage"], "account")
+        self.assertTrue(res_unavail["read_error"]["retryable"])
+        self.assertEqual(res_unavail["last_valid_at"], now_s - 5)
+        self.assertNotIn("positions", res_unavail)
+        self.assertNotIn("orders", res_unavail)
+        self.assertNotIn("venue_reported_equity", res_unavail)
+
+        # 4. STALE (expired > 120s, missing timestamp, future skew)
+        for bad_at, expected_freshness in (
+            (now_s - 121, "STALE"),
+            (None, "MISSING_TIMESTAMP"),
+            (now_s + 30, "FUTURE_TIMESTAMP"),
+        ):
+            stale_obs = {**avail_obs, "balance_observed_at": bad_at}
+            with patch.object(facts, "account_limits", return_value=_policy()), \
+                 patch.object(facts, "bound_wallet", return_value={}), \
+                 patch.object(facts, "observe_binance", return_value=stale_obs):
+                res_stale = facts.capital(conn, 1, group)
+            self.assertEqual(res_stale["status"], "STALE")
+            self.assertEqual(res_stale["freshness"], expected_freshness)
+            self.assertEqual(res_stale["coverage_status"], "STALE")
+            self.assertFalse(res_stale["coverage_complete"])
+
+        # 5. RESTRICTED
+        with patch.object(facts, "account_limits", return_value=_policy()), \
+             patch.object(facts, "bound_wallet", return_value={}), \
+             patch.object(facts, "observe_binance", return_value={**avail_obs, "account_status": "MARGIN_CALL"}):
+            res_rest = facts.capital(conn, 1, group)
+        self.assertEqual(res_rest["status"], "RESTRICTED")
+        self.assertEqual(res_rest["freshness"], "FRESH")
+        self.assertFalse(res_rest["coverage_complete"])
+
+        # 6. INCOMPLETE
+        with patch.object(facts, "account_limits", return_value=_policy()), \
+             patch.object(facts, "bound_wallet", return_value={}), \
+             patch.object(facts, "observe_binance", return_value={**avail_obs, "venue_reported_margin": None}):
+            res_inc = facts.capital(conn, 1, group)
+        self.assertEqual(res_inc["status"], "INCOMPLETE")
+        self.assertEqual(res_inc["freshness"], "FRESH")
+        self.assertFalse(res_inc["coverage_complete"])
+
+        # 7. AVAILABLE + COMPLETE only when single covered market and explicit full coverage
+        full_obs = {
+            **avail_obs,
+            "coverage_complete": True,
+            "blockers": [],
+            "market_coverage": {
+                "binance_spot": {"status": "AVAILABLE"},
+                "binance_coin_m": {"status": "AVAILABLE"},
+                "binance_cross_margin": {"status": "AVAILABLE"},
+            },
+        }
+        with patch.object(facts, "account_limits", return_value=_policy()), \
+             patch.object(facts, "bound_wallet", return_value={}), \
+             patch.object(facts, "observe_binance", return_value=full_obs):
+            res_full = facts.capital(conn, 1, _group(markets=("CRYPTO",)))
+        self.assertEqual(res_full["status"], "AVAILABLE")
+        self.assertTrue(res_full["coverage_complete"])
+        self.assertEqual(res_full["coverage_status"], "COMPLETE")
+
+
+if __name__ == "__main__":
+    unittest.main()

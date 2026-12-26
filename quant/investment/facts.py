@@ -19,7 +19,7 @@ from services.factor_reads import active_custom_factors
 from services.factor_registry import FACTOR_BY_NAME
 from services.research_request_timeframes import TIMEFRAMES
 from services.signal_workbench import signal_exchange
-from services.trading_market_capital import observe_binance
+from services.trading_market_capital import CapitalReadError, classify_capital_error, observe_binance
 from services.trading_risk_policy import configured_limits
 from .research import DERIVATIVE_METRICS, observe_conditions, rule_bars, with_metrics
 from .discovery import (scan, eligible_products, exposure_products, latest_news, macro_rows, macro_events,
@@ -136,25 +136,194 @@ def bound_wallet(connection, owner, group):
     return {"api_key_encrypted": data["api_key"], "secret_key_encrypted": data["secret_key"]}
 
 
+CAPITAL_FRESHNESS_MAX_AGE_SEC = 120
+# Diagnostic-only last valid timestamps per pool; never replayed as current balance/exposure.
+_LAST_VALID_CAPITAL: dict[str, dict] = {}
+
+
+def _pool_market_coverage(pool_markets, observation, *, reason=None):
+    coverage = {}
+    market_cov = (observation or {}).get("market_coverage") if isinstance(observation, dict) else None
+    blockers = set((observation or {}).get("blockers") or [])
+    for market in pool_markets:
+        if observation is None:
+            coverage[market] = dict(
+                status="UNCOVERED",
+                observed_scopes=[],
+                missing_scopes=[market],
+                coverage_complete=False,
+                reason=reason or "CAPITAL_READ_FAILED",
+            )
+            continue
+        if market == "CRYPTO":
+            observed_scopes = ["BINANCE_PORTFOLIO_MARGIN_ACCOUNT", "BINANCE_UM_POSITIONS", "BINANCE_UM_REGULAR_ORDERS"]
+            missing_scopes = ["BINANCE_SPOT", "BINANCE_COIN_M", "BINANCE_CROSS_MARGIN"]
+            if "BINANCE_UM_ALGO_ORDERS_UNAVAILABLE" in blockers:
+                missing_scopes.append("BINANCE_UM_ALGO_ORDERS")
+            else:
+                observed_scopes.append("BINANCE_UM_ALGO_ORDERS")
+            if isinstance(market_cov, dict) and market_cov.get("binance_spot", {}).get("status") == "AVAILABLE":
+                observed_scopes.append("BINANCE_SPOT")
+                missing_scopes = [s for s in missing_scopes if s != "BINANCE_SPOT"]
+            if isinstance(market_cov, dict) and market_cov.get("binance_coin_m", {}).get("status") == "AVAILABLE":
+                observed_scopes.append("BINANCE_COIN_M")
+                missing_scopes = [s for s in missing_scopes if s != "BINANCE_COIN_M"]
+            if isinstance(market_cov, dict) and market_cov.get("binance_cross_margin", {}).get("status") == "AVAILABLE":
+                observed_scopes.append("BINANCE_CROSS_MARGIN")
+                missing_scopes = [s for s in missing_scopes if s != "BINANCE_CROSS_MARGIN"]
+            complete = (
+                observation.get("coverage_complete") is True
+                and not missing_scopes
+                and "SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED" not in blockers
+                and "BINANCE_UM_ALGO_ORDERS_UNAVAILABLE" not in blockers
+            )
+            coverage[market] = dict(
+                status="COMPLETE" if complete else "PARTIAL",
+                observed_scopes=observed_scopes,
+                missing_scopes=missing_scopes,
+                coverage_complete=complete,
+            )
+        else:
+            coverage[market] = dict(
+                status="UNCOVERED",
+                observed_scopes=[],
+                missing_scopes=[f"{market}_EXPOSURE"],
+                coverage_complete=False,
+                reason="MARKET_NOT_COVERED_BY_BINANCE_UM_READ",
+            )
+    return coverage
+
+
 def capital(connection, owner, group):
+    started = monotonic()
+    checked_at = int(time())
+    pool_markets = list(group.get("markets") or [])
+    last_valid_at = _LAST_VALID_CAPITAL.get(group["id"], {}).get("balance_observed_at")
     policy = account_limits(connection, group)
     base = dict(pool=group["id"], accounts=group["accounts"], limits=policy, orders_authorized=False,
-                venue=group["venue"], available_net_of_margin=True)
+                venue=group["venue"], available_net_of_margin=True,
+                checked_at=checked_at, time_unit="UTC_SECONDS",
+                freshness_ttl_sec=CAPITAL_FRESHNESS_MAX_AGE_SEC,
+                pool_markets=pool_markets, last_valid_at=last_valid_at)
     if not group["bound"] or group["venue"] != "binance":
-        return dict(base, status="MISSING", blockers=["NO_SUPPORTED_READ_CONNECTION"])
+        elapsed_ms = round((monotonic() - started) * 1000.0, 1)
+        return dict(
+            base,
+            status="MISSING",
+            blockers=["NO_SUPPORTED_READ_CONNECTION"],
+            coverage_complete=False,
+            coverage_status="UNAVAILABLE",
+            freshness="UNAVAILABLE",
+            observed_markets=[],
+            unobserved_markets=pool_markets,
+            pool_market_coverage=_pool_market_coverage(pool_markets, None, reason="NO_SUPPORTED_READ_CONNECTION"),
+            read_error=dict(category="UNSUPPORTED_OR_UNBOUND", retryable=False, stage="binding",
+                            http_status=None, venue_code=None),
+            read_diagnostics=dict(elapsed_ms=elapsed_ms, attempts=0, retries=0, time_unit="UTC_SECONDS"),
+        )
     try:
         observation = observe_binance(bound_wallet(connection, owner, group))
-    except (RequestException, InvalidToken, ValueError, KeyError, TypeError, OSError):
-        return dict(base, status="UNAVAILABLE", blockers=["CAPITAL_READ_FAILED"])
-    status = "AVAILABLE"
+    except (CapitalReadError, RequestException, InvalidToken, ValueError, KeyError, TypeError, OSError) as exc:
+        elapsed_ms = round((monotonic() - started) * 1000.0, 1)
+        if isinstance(exc, CapitalReadError):
+            read_error = exc.to_dict()
+            attempts = exc.attempts
+            retries = max(0, exc.attempts - 1)
+            stage = exc.stage
+        else:
+            read_error = classify_capital_error(exc, stage="observe_binance")
+            attempts = 1
+            retries = 0
+            stage = read_error.get("stage")
+        return dict(
+            base,
+            status="UNAVAILABLE",
+            blockers=["CAPITAL_READ_FAILED"],
+            coverage_complete=False,
+            coverage_status="UNAVAILABLE",
+            freshness="UNAVAILABLE",
+            observed_markets=[],
+            unobserved_markets=pool_markets,
+            pool_market_coverage=_pool_market_coverage(pool_markets, None, reason="CAPITAL_READ_FAILED"),
+            read_error=read_error,
+            read_diagnostics=dict(elapsed_ms=elapsed_ms, attempts=attempts, retries=retries,
+                                  stage=stage, time_unit="UTC_SECONDS"),
+        )
+    now = int(time())
     at = observation.get("balance_observed_at")
-    if not at or not 0 <= time() - at <= 120:
+    age_sec = (now - at) if at is not None else None
+    valid_until = (at + CAPITAL_FRESHNESS_MAX_AGE_SEC) if at is not None else None
+    read_error = None
+    if not at:
         status = "STALE"
+        freshness = "MISSING_TIMESTAMP"
+        read_error = dict(category="DECODE", retryable=True, stage="freshness", http_status=None, venue_code=None)
+    elif now - at < 0:
+        status = "STALE"
+        freshness = "FUTURE_TIMESTAMP"
+        read_error = dict(category="STALE", retryable=True, stage="freshness", http_status=None, venue_code=None)
+    elif now - at > CAPITAL_FRESHNESS_MAX_AGE_SEC:
+        status = "STALE"
+        freshness = "STALE"
+        read_error = dict(category="STALE", retryable=True, stage="freshness", http_status=None, venue_code=None)
     elif observation.get("account_status") != "NORMAL":
         status = "RESTRICTED"
+        freshness = "FRESH"
     elif any(observation.get("venue_reported_" + key) is None for key in ("available", "equity", "margin")):
         status = "INCOMPLETE"
-    return dict(base, **observation, status=status)
+        freshness = "FRESH"
+    else:
+        status = "AVAILABLE"
+        freshness = "FRESH"
+
+    pool_cov = _pool_market_coverage(pool_markets, observation)
+    uncovered_markets = [m for m, info in pool_cov.items() if info["status"] != "COMPLETE"]
+    blockers = list(observation.get("blockers") or [])
+    coverage_complete = bool(
+        observation.get("coverage_complete") is True
+        and status == "AVAILABLE"
+        and not uncovered_markets
+        and "SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED" not in blockers
+        and "BINANCE_UM_ALGO_ORDERS_UNAVAILABLE" not in blockers
+    )
+    if status == "STALE":
+        coverage_status = "STALE"
+    elif coverage_complete:
+        coverage_status = "COMPLETE"
+    else:
+        coverage_status = "PARTIAL"
+
+    if status == "AVAILABLE":
+        _LAST_VALID_CAPITAL[group["id"]] = dict(
+            balance_observed_at=at,
+            balance_received_at=observation.get("balance_received_at"),
+            checked_at=now,
+        )
+        last_valid_at = at
+
+    result = {
+        **base,
+        **observation,
+        "status": status,
+        "checked_at": now,
+        "age_sec": age_sec,
+        "valid_until": valid_until,
+        "freshness": freshness,
+        "coverage_complete": coverage_complete,
+        "coverage_status": coverage_status,
+        "pool_market_coverage": pool_cov,
+        "last_valid_at": last_valid_at,
+    }
+    if read_error is not None:
+        result["read_error"] = read_error
+    if "read_diagnostics" not in result:
+        result["read_diagnostics"] = dict(
+            elapsed_ms=round((monotonic() - started) * 1000.0, 1),
+            attempts=1,
+            retries=0,
+            time_unit="UTC_SECONDS",
+        )
+    return result
 
 
 def _series(product):
@@ -403,7 +572,17 @@ def discover(owner, request):
                 with conn.begin_nested():
                     portfolio = capital(conn, owner, group)
             except SQLAlchemyError:
-                portfolio = dict(status="UNAVAILABLE", blockers=["CAPITAL_READ_FAILED"])
+                portfolio = dict(
+                    status="UNAVAILABLE",
+                    blockers=["CAPITAL_READ_FAILED"],
+                    checked_at=int(time()),
+                    time_unit="UTC_SECONDS",
+                    coverage_complete=False,
+                    coverage_status="UNAVAILABLE",
+                    freshness="UNAVAILABLE",
+                    read_error=dict(category="DATABASE", retryable=True, stage="database",
+                                    http_status=None, venue_code=None),
+                )
         cutoff = request.as_of or int(time())
         return clean(scan(conn, catalog_items, group, request.context, request.after, cutoff,
                           public=public, portfolio=portfolio, query=request.query, offset=request.offset, limit=request.limit,
