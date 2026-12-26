@@ -7,7 +7,7 @@ OpenMausBot 是个人自用的 AI 原生投资与生活助手。**简单易用�
 **每次开工必查**　先读[终版任务表](docs/AGENT_MEMORY_AND_EVOLUTION_TRACKER.md)，核对已勾证据、正在进行的工作和未结条件。沿用原编号逐项接续，每项完成时在同一行附证据并打勾，按授权即时提交、推送和核对远端。实现、部署与自主效果分别核实，未达到该行结果不得勾选。
 
 1. 先恢复用户最新要求、已确认决定、授权范围和暂停状态。分析或讨论只回答问题。文档任务只处理所要求的文档。代码开发、发布和正式运行操作按当次明确要求执行。历史许可不自动扩展到新事项，同范围已有授权不重复请示。
-2. 先读[终版架构提升开发方案](docs/AGENT_MEMORY_AND_EVOLUTION.md)。它定义主体、长期人格记忆、现实反馈、进化和当前施工顺序。[业务架构](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)与[投资细则](docs/INVESTMENT_AUTONOMY_UPGRADE.md)保留专业规则、原任务与证据索引。[验收记录](docs/AUTONOMY_ACCEPTANCE.md)只记事实和下一观察条件。[讨论原件](docs/system-soul-evolution.md)用于追溯，示例不构成上线事实或授权。
+2. 先读[终版架构提升开发方案](docs/AGENT_MEMORY_AND_EVOLUTION.md)。它定义主体、长期人格记忆、现实反馈、进化和当前施工顺序。[业务架构](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)与[投资细则](docs/INVESTMENT_AUTONOMY_UPGRADE.md)保留专业规则、原任务与证据索引。[验收记录](docs/AUTONOMY_ACCEPTANCE.md)只记事实和下一观察条件。
 3. 先完成共用能力与投资业务，工作、生活、学习暂缓。按[实施清单](docs/AGENT_MEMORY_AND_EVOLUTION.md#delivery)接续，P0 同时验证身份一致和反馈闭环。原 INV 编号按缺口复用，不重做已经验证的功能。阶段顺序不规定 AI 的研究路径。
 4. 以 [GitHub main](https://github.com/Oohaitao/OpenMausBot) 为源码基准。唯一开发目录为 Home Intel 的 `/agent/OpenMausBot`。源码修改、构建、集中验收和获准的提交推送均在 Home 完成。不再维护、拉取或同步 Windows 本地副本。按任务核对当前工作区、远端和实际运行版本，保留用户改动。已定位的差异只刷新变化部分。不得强制重置、回灌旧记录或为验收重置身份、模型、委托与数据。
 5. 换会话、压缩上下文或换开发者时，在现有工作中沿用[六项交接信息](docs/INVESTMENT_AUTONOMY_UPGRADE.md#handover)。记录任务号与能力、基线差异、AI 新承担的责任、本人减少的操作、复用和退出范围、最小证据及接续位置。无须本人填表。未受托时不另开开发子代理。
