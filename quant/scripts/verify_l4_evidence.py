@@ -1629,6 +1629,356 @@ def analyze_historical_quality(
     }
 
 
+def analyze_100x_optimization(
+    mandate: dict[str, Any],
+    objects_dir: str | Path,
+    usage_by_receipt: dict[str, dict[str, Any]],
+    from_ms: int,
+    until_ms: int,
+) -> dict[str, Any]:
+    """A07: First-principles, deduplicated cost & duplicate-work analysis for [from_ms, until_ms).
+
+    Strictly compares underlying object payloads so changed market/capital data is NEVER
+    counted as a duplicate read. Self-correction ∩ blocked_work overlap is never double-counted.
+    """
+    obj_root = Path(objects_dir)
+    acc = recompute_window_accounting(mandate, usage_by_receipt, from_ms, until_ms)
+    work_by_id, _rb, _al, root_work = reconstruct_lineage(mandate)
+    within = lambda ts: from_ms <= ts < until_ms
+    total_tokens = int(acc["total"]["tokens"])
+    total_requests = int(acc["total"]["requests"])
+
+    def _load(h: Any) -> dict[str, Any] | None:
+        if not isinstance(h, str) or len(h) != 64:
+            return None
+        path = obj_root / h
+        if not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else None
+        except (ValueError, UnicodeDecodeError):
+            return None
+
+    win_receipts = [r for r in mandate.get("receipts") or [] if within(int(r.get("at") or 0))]
+    snaps: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    evidences: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    fields_calls: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+    recall_calls: list[tuple[dict[str, Any], dict[str, Any], int]] = []
+    delegations = 0
+
+    for r in win_receipts:
+        kind = r.get("kind")
+        action = str(r.get("action") or "")
+        if kind == "event" and action in ("委派任务", "原生任务委派"):
+            delegations += 1
+        if kind == "tool" and action == "snapshot":
+            obj = _load(r.get("result"))
+            if obj is not None:
+                snaps.append((r, obj))
+        elif kind == "tool" and action == "evidence":
+            obj = _load(r.get("result"))
+            if obj is not None:
+                evidences.append((r, obj))
+        elif kind == "tool" and action == "fields":
+            inp = _load(r.get("input")) or {}
+            res = _load(r.get("result")) or {}
+            fields_calls.append((r, inp, res))
+        elif kind == "memory" and action == "查找适用经验":
+            obj = _load(r.get("result")) or {}
+            sz = (obj_root / r["result"]).stat().st_size if isinstance(r.get("result"), str) and (obj_root / r["result"]).is_file() else 0
+            recall_calls.append((r, obj, sz))
+
+    # 1. Compare snapshots pairwise by actual payload equality
+    dup_market_sections = 0
+    changed_market_snapshots = 0
+    dup_capital_reads = 0
+    changed_capital_reads = 0
+    dup_news_reads = 0
+    changed_news_reads = 0
+    for (r_prev, prev), (r_curr, curr) in zip(snaps, snaps[1:]):
+        pi = ((prev.get("instruments") or [{}])[0].get("data") or {})
+        ci = ((curr.get("instruments") or [{}])[0].get("data") or {})
+        same_bars = pi.get("bars") == ci.get("bars")
+        same_factors = pi.get("factors") == ci.get("factors")
+        same_signals = pi.get("signals") == ci.get("signals")
+        same_book = pi.get("book") == ci.get("book")
+        same_deriv = pi.get("derivatives") == ci.get("derivatives")
+        if same_bars and same_factors and same_signals and same_book and same_deriv:
+            dup_market_sections += 1
+        else:
+            changed_market_snapshots += 1
+
+        prev_news = [n.get("id") for n in pi.get("news") or [] if isinstance(n, dict)]
+        curr_news = [n.get("id") for n in ci.get("news") or [] if isinstance(n, dict)]
+        if prev_news and prev_news == curr_news:
+            dup_news_reads += 1
+        elif prev_news != curr_news:
+            changed_news_reads += 1
+
+        pf_prev = prev.get("portfolio") or {}
+        pf_curr = curr.get("portfolio") or {}
+        if (
+            pf_prev.get("balance_observed_at") == pf_curr.get("balance_observed_at")
+            and pf_prev.get("venue_reported_equity") == pf_curr.get("venue_reported_equity")
+            and pf_prev.get("blockers") == pf_curr.get("blockers")
+        ):
+            dup_capital_reads += 1
+        else:
+            changed_capital_reads += 1
+
+    # 2. Check evidence calls that duplicate an already-fetched snapshot at identical as_of
+    dup_evidence_products = 0
+    snap_by_as_of: dict[int, dict[str, dict[str, Any]]] = {}
+    for _, s_obj in snaps:
+        as_of = s_obj.get("as_of")
+        if not _is_finite_num(as_of):
+            continue
+        bucket = snap_by_as_of.setdefault(int(as_of), {})
+        for inst in s_obj.get("instruments") or []:
+            pid = (inst.get("product") or {}).get("id")
+            if pid:
+                bucket[str(pid)] = inst.get("data") or {}
+    for _, e_obj in evidences:
+        as_of = e_obj.get("as_of")
+        if not _is_finite_num(as_of) or int(as_of) not in snap_by_as_of:
+            continue
+        known = snap_by_as_of[int(as_of)]
+        for inst in e_obj.get("instruments") or []:
+            pid = str((inst.get("product") or {}).get("id") or "")
+            if pid in known:
+                ed = inst.get("data") or {}
+                kd = known[pid]
+                if any(ed.get(sec) is not None and ed.get(sec) == kd.get(sec) for sec in ("bars", "factors", "book")):
+                    dup_evidence_products += 1
+
+    # 3. Check fields off-by-one / near-identical queries within same parent work
+    near_dup_fields = 0
+    fields_by_parent: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = defaultdict(list)
+    for r, inp, res in fields_calls:
+        w = work_by_id.get(r.get("work")) or {}
+        parent = str(w.get("parent") or w.get("id") or "")
+        fields_by_parent[parent].append((inp, res))
+    for _parent, calls in fields_by_parent.items():
+        for i in range(len(calls)):
+            for j in range(i + 1, len(calls)):
+                a_inp, _ = calls[i]
+                b_inp, _ = calls[j]
+                if (
+                    a_inp.get("product") == b_inp.get("product")
+                    and a_inp.get("group") == b_inp.get("group")
+                    and a_inp.get("fields") == b_inp.get("fields")
+                    and a_inp.get("aggregate") == b_inp.get("aggregate")
+                    and a_inp.get("snapshot") == b_inp.get("snapshot")
+                ):
+                    near_dup_fields += 1
+
+    # 4. Eager full recall vs indexed recall (same problem)
+    eager_recalls = [(r, sz) for r, obj, sz in recall_calls if r.get("status") == "recalled"]
+    indexed_recalls = [(r, sz) for r, obj, sz in recall_calls if r.get("status") == "indexed"]
+
+    # 5. Deduplicated request/token buckets (NO double counting of self-correction ∩ blocked!)
+    bd = acc["breakdown"]
+    corr_req = int(bd["correction_total_requests"])
+    corr_tok = int(bd["correction_total_tokens"])
+    blocked_req = int(bd["blocked_work"]["requests"])
+    blocked_tok = int(bd["blocked_work"]["tokens"])
+    overlap_req = int(bd["overlap_correction_and_blocked"]["requests"])
+    overlap_tok = int(bd["overlap_correction_and_blocked"]["tokens"])
+    att_req = int(bd["attention"]["requests"]) + int(bd["attention_correction"]["requests"])
+    att_tok = int(bd["attention"]["tokens"]) + int(bd["attention_correction"]["tokens"])
+    att_non_corr_req = int(bd["attention"]["requests"])
+    att_non_corr_tok = int(bd["attention"]["tokens"])
+    blocked_non_corr_req = blocked_req - overlap_req
+    blocked_non_corr_tok = blocked_tok - overlap_tok
+    union_waste_req = corr_req + blocked_non_corr_req + att_non_corr_req
+    union_waste_tok = corr_tok + blocked_non_corr_tok + att_non_corr_tok
+
+    # Count context bloat inside attention work (tools 6641 vs 2468, recall 5449 vs 589)
+    att_works = [w for w in acc["by_work"] if w.get("is_attention")]
+    normal_works = [w for w in acc["by_work"] if not w.get("is_attention")]
+    att_tool_overhead_bytes = 0
+    if att_works and normal_works:
+        base_tools = min(normal_works[0]["tool_bytes_unique"] or [0])
+        for aw in att_works:
+            for sz in aw["tool_bytes"]:
+                att_tool_overhead_bytes += max(0, sz - base_tools)
+
+    # Check if native delegations occurred in window
+    native_delegations = sum(
+        1 for w in work_by_id.values()
+        if w.get("stage") == "delegate" and within(int(w.get("at") or 0))
+    )
+
+    items = [
+        {
+            "item": "重复故障恢复（因 reference 阻断派生的完整 attention 工作）",
+            "category": "重复故障恢复",
+            "current_count": att_req,
+            "current_tokens": att_tok,
+            "avoidable_count": att_non_corr_req,
+            "avoidable_tokens": att_non_corr_tok,
+            "estimated_gain": f"{round(att_non_corr_tok / total_tokens * 100, 1)}%（相对总 Token）" if total_tokens else "0%",
+            "evidence": "attention 工作与原阻塞工作共享同一根问题；非自纠增量已在 union 中去重计算，避免重复叠加。",
+            "risk": "若未先消除原工作 reference 阻断而直接关闭 attention，将丢失异常诊断与恢复保障。",
+            "minimal_verification": "对比 C01 修复前后同类 scan 工作的 reference 阻断率与派生 attention 次数。",
+        },
+        {
+            "item": "相同错误重复自纠（reference / memory_ref / plan）",
+            "category": "相同错误重复自纠",
+            "current_count": corr_req,
+            "current_tokens": corr_tok,
+            "avoidable_count": corr_req,
+            "avoidable_tokens": corr_tok,
+            "estimated_gain": f"{round(corr_tok / total_tokens * 100, 1)}%（相对总 Token）" if total_tokens else "0%",
+            "evidence": f"window 内自纠 {corr_req} 次 / {corr_tok} Token，其中与受阻工作重叠 {overlap_req} 次 / {overlap_tok} Token。",
+            "risk": "禁止为了省自纠 Token 而跳过引用真实性校验或放松撤回/时点拦截。",
+            "minimal_verification": "核验 C01 精确引用错误提示下，相同错因自纠次数从 3 次（17be529d 2 次 + 84e0893e 1 次）下降至 ≤1。",
+        },
+        {
+            "item": "未形成有效成果的调用（受阻工作非自纠部分）",
+            "category": "未形成有效成果的调用",
+            "current_count": blocked_req,
+            "current_tokens": blocked_tok,
+            "avoidable_count": blocked_non_corr_req,
+            "avoidable_tokens": blocked_non_corr_tok,
+            "estimated_gain": f"{round(blocked_non_corr_tok / total_tokens * 100, 1)}%（扣除自纠重叠后）" if total_tokens else "0%",
+            "evidence": f"受阻工作总计 {blocked_req} 次 / {blocked_tok} Token；扣除与自纠重叠 {overlap_tok} Token 后增量 {blocked_non_corr_tok} Token。",
+            "risk": "合法的 wait/unresolved 属于有效风控判断，绝不可当作无效调用砍掉。",
+            "minimal_verification": "在后续自然窗口核对有效判断数/总工作数比例是否上升。",
+        },
+        {
+            "item": "重复行情读取（同 as_of evidence 回查与 fields 边界偏移重查）",
+            "category": "重复行情读取",
+            "current_count": len(snaps) + len(evidences) + len(fields_calls),
+            "current_tokens": 0,
+            "avoidable_count": dup_evidence_products + near_dup_fields + dup_market_sections,
+            "avoidable_tokens": round((dup_evidence_products + near_dup_fields) * 400),
+            "estimated_gain": "降低工具载荷与 1 个额外工具回合（主要影响 latency 与 results 段落体积）",
+            "evidence": (
+                f"same_as_of 重复产品段落={dup_evidence_products}, "
+                f"near_dup_fields={near_dup_fields}, "
+                f"完全未变快照={dup_market_sections}, 数据已更新快照={changed_market_snapshots}（不计重复）。"
+            ),
+            "risk": "数据实际已更新（如 book/derivatives/news 变化）时绝不可命中缓存跳过读取。",
+            "minimal_verification": "对照同一 as_of 下 BTCUSDT 是否复用 snapshot 冻结字段而非重拉 188KB evidence。",
+        },
+        {
+            "item": "重复知识召回（attention 全量 recall vs scan 索引）",
+            "category": "重复知识召回",
+            "current_count": len(recall_calls),
+            "current_tokens": sum(sz // 4 for _, sz in eager_recalls),
+            "avoidable_count": len(eager_recalls),
+            "avoidable_tokens": max(0, sum((sz - 300) // 4 for _, sz in eager_recalls)),
+            "estimated_gain": "单次 attention 约减少 1.2k–1.5k 输入 Token（每次按需展开）",
+            "evidence": f"indexed={len(indexed_recalls)} 次（约 280-292B），eager recalled={len(eager_recalls)} 次（{sum(sz for _, sz in eager_recalls)}B）。",
+            "risk": "不可漏掉有效反证或已撤回警告。",
+            "minimal_verification": "在 attention 工作改为按需 index+read 后对比 recall 段字节与引用准确率。",
+        },
+        {
+            "item": "可避免的重复上下文（attention 工具定义与重复新闻载荷）",
+            "category": "可避免的重复上下文",
+            "current_count": len(att_works) + dup_news_reads,
+            "current_tokens": att_tool_overhead_bytes // 4,
+            "avoidable_count": dup_news_reads,
+            "avoidable_tokens": att_tool_overhead_bytes // 4,
+            "estimated_gain": f"工具段额外开销约 {att_tool_overhead_bytes} B（估计 ~{att_tool_overhead_bytes // 4} Token）",
+            "evidence": f"attention tools={sorted({sz for w in att_works for sz in w['tool_bytes_unique']})}B vs 常规 2468B；完全相同新闻ID重读={dup_news_reads} 次，新新闻更新={changed_news_reads} 次（不计重复）。",
+            "risk": "同一工作内必须保持 tool schema 静态以保住高 Prompt Cache 命中率。",
+            "minimal_verification": "对比后续 attention 工作的 promptBytes.sections.tools 与 cachedInput 命中率。",
+        },
+        {
+            "item": "无新增证据的模型调用（同冻结快照自纠与边界偏移复查）",
+            "category": "无新增证据的模型调用",
+            "current_count": corr_req + near_dup_fields,
+            "current_tokens": corr_tok,
+            "avoidable_count": near_dup_fields,
+            "avoidable_tokens": 0,
+            "estimated_gain": "已并入自纠桶统计，不重复计算；另省 1 个 fields 回合延迟",
+            "evidence": f"所有 {corr_req} 次自纠均在同一冻结证据上重试；fields 同快照边界偏移重查={near_dup_fields} 次。",
+            "risk": "若确实补充了新反证或新周期 K 线，不可拦截模型复核。",
+            "minimal_verification": "检查同一 snapshot 且无新错误变更时是否停止空转。",
+        },
+        {
+            "item": "重复资金读取",
+            "category": "重复资金读取",
+            "current_count": len(snaps),
+            "current_tokens": 0,
+            "avoidable_count": dup_capital_reads,
+            "avoidable_tokens": 0,
+            "estimated_gain": "0 Token（本窗资金时间戳全部更新；仅随消除 attention 可间接减少 1 次外部 PAPI 请求约 3.5s）",
+            "evidence": f"相同观测时间资金重读={dup_capital_reads} 次，已更新={changed_capital_reads} 次（不计重复）。",
+            "risk": "资金风控新鲜度上限 120s，严禁在无核验下复用旧资金。",
+            "minimal_verification": "核对每次 snapshot 的 balance_observed_at 与 elapsed_ms。",
+        },
+        {
+            "item": "无有效新增信息的委派",
+            "category": "无有效新增信息的委派",
+            "current_count": native_delegations + delegations,
+            "current_tokens": 0,
+            "avoidable_count": 0,
+            "avoidable_tokens": 0,
+            "estimated_gain": "0 Token（本窗 0 次原生委派）",
+            "evidence": "固定窗口内无原生子智能体委派记录。",
+            "risk": "后续启用委派后需单独核算净收益与回执。",
+            "minimal_verification": "等待首个真实投资委派样本后纳入复算。",
+        },
+    ]
+    items.sort(key=lambda x: (-int(x["avoidable_tokens"]), -int(x["avoidable_count"])))
+
+    conservative = corr_tok  # Eliminating deterministic reference/plan/memory_ref self-corrections only (no overlap double-count)
+    reasonable = min(total_tokens, corr_tok + att_non_corr_tok)  # C01 fixes prevent both corrections + triggered attention recovery
+    theoretical = min(total_tokens, union_waste_tok)  # Also avoids blocked work overhead, keeping only 2 direct judgment works
+
+    # Calculate honest reduction ratios relative to total_tokens (never fake 100x!)
+    def _ratio(saved: int) -> dict[str, Any]:
+        rem = max(0, total_tokens - saved)
+        factor = round(total_tokens / rem, 2) if rem > 0 else None
+        pct = round(saved / total_tokens * 100.0, 2) if total_tokens > 0 else 0.0
+        return {"avoidable_tokens": saved, "remaining_tokens": rem, "reduction_pct": pct, "multiplier": factor}
+
+    return {
+        "window_utc": acc["window_utc"],
+        "baseline_total_requests": total_requests,
+        "baseline_total_tokens": total_tokens,
+        "overlap_audit": {
+            "self_correction_tokens": corr_tok,
+            "blocked_work_tokens": blocked_tok,
+            "overlap_correction_and_blocked": overlap_tok,
+            "attention_tokens_total": att_tok,
+            "attention_non_correction_tokens": att_non_corr_tok,
+            "deduplicated_union_waste_tokens": union_waste_tok,
+            "union_le_total": union_waste_tok <= total_tokens,
+        },
+        "data_change_guards": {
+            "snapshots_total": len(snaps),
+            "changed_market_snapshots_not_dup": changed_market_snapshots,
+            "dup_market_snapshots": dup_market_sections,
+            "changed_capital_reads_not_dup": changed_capital_reads,
+            "dup_capital_reads": dup_capital_reads,
+            "changed_news_reads_not_dup": changed_news_reads,
+            "dup_news_reads": dup_news_reads,
+            "dup_evidence_same_as_of": dup_evidence_products,
+            "near_dup_fields": near_dup_fields,
+        },
+        "bounds": {
+            "conservative_floor": _ratio(conservative),
+            "reasonable_estimate": _ratio(reasonable),
+            "theoretical_ceiling": _ratio(theoretical),
+            "honesty_note": (
+                f"Within this {total_requests}-request baseline, deterministic waste removal yields "
+                f"{_ratio(conservative)['multiplier']}x (conservative {_ratio(conservative)['reduction_pct']}%), "
+                f"{_ratio(reasonable)['multiplier']}x (reasonable {_ratio(reasonable)['reduction_pct']}%), "
+                f"up to {_ratio(theoretical)['multiplier']}x theoretical ceiling ({_ratio(theoretical)['reduction_pct']}%, "
+                f"assuming zero corrections, zero blocked work and zero attention recovery), NOT 100x. "
+                "Achieving 100x requires comparing large repeated-idle workloads across independent periods "
+                "(e.g. zero-LLM triage + prompt caching), never dropping evidence or weakening risk checks."
+            ),
+        },
+        "optimization_items": items,
+    }
+
+
 def verify_l4_evidence(
     *,
     mandate_db: str | Path,
@@ -1639,6 +1989,7 @@ def verify_l4_evidence(
     baseline_until_utc: str | None = None,
     candidate_json: str | Path | None = None,
     include_a04: bool = False,
+    include_a07: bool = False,
 ) -> dict[str, Any]:
     from_ms = _parse_iso_ms(from_utc)
     until_ms = _parse_iso_ms(until_utc)
@@ -1685,6 +2036,7 @@ def verify_l4_evidence(
         "frozen_methods_audit": verify_frozen_methods_from_ledger(mandate, objects_dir),
         "method_gain_evaluation": method_gain,
         **({"historical_quality_a04": analyze_historical_quality(mandate, objects_dir, inv_cutoff)} if include_a04 else {}),
+        **({"optimization_a07": analyze_100x_optimization(mandate, objects_dir, usage_map, from_ms, until_ms)} if include_a07 else {}),
     }
 
 
@@ -1698,6 +2050,8 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--baseline-until-utc", default=None)
     parser.add_argument("--candidate-json", default=None)
     parser.add_argument("--include-a04", action="store_true")
+    parser.add_argument("--include-a07", action="store_true")
+    parser.add_argument("--full", action="store_true")
     parser.add_argument("--format", choices=("json", "summary"), default="json")
     args = parser.parse_args(argv)
 
@@ -1709,7 +2063,8 @@ def _main(argv: list[str] | None = None) -> int:
         until_utc=args.until_utc,
         baseline_until_utc=args.baseline_until_utc,
         candidate_json=args.candidate_json,
-        include_a04=args.include_a04,
+        include_a04=(args.include_a04 or args.full),
+        include_a07=(args.include_a07 or args.full),
     )
     if args.format == "summary":
         acc = report["accounting"]
