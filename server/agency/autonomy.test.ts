@@ -15,7 +15,10 @@ import {factorWindows,focusEvidence,parseAction,workContext,factsForAgent} from 
 import {reviewRevisions,recordReview} from "./outcome.ts";
 import {efficiency,efficiencyAdvice} from "./efficiency.ts";
 import {historicalEvidence} from "./telegram-evidence.ts";
-import {investmentAgenda,reviewOpportunity,workAttention} from "./continuity.ts";
+import {accounting} from "./accounting.ts";
+import {fieldBatches,fieldKey,projectFields,type FieldJob} from "./field-batch.ts";
+import {evidenceAccess,sameCutoff,wakeWindow} from "./evidence-access.ts";
+import {attendStall,investmentAgenda,reviewOpportunity,workAttention} from "./continuity.ts";
 import {discoveryEvents} from "./packet.ts";
 
 const grant={enabled:true,supported:true,revision:3,updated:1};
@@ -413,6 +416,11 @@ it("keeps simultaneous closes separate across subject versions, starting times a
     wake:{kind:"price",product:"BTC",direction:"above",price:40000+i,reason:"test"}}));
   const host={tool:vi.fn(async()=>m.work.map(()=>({changed:true,hit})))};
   const ledger={save:vi.fn(),artifact:()=>"receipt"};
+  const before=structuredClone(m);
+  ledger.save.mockImplementationOnce(()=>{throw new Error("interrupted");});
+  await expect(marketWakes(ledger as never,host as never)(m,2702000)).rejects.toThrow("interrupted");
+  expect(m).toEqual(before);
+  host.tool.mockClear();
   await marketWakes(ledger as never,host as never)(m,2702000);
   expect(m.work.map(w=>w.state)).toEqual(["ready","done","ready","ready","ready"]);
   expect(m.work[0].alsoTriggered?.[0].condition?.price).toBe(40001);
@@ -608,4 +616,68 @@ it("counts waiting and unknown usage without fabricating a solved problem or sav
     m.receipts.push({kind:"model",id:work,work,status:"received",usage:{input,cachedInput,output:5}} as never);
   }
   expect(efficiency([m])).toMatchObject({net:null,reported:4,cacheReports:3,median:30,measuredWorks:1,sampleWorks:3});
+});
+
+it("retains the entire monitor span and checks origin, time, account and pool before advertising it",()=>{
+  const w=active().work[0],base={...observed(),id:"main"};
+  w.hit={product:"BTC"} as Work["hit"];
+  w.wakeScope={...base.scope,interval:180,lookback:170};
+  expect(evidenceAccess(w,base,[],[],[])).toMatchObject({supplement:{interval:180,lookback:170}});
+  const short={...observed(),origin:base.id,scope:{...w.wakeScope,lookback:12}};
+  expect(wakeWindow(w,base,short)).toBe(false);
+  w.wakeScope=short.scope;
+  expect(wakeWindow(w,base,short)).toBe(true);
+  expect(sameCutoff(base,{...short,as_of:base.as_of+1})).toBe(false);
+  expect(sameCutoff(base,{...short,scope:{...short.scope,pool:"another"}})).toBe(false);
+  expect(sameCutoff(base,{...short,origin:"another"})).toBe(false);
+  expect(sameCutoff(base,{...short,portfolio:{...short.portfolio,accounts:[]}})).toBe(false);
+  const different=structuredClone(short);
+  different.portfolio.accounts[0].id=2;
+  expect(sameCutoff(base,different)).toBe(false);
+});
+
+it("deduplicates investigations by evidence and retains the cost of a later cancelled block",()=>{
+  const m=active(),w=m.work[0];
+  Object.assign(w,{state:"blocked",question:"q",problem:"review",snapshot:"s1"});
+  m.receipts.push({at:1,id:"b",kind:"event",work:w.id,status:"blocked",action:"review"});
+  const check=attendStall(m,61000,0)!;
+  expect(check).toMatchObject({trigger:"attention",observationOnly:true});
+  check.state="done";
+  expect(attendStall(m,62000,0)).toBeUndefined();
+  w.evidence=["s2"];
+  expect(attendStall(m,63000,0)).toBeDefined();
+  w.state="cancelled";
+  for(const [n,work] of [w,w,check,check].entries())m.receipts.push({id:"m"+n,kind:"model",work:work.id,
+    at:10+n,elapsedMs:2,request:"r"+n,source:"api",action:n%2?"负责人自纠 1/2":"负责人判断",status:"received",usage:{input:20,output:n}});
+  m.receipts.push({...m.receipts.at(-1)!,id:"duplicate"});
+  const result=accounting([m],0,16);
+  expect(result).toMatchObject({works:2,blocked:1,judged:0,corrections:2,perJudgment:null,
+    overlapUnion:{requests:3,tokens:66},total:{requests:4,tokens:86},byProblem:[{id:"q",tokens:86,blocked:1}]});
+  expect(accounting([m],12,15).total.requests).toBe(3);
+  expect(accounting([m],15,16).total.requests).toBe(1);
+});
+
+it("merges only compatible frozen column reads, preserving metadata and individual coverage",async()=>{
+  const m=active(),parent=m.work[0],obs={...observed(),id:"frozen"};
+  const first={...parent,id:"c",parent:parent.id,snapshot:"key"},second={...first,id:"v"};
+  const job:FieldJob={kind:"fields",product:"BTC",fields:["c"],group:"bars",aggregate:"rows",limit:20,offset:0,order:"asc"};
+  const other={...job,fields:["v"]};
+  const key=fieldKey(m,parent,first,job);
+  expect(fieldKey(m,parent,second,other)).toBe(key);
+  for(const change of [{offset:1},{order:"desc"},{source:"other"},{sourceMode:"later"},{provider:"B"},{aggregate:"sum"}] as const)
+    expect(fieldKey(m,parent,first,{...job,...change})).not.toBe(key);
+  expect(fieldKey(m,parent,{...first,snapshot:"other"},job)).not.toBe(key);
+  expect(fieldKey(m,parent,{...first,revision:1},job)).toBeUndefined();
+  const raw={product:{id:"BTC"},as_of:obs.as_of,interval:900,snapshot:obs.id,units:{time:"UTC seconds"},
+    status:"AVAILABLE",aggregate:"rows",group:"bars",fields:["c","v"],missing:{c:0,v:0},
+    rows:[{source:"venue",t:1800,available_at:2800,close_at:2700,c:123,v:2}]};
+  const read=vi.fn(async()=>raw);
+  const batch=fieldBatches();
+  const run=(work:Work,input:FieldJob)=>batch(key,{work,job:input},read,(_,query,data)=>projectFields(data,obs,query));
+  const [price,volume]=await Promise.all([run(first,job),run(second,other)]);
+  expect(read).toHaveBeenCalledExactlyOnceWith(first,{...job,fields:["c","v"]});
+  expect(price).toEqual({...raw,fields:["c"],missing:{c:0},rows:[{source:"venue",t:1800,available_at:2800,close_at:2700,c:123}]});
+  expect(volume).toMatchObject({fields:["v"],missing:{v:0},units:raw.units});
+  expect(projectFields({...raw,missing:{c:0,v:1}},obs,job)).toBeUndefined();
+  expect(projectFields({...raw,snapshot:"future"},obs,job)).toBeUndefined();
 });

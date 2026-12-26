@@ -1,6 +1,8 @@
 import type {Mandate, Observation, Report, Work} from "../../shared/agency.ts";
 import {observationMandate, restrictionSince} from "../../shared/agency.ts";
 import {current, enqueue, receipt, topicFocus} from "./ledger.ts";
+import { createHash } from "node:crypto";
+import { diagnosisOf } from "./correction.ts";
 import {memoryStartMs} from "../memory-epoch.ts";
 
 // Only disclose counts to the intelligence lead. A group citation is not per-report endorsement.
@@ -57,18 +59,34 @@ export function attendStall(m:Mandate,now:number,startedAt:number){
   if(open.some(w=>w.stage==="repair" || w.state==="ready" || w.state==="running" ||
     w.native && ["running","accepted"].includes(w.native.status)))return;
   const last=m.views.findLast(v=>v.revision===version && !v.withdrawn && !v.scenario);
-  const failed=open.findLast(w=>!w.stage && !w.observationOnly && w.state==="blocked" && !w.event.startsWith("attention:") &&
-    m.receipts.some(r=>r.work===w.id && r.status==="blocked" && r.at>=startedAt));
+  const blocked=open.filter(w=>!w.stage && !w.observationOnly && w.state==="blocked" && !w.event.startsWith("attention:"));
   const stale=m.scan?.error && m.scan.at && (m.scan.at>=startedAt || (m.scan.retryAfter??0)-300_000>=startedAt) &&
     now-m.scan.at>=Math.max(900,profile.market.interval*2)*1000;
-  if(!failed && !stale || !failed && last?.next.kind==="none")return;
-  const ref=failed && m.receipts.findLast(r=>r.work===failed.id && r.status==="blocked");
-  if(failed && (!ref || now-ref.at<60_000 || /额度|退避|熔断中|503|quota|rate.limit/i.test(failed.problem??"")))return;
-  const key=["attention",version,failed?.question??ref?.id??"scan",failed?.topicVersion??(failed?0:m.scan!.at)].join(":");
-  if(m.work.some(w=>w.event===key))return;
+  let key:string|undefined,failed:Work|undefined,ref:string|undefined;
+  for(const w of blocked.reverse()){
+    const failure=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.status==="blocked");
+    if(!failure || failure.at<startedAt || now-failure.at<60_000 || /额度|退避|熔断中|503|quota|rate.limit/i.test(w.problem??""))continue;
+    const reason=diagnosisOf(failure);
+    if(reason && ["external","authorization","identity","upstream"].includes(reason.category))continue;
+    const evidence=[w.snapshot,w.evidence,w.attached,w.tradeListRevision,w.topicVersion,w.correctionVersion,
+      w.recall?.items.map(i=>[i.ref,i.invalid]),w.anchors,
+      m.work.filter(a=>a.parent===w.id && a.artifact).map(a=>a.artifact)];
+    const cause=reason?[reason.code,reason.field,reason.stage]:w.problem??failure.action;
+    const signature=createHash("sha256").update(JSON.stringify([cause,evidence])).digest("hex");
+    const prefix=["attention",version,w.question??w.id].join(":");
+    const event=prefix+":"+signature;
+    if(m.work.some(a=>a.event===event || a.event===["attention",version,w.question??failure.id,w.topicVersion??0].join(":")))continue;
+    key=event;failed=w;ref=failure.id;
+    break;
+  }
+  if(!key){
+    if(!stale || last?.next.kind==="none")return;
+    key=["attention",version,"scan",m.scan!.at].join(":");
+    if(m.work.some(w=>w.event===key))return;
+  }
   const work=enqueue(m,key,"Investigate the stalled mandate. Check evidence, tools and open work. Decide whether to investigate further, escalate or defer. Never repeat past actions.",
     {trigger:"attention",observationOnly:true,original:last?.id,anchors:failed?.question?[failed.question]:undefined});
-  receipt(m,work,{kind:"event",action:"原问题停滞",status:"attention",ref:ref?.id??last?.id});
+  receipt(m,work,{kind:"event",action:"原问题停滞",status:"attention",ref:ref??last?.id});
   return work;
 }
 

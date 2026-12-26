@@ -1,7 +1,8 @@
 import {assetKey} from "../../shared/investment-scope.ts";
 import type {Observation} from "../../shared/agency.ts";
 import { randomUUID, createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { digest, installMandateDatabase, MandateDatabase } from "./mandate-db.ts";
 import { join } from "node:path";
 import { z } from "zod";
 import { canRun, currentDecision, revisionPolicy, restrictionText, disciplines, sources, styles, type Attachment, type Mandate, type Profile, type Receipt, type Report, type Summary, type Work } from "../../shared/agency.ts";
@@ -138,13 +139,40 @@ export function newLedger(dataDir: string) {
   const root = join(dataDir, "mandates");
   const objects = join(root, "objects");
   const entries = new Map<string, Mandate>();
-  mkdirSync(objects, { recursive: true });
-  for (const name of readdirSync(root)) {
-    if (!name.endsWith(".json")) continue;
-    const m: Mandate = JSON.parse(readFileSync(join(root, name), "utf8"));
-    for(const k of m.knowledge)if(k.state==="pending")k.state="unconfirmed";
-    entries.set(m.id, m);
+  const databases=new Map<string,MandateDatabase>();
+  const legacy=new Map<string,{stamp:string;hash:string}>();
+  const file=(key:string,suffix:string)=>{
+    if(!/^[a-zA-Z0-9_-]+$/.test(key))throw new Error("Invalid mandate key");
+    return join(root,key+suffix);
+  };
+  const stamp=(path:string)=>{
+    const s=statSync(path,{bigint:true});
+    return [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join("/");
+  };
+  function checkSource(key:string){
+    const previous=legacy.get(key),path=file(key,".json");
+    if(previous?.stamp!==(existsSync(path)?stamp(path):undefined))
+      throw new Error("Mandate JSON changed outside this ledger. Reconcile the saved versions first.");
+    return previous?.hash??null;
   }
+  mkdirSync(objects, { recursive: true });
+  const names=readdirSync(root);
+  const ids=new Set(names.filter(n=>n.endsWith(".json") || n.endsWith(".sqlite")).map(n=>n.slice(0,n.lastIndexOf("."))));
+  for(const key of ids){
+    const path=file(key,".json"),sqlite=file(key,".sqlite");
+    const raw=existsSync(path)?readFileSync(path,"utf8"):undefined;
+    if(raw!==undefined)legacy.set(key,{stamp:stamp(path),hash:digest(raw)});
+    let m:Mandate;
+    if(existsSync(sqlite)){
+      const db=new MandateDatabase(sqlite,checkSource(key));
+      databases.set(key,db);
+      m=db.persisted();
+    }else m=JSON.parse(raw!);
+    if(m.id!==key)throw new Error("Mandate key mismatch");
+    for(const k of m.knowledge)if(k.state==="pending")k.state="unconfirmed";
+    entries.set(m.id,m);
+  }
+
   let host:HostIssues|undefined;
   const hostPath=(owner:number)=>join(dataDir,"host-repairs-"+owner+".json");
   function hostIssues(owner:number):HostIssues{
@@ -154,14 +182,31 @@ export function newLedger(dataDir: string) {
       {domain:"host",id:"repairs",owner,recent:[],work:[],receipts:[]};
     return host;
   }
-  function save(m: Mandate|HostIssues) {
+  function save(m: Mandate|HostIssues,progress?:readonly Work[]) {
     if(m.domain==="host"){
       writeFileAtomic(hostPath(m.owner),JSON.stringify(m),{mode:0o600});
       return;
     }
-    m.updated = Date.now();
-    writeFileAtomic(join(root, m.id+".json"), JSON.stringify(m), { mode: 0o600 });
-    entries.set(m.id, m);
+    if(progress?.length && (m.status!=="active" || progress.some(w=>w.state!=="waiting" || !w.wake ||
+      w.stage || w.dependency || w.dependencies?.length || w.revision!==current(m).version)))
+      throw new Error("Monitor is no longer active");
+    const updated=m.updated;
+    const db=databases.get(m.id);
+    if(!db && existsSync(file(m.id,".sqlite")))throw new Error("Mandate was migrated by another writer");
+    m.updated=Date.now();
+    try{
+      if(db){checkSource(m.id);db.save(m,progress);}
+      else if(m.domain==="investment" && (progress?.length ||
+        m.work.some(w=>w.probeRevision!==undefined || w.checkedThrough!==undefined || w.probeGap || w.hit))){
+        const db=installMandateDatabase(file(m.id,".sqlite"),m,()=>checkSource(m.id));
+        databases.set(m.id,db);
+      }else{
+        const raw=JSON.stringify(m),path=file(m.id,".json");
+        writeFileAtomic(path,raw,{mode:0o600});
+        legacy.set(m.id,{stamp:stamp(path),hash:digest(raw)});
+      }
+      entries.set(m.id,m);
+    }catch(error){m.updated=updated;throw error;}
   }
   function artifact(value: unknown) {
     const json = JSON.stringify(value);
@@ -193,7 +238,20 @@ export function newLedger(dataDir: string) {
       topics:m.topics, scan:m.scan, current: current(m), active: pending.at(-1), latest:view, latestScope,
       tasks: m.work.length, questions: m.questions.filter(q=>!q.disposition).length };
   }
-  const persisted=(key:string):Mandate=>JSON.parse(readFileSync(join(root,key+".json"),"utf8"));
-  return { all, save, summary, artifact, read, persisted, hostIssues, get: (key: string) => entries.get(key) };
+  const persisted=(key:string):Mandate=>{
+    const db=databases.get(key);
+    if(db){checkSource(key);return db.persisted();}
+    if(existsSync(file(key,".sqlite")))throw new Error("Reload the migrated mandate");
+    return JSON.parse(readFileSync(file(key,".json"),"utf8"));
+  };
+  function compatibilitySnapshot(key:string){
+    checkSource(key);
+    const db=databases.get(key);
+    if(!db)throw new Error("No committed SQLite mandate");
+    return db.compatibilitySnapshot();
+  }
+  function close(){for(const db of databases.values())db.close();}
+  return { all, save, summary, artifact, read, persisted, hostIssues, compatibilitySnapshot, close,
+    get: (key: string) => entries.get(key) };
 }
 export type Ledger = ReturnType<typeof newLedger>;

@@ -5,13 +5,15 @@ import { householdReserve } from "../life/commitments.ts";
 import type { Host, NativeRequest } from "./host.ts";
 import { current, enqueue, id, receipt, type Ledger } from "./ledger.ts";
 import { AnswerIssue, checkRefs } from "./correction.ts";
+import { memoryDirectory, resolveSource, sameCutoff, type Access } from "./evidence-access.ts";
 import { recordUsage, triggerOf } from "./efficiency.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import type { Job } from "./reasoning.ts";
+import { fieldBatches, fieldKey, projectFields, type FieldJob } from "./field-batch.ts";
 
 export const ready=(m:Mandate,w:Work)=>canRun(m,w) && w.state==="running" && current(m).version===w.revision;
 export const fingerprint=(v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
-export const shortError=(e:unknown)=>e instanceof Error && !(e instanceof SyntaxError) && /[一-龥]|^professional_/.test(e.message)
+export const shortError=(e:unknown)=>e instanceof AnswerIssue?"判断未通过校验 · "+e.code+" · "+e.field:e instanceof Error && !(e instanceof SyntaxError) && /[一-龥]|^professional_/.test(e.message)
   ?e.message.slice(0,240):"未能核对这次结果，请查看原件";
 
 export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
@@ -79,27 +81,25 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     return ledger.all().filter(a=>a.owner===m.owner && a.domain===m.domain && current(a).profile.market?.pool===pool)
       .flatMap(a=>(a.skills??[]).map(skill=>({skill,owner:a})));
   }
-  function handoff(m:Mandate,parent:Work,jobs:Job[],shown:Record<string,unknown>) {
+  function handoff(m:Mandate,parent:Work,jobs:Job[],shown:Record<string,unknown>,access?:Access) {
     if(!parent.snapshot)throw new Error("研究需要已冻结的投资输入");
     const readyJobs=jobs.map(job=>{
       const stage:Work["stage"]=job.kind==="study"?"research":job.kind;
-      if(job.kind==="memory_read" && !parent.recall?.hints?.some(h=>h.ref===job.ref) && !parent.recall?.candidates?.some(c=>c.ref===job.ref) &&
-        !parent.recall?.items.some(i=>i.ref===job.ref && i.external?.kind==="document" && !i.invalid))
-        throw new AnswerIssue("reference","请使用本工作记忆目录或原文的编号",[job.ref]);
+      if(job.kind==="memory_read"){
+        const {refs}=memoryDirectory(parent,ref=>!!memory?.visibleRef(m,ref,parent));
+        const item=parent.recall?.items.find(i=>i.ref===job.ref);
+        if(!current(m).profile.memory || !memory || memory.state()==="unavailable" || !refs.includes(job.ref) ||
+          job.next && !(item?.external?.more && item.original))
+          throw new AnswerIssue("reference","Use a visible access.memory reference. next requires the last original with more pages.",
+            [job.ref],"memory_ref","ref");
+      }
       const task=job.kind==="memory_search"?"补查记忆 "+job.query:job.kind==="memory_read"?"读取共享原文":
         job.kind==="fields"?"冻结字段 · "+job.product+" · "+job.group+" · "+job.fields.join("、"):
         "question" in job?job.question:job.kind==="evidence"?job.purpose:
         job.kind==="discover"?"查找线索 "+job.query:job.kind==="intelligence"?"查询公开情报 "+job.query:"测算组合影响";
       const refs="refs" in job?job.refs:[];
       checkRefs(refs,new Set(Object.keys(shown)));
-      let source=job.kind!=="intelligence" && "source" in job && job.source?job.source==="wake.window"?parent.wakeEvidence:m.work.find(a=>a.parent===parent.id && a.id===job.source &&
-        a.stage==="evidence" && a.state==="done")?.artifact:parent.snapshot;
-      if(!source)throw new AnswerIssue("reference","请使用已交付的补查工作编号");
-      if("sourceMode" in job && job.sourceMode==="later"){
-        const later=ledger.read<Observation>(source).later_evidence;
-        if(!job.source || !later || parent.revisit)throw new Error("原时点没有这份后到材料，请选择已完成的补查");
-        source=ledger.artifact(later);
-      }
+      const source=resolveSource(m,parent,job,ledger,access);
       let originalCode:string|undefined;
       if(job.kind==="program"){
         if(!!job.code===!!job.fromMethod)throw new AnswerIssue("format","请提供 code 或已读方法的 fromMethod，二选一");
@@ -323,6 +323,38 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     }
   }
 
+  const batch=fieldBatches();
+  async function fields(m:Mandate,parent:Work,w:Work,job:FieldJob){
+    const key=fieldKey(m,parent,w,job);
+    let frozen:Observation|undefined;
+    const read=(item:Work,query:FieldJob)=>{
+      if(!ready(m,item) || parent.state!=="waiting")throw new Error("委托已更新");
+      return tool(m,item,"fields",query,item.snapshot);
+    };
+    const project=(item:Work,query:FieldJob,raw:unknown,source:Work)=>{
+      if(!ready(m,item) || parent.state!=="waiting")return;
+      const result=projectFields(raw,frozen??=ledger.read<Observation>(item.snapshot!),query);
+      if(!result)return;
+      const hash=fingerprint(raw);
+      const original=m.receipts.findLast(r=>r.work===source.id && r.kind==="tool" && r.action==="fields" && r.result===hash);
+      if(!original)return;
+      receipt(m,item,{kind:"tool",action:"fields",status:"projected",ref:original.id,
+        input:ledger.artifact({...query,snapshot:item.snapshot}),result:ledger.artifact(result)});
+      return result;
+    };
+    if(key){
+      for(const prior of m.work){
+        if(prior.parent!==parent.id || prior.stage!=="fields" || prior.state!=="done" || !prior.artifact ||
+          prior.inputs?.kind!=="fields" || prior.snapshot!==w.snapshot)continue;
+        const old=prior.inputs as FieldJob;
+        if(!job.fields.every(k=>old.fields.includes(k)) || fieldKey(m,parent,prior,old)!==key)continue;
+        const result=project(w,job,ledger.read(prior.artifact),prior);
+        if(result)return result;
+      }
+    }
+    return batch(key,{work:w,job},read,project);
+  }
+
   async function run(m:Mandate,w:Work) {
     const parent=m.work.find(row=>row.id===w.parent);
     if(!parent || parent.state!=="waiting"){w.state="cancelled";return;}
@@ -334,14 +366,15 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       w.artifact=ledger.artifact(await memory.supplement(m,parent,job));
     }
     else if(job.kind==="intelligence")await intelligence(m,w,parent,job);
-    else if(job.kind==="fields")w.artifact=ledger.artifact(await tool(m,w,"fields",job,w.snapshot));
+    else if(job.kind==="fields")w.artifact=ledger.artifact(await fields(m,parent,w,job));
     else if(job.kind==="measure")w.artifact=ledger.artifact(await assess(m,w,job.targets,job.expiresAt));
     else if(job.kind==="study" || job.kind==="skill" || job.kind==="program")await calculation(m,w,parent,job);
     else {
       const obs=ledger.read<Observation>(w.snapshot!);
       if(job.kind==="evidence"){
         const evidence=await tool<Observation>(m,w,"evidence",{...job,as_of:obs.as_of},w.snapshot);
-        if(evidence.as_of!==obs.as_of)throw new Error("补查截止时点不一致，未用于判断");
+        if(!sameCutoff(obs,evidence))throw new AnswerIssue("reference","The supplement does not match the frozen scope.",
+          [],"revoked","source");
         w.artifact=ledger.artifact(evidence);
         if(ready(m,w) && parent.state==="waiting" && !parent.evidence?.includes(w.artifact))(parent.evidence??=[]).push(w.artifact);
       } else {

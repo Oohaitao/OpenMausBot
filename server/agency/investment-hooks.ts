@@ -45,7 +45,7 @@ export function createInvestmentHooks(deps: {
     canMutateInvestmentPortfolio,
     shouldSkipIdleScan,
     evaluateMonitorGuardrail,
-    async marketScout(evidence) {
+    async marketScout(evidence, infer) {
       const availableModels = deps.host.models();
       let pick: { instanceId: string; model: string } | undefined;
       for (const preferred of LIGHTWEIGHT_SCOUT_MODELS) {
@@ -83,7 +83,7 @@ export function createInvestmentHooks(deps: {
       }
       const { system, user } = buildMarketScoutPrompt(evidence);
       const receipt = "scout:" + Date.now();
-      const response = await deps.host.infer(
+      const response = await (infer ?? deps.host.infer.bind(deps.host))(
         caller,
         pick,
         {

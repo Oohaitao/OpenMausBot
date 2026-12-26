@@ -7,16 +7,21 @@ import type {ProfessionalInferenceInput} from "../professional-task.ts";
 import {newLedger} from "./ledger.ts";
 import type {Host} from "./host.ts";
 import {knowledgeBase} from "./knowledge.ts";
-import {collaboratorsFor,conversation,departmentMember,packets,packetSnapshot} from "./packet.ts";
+import {collaboratorsFor,compactFields,conversation,departmentMember,packets,packetSnapshot} from "./packet.ts";
 import {fingerprint,researchJobs} from "./research-jobs.ts";
 import {checkMonitors,quietScan} from "./runner.ts";
-import {instructions,investmentGuide,jobSchema,lifeGuide,parseAction,researchTools,styleGuide,workContext} from "./reasoning.ts";
+import {AnswerIssue,conflictingExample,diagnose} from "./correction.ts";
+import {checkAccess,readDirectory} from "./evidence-access.ts";
+import {instructions,investmentGuide,jobSchema,lifeGuide,modelAction,parseAction,researchTools,styleGuide,workContext} from "./reasoning.ts";
 
 it("keeps the full standing guidance under 4.5 KB and all tool schemas English",()=>{
   const guide=instructions+investmentGuide+Object.values(styleGuide).join("");
   expect(Buffer.byteLength(guide)).toBeLessThanOrEqual(4500);
   expect(guide+lifeGuide+JSON.stringify(researchTools)).toMatch(/^[\x20-\x7E\n]+$/);
   expect(guide).toContain("Simplified Chinese");
+  expect(guide).not.toMatch(/deliver|wake\.window/);
+  expect(lifeGuide).toContain('"action":"deliver"');
+  expect(parseAction(investmentGuide.split("\n")[1],"investment")).toMatchObject({kind:"report",action:"wait"});
   expect(researchTools.map(t=>t.name).sort()).toEqual([
     "cli","delegate","discover","evidence","fields","intelligence","measure","memory_read","memory_search","program","skill","study"]);
   for(const tool of researchTools){
@@ -55,6 +60,16 @@ it("preserves the exact prefix and ordered tool IDs through restart, and resets 
     expect(JSON.parse(second.at(-1)!.content)).toEqual({delta:true,now:"second",observedAt:1,shown:{volume:3}});
     expect(packetSnapshot(second)).toMatchObject({now:"second",shown:{price:2,volume:3},results:[{ref:"one"},{ref:"two"}]});
     expect(conversation(ledger,m,w,"guide",next,"v2")).toHaveLength(2);
+    expect(conversation(ledger,m,w,"guide",{...next,available:[]},"v1")).toHaveLength(2);
+    const memory={reportRefs:["doc"],hints:[{ref:"doc",text:"evidence ".repeat(40)}],used:12,notice:"old"};
+    const withMemory={...firstData,memory};
+    const prior=conversation(ledger,m,w,"guide",withMemory,"v2");
+    m.receipts[0].input=ledger.artifact({messages:prior});
+    const delta=conversation(ledger,m,w,"guide",{...next,memory:{...memory,used:15,notice:undefined}},"v1");
+    expect(JSON.parse(delta.at(-1)!.content).memoryDelta).toEqual({set:{used:15},clear:["notice"]});
+    expect(packetSnapshot(delta).memory).toEqual({reportRefs:["doc"],hints:memory.hints,used:15});
+    expect(conversation(ledger,m,w,"guide",{...next,memory:{reportRefs:[]}},"v1")).toHaveLength(2);
+    m.receipts[0].input=ledger.artifact({messages:first});
     expect(conversation(ledger,m,w,"updated soul",next,"v1")).toHaveLength(2);
     const more=conversation(ledger,m,w,"guide",{...next,available:["one","file","two"]},"v1");
     expect(JSON.parse(more.at(-1)!.content)).toMatchObject({moreAvailable:["one","two"]});
@@ -103,7 +118,10 @@ it("keeps ordinary patrols light, preserves owner limits and opens research on a
     const kb=knowledgeBase(ledger,client as never,host);
     const packet=packets(ledger,host,kb,researchJobs(ledger,host,kb));
     await packet.ask(m,w,obs);
-    expect(inputs[0].tools?.map(t=>t.name)).toEqual(["evidence","fields","intelligence","memory_search","memory_read"]);
+    expect(inputs[0].tools?.map(t=>t.name)).toEqual(["evidence","fields","intelligence","memory_search"]);
+    const fields=inputs[0].tools?.find(t=>t.name==="fields");
+    expect(fields?.parameters).not.toHaveProperty("properties.source");
+    expect(JSON.parse(inputs[0].messages[1].content).access).toEqual({read:"available"});
     expect(inputs[0].messages[0].content).toContain("Role definition.");
     const {monitors,available}=JSON.parse(inputs[0].messages[1].content);
     expect(monitors).toHaveLength(8);
@@ -131,7 +149,9 @@ it("allows triage only for the scan's own prompt with current, complete market d
   const gate=vi.fn(()=>({skip:true,reason:"no material changes",deltas:{priceMovePct:0.1}}));
   const hooks={shouldSkipIdleScan:gate};
   expect(await quietScan(book,work,obs,{})).toBeUndefined();
-  expect(await quietScan(book,work,obs,hooks)).toMatchObject({kind:"idle"});
+  const trace={record:vi.fn(),infer:vi.fn()};
+  expect(await quietScan(book,work,obs,hooks,trace)).toMatchObject({kind:"idle"});
+  expect(trace.record).toHaveBeenCalledWith({outcome:"idle",reason:"deterministic"});
   expect(gate).toHaveBeenCalledWith(expect.objectContaining({currentPrice:100.1,priorPrice:100,takerBuyRatio:0.51}));
   for(const changed of [{trigger:"condition" as const},{question:"owner"},{scanEvents:[{kind:"news"}] as Work["scanEvents"]}])
     expect(await quietScan(book,{...work,...changed},obs,hooks)).toBeUndefined();
@@ -146,7 +166,8 @@ it("allows triage only for the scan's own prompt with current, complete market d
   expect(await quietScan(book,work,obs,{marketScout:scout})).toBeUndefined();
   expect(await quietScan(book,work,obs,{marketScout:async()=>{throw Error("offline");}})).toBeUndefined();
   book.questions.push({id:"due",event:"outcome:prior",view:"prior",text:"Check against evidence",at:1});
-  expect(await quietScan(book,work,obs,hooks)).toBeUndefined();
+  expect(await quietScan(book,work,obs,hooks,trace)).toBeUndefined();
+  expect(trace.record).toHaveBeenLastCalledWith({outcome:"bypass",reason:"due_review"});
   expect(gate).toHaveBeenCalledOnce();
 });
 
@@ -163,4 +184,41 @@ it("checks replacement and new thresholds together before changing any active mo
   expect(()=>checkMonitors(book,work,action,obs,{evaluateMonitorGuardrail:guard})).toThrow("Too close");
   expect(guard.mock.calls.map(([arg])=>arg.existingThresholds)).toEqual([[],[101]]);
   expect(book.work[1].wake?.price).toBe(100);
+});
+
+it("requires the investment protocol without inferring an action or changing life reports",()=>{
+  const input={kind:"report",action:"wait",claim:"观察",next:{kind:"scan",reason:"Watch flow"}};
+  const submit=(overrides:object)=>modelAction({text:JSON.stringify({...input,...overrides})},"investment");
+  for(const action of ["wait","hold","propose","unresolved"])expect(submit({action})).toMatchObject({action});
+  for(const [overrides,code] of [
+    [{kind:"decision"},"report_kind"],[{action:"deliver"},"report_action"],[{action:"learn"},"report_action"],
+    [{next:{...input.next,monitors:[]}},"monitor_shape"],[{next:{...input.next,interval:180}},"scan_shape"],
+  ] as const)expect(()=>submit(overrides)).toThrow(expect.objectContaining({code}));
+  const text=JSON.stringify({...input,action:"deliver"});
+  expect(modelAction({text})).toMatchObject({action:"deliver"});
+  const failure=diagnose(new AnswerIssue("format","Invalid action",[],"report_action","action"),"parse","r");
+  expect(failure).toMatchObject({category:"protocol",stage:"parse",field:"action",original:"r"});
+  expect(conflictingExample(instructions+investmentGuide,{text},failure)).toBe(false);
+  expect(conflictingExample('Guide\n{"kind":"report","action":"deliver","claim":"owner summary"}',{text},failure)).toBe(true);
+  expect(diagnose(new Error("unknown"),"execution").category).toBe("external");
+});
+
+it("keeps directory, memory, later and field source keys separate",()=>{
+  const access={read:"available" as const,memory:["doc"],sources:["extra"]};
+  const fields=jobSchema.parse({kind:"fields",group:"bars",fields:["c"],product:"BTC",source:"extra"});
+  expect(()=>checkAccess(fields,access)).not.toThrow();
+  expect(()=>checkAccess({...fields,source:"wake.window"} as typeof fields,access)).toThrow(/snapshot/);
+  expect(()=>checkAccess({...fields,sourceMode:"later"} as typeof fields,access)).toThrow(/later/);
+  expect(()=>checkAccess({kind:"memory_read",ref:"q"},access)).toThrow(/access.memory/);
+  expect(()=>readDirectory(["file","q"],["file"])).toThrow(/available/);
+  expect(readDirectory(["file","file"],["file"])).toEqual(["file"]);
+});
+
+it("packs repeated field rows losslessly without inventing values for sparse columns",()=>{
+  const rows=Array.from({length:20},(_,i)=>({source:"venue",unit:"USD",available_at:i+1,close_at:i,price:i===5?null:i*3}));
+  const packed=compactFields({rows}).rows as {columns:string[];constants:object;values:unknown[][]};
+  expect(JSON.stringify(packed).length).toBeLessThan(JSON.stringify(rows).length);
+  expect(packed.values.map(row=>({...packed.constants,...Object.fromEntries(packed.columns.map((key,i)=>[key,row[i]]))}))).toEqual(rows);
+  const sparse={rows:[...rows,{source:"other"}]};
+  expect(compactFields(sparse)).toBe(sparse);
 });
