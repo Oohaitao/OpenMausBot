@@ -81,9 +81,11 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     return ledger.all().filter(a=>a.owner===m.owner && a.domain===m.domain && current(a).profile.market?.pool===pool)
       .flatMap(a=>(a.skills??[]).map(skill=>({skill,owner:a})));
   }
-  function handoff(m:Mandate,parent:Work,jobs:Job[],shown:Record<string,unknown>,access?:Access) {
+  function handoff(m:Mandate,parent:Work,jobs:Job[],shown:Record<string,unknown>,access?:Access,available:readonly string[]=[]) {
     if(!parent.snapshot)throw new Error("研究需要已冻结的投资输入");
-    const readyJobs=jobs.map(job=>{
+    const known=new Set(Object.keys(shown));
+    const readyJobs=jobs.map((job,index)=>{
+      const path=jobs.length===1?"":"jobs["+index+"].";
       const stage:Work["stage"]=job.kind==="study"?"research":job.kind;
       if(job.kind==="memory_read"){
         const {refs}=memoryDirectory(parent,ref=>!!memory?.visibleRef(m,ref,parent));
@@ -91,14 +93,14 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
         if(!current(m).profile.memory || !memory || memory.state()==="unavailable" || !refs.includes(job.ref) ||
           job.next && !(item?.external?.more && item.original))
           throw new AnswerIssue("reference","Use a visible access.memory reference. next requires the last original with more pages.",
-            [job.ref],"memory_ref","ref");
+            [job.ref],"memory_ref",path+"ref");
       }
       const task=job.kind==="memory_search"?"补查记忆 "+job.query:job.kind==="memory_read"?"读取共享原文":
         job.kind==="fields"?"冻结字段 · "+job.product+" · "+job.group+" · "+job.fields.join("、"):
         "question" in job?job.question:job.kind==="evidence"?job.purpose:
         job.kind==="discover"?"查找线索 "+job.query:job.kind==="intelligence"?"查询公开情报 "+job.query:"测算组合影响";
       const refs="refs" in job?job.refs:[];
-      checkRefs(refs,new Set(Object.keys(shown)));
+      checkRefs(refs,known,path+"refs",available,access?.memory);
       const source=resolveSource(m,parent,job,ledger,access);
       let originalCode:string|undefined;
       if(job.kind==="program"){
@@ -111,7 +113,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
             m.views.some(v=>v.work===origin.parent && v.withdrawn) ||
             sample.codeHash!==createHash("sha256").update(sample.code).digest("hex") ||
             ledger.read<{code_hash:string}>(origin.artifact).code_hash!==sample.codeHash)
-            throw new AnswerIssue("reference","请先 read 方法原件并核对脚本版本",[ref]);
+            throw new AnswerIssue("reference","Read the original method and check the version before reusing it.",[ref],"unread_original",path+"fromMethod");
           originalCode=sample.code;
         }
       }

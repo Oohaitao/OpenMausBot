@@ -108,6 +108,9 @@ export type Action = z.infer<typeof actions>;
 function schemaIssue(error:z.ZodError, tool=false) {
   const first=error.issues[0];
   const field=first.path.join(".") || (tool?"arguments":"kind");
+  if(first.path[0]==="uses" && first.path[2]==="reason")
+    return new AnswerIssue("format","Supply a reason for this use. Explain how material memories affected your judgment.",[],
+      "action_schema","uses["+String(first.path[1])+"].reason");
   const detail=error.issues.slice(0,3).map(i=>(i.path.join(".")||field)+" "+i.message).join("; ");
   return new AnswerIssue("format",detail.slice(0,300),[],tool?"tool_arguments":"action_schema",field);
 }
@@ -438,7 +441,7 @@ Final judgment: kind=${reportKind}, action=${actionChoices}. Give thesis, claim 
 Plan a concrete question or topic to unlock research. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?}]. Update by id. Investigate repeated uncertainty. Read history and methods. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
 Ongoing waits need next. scan has only kind and reason. Alternatives: bar, price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input or time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio, taker_buy_ratio, oi_change_pct, funding_pct. Operators gt|gte|lt|lte. Other intervals require same-cutoff evidence in seconds. Optional top-level monitors:[{topic,condition,id?}] or [{id,cancel:true}]. Check active monitors and cooldown. deadline is not a hit. reviewBars sets feedback.
 Address trigger.news separately with timing and impact. Adopt or reject signal trigger with window and counterevidence. Verify venue, source, gaps, units, UTC availability. taker_buy_ratio is 0..1. OI cannot identify intent. Read series by constants, columns and values. Deferred counts require read. Use later evidence separately. Stress is not realized cost.
-Explain adoption or rejection of material memories. Distinguish authors. Read reviewResult.readBeforeAssessment first if set. Review original decisions via assessments:[{ref,result:supported|refuted|inconclusive,reason,refs,lesson?}] with independent results. Market moves are not fills. Own evidence may justify experience:{before,after,boundary,invalidIf,refs,supersedes?}. For explicit owner guidance only when privateCorrection, use ownerCorrection:{quote,lesson,replaces?}. Use finding for bounded lessons.
+For memory use an exact memory.reportRefs key, adopt or reject with a reason. Omit background memories. Never cite a nested ID. Distinguish authors. Read reviewResult.readBeforeAssessment first if set. Review original decisions via assessments:[{ref,result:supported|refuted|inconclusive,reason,refs,lesson?}] with independent results. Market moves are not fills. Own evidence may justify experience:{before,after,boundary,invalidIf,refs,supersedes?}. For explicit owner guidance only when privateCorrection, use ownerCorrection:{quote,lesson,replaces?}. Use finding for bounded lessons.
 For evidenced system faults use {"kind":"repair","problem":"...","impact":"...","scope":"...","interruption":"...","refs":[],"service":"...","check":{"source":"...","field":"..."}}. Exclude quota or missing inputs.`;
 
 export const lifeGuide = `

@@ -50,8 +50,10 @@ export function evidenceAccess(w:Work,obs:Observation,refs:string[],sources:stri
 
 export function readDirectory(refs:string[],available:string[]){
   const unique=[...new Set(refs)];
-  if(!unique.length || unique.some(k=>!available.includes(k)))
-    throw new AnswerIssue("reference","read accepts only keys from available. For memory use access.memory.",unique,"directory_ref","refs");
+  const index=refs.findIndex(k=>!available.includes(k));
+  if(!unique.length || index>=0)
+    throw new AnswerIssue("reference","Use read with exact keys from available. Use memory_read only with access.memory.",
+      index<0?[]:[refs[index]],"directory_ref",index<0?"refs":"refs["+index+"]");
   return unique;
 }
 

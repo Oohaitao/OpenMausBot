@@ -16,6 +16,7 @@ import { collaboratorsFor,departmentMember,packets,type DepartmentHooks } from "
 import { createInferenceBreaker, InferenceBreakerError, type InferenceBreaker } from "./inference-breaker.ts";
 import { fingerprint, ready, researchJobs, shortError } from "./research-jobs.ts";
 import { AnswerIssue, checkRefs, conflictingExample, diagnose, queueCorrection, type FailureStage } from "./correction.ts";
+import { checkReportReferences } from "./references.ts";
 import { readDirectory, sameCutoff } from "./evidence-access.ts";
 import { executeProposal, formalWork, liveReceipts } from "./live.ts";
 import { marketWakes } from "./market-wakes.ts";
@@ -140,31 +141,20 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
   }
 
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>,
-    enter:(stage:FailureStage)=>void,applicationQuestion?:string) {
+    enter:(stage:FailureStage)=>void,directory:string[],memoryRefs?:string[],applicationQuestion?:string) {
     const action=decision.action;
-    checkRefs(decision.uses.map(item=>item.ref),known);
-    for(const u of decision.uses)if((w.experienceRefs?.includes(u.ref) || w.recall?.items.some(i=>i.ref===u.ref)) && (u.use==="cite" || !u.reason.trim()))
-      throw new AnswerIssue("reference","请说明影响判断的记忆为何采纳或拒绝，纯背景无需列出",[u.ref]);
+    checkReportReferences(m,w,decision,known,directory,memoryRefs);
     if(w.scanEvents?.some(e=>e.kind==="signal" && e.trigger_value?.wake) &&
       !decision.uses.some(u=>u.ref==="trigger" && u.use!=="cite" && u.reason.trim()))
-      throw new AnswerIssue("reference","请在 uses 中对 trigger 明确采纳或拒绝，并说明触发窗口与反证",["trigger"]);
+      throw new AnswerIssue("reference","Adopt or reject trigger in uses. Explain its window and counterevidence.",["trigger"],"trigger_evidence","uses");
     if(known.has("trigger.news") && w.scanEvents?.some(e=>e.kind==="news" && e.source==="情报负责人") &&
       !decision.uses.some(u=>u.ref==="trigger.news" && u.reason.trim()))
-      throw new AnswerIssue("reference","请单列 trigger.news，说明哪项情报影响了判断或仅作背景。行情和历史信号另列依据",["trigger.news"]);
+      throw new AnswerIssue("reference","Address trigger.news separately in uses. Explain its impact or why it is background.",["trigger.news"],"trigger_evidence","uses");
     // A one-off observation can conclude "wait" without subscribing the owner.
     if(!w.once && !w.revisit && !w.scenario && decision.next.kind==="none" && ["wait","unresolved"].includes(action))
       throw new AnswerIssue("format","等待时需要下次核查条件");
-    for(const a of decision.assessments??[]){
-      checkRefs([a.ref,...a.refs],known);
-      const ref=m.questions.find(q=>q.id===a.ref)?.view??a.ref;
-      const prior=m.views.find(v=>v.id===ref && !v.withdrawn && !v.scenario);
-      if(!prior || !prior.outcome && !prior.corrections && !prior.signalReview ||
-          a.result!=="inconclusive" && (prior.outcome?.status!=="MARKET_ONLY" && prior.signalReview?.status!=="observed" ||
-          !a.refs.some(r=>r!==a.ref && r!==ref)))
-        throw new AnswerIssue("reference","复盘需引用已读的到期判断及独立结果，缺口请标 inconclusive",[a.ref]);
-    }
     const retired=decision.retireSkills?.map(item=>{
-      checkRefs(item.refs,known);
+      checkRefs(item.refs,known,"retireSkills.refs",directory,memoryRefs);
       const entry=jobs.skills(m).find(({skill:s})=>s.name===item.name && s.version===item.version && s.status==="available");
       if(!entry || !obs || w.revisit || w.scenario || !current(m).profile.memory)
         throw new AnswerIssue("reference","只能暂停已登记并可用的当前研究技能");
@@ -178,7 +168,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         throw new AnswerIssue("plan","Only the authorized investment lead can propose targets or change monitors.",[],"denied","agent");
     }
     if(obs && !w.once && !w.revisit && !w.scenario)checkMonitors(m,w,decision,obs,hooks);
-    const applyPlan=preparePlan(m,w,decision,known,obs);
+    const applyPlan=preparePlan(m,w,decision,known,obs,directory,memoryRefs);
     const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)).filter(o=>obs && sameCutoff(obs,o)),applyPlan.bindings);
     const view:Report={
       id:id(),previous:latest(m)?.id,reviewed:w.original,scenario:w.scenario,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
@@ -409,18 +399,19 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         const required=review?.readBeforeAssessment;
         if(required){
           const view=m.questions.find(q=>q.id===required)?.view;
-          if(action.assessments?.some(a=>a.ref===required || a.ref===view))
-            throw new AnswerIssue("reference","Read the original decision before assessing its outcome.",[required]);
+          const index=action.assessments?.findIndex(a=>a.ref===required || a.ref===view)??-1;
+          if(index>=0)throw new AnswerIssue("reference","Read the original decision before assessing its outcome.",
+            [required],"review_original","assessments["+index+"].ref");
         }
         stage="plan";
-        await finish(m,w,action,obs,known,value=>{stage=value;},review?.application?review.question:undefined);
+        await finish(m,w,action,obs,known,value=>{stage=value;},directory,access?.memory,review?.application?review.question:undefined);
         delete w.savedReport;
       } else if(action.kind==="repair") {
         if(!allowRepair)throw new Error("本次范围不支持正式修复");
-        checkRefs(action.refs,known);
+        checkRefs(action.refs,known,"refs",available,access?.memory);
         repair.request(m,w,action);
       } else if(action.kind==="plan") {
-        preparePlan(m,w,action,known,obs)();
+        preparePlan(m,w,action,known,obs,available,access?.memory)();
         receipt(m,w,{kind:"event",action:"计划变更",status:"recorded",ref:fingerprint(action),result:answer});
         w.state="ready";
       } else {
@@ -430,7 +421,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
           if(requested.some(j=>j.kind==="delegate" && !allowed.some(a=>a.id===j.agent)))
             throw new AnswerIssue("reference","Choose a reachable collaborator.");
         }
-        jobs.handoff(m,w,requested,shown,access);
+        jobs.handoff(m,w,requested,shown,access,available);
       }
     } catch(error) {
       if(ready(m,w)) {

@@ -842,7 +842,12 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           delete shown[ref];
       }
     }
-    for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w))delete shown[k.ref];
+    const invisible=new Set<string>();
+    for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w)){
+      invisible.add(k.ref);
+      delete shown[k.ref];
+    }
+    const available=packet.available.filter(key=>!invisible.has(key));
     if(w.correctionVersion && w.correctionVersion!==host.experiences?.correctionVersion?.(current(m).profile.agent))
       throw new AnswerIssue("reference","Owner corrections changed.",[],"revoked","memory");
     if(w.feedbackRef && Object.hasOwn(shown,w.feedbackRef)){
@@ -863,7 +868,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       const hash=fingerprint(action);
       if(last?.ref===hash)throw new AnswerIssue("repeat","计划没有新增信息，请处理未决问题或给出判断");
     }
-    return {action,shown,available:packet.available,access:packet.access,allowRepair:packet.capabilities?.repair,answer:row.result};
+    return {action,shown,available,access:packet.access,allowRepair:packet.capabilities?.repair,answer:row.result};
   }
   return {ask,recover};
 }

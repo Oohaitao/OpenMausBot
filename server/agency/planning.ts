@@ -67,14 +67,14 @@ export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unk
 
 // Validate the whole change set first. An unrelated pending question is never
 // implicitly answered just because the model saw it in the same context.
-export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation) {
+export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation,available:readonly string[]=[],memory:readonly string[]=[]) {
   const changes=new Map<string,Question>(), additions:Question[]=[], topics:ResearchTopic[]=[];
   const bindings=new Map<string,string>();
   const historical=w.scenario || w.revisit || w.once;
-  for(const row of plan.changes) {
+  for(const [index,row] of plan.changes.entries()) {
     const q=m.questions.find(item=>item.id===row.question_id && !item.disposition);
     if(!q || !known.has(q.id) || (historical && q.id!==w.question))throw new AnswerIssue("plan","Use pending.id in changes. Set topic status only in topics.",[],"plan","changes.question_id");
-    checkRefs(row.refs,known);
+    checkRefs(row.refs,known,"changes["+index+"].refs",available,memory);
     if(row.state==="merged" && (historical || !row.into || !known.has(row.into) || row.into===q.id || !m.questions.some(item=>item.id===row.into && !item.disposition)
         || plan.changes.some(item=>item.question_id===row.into && item.state==="merged")))throw new AnswerIssue("plan","Specify an open target question for the merge.",[],"plan","changes.into");
     const closed=["answered","abandoned","merged"].includes(row.state);
@@ -90,7 +90,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
     const texts=plan.kind==="plan"?plan.questions:plan.followup?[plan.followup]:[];
     for(const text of texts)if(![...m.questions,...additions].some(q=>!q.disposition && q.text.trim()===text.trim()))
       additions.push({id:id(),event:"plan:"+w.id,at:Date.now(),text,state:"investigating"});
-    for(const item of plan.topics) {
+    for(const [index,item] of plan.topics.entries()) {
       const asset=item.asset.trim().toUpperCase();
       if(!/^(CRYPTO|US_EQUITY)\/[^/\s]+$/.test(asset))throw new AnswerIssue("format","Use MARKET/BASE such as CRYPTO/BTC or US_EQUITY/NVDA.",[],"action_schema","topics.asset");
       const old=m.topics?.find(t=>item.id?t.id===item.id:t.asset===asset && t.question===item.question);
@@ -102,7 +102,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if((!old && (restricted || outside)) ||
         (restricted || outside) && !["paused","closed"].includes(item.status))throw new Error("新增研究课题超出本人指定范围");
       if(old && old.asset!==asset)throw new Error("修改研究对象请单独立项");
-      checkRefs(item.refs,known);
+      checkRefs(item.refs,known,"topics["+index+"].refs",available,memory);
       const now=Date.now();
       const {key,reviewAt,...fields}=item;
       if(key && (bindings.has(key) || m.topics?.some(t=>t.id===key)))throw new AnswerIssue("plan","Choose a unique key for each new topic.",[],"plan","topics.key");

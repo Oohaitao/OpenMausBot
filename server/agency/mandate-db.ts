@@ -30,6 +30,44 @@ function decode<T>(rows:Part[],count:number){
   });
 }
 
+function decodeCommitted(db:DatabaseSync,head:Head){
+  if(db.prepare("PRAGMA user_version").get()?.user_version!==1)throw new Error("Unsupported mandate database");
+  const fields=db.prepare("SELECT name,value FROM state").all();
+  const mandate=Object.fromEntries(fields.map(f=>[String(f.name),JSON.parse(String(f.value))])) as Mandate;
+  mandate.updated=head.updated;
+  mandate.work=decode<Work>(db.prepare("SELECT pos,value FROM work ORDER BY pos").all() as Part[],head.works);
+  const cursors=db.prepare("SELECT pos,value FROM cursor").all();
+  if(cursors.length!==head.cursors)throw new Error("Monitor cursor count mismatch");
+  for(const row of cursors){
+    const w=mandate.work[Number(row.pos)];
+    const values=JSON.parse(String(row.value));
+    if(!w || Object.keys(values).some(k=>!["probeRevision","checkedThrough","probeGap"].includes(k)))
+      throw new Error("Invalid monitor cursor");
+    Object.assign(w,values);
+  }
+  const receipts=db.prepare(`
+    SELECT r.pos,r.value FROM receipt r JOIN
+      (SELECT pos,max(version) AS version FROM receipt WHERE version<=? GROUP BY pos) v USING(pos,version)
+    ORDER BY r.pos
+  `).all(head.version) as Part[];
+  mandate.receipts=decode(receipts,head.receipts);
+  if(mandate.id!==head.id || mandate.revisions.at(-1)?.version!==head.revision)throw new Error("Ledger revision mismatch");
+  return {head,mandate};
+}
+
+export function readCommittedMandate(file:string){
+  const db=new DatabaseSync(file,{readOnly:true});
+  try{
+    db.exec("PRAGMA query_only=ON; BEGIN");
+    const head=db.prepare("SELECT * FROM head WHERE singleton=1").get() as Head|undefined;
+    if(!head)throw new Error("Missing committed mandate");
+    return decodeCommitted(db,head);
+  }finally{
+    if(db.isTransaction)db.exec("ROLLBACK");
+    db.close();
+  }
+}
+
 export class MandateDatabase {
   private readonly db:DatabaseSync;
   private head?:Head;
@@ -91,29 +129,7 @@ export class MandateDatabase {
 
   private read(){
     return this.transaction(false,()=>{
-      if(this.db.prepare("PRAGMA user_version").get()?.user_version!==1)throw new Error("Unsupported mandate database");
-      const head=this.current();
-      const fields=this.db.prepare("SELECT name,value FROM state").all();
-      const mandate=Object.fromEntries(fields.map(f=>[String(f.name),JSON.parse(String(f.value))])) as Mandate;
-      mandate.updated=head.updated;
-      mandate.work=decode<Work>(this.db.prepare("SELECT pos,value FROM work ORDER BY pos").all() as Part[],head.works);
-      const cursors=this.db.prepare("SELECT pos,value FROM cursor").all();
-      if(cursors.length!==head.cursors)throw new Error("Monitor cursor count mismatch");
-      for(const row of cursors){
-        const w=mandate.work[Number(row.pos)];
-        const values=JSON.parse(String(row.value));
-        if(!w || Object.keys(values).some(k=>!["probeRevision","checkedThrough","probeGap"].includes(k)))
-          throw new Error("Invalid monitor cursor");
-        Object.assign(w,values);
-      }
-      const receipts=this.db.prepare(`
-        SELECT r.pos,r.value FROM receipt r JOIN
-          (SELECT pos,max(version) AS version FROM receipt GROUP BY pos) v USING(pos,version)
-        ORDER BY r.pos
-      `).all() as Part[];
-      mandate.receipts=decode(receipts,head.receipts);
-      if(mandate.id!==head.id || mandate.revisions.at(-1)?.version!==head.revision)throw new Error("Ledger revision mismatch");
-      return {head,mandate};
+      return decodeCommitted(this.db,this.current());
     });
   }
 

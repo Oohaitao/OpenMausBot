@@ -67,7 +67,7 @@ export function attendStall(m:Mandate,now:number,startedAt:number){
     const failure=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.status==="blocked");
     if(!failure || failure.at<startedAt || now-failure.at<60_000 || /额度|退避|熔断中|503|quota|rate.limit/i.test(w.problem??""))continue;
     const reason=diagnosisOf(failure);
-    if(reason && ["external","authorization","identity","upstream"].includes(reason.category))continue;
+    if(reason && (reason.repeated || ["external","authorization","identity","upstream"].includes(reason.category)))continue;
     const evidence=[w.snapshot,w.evidence,w.attached,w.tradeListRevision,w.topicVersion,w.correctionVersion,
       w.recall?.items.map(i=>[i.ref,i.invalid]),w.anchors,
       m.work.filter(a=>a.parent===w.id && a.artifact).map(a=>a.artifact)];

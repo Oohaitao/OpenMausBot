@@ -1,10 +1,13 @@
 import type { Mandate, Receipt, Work } from "../../shared/agency.ts";
+import { createHash } from "node:crypto";
 import { receipt, type Ledger } from "./ledger.ts";
 
 type IssueKind="format"|"reference"|"plan"|"repeat";
 const categories={
   format:"protocol", invalid_json:"protocol", action_schema:"protocol", tool_arguments:"protocol",
   report_kind:"protocol", report_action:"protocol", monitor_shape:"protocol", scan_shape:"protocol",
+  unknown_ref:"reference", unread_original:"reference", memory_stance:"reference", memory_reason:"reference",
+  review_original:"reference", review_target:"reference", review_result:"reference", trigger_evidence:"reference",
   reference:"reference", directory_ref:"reference", memory_ref:"reference", evidence_source:"reference",
   later_source:"reference", unavailable_period:"reference", plan:"planning", repeat:"planning",
   monitor_policy:"monitor", monitor_cooldown:"monitor", monitor_condition:"monitor",
@@ -15,6 +18,7 @@ type Code=keyof typeof categories;
 export type FailureStage="prepare"|"infer"|"parse"|"reference"|"plan"|"monitor"|"risk"|"execution"|"tool"|"commit";
 
 export class AnswerIssue extends Error {
+  repeated?:boolean;
   readonly kind:IssueKind;
   readonly refs:string[];
   readonly code:Code;
@@ -50,7 +54,8 @@ export function diagnose(error:unknown, stage:FailureStage, original?:string){
   const category=categories[code];
   const location:FailureStage=category==="protocol"?"parse":category==="monitor"?"monitor":
     category==="reference" || category==="evidence"?"reference":stage;
-  return {code,category,stage:location,field:issue?.field,original,remedy:recovery[category]};
+  return {code,category,stage:location,field:issue?.field,original,remedy:recovery[category],
+    ...(issue?.repeated?{repeated:true}:{})};
 }
 
 export type Diagnosis=ReturnType<typeof diagnose>;
@@ -68,9 +73,26 @@ export function conflictingExample(guide:string,answer:{text?:string;toolCalls?:
   }catch{return false;}
 }
 
-export function checkRefs(refs:string[],known:Set<string>){
-  const invalid=[...new Set(refs.filter(key=>!known.has(key)))];
-  if(invalid.length)throw new AnswerIssue("reference","Use only shown evidence or read the original from available.",invalid);
+export function checkRefs(refs:string[],known:Set<string>,path="refs",available:readonly string[]=[],memory:readonly string[]=[]){
+  const index=refs.findIndex(key=>!known.has(key));
+  if(index<0)return;
+  const key=refs[index],field=path==="uses"?"uses["+index+"].ref":path.endsWith(".ref")?path:path+"["+index+"]";
+  if(available.includes(key))throw new AnswerIssue("reference",
+    "Read the original from available before citing it. Use only evidence returned in this work.",[key],"unread_original",field);
+  if(memory.includes(key))throw new AnswerIssue("reference",
+    "A memory hint is not evidence. Use memory_read with access.memory, then cite its visible report ref.",[key],"memory_ref",field);
+  throw new AnswerIssue("reference",
+    "Replace this ref with a key in shown, a returned result ref or a visible question or decision ID. Nested IDs are not refs.",
+    [key],"unknown_ref",field);
+}
+
+export function correctionKey(issue:AnswerIssue,work:Work,row:Receipt,available:string[]){
+  const originals=(row as Receipt & {originals?:Record<string,string>}).originals;
+  const evidence=[row.promptBoundary,work.revision,work.snapshot,work.wakeEvidence,work.correctionVersion,
+    work.attached,work.evidence,work.expanded,work.recall?.items.map(i=>[i.ref,i.invalid,i.original,i.external?.revision]),
+    Object.entries(originals??{}).sort(),[...available].sort()];
+  const path=issue.field.replace(/\[\d+\]/g,"[]");
+  return createHash("sha256").update(JSON.stringify([issue.code,path,issue.message,[...issue.refs].sort(),evidence])).digest("hex");
 }
 
 export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:string[],ledger:Ledger,stage:FailureStage="parse"){
@@ -79,10 +101,17 @@ export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:
      !["parse","plan","reference","monitor"].includes(stage))return false;
   if(m.receipts.some(r=>r.work===work.id && r.action==="沿用原答复" && r.ref===row.id))return false;
   const prior=m.receipts.filter(r=>r.work===work.id && r.kind==="event" && r.status==="correcting");
-  if(prior.length>=2 || prior.some(r=>r.ref===row.id))return false;
+  if(prior.some(r=>r.ref===row.id))return false;
   const diagnosis=diagnose(issue,stage,row.id);
   if(["authorization","identity","evidence","external","risk","upstream"].includes(diagnosis.category))return false;
-  const read=[...new Set(issue.refs.filter(key=>available.includes(key)))];
+  const signature=correctionKey(issue,work,row,available);
+  if(prior.some(r=>(r as Receipt & {correctionKey?:string}).correctionKey===signature)){
+    issue.repeated=true;
+    return false;
+  }
+  if(prior.length>=2)return false;
+  const mayRead=issue.code==="unread_original" || issue.code==="review_original";
+  const read=mayRead?[...new Set(issue.refs.filter(key=>available.includes(key)))]:[];
   if(read.length){
     work.activeRead=read;
     work.expanded=[...new Set([...(work.expanded??[]),...read])];
@@ -92,7 +121,7 @@ export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:
   work.correction=feedback;
   const event=receipt(m,work,{kind:"event",action:"自纠 "+feedback.attempt+"/2 · "+diagnosis.code,
     status:"correcting",ref:row.id,input:row.result,result:ledger.artifact(feedback)});
-  Object.assign(event,{diagnosis});
+  Object.assign(event,{diagnosis,correctionKey:signature});
   delete work.savedReport;
   work.state="ready";
   return true;
