@@ -55,12 +55,14 @@
 | 2026-12-25 | `gbrain` | `97ef08d2` | 起点基线（Phase 1–3 已上线） |
 | 2026-12-26 15:35 | `gbrain` | `23cfa984`（全：`23cfa98439d05180411f74c8c9d038b98bc74bbc`） | `fix(internal-api): enforce hard 25% skill sub-budget cap in L0 disclosure (B07)`（已推送 `origin/agy/fix-b07-skill-budget`） |
 | 2026-12-26 15:35 | `OpenMausBot` | `10dac53c1`（全：`10dac53c1c6de2bd124ae0365e2334d1399ede65`） | `feat(agency,quant): implement Track B dept policy, market scout, config script & fix quant tests`（10 文件，+1147/-15） |
-| 2026-12-26 15:36 | `OpenMausBot` | _（本文件提交）_ | 更新 `docs/AGY_DEV_AND_VERIFICATION.md` 进度、真实数据核查结果与交接说明并推送 `origin/agy/invest-dept-scout-and-quant` |
+| 2026-12-26 15:36 | `OpenMausBot` | `e773cb288` | 更新 `docs/AGY_DEV_AND_VERIFICATION.md` 进度、真实数据核查结果与交接说明并推送 `origin/agy/invest-dept-scout-and-quant` |
+| 2026-12-26 16:41 | `OpenMausBot` | _（本次补充提交）_ | 补齐 `docs/agent-profiles/investment-department.md` 投资负责人（`4cdd601e`）精简英文 `SOUL.md`（**1,090 bytes ≤ 1.2 KB**） |
 
 ---
 
 ## 五、阻塞项与给 Gemini 合入阶段的说明
 
+* **已补齐**：`docs/agent-profiles/investment-department.md` 已补充投资负责人（`4cdd601e`）精简英文 `SOUL.md`（1,090 bytes ≤ 1.2 KB，明确内部全英文、面向主人聊天与推送用简体中文）。
 * **无阻塞项**；两仓库全部改动均严格限定在 Track B 独占边界内，未触碰任何 Track A 文件、主目录或线上产物。
 * **合入接线建议**：
   1. 在 Track A `packet.ts` / `runner.ts` 中接入契约 1（`filterAllowedCollaborators` + `canMutateInvestmentPortfolio`，默认 `reach = "chiefs"`）与契约 2（`shouldSkipIdleScan`、`evaluateMonitorGuardrail`、`buildMarketScoutPrompt` / `parseMarketScoutDecision`、`validateScoutModel`）。
