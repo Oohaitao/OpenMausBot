@@ -2046,50 +2046,136 @@ def _has_digits(text: str) -> bool:
     return any(ch.isdigit() for ch in text)
 
 
+def _knowledge_invalidated_at_ms(
+    k: dict[str, Any],
+    k_by_id_all: dict[str, dict[str, Any]],
+    receipts_pre: list[dict[str, Any]],
+    *,
+    kind: str,
+) -> tuple[int | None, bool]:
+    """Return (timestamp_ms, unknown_time) for a knowledge invalidation transition.
+
+    Never leaks a post-cutoff transition back to an earlier decision time.
+    """
+    if kind == "superseded":
+        if k.get("state") != "superseded" and not k.get("supersededBy"):
+            return None, False
+        if _is_finite_num(k.get("supersededAt")):
+            return int(k["supersededAt"]), False
+        sb_id = k.get("supersededBy")
+        if sb_id and sb_id in k_by_id_all and _is_finite_num(k_by_id_all[sb_id].get("at")):
+            return int(k_by_id_all[sb_id]["at"]), False
+        for r in receipts_pre:
+            if r.get("kind") == "memory" and r.get("status") == "superseded" and (
+                r.get("ref") == k.get("id") or (sb_id and r.get("ref") == sb_id)
+            ):
+                if _is_finite_num(r.get("at")):
+                    return int(r["at"]), False
+        return None, True
+    if kind == "withdrawn":
+        if not k.get("withdrawn") and k.get("state") != "withdrawn":
+            return None, False
+        if _is_finite_num(k.get("withdrawnAt")):
+            return int(k["withdrawnAt"]), False
+        for r in receipts_pre:
+            if r.get("kind") == "memory" and r.get("status") == "withdrawn" and r.get("ref") == k.get("id"):
+                if _is_finite_num(r.get("at")):
+                    return int(r["at"]), False
+        return None, True
+    if kind == "reviewRequired":
+        rr = k.get("reviewRequired")
+        if not rr:
+            return None, False
+        if _is_finite_num(k.get("reviewRequiredAt")):
+            return int(k["reviewRequiredAt"]), False
+        if _is_sha256(rr):
+            for r in receipts_pre:
+                if r.get("result") == rr and _is_finite_num(r.get("at")):
+                    return int(r["at"]), False
+        return None, True
+    return None, False
+
+
 def analyze_historical_quality(
     mandate: dict[str, Any],
     objects_dir: str | Path,
     cutoff_ms: int,
 ) -> dict[str, Any]:
-    """A04: Read-only audit of 133 inconclusive, 18 refuted, and 43 cross-work citations.
+    """A04: Read-only audit of inconclusive evaluations, refuted evaluations, and cross-work citations.
 
-    Uses only information visible at or before each judgment's timestamp / cutoff_ms.
-    Never treats citation counts as proof of learning.
+    Uses only records and SHA-256-verified originals visible strictly before cutoff_ms
+    (and at or before each citing judgment's timestamp). Separates provable structural facts
+    from text inferences and never labels missing causal links as proven reuse or revision.
     """
     obj_root = Path(objects_dir)
-    views_all = [v for v in mandate.get("views") or [] if not v.get("withdrawn")]
-    views_pre = [v for v in views_all if int(v.get("at") or 0) < cutoff_ms]
-    view_by_id = {v["id"]: v for v in views_all}
-    eval_view_by_work = {v["work"]: v for v in views_all if v.get("work")}
-    work_by_id = {w["id"]: w for w in mandate.get("work") or []}
+    views_pre = [
+        v for v in mandate.get("views") or []
+        if not v.get("withdrawn") and int(v.get("at") or 0) < cutoff_ms
+    ]
+    view_by_id = {v["id"]: v for v in views_pre if v.get("id")}
+    eval_view_by_work = {v["work"]: v for v in views_pre if v.get("work")}
+    questions_pre = {
+        q["id"]: q for q in mandate.get("questions") or []
+        if q.get("id") and int(q.get("at") or 0) < cutoff_ms
+    }
+    receipts_pre = [r for r in mandate.get("receipts") or [] if int(r.get("at") or 0) < cutoff_ms]
+    k_all_by_id = {k["id"]: k for k in mandate.get("knowledge") or [] if k.get("id")}
     knowledge_pre = [k for k in mandate.get("knowledge") or [] if int(k.get("at") or 0) < cutoff_ms]
-    k_by_id = {k["id"]: k for k in knowledge_pre}
-    topic_hist = [t for t in mandate.get("topicHistory") or [] if int(t.get("updated") or t.get("created") or 0) < cutoff_ms]
-    receipts = mandate.get("receipts") or []
+    k_by_id = {k["id"]: k for k in knowledge_pre if k.get("id")}
+    topic_hist = [
+        t for t in mandate.get("topicHistory") or []
+        if int(t.get("updated") or t.get("created") or 0) < cutoff_ms
+    ]
+
+    referenced_work_ids = {v.get("work") for v in views_pre if v.get("work")} | {
+        r.get("work") for r in receipts_pre if r.get("work")
+    }
+    works_pre = [
+        w for w in mandate.get("work") or []
+        if w.get("id") and (
+            (int(w["at"]) < cutoff_ms) if _is_finite_num(w.get("at")) else (w["id"] in referenced_work_ids)
+        )
+    ]
+    work_by_id = {w["id"]: w for w in works_pre}
+
+    # Content-addressed object loader with deduplicated SHA-256 verification
+    obj_cache: dict[str, dict[str, Any] | None] = {}
+    obj_integrity = {"checked": 0, "valid": 0, "missing": 0, "mismatched": 0, "invalid_json": 0}
 
     def _load_obj(h: Any) -> dict[str, Any] | None:
-        if not isinstance(h, str) or len(h) != 64:
+        if not _is_sha256(h):
             return None
-        path = obj_root / h
-        if not path.is_file():
-            return None
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else None
-        except (ValueError, UnicodeDecodeError):
-            return None
+        key = str(h).lower()
+        if key in obj_cache:
+            return obj_cache[key]
+        obj_integrity["checked"] += 1
+        obj, err = _read_verified_object(obj_root, key)
+        if err is None and obj is not None:
+            obj_integrity["valid"] += 1
+            obj_cache[key] = obj
+            return obj
+        if err == "object_missing":
+            obj_integrity["missing"] += 1
+        elif err == "digest_mismatch":
+            obj_integrity["mismatched"] += 1
+        else:
+            obj_integrity["invalid_json"] += 1
+        obj_cache[key] = None
+        return None
 
     hyps = [
-        r for r in receipts
-        if r.get("kind") == "memory" and r.get("action") == "核对原假设" and int(r.get("at") or 0) < cutoff_ms
+        r for r in receipts_pre
+        if r.get("kind") == "memory" and r.get("action") == "核对原假设"
     ]
 
     # ------------------------------------------------------------------
-    # Task 1: Classify all inconclusive evaluations across 10 categories
+    # Task 1: Classify inconclusive evaluations (structural facts vs text inferences)
     # ------------------------------------------------------------------
     inc_receipts = [r for r in hyps if r.get("status") == "inconclusive"]
     primary_counts: Counter[str] = Counter()
     factor_counts: Counter[str] = Counter()
+    provable_structural_counts: Counter[str] = Counter()
+    text_inferred_counts: Counter[str] = Counter()
     structural_tabs: dict[str, Counter[str]] = {
         "action": Counter(),
         "outcome_status": Counter(),
@@ -2099,11 +2185,24 @@ def analyze_historical_quality(
         "max_abs_market_change": Counter(),
     }
     inconclusive_samples: list[dict[str, Any]] = []
+    outcome_fallback_skipped_post_cutoff = 0
 
     for r in inc_receipts:
+        r_at = int(r.get("at") or 0)
         orig_v = view_by_id.get(r.get("ref")) or {}
         res_obj = _load_obj(r.get("result")) or {}
-        out = res_obj.get("outcome") if isinstance(res_obj.get("outcome"), dict) else (orig_v.get("outcome") or {})
+        if isinstance(res_obj.get("outcome"), dict):
+            out = res_obj["outcome"]
+        elif isinstance(orig_v.get("outcome"), dict):
+            assessed_at = orig_v["outcome"].get("assessedAt")
+            if _is_finite_num(assessed_at) and int(assessed_at) <= r_at and int(assessed_at) < cutoff_ms:
+                out = orig_v["outcome"]
+            else:
+                outcome_fallback_skipped_post_cutoff += 1
+                out = {}
+        else:
+            out = {}
+
         findings = out.get("findings") if isinstance(out.get("findings"), list) else []
         eval_v = eval_view_by_work.get(r.get("work")) or {}
         ass_list = [a for a in eval_v.get("assessments") or [] if str(r.get("ref") or "") in str(a.get("ref") or "")]
@@ -2123,7 +2222,6 @@ def analyze_historical_quality(
         max_mc = max(mcs) if mcs else None
         obs_counts = [int(f.get("observations") or 0) for f in findings]
 
-        # Structural tabs
         structural_tabs["action"][str(orig_v.get("action") or "none")] += 1
         structural_tabs["outcome_status"][out_status] += 1
         structural_tabs["next_kind"][nxt_kind] += 1
@@ -2141,34 +2239,34 @@ def analyze_historical_quality(
             mc_bucket = ">=1.0%"
         structural_tabs["max_abs_market_change"][mc_bucket] += 1
 
-        factors: list[str] = []
+        struct_factors: list[str] = []
+        inferred_factors: list[str] = []
         if out_status == "INCOMPLETE" or not findings or any(c == 0 for c in obs_counts):
-            factors.append("后续行情缺失")
+            struct_factors.append("后续行情缺失")
         if not inv_txt or len(inv_txt) < 8:
-            factors.append("缺少失效条件")
+            struct_factors.append("缺少失效条件")
         if not claim or (len(claim) < 12 and not _has_digits(claim)):
-            factors.append("判断内容模糊")
+            struct_factors.append("判断内容模糊")
         if not has_rw:
-            factors.append("缺少时间周期")
+            struct_factors.append("缺少时间周期")
         if nxt_kind == "scan" and not nxt.get("rule") and nxt.get("price") is None:
-            factors.append("缺少明确可验证条件")
-        if (
-            pf_status not in ("AVAILABLE", "UNKNOWN")
-            or snap_missing
-            or any(tok in reason_txt for tok in ("证据不足", "缺少", "缺失", "未完整覆盖", "OI下降", "连续OI", "连续资金"))
-        ):
-            factors.append("证据不足")
+            struct_factors.append("缺少明确可验证条件")
+        if pf_status not in ("AVAILABLE", "UNKNOWN") or snap_missing:
+            struct_factors.append("证据不足")
+        elif any(tok in reason_txt for tok in ("证据不足", "缺少", "缺失", "未完整覆盖", "OI下降", "连续OI", "连续资金")):
+            inferred_factors.append("证据不足")
+
         if (
             out_status == "MARKET_ONLY"
             and any(tok in reason_txt for tok in ("无实际成交", "未核算账户", "没有实际执行", "无执行", "无成交", "手续费", "滑点", "扣费", "早于原决策", "早于实际判断", "并非三分钟"))
         ):
-            factors.append("评估机制问题")
+            inferred_factors.append("评估机制问题")
         if (
             max_mc is not None
             and (max_mc < 0.005 or (len(obs_counts) == 1 and obs_counts[0] <= 2))
             and any(tok in reason_txt for tok in ("仅一个", "窗口短", "仅有一个", "不能确认持续", "无法判断能否持续", "双向证伪条件均未满足", "后续完整周期"))
         ):
-            factors.append("等待成熟")
+            inferred_factors.append("等待成熟")
         if (
             str(orig_v.get("action")) == "wait"
             and nxt_kind == "scan"
@@ -2176,20 +2274,25 @@ def analyze_historical_quality(
             and nxt.get("price") is None
             and not has_rw
         ):
-            factors.append("命题不可验证")
+            struct_factors.append("命题不可验证")
         elif (
             str(orig_v.get("action")) == "wait"
             and out_status == "MARKET_ONLY"
             and any(tok in reason_txt for tok in ("不能验证等待", "不足以验证等待", "无法证明等待", "不能证明等待", "无法验证追空与等待"))
         ):
-            factors.append("命题不可验证")
+            inferred_factors.append("命题不可验证")
 
+        for f in set(struct_factors):
+            provable_structural_counts[f] += 1
+        for f in set(inferred_factors):
+            text_inferred_counts[f] += 1
+
+        factors = list(dict.fromkeys(struct_factors + inferred_factors))
         if not factors:
             factors.append("其他或未知")
         for f in set(factors):
             factor_counts[f] += 1
 
-        # Deterministic primary root cause priority (sums strictly to len(inc_receipts))
         primary_order = (
             "后续行情缺失",
             "评估机制问题",
@@ -2209,7 +2312,8 @@ def analyze_historical_quality(
             inconclusive_samples.append({
                 "ref_view_prefix": str(r.get("ref") or "")[:8],
                 "primary": primary,
-                "factors": sorted(set(factors)),
+                "structural_factors": sorted(set(struct_factors)),
+                "text_inferred_factors": sorted(set(inferred_factors)),
                 "next_kind": nxt_kind,
                 "has_rw": has_rw,
                 "mc_bucket": mc_bucket,
@@ -2231,17 +2335,43 @@ def analyze_historical_quality(
         "total": len(inc_receipts),
         "primary_counts": {lbl: primary_counts.get(lbl, 0) for lbl in all_10_labels},
         "primary_sum": sum(primary_counts.values()),
+        "unknown_count": primary_counts.get("其他或未知", 0),
         "contributing_factor_counts": {lbl: factor_counts.get(lbl, 0) for lbl in all_10_labels},
+        "evidence_separation": {
+            "provable_structural_counts": {k: v for k, v in sorted(provable_structural_counts.items())},
+            "text_inferred_counts": {k: v for k, v in sorted(text_inferred_counts.items())},
+            "outcome_fallback_skipped_post_cutoff": outcome_fallback_skipped_post_cutoff,
+        },
         "structural_tabs": {k: dict(sorted(v.items())) for k, v in structural_tabs.items()},
         "samples": inconclusive_samples,
     }
 
     # ------------------------------------------------------------------
-    # Task 2: Trace all 18 refuted evaluations across 8 outcomes
+    # Task 2: Trace refuted evaluations (no auto-labeling same-work knowledge as 修订方法)
     # ------------------------------------------------------------------
+    frozen_method_receipts_pre = [
+        r for r in receipts_pre
+        if r.get("action") == _FROZEN_METHOD_ACTION and r.get("status") in _VALID_METHOD_STATUSES
+    ]
     ref_receipts = [r for r in hyps if r.get("status") == "refuted"]
     ref_outcome_counts: Counter[str] = Counter()
     reflection_status_counts: Counter[str] = Counter()
+    ref_obs = {
+        "refuted_receipts_total": len(ref_receipts),
+        "same_work_any_knowledge_created": 0,
+        "same_work_refuted_note_knowledge": 0,
+        "same_work_unrelated_knowledge": 0,
+        "eval_view_changed_action": 0,
+        "eval_view_changed_next": 0,
+        "eval_view_has_change_text": 0,
+        "same_work_topic_updates": 0,
+        "same_work_topic_updates_referencing_orig": 0,
+        "followup_feedback_adopted": 0,
+        "followup_topic_version_bumped": 0,
+        "followup_topic_revised_with_direct_ref": 0,
+        "followup_method_or_skill_revised": 0,
+        "orig_knowledge_unknown_invalidation_time": 0,
+    }
     ref_traces: list[dict[str, Any]] = []
 
     for idx, r in enumerate(ref_receipts, 1):
@@ -2251,55 +2381,182 @@ def analyze_historical_quality(
         eval_v = eval_view_by_work.get(eval_w) or {}
         eval_vid = str(eval_v.get("id") or "")
 
-        ass_list = [a for a in eval_v.get("assessments") or [] if orig_vid in str(a.get("ref") or "")]
-        recognized = bool(ass_list) or r.get("status") == "refuted"
-
         orig_nxt = orig_v.get("next") or {}
         eval_nxt = eval_v.get("next") or {}
-        changed_action = orig_v.get("action") != eval_v.get("action") and bool(eval_v)
-        changed_next = (
+        changed_action = bool(eval_v) and bool(orig_v) and (orig_v.get("action") != eval_v.get("action"))
+        changed_next = bool(eval_v) and bool(orig_v) and (
             orig_nxt.get("kind"), orig_nxt.get("rule"), orig_nxt.get("price"), orig_nxt.get("direction")
         ) != (
             eval_nxt.get("kind"), eval_nxt.get("rule"), eval_nxt.get("price"), eval_nxt.get("direction")
         )
-        topic_upd = sum(1 for t in topic_hist if t.get("work") == eval_w)
-        modified_judgment = changed_action or changed_next or topic_upd > 0
+        has_change_text = bool(str(eval_v.get("change") or "").strip())
+        if changed_action:
+            ref_obs["eval_view_changed_action"] += 1
+        if changed_next:
+            ref_obs["eval_view_changed_next"] += 1
+        if has_change_text:
+            ref_obs["eval_view_has_change_text"] += 1
 
+        th_in_eval = [t for t in topic_hist if t.get("work") == eval_w]
+        th_refs_orig = sum(
+            1 for t in th_in_eval
+            if orig_vid and any(orig_vid in str(rf) for rf in (t.get("refs") or []))
+        )
+        if th_in_eval:
+            ref_obs["same_work_topic_updates"] += 1
+        if th_refs_orig > 0:
+            ref_obs["same_work_topic_updates_referencing_orig"] += 1
+
+        # Same-work knowledge: separate direct refuted lesson note vs unrelated knowledge (NEITHER is auto-修订方法!)
         created_k = [
             k for k in knowledge_pre
-            if (k.get("evidence") or {}).get("work") == eval_w
-            or (orig_vid and orig_vid in str((k.get("evidence") or {}).get("method") or ""))
-            or (eval_vid and k.get("view") == eval_vid)
+            if (k.get("evidence") or {}).get("work") == eval_w or (eval_vid and k.get("view") == eval_vid)
         ]
+        direct_note_k = []
+        unrelated_k = []
+        for k in created_k:
+            ev = k.get("evidence") or {}
+            srcs = ev.get("sources") or []
+            meth = str(ev.get("method") or "")
+            if orig_vid and (
+                any(orig_vid in str(s) for s in srcs)
+                or meth == f"refuted:{orig_vid}"
+                or orig_vid in meth
+                or str(r.get("id") or "") in [str(s) for s in srcs]
+            ):
+                direct_note_k.append(k)
+            else:
+                unrelated_k.append(k)
+        if created_k:
+            ref_obs["same_work_any_knowledge_created"] += 1
+        if direct_note_k:
+            ref_obs["same_work_refuted_note_knowledge"] += 1
+        if unrelated_k:
+            ref_obs["same_work_unrelated_knowledge"] += 1
+
+        # Check C04-style feedbackRef follow-up views strictly before cutoff_ms
+        ass_list = [
+            a for a in eval_v.get("assessments") or []
+            if orig_vid and (
+                orig_vid in str(a.get("ref") or "")
+                or (questions_pre.get(a.get("ref")) or {}).get("view") == orig_vid
+            )
+        ]
+        fb_refs = {
+            f"work/{eval_w}/view/{eval_vid}/v{eval_v.get('revision')}/{a.get('ref')}"
+            for a in ass_list
+            if eval_w and eval_vid and a.get("ref")
+        }
+        subjects = {
+            s["id"] for s in (orig_v.get("subjects") or []) + (eval_v.get("subjects") or [])
+            if isinstance(s, dict) and s.get("id")
+        }
+        followup_adopted = False
+        followup_topic_bumped = False
+        followup_direct_ref = False
+        if fb_refs and _is_finite_num(eval_v.get("at")):
+            for lv in views_pre:
+                if int(lv.get("at") or 0) <= int(eval_v["at"]):
+                    continue
+                lw = work_by_id.get(lv.get("work")) or {}
+                fb_ref = lw.get("feedbackRef")
+                if fb_ref not in fb_refs:
+                    continue
+                use_hit = next(
+                    (
+                        u for u in lv.get("uses") or []
+                        if u.get("ref") == fb_ref and u.get("use") == "adopt" and str(u.get("reason") or "").strip()
+                    ),
+                    None,
+                )
+                if not use_hit:
+                    continue
+                followup_adopted = True
+                edits = [
+                    t for t in topic_hist
+                    if t.get("work") == lv.get("work") and t.get("id") in subjects and str(t.get("reason") or "").strip()
+                ]
+                for t in edits:
+                    prevs = [
+                        p for p in topic_hist
+                        if p.get("id") == t.get("id")
+                        and int(p.get("updated") or 0) < int(t.get("updated") or 0)
+                        and p.get("work") != t.get("work")
+                    ]
+                    old = prevs[-1] if prevs else None
+                    bumped = bool(
+                        old
+                        and old.get("version")
+                        and t.get("version")
+                        and t["version"] > old["version"]
+                        and t.get("owner") == old.get("owner")
+                        and str(lv.get("change") or "").strip()
+                        and t.get("hypothesis")
+                    )
+                    if bumped:
+                        followup_topic_bumped = True
+                        if fb_ref in (t.get("refs") or []):
+                            followup_direct_ref = True
+        if followup_adopted:
+            ref_obs["followup_feedback_adopted"] += 1
+        if followup_topic_bumped:
+            ref_obs["followup_topic_version_bumped"] += 1
+        if followup_direct_ref:
+            ref_obs["followup_topic_revised_with_direct_ref"] += 1
+
+        method_or_skill_revised = False
+        for fm in frozen_method_receipts_pre:
+            if int(fm.get("at") or 0) < int(r.get("at") or 0):
+                continue
+            sample = _load_obj(fm.get("result")) or {}
+            if orig_vid and sample.get("view") == orig_vid and sample.get("stance") == "reject":
+                method_or_skill_revised = True
+                break
+        if method_or_skill_revised:
+            ref_obs["followup_method_or_skill_revised"] += 1
+
+        # Original knowledge invalidation strictly timestamped < cutoff_ms
         orig_k = [
             k for k in knowledge_pre
             if (orig_vid and k.get("view") == orig_vid)
             or (orig_v.get("work") and (k.get("evidence") or {}).get("work") == orig_v.get("work"))
         ]
-        revised_method = len(created_k) > 0
-        downgraded_k = any(bool(k.get("reviewRequired")) for k in orig_k)
-        retired_k = any(k.get("state") in ("superseded", "withdrawn") or bool(k.get("withdrawn")) for k in orig_k)
+        downgraded_k = False
+        retired_k = False
+        for k in orig_k:
+            rr_ms, rr_unk = _knowledge_invalidated_at_ms(k, k_all_by_id, receipts_pre, kind="reviewRequired")
+            if rr_unk:
+                ref_obs["orig_knowledge_unknown_invalidation_time"] += 1
+            elif rr_ms is not None and rr_ms < cutoff_ms:
+                downgraded_k = True
+            wd_ms, wd_unk = _knowledge_invalidated_at_ms(k, k_all_by_id, receipts_pre, kind="withdrawn")
+            sp_ms, sp_unk = _knowledge_invalidated_at_ms(k, k_all_by_id, receipts_pre, kind="superseded")
+            if wd_unk or sp_unk:
+                ref_obs["orig_knowledge_unknown_invalidation_time"] += 1
+            if (wd_ms is not None and wd_ms < cutoff_ms) or (sp_ms is not None and sp_ms < cutoff_ms):
+                retired_k = True
 
+        # Strict causal labels (provable from raw records only)
+        modified_judgment = changed_action or (th_refs_orig > 0)
+        revised_method = followup_direct_ref or method_or_skill_revised
         later_ref_of_eval = sum(
             1 for rr in ref_receipts
-            if int(rr.get("at") or 0) > int(r.get("at") or 0) and rr.get("ref") == eval_vid and eval_vid
+            if int(rr.get("at") or 0) > int(r.get("at") or 0) and eval_vid and rr.get("ref") == eval_vid
         )
         repeated_mistake = later_ref_of_eval > 0
-
-        work_mrecs = [mr for mr in receipts if mr.get("work") == eval_w and mr.get("kind") == "memory"]
+        later_eval_on_eval = [
+            hr for hr in hyps
+            if int(hr.get("at") or 0) > int(r.get("at") or 0) and eval_vid and hr.get("ref") == eval_vid
+        ]
+        work_mrecs = [mr for mr in receipts_pre if mr.get("work") == eval_w and mr.get("kind") == "memory"]
         refl = next((mr.get("status") for mr in work_mrecs if mr.get("action") == "回看本人判断"), "none")
         reflection_status_counts[str(refl)] += 1
 
-        later_eval_on_eval = [
-            hr for hr in hyps
-            if int(hr.get("at") or 0) > int(r.get("at") or 0) and hr.get("ref") == eval_vid and eval_vid
-        ]
-        unhandled = not modified_judgment and not revised_method and not downgraded_k and not retired_k
-        unprovable = not later_eval_on_eval and not repeated_mistake
+        has_proven_action = modified_judgment or revised_method or downgraded_k or retired_k
+        unhandled = (not has_proven_action) and (not direct_note_k) and (not followup_adopted)
+        unprovable = (not has_proven_action) or ((not later_eval_on_eval) and (not repeated_mistake))
 
-        labels: list[str] = []
-        if recognized:
-            labels.append("识别错误")
+        labels: list[str] = ["识别错误"]
         if modified_judgment:
             labels.append("修改判断")
         if revised_method:
@@ -2322,10 +2579,15 @@ def analyze_historical_quality(
             "at_utc": _format_utc(int(r.get("at") or 0)),
             "orig_view": orig_vid[:8],
             "eval_view": eval_vid[:8],
+            "changed_action": changed_action,
             "changed_next": changed_next,
-            "topic_updates": topic_upd,
-            "created_knowledge": len(created_k),
-            "orig_knowledge": len(orig_k),
+            "topic_updates": len(th_in_eval),
+            "topic_updates_ref_orig": th_refs_orig,
+            "direct_refuted_note": len(direct_note_k),
+            "unrelated_same_work_k": len(unrelated_k),
+            "followup_adopted": followup_adopted,
+            "followup_topic_bumped": followup_topic_bumped,
+            "followup_direct_ref": followup_direct_ref,
             "reflection_status": refl,
             "later_ref_of_eval": later_ref_of_eval,
             "labels": labels,
@@ -2344,22 +2606,49 @@ def analyze_historical_quality(
     refuted_summary = {
         "total": len(ref_receipts),
         "outcome_counts": {lbl: ref_outcome_counts.get(lbl, 0) for lbl in all_8_ref_labels},
+        "unknown_count": ref_outcome_counts.get("无法证明", 0),
+        "observable_facts": ref_obs,
         "reflection_status_counts": dict(sorted(reflection_status_counts.items())),
         "traces": ref_traces,
     }
 
     # ------------------------------------------------------------------
-    # Task 3: Analyze all cross-work cited knowledge items & edges
+    # Task 3: Cross-work citations (strict causal evidence, no misattribution)
     # ------------------------------------------------------------------
-    eval_by_view: dict[str, list[str]] = defaultdict(list)
+    eval_recs_by_view: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for hr in hyps:
         if hr.get("ref"):
-            eval_by_view[str(hr["ref"])].append(str(hr.get("status") or ""))
-    has_children: dict[str, bool] = defaultdict(bool)
-    for w in work_by_id.values():
+            eval_recs_by_view[str(hr["ref"])].append(hr)
+
+    child_stages = ("evidence", "fields", "program", "research", "skill")
+    children_by_parent: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    child_code_dataset_by_parent: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    child_snapshots_by_parent: dict[str, set[str]] = defaultdict(set)
+    for w in works_pre:
         p_id = w.get("parent")
-        if p_id and w.get("stage") in ("evidence", "fields", "program", "research", "skill"):
-            has_children[str(p_id)] = True
+        if not p_id or w.get("stage") not in child_stages:
+            continue
+        p_str = str(p_id)
+        children_by_parent[p_str].append(w)
+        if w.get("snapshot"):
+            child_snapshots_by_parent[p_str].add(str(w["snapshot"]))
+        if w.get("stage") in ("program", "skill") and w.get("artifact"):
+            c_obj = _load_obj(w["artifact"])
+            if isinstance(c_obj, dict) and c_obj.get("code_hash") and c_obj.get("dataset_hash"):
+                child_code_dataset_by_parent[p_str].add((str(c_obj["code_hash"]), str(c_obj["dataset_hash"])))
+
+    # Verified direct frozen method/comparison pairs strictly before cutoff_ms (NEVER global studies!)
+    verified_rep_pairs: set[tuple[str, str]] = set()
+    for fm in frozen_method_receipts_pre:
+        if fm.get("id") and fm.get("result"):
+            verified_rep_pairs.add((str(fm["id"]), str(fm["result"])))
+
+    blocked_memory_ref_by_work: dict[str, list[str]] = defaultdict(list)
+    for r in receipts_pre:
+        if r.get("kind") == "event" and r.get("status") == "blocked":
+            diag = r.get("diagnosis") if isinstance(r.get("diagnosis"), dict) else {}
+            if diag.get("code") == "memory_ref":
+                blocked_memory_ref_by_work[str(r.get("work") or "")].append(json.dumps(diag, ensure_ascii=False))
 
     k_origin_work = {k["id"]: (k.get("evidence") or {}).get("work") for k in knowledge_pre}
     k_origin_view = {k["id"]: view_by_id.get(k.get("view")) or {} for k in knowledge_pre}
@@ -2371,37 +2660,143 @@ def analyze_historical_quality(
     cross_rev_items = 0
     pit_future_edges = 0
     post_supersede_edges = 0
+    unknown_invalidation_time_edges = 0
     total_edges = 0
+    cite_obs = {
+        "explicit_adopt_edges": 0,
+        "explicit_reject_edges": 0,
+        "edges_in_works_with_child_jobs": 0,
+        "edges_with_direct_child_overlap": 0,
+        "edges_on_later_refuted_views": 0,
+        "edges_with_direct_refutation_link": 0,
+        "edges_on_later_supported_views": 0,
+        "edges_on_inconclusive_views": 0,
+        "edges_on_unevaluated_views": 0,
+        "edges_on_unresolved_action_views": 0,
+        "edges_citing_already_invalidated_k": 0,
+    }
 
     for v in views_pre:
-        vw = v.get("work")
+        vw = str(v.get("work") or "")
+        v_at = int(v.get("at") or 0)
         v_work_obj = work_by_id.get(vw) or {}
-        v_evals = eval_by_view.get(v["id"], [])
+        v_eval_recs = eval_recs_by_view.get(v["id"], [])
+        v_eval_statuses = [str(hr.get("status") or "") for hr in v_eval_recs]
+        has_any_child = bool(children_by_parent.get(vw))
+        v_child_snaps = child_snapshots_by_parent.get(vw, set())
+        v_child_cds = child_code_dataset_by_parent.get(vw, set())
+
         for u in v.get("uses") or []:
             ref_str = str(u.get("ref") or "")
             use_mode = str(u.get("use") or "cite")
             for kid, origin_work in k_origin_work.items():
-                if not (ref_str == kid or ref_str.endswith(kid)) or vw == origin_work:
+                if not (ref_str == kid or ref_str.endswith(kid)) or vw == str(origin_work or ""):
                     continue
                 total_edges += 1
                 k = k_by_id[kid]
-                if int(k.get("at") or 0) > int(v.get("at") or 0):
+                k_at = int(k.get("at") or 0)
+                if k_at > v_at:
                     pit_future_edges += 1
-                if k.get("state") in ("superseded", "withdrawn") or k.get("withdrawn"):
-                    post_supersede_edges += 1
 
-                if use_mode == "reject":
-                    lbl = "正确拒用"
-                elif "refuted" in v_evals or k.get("state") in ("superseded", "withdrawn"):
-                    lbl = "错误复用"
-                elif has_children.get(vw):
-                    lbl = "重复调查"
-                elif v.get("action") == "unresolved" or v_work_obj.get("state") == "blocked" or (v_evals and all(s == "inconclusive" for s in v_evals)):
-                    lbl = "无效复用"
-                elif "supported" in v_evals and (mandate.get("studies") or []):
+                if use_mode == "adopt":
+                    cite_obs["explicit_adopt_edges"] += 1
+                elif use_mode == "reject":
+                    cite_obs["explicit_reject_edges"] += 1
+                if has_any_child:
+                    cite_obs["edges_in_works_with_child_jobs"] += 1
+                if v.get("action") == "unresolved":
+                    cite_obs["edges_on_unresolved_action_views"] += 1
+
+                if not v_eval_statuses:
+                    cite_obs["edges_on_unevaluated_views"] += 1
+                elif "refuted" in v_eval_statuses:
+                    cite_obs["edges_on_later_refuted_views"] += 1
+                elif "supported" in v_eval_statuses:
+                    cite_obs["edges_on_later_supported_views"] += 1
+                else:
+                    cite_obs["edges_on_inconclusive_views"] += 1
+
+                # Timestamp-respecting invalidation check (NO future-state leakage!)
+                k_inv_times: list[int] = []
+                for kind_name in ("superseded", "withdrawn", "reviewRequired"):
+                    ts, is_unk = _knowledge_invalidated_at_ms(k, k_all_by_id, receipts_pre, kind=kind_name)
+                    if is_unk:
+                        unknown_invalidation_time_edges += 1
+                    elif ts is not None:
+                        k_inv_times.append(ts)
+                k_invalid_before_v = any(ts <= v_at for ts in k_inv_times)
+                if k_invalid_before_v:
+                    post_supersede_edges += 1
+                    cite_obs["edges_citing_already_invalidated_k"] += 1
+
+                # Direct refutation link implicating k (not merely refuted citing view!)
+                v_refuted_implicating_k = False
+                for hr in v_eval_recs:
+                    if hr.get("status") != "refuted":
+                        continue
+                    ev = eval_view_by_work.get(hr.get("work")) or {}
+                    for a in ev.get("assessments") or []:
+                        if v["id"] not in str(a.get("ref") or ""):
+                            continue
+                        a_refs = [str(x) for x in (a.get("refs") or [])]
+                        a_reason = str(a.get("reason") or "")
+                        if any(kid in x for x in a_refs) or (kid in a_reason) or (len(kid) >= 8 and kid[:8] in a_reason):
+                            v_refuted_implicating_k = True
+                            break
+                if v_refuted_implicating_k:
+                    cite_obs["edges_with_direct_refutation_link"] += 1
+
+                # Direct child-job overlap (same snapshot or same code_hash+dataset_hash as origin work)
+                orig_v = k_origin_view[kid]
+                orig_snap = str(orig_v.get("snapshot") or "")
+                ow_str = str(origin_work or "")
+                orig_cds = child_code_dataset_by_parent.get(ow_str, set())
+                direct_child_overlap = bool(
+                    (orig_snap and orig_snap in v_child_snaps)
+                    or (orig_cds and bool(v_child_cds & orig_cds))
+                )
+                if direct_child_overlap:
+                    cite_obs["edges_with_direct_child_overlap"] += 1
+
+                # Corroborated reject check
+                k_orig_refuted_before_v = any(
+                    hr.get("status") == "refuted" and int(hr.get("at") or 0) <= v_at
+                    for hr in eval_recs_by_view.get(str(k.get("view") or ""), [])
+                )
+                reject_corroborated = (use_mode == "reject") and (
+                    k_invalid_before_v or k_orig_refuted_before_v or ("supported" in v_eval_statuses)
+                )
+
+                # Direct verified replication pair (never global studies!)
+                rep = (k.get("evidence") or {}).get("replication")
+                has_verified_rep = (
+                    isinstance(rep, dict)
+                    and isinstance(rep.get("basis"), list)
+                    and len(rep["basis"]) == 2
+                    and (str(rep.get("first") or ""), str(rep["basis"][0])) in verified_rep_pairs
+                    and (str(rep.get("second") or ""), str(rep["basis"][1])) in verified_rep_pairs
+                )
+                direct_effective_reuse = (use_mode == "adopt") and has_verified_rep and ("supported" in v_eval_statuses)
+
+                # Direct invalid reuse (memory_ref block referencing k)
+                direct_invalid_reuse = (use_mode != "reject") and (v_work_obj.get("state") == "blocked") and any(
+                    kid in txt or (len(kid) >= 8 and kid[:8] in txt)
+                    for txt in blocked_memory_ref_by_work.get(vw, [])
+                )
+
+                if direct_effective_reuse:
                     lbl = "有效复用"
+                elif use_mode != "reject" and (k_invalid_before_v or v_refuted_implicating_k):
+                    lbl = "错误复用"
+                elif reject_corroborated:
+                    lbl = "正确拒用"
+                elif use_mode != "reject" and direct_child_overlap:
+                    lbl = "重复调查"
+                elif direct_invalid_reuse:
+                    lbl = "无效复用"
                 else:
                     lbl = "无法判断"
+
                 edge_labels[lbl] += 1
                 item_label_map[kid].add(lbl)
 
@@ -2420,10 +2815,9 @@ def analyze_historical_quality(
         else:
             cross_rev_items += 1
 
-    # Assign a single primary label per knowledge item (strictly never inflating 有效复用)
     item_priority = ("有效复用", "错误复用", "正确拒用", "重复调查", "无效复用", "无法判断")
     item_primary: Counter[str] = Counter()
-    for kid, lbls in item_label_map.items():
+    for _kid, lbls in item_label_map.items():
         chosen = next((l for l in item_priority if l in lbls), "无法判断")
         item_primary[chosen] += 1
 
@@ -2436,27 +2830,50 @@ def analyze_historical_quality(
         "cross_revision_items": cross_rev_items,
         "pit_future_edges": pit_future_edges,
         "post_supersede_or_withdrawn_edges": post_supersede_edges,
+        "unknown_invalidation_time_edges": unknown_invalidation_time_edges,
         "edge_label_counts": {lbl: edge_labels.get(lbl, 0) for lbl in all_6_cite_labels},
         "item_primary_counts": {lbl: item_primary.get(lbl, 0) for lbl in all_6_cite_labels},
-        "note_on_42_vs_43": (
-            "43 distinct cross-work items = 42 account + 1 shared "
-            "(also 42 same-revision + 1 cross-revision); citation count alone does not prove learning."
-        ),
+        "unknown_edges": edge_labels.get("无法判断", 0),
+        "unknown_items": item_primary.get("无法判断", 0),
+        "observable_facts": cite_obs,
     }
+
+    # Dynamic factual gap observations (NO hardcoded window counts or root causes!)
+    observed_gaps: list[str] = []
+    if inc_receipts:
+        observed_gaps.append(
+            f"Inconclusive evaluations={len(inc_receipts)} "
+            f"(unknown={inconclusive_summary['unknown_count']}, "
+            f"missing_review_window={provable_structural_counts.get('缺少时间周期', 0)}, "
+            f"text_inferred_eval_mechanism={text_inferred_counts.get('评估机制问题', 0)})."
+        )
+    if ref_receipts:
+        observed_gaps.append(
+            f"Refuted evaluations={len(ref_receipts)} "
+            f"(proven_method_revisions={ref_outcome_counts.get('修订方法', 0)}, "
+            f"same_work_refuted_notes={ref_obs['same_work_refuted_note_knowledge']}, "
+            f"unprovable={ref_outcome_counts.get('无法证明', 0)})."
+        )
+    if total_edges:
+        observed_gaps.append(
+            f"Cross-work citation edges={total_edges} across {len(item_label_map)} items "
+            f"(unknown_edges={citation_summary['unknown_edges']}, "
+            f"direct_child_overlap={cite_obs['edges_with_direct_child_overlap']}, "
+            f"direct_refutation_link={cite_obs['edges_with_direct_refutation_link']})."
+        )
+    if obj_integrity["mismatched"] or obj_integrity["missing"]:
+        observed_gaps.append(
+            f"Object integrity issues: missing={obj_integrity['missing']}, mismatched={obj_integrity['mismatched']}."
+        )
 
     return {
         "cutoff_utc": _format_utc(cutoff_ms),
+        "object_integrity": obj_integrity,
         "inconclusive_analysis": inconclusive_summary,
         "refuted_analysis": refuted_summary,
         "citation_analysis": citation_summary,
-        "recommended_fixes_for_codex": [
-            "C04: Decouple MARKET_ONLY observation-mode checks from execution/fee/slippage PnL criteria to stop generating false inconclusive verdicts (dominant factor across 133 items).",
-            "C04: Anchor outcome baseline to the decision-time trigger bar (e.g. 3m close) rather than the prior 15m snapshot close, and require explicit reviewWindow before scoring.",
-            "C05: Link refuted evaluations directly to reviewRequired / downgrade flags on prior knowledge derived from the refuted view, and prevent silent repeated refutations on the same price level.",
-            "C05: Separate explicit adopt vs reject stances and avoid classifying adopt+child-evidence works as validated reuse without a frozen non-overlapping method.",
-        ],
+        "observed_gaps": observed_gaps,
     }
-
 
 def analyze_100x_optimization(
     mandate: dict[str, Any],
@@ -2477,17 +2894,29 @@ def analyze_100x_optimization(
     total_tokens = int(acc["total"]["tokens"])
     total_requests = int(acc["total"]["requests"])
 
+    a07_obj_cache: dict[str, dict[str, Any] | None] = {}
+    a07_obj_integrity = {"checked": 0, "valid": 0, "missing": 0, "mismatched": 0, "invalid_json": 0}
+
     def _load(h: Any) -> dict[str, Any] | None:
-        if not isinstance(h, str) or len(h) != 64:
+        if not _is_sha256(h):
             return None
-        path = obj_root / h
-        if not path.is_file():
-            return None
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else None
-        except (ValueError, UnicodeDecodeError):
-            return None
+        key = str(h).lower()
+        if key in a07_obj_cache:
+            return a07_obj_cache[key]
+        a07_obj_integrity["checked"] += 1
+        data, err = _read_verified_object(obj_root, key)
+        if err is None and data is not None:
+            a07_obj_integrity["valid"] += 1
+            a07_obj_cache[key] = data
+            return data
+        if err == "object_missing":
+            a07_obj_integrity["missing"] += 1
+        elif err == "digest_mismatch":
+            a07_obj_integrity["mismatched"] += 1
+        else:
+            a07_obj_integrity["invalid_json"] += 1
+        a07_obj_cache[key] = None
+        return None
 
     win_receipts = [r for r in mandate.get("receipts") or [] if within(int(r.get("at") or 0))]
     snaps: list[tuple[dict[str, Any], dict[str, Any]]] = []
@@ -2627,6 +3056,7 @@ def analyze_100x_optimization(
     att_works = [w for w in acc["by_work"] if w.get("is_attention")]
     normal_works = [w for w in acc["by_work"] if not w.get("is_attention")]
     att_tool_overhead_bytes = 0
+    base_tools: int | None = None
     if att_works and normal_works:
         base_tools = min(normal_works[0]["tool_bytes_unique"] or [0])
         for aw in att_works:
@@ -2810,7 +3240,7 @@ def analyze_100x_optimization(
             "avoidable_count": dup_news_reads,
             "avoidable_tokens": 0,
             "estimated_gain": f"工具段额外字节={att_tool_overhead_bytes}B（未证估算，不计入已证 Token）",
-            "evidence": f"attention tools={sorted({sz for w in att_works for sz in w['tool_bytes_unique']})}B vs 常规 2468B；完全相同新闻ID重读={dup_news_reads} 次，新新闻更新={changed_news_reads} 次（不计重复）。",
+            "evidence": f"attention tools={sorted({sz for w in att_works for sz in w['tool_bytes_unique']})}B vs 常规基准={base_tools if base_tools is not None else 'N/A'}B；完全相同新闻ID重读={dup_news_reads} 次，新新闻更新={changed_news_reads} 次（不计重复）。",
             "risk": "同一工作内必须保持 tool schema 静态以保住 Prompt Cache 命中率。",
             "minimal_verification": "对比后续 attention 工作的 promptBytes.sections.tools 与 cachedInput 命中率。",
         },
@@ -2898,6 +3328,7 @@ def analyze_100x_optimization(
 
     return {
         "window_utc": acc["window_utc"],
+        "object_integrity": a07_obj_integrity,
         "baseline_total_requests": total_requests,
         "baseline_total_tokens": total_tokens,
         "overlap_audit": {
@@ -3040,7 +3471,9 @@ def _main(argv: list[str] | None = None) -> int:
             f"requests={acc['total']['requests']} tokens={acc['total']['tokens']} "
             f"corr_tokens={acc['breakdown']['correction_total_tokens']} "
             f"blocked_tokens={acc['breakdown']['blocked_work']['tokens']} "
-            f"judgments={acc['counts']['judgments']} blocked_works={acc['counts']['blocked_works']} "
+            f"problems={acc['counts']['effective_original_problems']}/{acc['counts']['distinct_original_problems']} "
+            f"judgments={acc['counts']['judgments']} judged_works={acc['counts']['judged_works']} "
+            f"blocked_works={acc['counts']['blocked_works']} "
             f"cache_sub={acc['ratios']['subsequent_cached_input']}/{acc['ratios']['subsequent_input_total']} "
             f"({acc['ratios']['subsequent_cache_hits']}/{acc['ratios']['subsequent_cache_requests']}) | "
             f"history views={inv['judgments']} evals={inv['evaluations_total']} "

@@ -736,50 +736,183 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertEqual(len(fc["invalid"]), 1)
         self.assertEqual(fc["paired_count"], 1)
 
-    def test_a04_quality_analysis(self):
+    def test_a04_quality_analysis_no_misattribution_or_time_travel(self):
         base_ms = 1_798_300_000_000
+        cutoff_ms = base_ms + 60_000
+        snap_old = _write_obj(self.obj_dir, {"as_of": 1000, "instruments": []})
+        snap_new = _write_obj(self.obj_dir, {"as_of": 1200, "instruments": []})
+        tampered_hash = "b" * 64
+        (self.obj_dir / tampered_hash).write_text('{"tampered":1}', encoding="utf-8")
+
         mandate = self._base_mandate("m-a04", base_ms=base_ms)
         mandate["work"] = [
-            {"id": "w1", "revision": 3, "state": "done"},
-            {"id": "w2", "revision": 3, "state": "done"},
-            {"id": "w2-child", "parent": "w2", "stage": "evidence", "revision": 3, "state": "done"},
+            {"id": "w1", "revision": 3, "state": "done", "at": base_ms},
+            # w2 has an arbitrary child evidence job on a NEW snapshot (NOT duplicate investigation!)
+            {"id": "w2", "revision": 3, "state": "done", "at": base_ms + 4000},
+            {"id": "w2-child", "parent": "w2", "stage": "evidence", "revision": 3, "state": "done", "at": base_ms + 4100, "snapshot": snap_new},
+            # w3 has a child evidence job duplicating the EXACT SAME snapshot as k1's origin view (provable duplicate!)
+            {"id": "w3", "revision": 3, "state": "done", "at": base_ms + 7000},
+            {"id": "w3-child", "parent": "w3", "stage": "evidence", "revision": 3, "state": "done", "at": base_ms + 7100, "snapshot": snap_old},
+            # w4 follows up via feedbackRef and revises topic with explicit fb_ref in topicHistory.refs
+            {"id": "w4", "revision": 3, "state": "done", "at": base_ms + 10_000, "feedbackRef": "work/w2/view/v2/v3/v1"},
+            # w5 cites k_sup_later (superseded AFTER v5.at -> must NOT leak backward!)
+            {"id": "w5", "revision": 3, "state": "done", "at": base_ms + 12_000},
+            # w6 cites k_sup_prior (already superseded BEFORE v6.at -> MUST be 错误复用 / 正确拒用!)
+            {"id": "w6", "revision": 3, "state": "done", "at": base_ms + 25_000},
+            # w7 is supported with unrelated global study (must NOT become 有效复用!)
+            {"id": "w7", "revision": 3, "state": "done", "at": base_ms + 30_000},
+            # w8 refutes v2 and explicitly implicates k_imp -> MUST be 错误复用!
+            {"id": "w8", "revision": 3, "state": "done", "at": base_ms + 35_000},
         ]
         mandate["views"] = [
             {
                 "id": "v1", "work": "w1", "at": base_ms, "revision": 3, "action": "wait",
+                "snapshot": snap_old, "subjects": [{"id": "t1", "owner": 1}],
                 "claim": "Wait for breakout", "invalidation": "Close below 49000",
                 "next": {"kind": "scan", "reason": "Keep watching"},
-                "outcome": {"status": "MARKET_ONLY", "findings": [{"state": "MARKET_ONLY", "observations": 1, "marketChange": 0.001}]},
+                "outcome": {"status": "MARKET_ONLY", "assessedAt": base_ms + 2000, "findings": [{"state": "MARKET_ONLY", "observations": 1, "marketChange": 0.001}]},
                 "uses": [],
             },
             {
                 "id": "v2", "work": "w2", "at": base_ms + 5000, "revision": 3, "action": "wait",
+                "subjects": [{"id": "t1", "owner": 1}],
                 "claim": "Revised", "invalidation": "Close above 50000",
                 "next": {"kind": "condition", "rule": {"metric": "close"}},
                 "assessments": [{"ref": "v1", "reason": "无实际成交且窗口短，仅有一个观察"}],
                 "uses": [
                     {"ref": "k1", "use": "adopt", "reason": "Reuse"},
-                    {"ref": "k2", "use": "reject", "reason": "Regime changed"},
+                    {"ref": "k2", "use": "reject", "reason": "Uncorroborated reject"},
+                    {"ref": "k-imp", "use": "adopt", "reason": "Later implicated"},
                 ],
+            },
+            {
+                "id": "v3", "work": "w3", "at": base_ms + 8000, "revision": 3, "action": "wait",
+                "uses": [{"ref": "k1", "use": "adopt", "reason": "Re-fetched same snap"}],
+            },
+            {
+                "id": "v4", "work": "w4", "at": base_ms + 11_000, "revision": 3, "action": "wait",
+                "change": "Tightened hypothesis",
+                "uses": [{"ref": "work/w2/view/v2/v3/v1", "use": "adopt", "reason": "Applied lesson"}],
+            },
+            {
+                "id": "v5", "work": "w5", "at": base_ms + 13_000, "revision": 3, "action": "wait",
+                "uses": [{"ref": "k-later", "use": "adopt", "reason": "Before supersede"}],
+            },
+            {
+                "id": "v6", "work": "w6", "at": base_ms + 26_000, "revision": 3, "action": "wait",
+                "uses": [
+                    {"ref": "k-later", "use": "adopt", "reason": "After supersede"},
+                    {"ref": "k-prior", "use": "reject", "reason": "Corroborated reject"},
+                ],
+            },
+            {
+                "id": "v7", "work": "w7", "at": base_ms + 31_000, "revision": 3, "action": "wait",
+                "uses": [{"ref": "k1", "use": "adopt", "reason": "Global study exists"}],
+            },
+            {
+                "id": "v8", "work": "w8", "at": base_ms + 36_000, "revision": 3, "action": "wait",
+                "assessments": [{"ref": "v2", "refs": ["k-imp"], "reason": "k-imp failed"}],
+                "uses": [],
+            },
+            # Post-cutoff view MUST NOT leak into cutoff_ms analysis
+            {
+                "id": "v-post", "work": "w1", "at": cutoff_ms + 5000, "revision": 3, "action": "wait",
+                "uses": [{"ref": "k1", "use": "adopt", "reason": "Post-cutoff"}],
             },
         ]
         mandate["receipts"] = [
-            {"id": "hm-inc", "work": "w2", "kind": "memory", "action": "核对原假设", "status": "inconclusive", "ref": "v1", "at": base_ms + 5000},
-            {"id": "hm-ref", "work": "w2", "kind": "memory", "action": "核对原假设", "status": "refuted", "ref": "v1", "at": base_ms + 5000},
+            {"id": "hm-inc", "work": "w2", "kind": "memory", "action": "核对原假设", "status": "inconclusive", "ref": "v1", "result": tampered_hash, "at": base_ms + 5000},
+            {"id": "hm-ref-v1", "work": "w2", "kind": "memory", "action": "核对原假设", "status": "refuted", "ref": "v1", "at": base_ms + 5000},
+            {"id": "hm-sup-v7", "work": "w7", "kind": "memory", "action": "核对原假设", "status": "supported", "ref": "v7", "at": base_ms + 32_000},
+            {"id": "hm-ref-v2", "work": "w8", "kind": "memory", "action": "核对原假设", "status": "refuted", "ref": "v2", "at": base_ms + 36_000},
+            # Post-cutoff refutation must NOT leak
+            {"id": "hm-ref-post", "work": "w1", "kind": "memory", "action": "核对原假设", "status": "refuted", "ref": "v7", "at": cutoff_ms + 6000},
+        ]
+        mandate["topicHistory"] = [
+            {"id": "t1", "owner": 1, "work": "w1", "version": 1, "updated": base_ms + 100, "hypothesis": "old", "reason": "init", "refs": []},
+            {"id": "t1", "owner": 1, "work": "w4", "version": 2, "updated": base_ms + 11_000, "hypothesis": "new", "reason": "revised", "refs": ["work/w2/view/v2/v3/v1"]},
         ]
         mandate["knowledge"] = [
             {"id": "k1", "at": base_ms, "state": "committed", "view": "v1", "evidence": {"domain": "account", "work": "w1"}},
-            {"id": "k2", "at": base_ms, "state": "committed", "view": "v1", "evidence": {"domain": "shared", "work": "w1"}},
+            {"id": "k2", "at": base_ms, "state": "committed", "view": "v0", "evidence": {"domain": "shared", "work": "w1"}},
+            {"id": "k-imp", "at": base_ms, "state": "committed", "view": "v1", "evidence": {"domain": "account", "work": "w1"}},
+            # Same-work knowledge created in w2 referencing v1 -> refuted LESSON NOTE, NOT auto-修订方法!
+            {"id": "k-note", "at": base_ms + 5100, "state": "committed", "view": "v2", "evidence": {"domain": "account", "work": "w2", "method": "refuted:v1", "sources": ["v1"]}},
+            # Superseded at base_ms + 20_000 (AFTER v5 at +13_000, BEFORE v6 at +26_000)
+            {"id": "k-later", "at": base_ms, "state": "superseded", "supersededBy": "k-repl", "view": "v1", "evidence": {"domain": "account", "work": "w1"}},
+            {"id": "k-repl", "at": base_ms + 20_000, "state": "committed", "view": "v1", "evidence": {"domain": "account", "work": "w1"}},
+            # Already superseded at base_ms + 1000 (BEFORE v6 at +26_000)
+            {"id": "k-prior", "at": base_ms, "state": "superseded", "supersededAt": base_ms + 1000, "view": "v1", "evidence": {"domain": "account", "work": "w1"}},
+        ]
+        # Global study exists, but MUST NOT turn unrelated citations into 有效复用!
+        mandate["studies"] = [{"id": "s-global", "at": base_ms}]
+
+        qa = vle.analyze_historical_quality(mandate, self.obj_dir, cutoff_ms)
+        # Digest check verified tampered object in A04
+        self.assertEqual(qa["object_integrity"]["mismatched"], 1)
+        # No hardcoded note_on_42_vs_43 or 133/2468B leaks
+        self.assertNotIn("note_on_42_vs_43", qa["citation_analysis"])
+        self.assertNotIn("recommended_fixes_for_codex", qa)
+        self.assertNotIn("133", json.dumps(qa["observed_gaps"], ensure_ascii=False))
+
+        # Task 1: inconclusive separates provable structural facts vs text inferences
+        inc = qa["inconclusive_analysis"]
+        self.assertEqual(inc["primary_sum"], 1)
+        self.assertIn("评估机制问题", inc["evidence_separation"]["text_inferred_counts"])
+        self.assertIn("缺少时间周期", inc["evidence_separation"]["provable_structural_counts"])
+
+        # Task 2: refuted evaluations (v1 has direct follow-up topic revision WITH fb_ref -> 修订方法;
+        # v2 has NO knowledge/revision -> 无法证明; neither leaks post-cutoff hm-ref-post)
+        ref = qa["refuted_analysis"]
+        self.assertEqual(ref["total"], 2)
+        self.assertEqual(ref["observable_facts"]["same_work_refuted_note_knowledge"], 1)
+        t_v1 = next(t for t in ref["traces"] if t["orig_view"] == "v1")
+        t_v2 = next(t for t in ref["traces"] if t["orig_view"] == "v2")
+        self.assertEqual(t_v1["direct_refuted_note"], 1)
+        self.assertTrue(t_v1["followup_direct_ref"])
+        self.assertIn("修订方法", t_v1["labels"])
+        self.assertNotIn("修订方法", t_v2["labels"])
+        self.assertIn("无法证明", t_v2["labels"])
+
+        # Task 3: strict citation labels (NO false 重复调查/错误复用/正确拒用/有效复用, NO time travel!)
+        cite = qa["citation_analysis"]
+        ec = cite["edge_label_counts"]
+        obs = cite["observable_facts"]
+        self.assertEqual(cite["total_edges"], 8)  # v-post excluded!
+        self.assertEqual(ec["有效复用"], 0)  # global study ignored!
+        self.assertEqual(ec["重复调查"], 1)  # ONLY v3->k1 (same snapshot), NOT v2->k1 (new snapshot)!
+        self.assertEqual(ec["正确拒用"], 1)  # ONLY v6->k-prior (already superseded), NOT v2->k2 (uncorroborated)!
+        self.assertEqual(ec["错误复用"], 2)  # v6->k-later (after supersede) + v2->k-imp (directly implicated)!
+        self.assertEqual(ec["无法判断"], 4)  # v2->k1, v2->k2, v5->k-later (before supersede!), v7->k1
+        self.assertEqual(obs["explicit_reject_edges"], 2)
+        self.assertEqual(obs["edges_in_works_with_child_jobs"], 4)
+        self.assertEqual(obs["edges_with_direct_child_overlap"], 1)
+        self.assertEqual(obs["edges_with_direct_refutation_link"], 1)
+        self.assertEqual(obs["edges_citing_already_invalidated_k"], 2)
+        self.assertEqual(cite["pit_future_edges"], 0)
+
+    def test_a04_same_work_knowledge_alone_never_labels_method_revised(self):
+        base_ms = 1_798_300_000_000
+        mandate = self._base_mandate("m-a04-note", base_ms=base_ms)
+        mandate["work"] = [
+            {"id": "w1", "revision": 3, "state": "done", "at": base_ms},
+            {"id": "w2", "revision": 3, "state": "done", "at": base_ms + 4000},
+        ]
+        mandate["views"] = [
+            {"id": "v1", "work": "w1", "at": base_ms, "revision": 3, "action": "wait", "uses": []},
+            {"id": "v2", "work": "w2", "at": base_ms + 5000, "revision": 3, "action": "wait", "uses": []},
+        ]
+        mandate["receipts"] = [
+            {"id": "hm-ref", "work": "w2", "kind": "memory", "action": "核对原假设", "status": "refuted", "ref": "v1", "at": base_ms + 5000},
+        ]
+        mandate["knowledge"] = [
+            {"id": "k-note", "at": base_ms + 5100, "state": "committed", "view": "v2", "evidence": {"domain": "account", "work": "w2", "method": "refuted:v1", "sources": ["v1"]}},
         ]
         qa = vle.analyze_historical_quality(mandate, self.obj_dir, base_ms + 60_000)
-        self.assertEqual(qa["inconclusive_analysis"]["primary_sum"], 1)
-        self.assertEqual(qa["inconclusive_analysis"]["primary_counts"]["评估机制问题"], 1)
-        self.assertEqual(qa["refuted_analysis"]["total"], 1)
-        self.assertEqual(qa["refuted_analysis"]["outcome_counts"]["识别错误"], 1)
-        self.assertEqual(qa["citation_analysis"]["distinct_items"], 2)
-        self.assertEqual(qa["citation_analysis"]["edge_label_counts"]["正确拒用"], 1)
-        self.assertEqual(qa["citation_analysis"]["edge_label_counts"]["重复调查"], 1)
-        self.assertEqual(qa["citation_analysis"]["pit_future_edges"], 0)
+        ref = qa["refuted_analysis"]
+        self.assertEqual(ref["observable_facts"]["same_work_refuted_note_knowledge"], 1)
+        self.assertEqual(ref["outcome_counts"]["修订方法"], 0)
+        self.assertEqual(ref["outcome_counts"]["无法证明"], 1)
 
     def test_a07_four_tier_evidence_separation_and_data_change_guard(self):
         base_ms = 1_798_300_000_000
