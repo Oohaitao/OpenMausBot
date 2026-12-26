@@ -74,7 +74,8 @@ function outcome(deps:Dependencies,job:NativeJob):Pick<NativeOutput,"text"|"erro
   job.runId=last?.turnId;
   if(last?.turnSucceeded===false){
     job.status="failed";
-    return {error:"原生任务执行失败，请核对原会话中的原因"};
+    const detail=last.tool?.name?.replace(/^error:\s*/i,"").trim() || last.text?.trim();
+    return {error:detail?`原生任务执行失败：${detail.slice(0,220)}`:"原生任务执行失败，请核对原会话中的原因"};
   }
   if(path.some(requestNeedsInput)){
     job.status="running";

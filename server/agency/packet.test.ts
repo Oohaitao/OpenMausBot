@@ -118,9 +118,9 @@ it("keeps ordinary patrols light, preserves owner limits and opens research on a
     const kb=knowledgeBase(ledger,client as never,host);
     const packet=packets(ledger,host,kb,researchJobs(ledger,host,kb));
     await packet.ask(m,w,obs);
-    expect(inputs[0].tools?.map(t=>t.name)).toEqual(["evidence","fields","intelligence","memory_search"]);
+    expect(inputs[0].tools?.map(t=>t.name)).toEqual(["evidence","fields","intelligence","memory_search","memory_read"]);
     const fields=inputs[0].tools?.find(t=>t.name==="fields");
-    expect(fields?.parameters).not.toHaveProperty("properties.source");
+    expect(fields?.parameters).toHaveProperty("properties.source");
     expect(JSON.parse(inputs[0].messages[1].content).access).toEqual({read:"available"});
     expect(inputs[0].messages[0].content).toContain("Role definition.");
     const {monitors,available}=JSON.parse(inputs[0].messages[1].content);
@@ -221,4 +221,52 @@ it("packs repeated field rows losslessly without inventing values for sparse col
   expect(packed.values.map(row=>({...packed.constants,...Object.fromEntries(packed.columns.map((key,i)=>[key,row[i]]))}))).toEqual(rows);
   const sparse={rows:[...rows,{source:"other"}]};
   expect(compactFields(sparse)).toBe(sparse);
+});
+
+it("keeps tool schemas byte-identical after evidence delivery and defers heavy discovery in research mode",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-cache-stable-"));
+  try{
+    const ledger=newLedger(root),at=Date.now();
+    const scope={pool:"pool",interval:900,include:["bars","news"],products:["BTC"],required:[]};
+    const heavyEvents=Array.from({length:6},(_,i)=>({
+      id:`ev-${i}`,kind:"news",products:["BTC"],source:"feed",ref:`r-${i}`,
+      title:`Headline ${i}`,summary:"Detailed Chinese summary ".repeat(40),
+      invalidation:["Long invalidation clause ".repeat(20)],at:Math.floor(at/1000)-60,available_at:Math.floor(at/1000)-30,
+    }));
+    const obs={id:"snap-1",as_of:Math.floor(at/1000),scope,instruments:[],portfolio:{accounts:[{id:1}]},
+      discovery:{coverage:{},gaps:[],events:heavyEvents,universe:[{id:"BTC",base:"BTC",market:"CRYPTO",venue:"binance",currency:"USDT",kind:"PERPETUAL"}],next_offset:0,reasons:{}}} as unknown as Observation;
+    const snapHash=ledger.artifact(obs);
+    const w={id:"w",event:"resume:1",trigger:"resume",task:"Review",at,revision:1,state:"running",snapshot:snapHash} as Work;
+    const m={domain:"investment",id:"m",owner:1,questions:[],knowledge:[],attachments:[],receipts:[],studies:[],
+      revisions:[{version:1,profile:{agent:"lead",memory:true,goal:"Goal",constraints:"Observe only",market:scope}}],
+      status:"active",work:[w],views:[]} as unknown as Mandate;
+    const inputs:ProfessionalInferenceInput[]=[];
+    const host={defaults:()=>undefined,agents:()=>[{id:"lead",name:"Lead",model:{instanceId:"p",model:"m"},canDelegate:false}],
+      identity:()=>({botId:"lead",version:"v1",soul:"Role."}),cli:()=>[],
+      infer:async(_bot:string,_m:unknown,input:ProfessionalInferenceInput)=>{inputs.push(input);return {text:"{}"};}} as unknown as Host;
+    const client={configured:true,worldIndex:vi.fn(async()=>({items:[],skills:[],budgetUsed:0})),search:vi.fn()};
+    const kb=knowledgeBase(ledger,client as never,host);
+    const packet=packets(ledger,host,kb,researchJobs(ledger,host,kb));
+
+    await packet.ask(m,w,obs);
+    const firstPayload=JSON.parse(inputs[0].messages[1].content);
+    expect(firstPayload.available).toContain("discovery");
+    expect(firstPayload.shown.discovery.read).toBe("discovery");
+    expect(firstPayload.shown.discovery.headlines).toHaveLength(6);
+    expect(firstPayload.shown.discovery.events).toBeUndefined();
+
+    // Deliver a same-cutoff evidence child: tools must remain byte-identical across turns.
+    const extraObs={...obs,origin:"snap-1",instruments:[]} as unknown as Observation;
+    m.work.push({id:"ev-child",parent:"w",stage:"evidence",state:"done",revision:1,snapshot:snapHash,artifact:ledger.artifact(extraObs),at,event:"job:w:1",task:"ev"} as Work);
+    await packet.ask(m,w,obs);
+    expect(JSON.stringify(inputs[1].tools)).toBe(JSON.stringify(inputs[0].tools));
+    expect(inputs[1].messages.slice(0,2)).toEqual(inputs[0].messages);
+    expect((packetSnapshot(inputs[1].messages) as {access?:{sources?:string[]}}).access?.sources).toEqual(["ev-child"]);
+
+    // Explicitly reading discovery returns the full events payload.
+    w.activeRead=["discovery"];
+    await packet.ask(m,w,obs);
+    const readPayload=packetSnapshot(inputs[2].messages) as {shown?:{discovery?:{events?:unknown[]}}};
+    expect(readPayload.shown?.discovery?.events).toHaveLength(6);
+  }finally{rmSync(root,{recursive:true,force:true});}
 });

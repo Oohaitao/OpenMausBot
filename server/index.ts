@@ -112,6 +112,7 @@ import { isEffortLevel, offeredEffortLevels, type AuthPairResponse, type CardAns
 import { newRoomName, newRoomResponder } from "../shared/new-room.ts";
 import { isPersistentQuestionCard } from "../shared/ask-question.ts";
 import { parseToolScope } from "../shared/tool-scope.ts";
+import { nonInteractiveToolScope } from "../shared/tool-scope-support.ts";
 import type { TeamComputersPayload } from "../shared/team-computer.ts";
 import { boatCreateRecoverySnapshot } from "./boat-create-idempotency.ts";
 import { boatDeletionSnapshot } from "./boat-delete-journal.ts";
@@ -7866,9 +7867,7 @@ async function beginTurn(
     || Boolean(opts?.unattended)
     || Boolean(task.creationKey?.startsWith("investment:"))
     || (quantProfessionalRole(bot.id) === "news" && (opts?.automationSource !== undefined || opts?.trigger?.kind === "bot"));
-  const toolScope = nonInteractiveAskDisabled
-    ? { ...(baseToolScope?.allow ? { allow: baseToolScope.allow } : {}), deny: [...new Set([...(baseToolScope?.deny ?? []), "native:ask_user", "mcp:ogb:ask_user"])] }
-    : baseToolScope;
+  const toolScope = nonInteractiveToolScope(baseToolScope, instance.driverKind, nonInteractiveAskDisabled);
   guestDrivenTurns.delete(threadId); linkLimits.begin(threadId, linkSays, instance.driverKind);
   const guestConfined = cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(opts?.coordination?.id, opts?.origin) || botApiThread(threadId);
   const professionalFollowUp = botApiThread(threadId) && task.professionalTask?.state === "completed"

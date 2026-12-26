@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { assertToolScopeSupported, TOOL_SCOPE_SUPPORT } from "../../shared/tool-scope-support.ts";
+import { assertToolScopeSupported, nonInteractiveToolScope, TOOL_SCOPE_SUPPORT } from "../../shared/tool-scope-support.ts";
 import { BUILT_IN_DRIVERS } from "./builtIn.ts";
 
 it("covers every registered adapter and refuses unsupported native restrictions", () => {
@@ -13,6 +13,20 @@ it("covers every registered adapter and refuses unsupported native restrictions"
       expect(() => assertToolScopeSupported(engine, { allow: [] })).toThrow(/not supported/);
       expect(() => assertToolScopeSupported(engine, { deny: ["native:read"] })).toThrow(/not supported/);
       if (support === "mcp") expect(assertToolScopeSupported(engine, { allow: ["native:*", "mcp:notes:read"] })).toEqual({ allow: ["native:*", "mcp:notes:read"] });
+    }
+  }
+});
+
+it("nonInteractiveToolScope never narrows native tools on mcp-only or unsupported engines", () => {
+  for (const [engine, support] of Object.entries(TOOL_SCOPE_SUPPORT)) {
+    const scope = nonInteractiveToolScope(undefined, engine, true);
+    expect(() => assertToolScopeSupported(engine, scope)).not.toThrow();
+    if (support === "native-and-mcp") {
+      expect(scope?.deny).toEqual(["native:ask_user", "mcp:ogb:ask_user"]);
+    } else if (support === "mcp") {
+      expect(scope?.deny).toEqual(["mcp:ogb:ask_user"]);
+    } else {
+      expect(scope).toBeUndefined();
     }
   }
 });

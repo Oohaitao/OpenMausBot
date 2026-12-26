@@ -622,28 +622,30 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         available.push(key);
         if(w.activeRead?.includes(key))shown[key]=rows;
       }
-      shown.discovery={coverage,gaps,events:fresh,earlierNews:news.length||undefined,earlierMoves:moves.length||undefined,reasons,next_offset,quotes,
+      const fullDiscovery={coverage,gaps,events:fresh,earlierNews:news.length||undefined,earlierMoves:moves.length||undefined,reasons,next_offset,quotes,
         universe:universe.map(({id,base,market,venue,currency,kind})=>({id,base,market,venue,currency,kind}))};
+      if(!routine && !w.activeRead?.includes("discovery") && Buffer.byteLength(JSON.stringify(fullDiscovery))>2048){
+        if(!available.includes("discovery"))available.push("discovery");
+        shown.discovery={coverage,gaps,eventCount:fresh.length,
+          headlines:fresh.map(({id,kind,title,at,available_at,products,source,severity})=>({id,kind,title,at,available_at,products,source,severity})),
+          earlierNews:news.length||undefined,earlierMoves:moves.length||undefined,reasons,next_offset,
+          quoteCount:quotes?.length||undefined,universe:fullDiscovery.universe,read:"discovery"};
+      }else shown.discovery=fullDiscovery;
     }
     if(routine && obs)scanFacts(obs,w,shown,available);
     const directoryMemory=memoryDirectory(w,ref=>memory.visibleRef(m,ref,w));
     const canReadMemory=p.memory && memory.state()!=="unavailable";
     const access=obs?evidenceAccess(w,obs,canReadMemory?directoryMemory.refs:[],sources,lateSources):undefined;
+    // Keep tool schemas byte-identical across turns within the same work so provider prompt caching stays warm.
+    // Runtime reference and source scope enforcement remains in evidence-access.ts (checkAccess/resolveSource).
     const tools=obs?researchTools.filter(fn=>{
       if(routine && !lightTools.has(fn.name))return false;
-      if(fn.name==="memory_read")return !!access?.memory;
-      if(fn.name==="memory_search")return canReadMemory;
+      if(fn.name==="memory_read" || fn.name==="memory_search")return canReadMemory;
       if(fn.name==="intelligence")return obs.scope.include.includes("news");
       if(fn.name==="cli")return !!cli.length;
       if(fn.name==="delegate")return !!collaborators.length;
       if(fn.name==="skill")return !!skills.length;
       return true;
-    }).map(fn=>{
-      if(!["fields","study","program","skill"].includes(fn.name))return fn;
-      const properties={...fn.parameters.properties as Fields};
-      if(!access?.sources)delete properties.source;
-      if(!access?.later)delete properties.sourceMode;
-      return {...fn,parameters:{...fn.parameters,properties}};
     }):undefined;
     const correcting=w.correction;
     const lastSearch=recall.calls?.at(-1);

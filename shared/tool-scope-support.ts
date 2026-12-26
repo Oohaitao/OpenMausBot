@@ -26,3 +26,24 @@ export function assertToolScopeSupported(engine: string, value: unknown): ToolSc
   }
   return parsed.scope;
 }
+
+/** Build a non-interactive deny scope compatible with the target engine's tool-scope capability. */
+export function nonInteractiveToolScope(
+  base: ToolScope | undefined,
+  engine: string,
+  disabled: boolean,
+): ToolScope | undefined {
+  if (!disabled) return base;
+  const support = TOOL_SCOPE_SUPPORT[engine as keyof typeof TOOL_SCOPE_SUPPORT];
+  const extra =
+    support === "native-and-mcp"
+      ? ["native:ask_user", "mcp:ogb:ask_user"]
+      : support === "mcp"
+        ? ["mcp:ogb:ask_user"]
+        : [];
+  if (!extra.length) return base;
+  return {
+    ...(base?.allow ? { allow: base.allow } : {}),
+    deny: [...new Set([...(base?.deny ?? []), ...extra])],
+  };
+}
