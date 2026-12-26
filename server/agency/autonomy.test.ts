@@ -16,6 +16,7 @@ import {reviewRevisions,recordReview} from "./outcome.ts";
 import {efficiency,efficiencyAdvice} from "./efficiency.ts";
 import {historicalEvidence} from "./telegram-evidence.ts";
 import {accounting} from "./accounting.ts";
+import {fieldBatches,fieldKey,projectFields,type FieldJob} from "./field-batch.ts";
 import {evidenceAccess,sameCutoff,wakeWindow} from "./evidence-access.ts";
 import {attendStall,investmentAgenda,reviewOpportunity,workAttention} from "./continuity.ts";
 import {discoveryEvents} from "./packet.ts";
@@ -415,6 +416,11 @@ it("keeps simultaneous closes separate across subject versions, starting times a
     wake:{kind:"price",product:"BTC",direction:"above",price:40000+i,reason:"test"}}));
   const host={tool:vi.fn(async()=>m.work.map(()=>({changed:true,hit})))};
   const ledger={save:vi.fn(),artifact:()=>"receipt"};
+  const before=structuredClone(m);
+  ledger.save.mockImplementationOnce(()=>{throw new Error("interrupted");});
+  await expect(marketWakes(ledger as never,host as never)(m,2702000)).rejects.toThrow("interrupted");
+  expect(m).toEqual(before);
+  host.tool.mockClear();
   await marketWakes(ledger as never,host as never)(m,2702000);
   expect(m.work.map(w=>w.state)).toEqual(["ready","done","ready","ready","ready"]);
   expect(m.work[0].alsoTriggered?.[0].condition?.price).toBe(40001);
@@ -649,4 +655,29 @@ it("deduplicates investigations by evidence and retains the cost of a later canc
     overlapUnion:{requests:3,tokens:66},total:{requests:4,tokens:86},byProblem:[{id:"q",tokens:86,blocked:1}]});
   expect(accounting([m],12,15).total.requests).toBe(3);
   expect(accounting([m],15,16).total.requests).toBe(1);
+});
+
+it("merges only compatible frozen column reads, preserving metadata and individual coverage",async()=>{
+  const m=active(),parent=m.work[0],obs={...observed(),id:"frozen"};
+  const first={...parent,id:"c",parent:parent.id,snapshot:"key"},second={...first,id:"v"};
+  const job:FieldJob={kind:"fields",product:"BTC",fields:["c"],group:"bars",aggregate:"rows",limit:20,offset:0,order:"asc"};
+  const other={...job,fields:["v"]};
+  const key=fieldKey(m,parent,first,job);
+  expect(fieldKey(m,parent,second,other)).toBe(key);
+  for(const change of [{offset:1},{order:"desc"},{source:"other"},{sourceMode:"later"},{provider:"B"},{aggregate:"sum"}] as const)
+    expect(fieldKey(m,parent,first,{...job,...change})).not.toBe(key);
+  expect(fieldKey(m,parent,{...first,snapshot:"other"},job)).not.toBe(key);
+  expect(fieldKey(m,parent,{...first,revision:1},job)).toBeUndefined();
+  const raw={product:{id:"BTC"},as_of:obs.as_of,interval:900,snapshot:obs.id,units:{time:"UTC seconds"},
+    status:"AVAILABLE",aggregate:"rows",group:"bars",fields:["c","v"],missing:{c:0,v:0},
+    rows:[{source:"venue",t:1800,available_at:2800,close_at:2700,c:123,v:2}]};
+  const read=vi.fn(async()=>raw);
+  const batch=fieldBatches();
+  const run=(work:Work,input:FieldJob)=>batch(key,{work,job:input},read,(_,query,data)=>projectFields(data,obs,query));
+  const [price,volume]=await Promise.all([run(first,job),run(second,other)]);
+  expect(read).toHaveBeenCalledExactlyOnceWith(first,{...job,fields:["c","v"]});
+  expect(price).toEqual({...raw,fields:["c"],missing:{c:0},rows:[{source:"venue",t:1800,available_at:2800,close_at:2700,c:123}]});
+  expect(volume).toMatchObject({fields:["v"],missing:{v:0},units:raw.units});
+  expect(projectFields({...raw,missing:{c:0,v:1}},obs,job)).toBeUndefined();
+  expect(projectFields({...raw,snapshot:"future"},obs,job)).toBeUndefined();
 });

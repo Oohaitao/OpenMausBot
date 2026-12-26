@@ -9,6 +9,7 @@ import { memoryDirectory, resolveSource, sameCutoff, type Access } from "./evide
 import { recordUsage, triggerOf } from "./efficiency.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import type { Job } from "./reasoning.ts";
+import { fieldBatches, fieldKey, projectFields, type FieldJob } from "./field-batch.ts";
 
 export const ready=(m:Mandate,w:Work)=>canRun(m,w) && w.state==="running" && current(m).version===w.revision;
 export const fingerprint=(v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -322,6 +323,38 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     }
   }
 
+  const batch=fieldBatches();
+  async function fields(m:Mandate,parent:Work,w:Work,job:FieldJob){
+    const key=fieldKey(m,parent,w,job);
+    let frozen:Observation|undefined;
+    const read=(item:Work,query:FieldJob)=>{
+      if(!ready(m,item) || parent.state!=="waiting")throw new Error("委托已更新");
+      return tool(m,item,"fields",query,item.snapshot);
+    };
+    const project=(item:Work,query:FieldJob,raw:unknown,source:Work)=>{
+      if(!ready(m,item) || parent.state!=="waiting")return;
+      const result=projectFields(raw,frozen??=ledger.read<Observation>(item.snapshot!),query);
+      if(!result)return;
+      const hash=fingerprint(raw);
+      const original=m.receipts.findLast(r=>r.work===source.id && r.kind==="tool" && r.action==="fields" && r.result===hash);
+      if(!original)return;
+      receipt(m,item,{kind:"tool",action:"fields",status:"projected",ref:original.id,
+        input:ledger.artifact({...query,snapshot:item.snapshot}),result:ledger.artifact(result)});
+      return result;
+    };
+    if(key){
+      for(const prior of m.work){
+        if(prior.parent!==parent.id || prior.stage!=="fields" || prior.state!=="done" || !prior.artifact ||
+          prior.inputs?.kind!=="fields" || prior.snapshot!==w.snapshot)continue;
+        const old=prior.inputs as FieldJob;
+        if(!job.fields.every(k=>old.fields.includes(k)) || fieldKey(m,parent,prior,old)!==key)continue;
+        const result=project(w,job,ledger.read(prior.artifact),prior);
+        if(result)return result;
+      }
+    }
+    return batch(key,{work:w,job},read,project);
+  }
+
   async function run(m:Mandate,w:Work) {
     const parent=m.work.find(row=>row.id===w.parent);
     if(!parent || parent.state!=="waiting"){w.state="cancelled";return;}
@@ -333,7 +366,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       w.artifact=ledger.artifact(await memory.supplement(m,parent,job));
     }
     else if(job.kind==="intelligence")await intelligence(m,w,parent,job);
-    else if(job.kind==="fields")w.artifact=ledger.artifact(await tool(m,w,"fields",job,w.snapshot));
+    else if(job.kind==="fields")w.artifact=ledger.artifact(await fields(m,parent,w,job));
     else if(job.kind==="measure")w.artifact=ledger.artifact(await assess(m,w,job.targets,job.expiresAt));
     else if(job.kind==="study" || job.kind==="skill" || job.kind==="program")await calculation(m,w,parent,job);
     else {

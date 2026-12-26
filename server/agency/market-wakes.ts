@@ -19,7 +19,6 @@ export function marketWakes(ledger:Ledger,host:Host){
     const probes=entries.flatMap(w=>{
       const c=w.wake!,context=w.wakeScope??current(m).profile.market;
       if(c.kind==="time" && c.at && c.at<=now || c.deadline && c.deadline<=now){
-        w.wakeCause=c.kind==="time" && c.at && c.at<=now?"time":"deadline";
         due.push(w);
         return [];
       }
@@ -32,14 +31,26 @@ export function marketWakes(ledger:Ledger,host:Host){
         {product:c.product,direction:c.direction,price:c.price}:c.kind==="condition"?
         {product:c.product,rule:c.rule,and:c.and}:undefined}];
     });
-    let changed=false;
+    const originals=new Map<Work,Work>();
+    const progress:Work[]=[];
+    const remember=(w:Work)=>{
+      if(!originals.has(w))originals.set(w,{...w});
+    };
+    let results:Result[]=[];
     if(probes.length && m.owner){
-      let results:Result[]=[];
       try {
         results=await host.tool<Result[]>(m.owner,"changed-batch",{probes});
         if(results.length!==tasks.length)throw new Error("监控结果数量不一致");
       } catch {
         results=tasks.map(()=>({changed:false,gaps:["行情监控暂不可用"]}));
+      }
+    }
+    const count=m.receipts.length;
+    try{
+      for(const w of due)if(available(m,w)){
+        remember(w);
+        const c=w.wake!;
+        w.wakeCause=c.kind==="time" && c.at && c.at<=now?"time":"deadline";
       }
       for(const [i,w] of tasks.entries()){
         const result=results[i];
@@ -47,59 +58,73 @@ export function marketWakes(ledger:Ledger,host:Host){
         const problem=result.gaps?.join("、")||undefined;
         const through=result.gaps?.some(g=>!g.endsWith(":INCOMPLETE_WINDOW"))?undefined:result.through;
         if(result.revision!==w.probeRevision || w.probeGap!==problem || through && through>(w.checkedThrough??0)){
-          w.probeRevision=result.revision;w.probeGap=problem;changed=true;
+          remember(w);
+          progress.push(w);
+          w.probeRevision=result.revision;w.probeGap=problem;
           if(through)w.checkedThrough=Math.max(through,w.checkedThrough??0);
         }
         if(!result.changed || !result.hit)continue;
         const {inputs,...hit}=result.hit;
         const evidence=ledger.artifact({request:probes[i],hit,inputs,gaps:result.gaps,observedAt:now});
+        remember(w);
         w.hit={...hit,evidence};
         w.wakeCause="market";
         // A delayed or revised hit can start research, never replay stale execution.
         if(hit.close_at+probes[i].context.interval<=now/1000 || problem)w.observationOnly=true;
         due.push(w);
       }
-    }
-    for(const w of due){
-      if(!available(m,w))continue;
-      changed=true;
-      retries.delete(w.id);
-      // 早期巡查生成的条件可能缺少课题编号。只在原判断更新了该资产的唯一课题时续接。
-      if(w.hit && !w.topic && !w.question && w.original){
-        const prior=m.views.find(v=>v.id===w.original && !v.withdrawn && v.revision===w.revision);
-        const edits=prior && m.topicHistory?.filter(t=>t.work===prior.work);
-        if(prior?.snapshot && edits?.length){
-          const product=ledger.read<Observation>(prior.snapshot).instruments.find(i=>i.product.id===w.hit!.product)?.product;
-          const matches=product && edits.filter(t=>t.asset===assetKey(product));
-          if(matches?.length===1 && m.topics?.some(t=>t.id===matches[0].id && ["active","waiting"].includes(t.status) &&
-             t.questionId===matches[0].questionId)){
-            w.topic=matches[0].id;
-            w.topicVersion=matches[0].version;
+      for(const w of due){
+        if(!available(m,w))continue;
+        retries.delete(w.id);
+        // 早期巡查生成的条件可能缺少课题编号。只在原判断更新了该资产的唯一课题时续接。
+        if(w.hit && !w.topic && !w.question && w.original){
+          const prior=m.views.find(v=>v.id===w.original && !v.withdrawn && v.revision===w.revision);
+          const edits=prior && m.topicHistory?.filter(t=>t.work===prior.work);
+          if(prior?.snapshot && edits?.length){
+            const product=ledger.read<Observation>(prior.snapshot).instruments.find(i=>i.product.id===w.hit!.product)?.product;
+            const matches=product && edits.filter(t=>t.asset===assetKey(product));
+            if(matches?.length===1 && m.topics?.some(t=>t.id===matches[0].id && ["active","waiting"].includes(t.status) &&
+               t.questionId===matches[0].questionId)){
+              w.topic=matches[0].id;
+              w.topicVersion=matches[0].version;
+            }
           }
         }
+        if(w.topic && !w.question){
+          const ref=m.topics?.find(t=>t.id===w.topic)?.questionId;
+          if(ref && m.questions.some(q=>q.id===ref && !q.disposition))w.question=ref;
+        }
+        const hit=w.hit;
+        const same=hit && m.work.find(a=>a!==w && a.revision===w.revision && a.state==="ready" && !a.snapshot &&
+          !a.dependency && !a.dependencies?.length && a.wake && a.hit?.product===hit.product &&
+          a.hit.close_at===hit.close_at && a.hit.version===hit.version && a.hit.available_at===hit.available_at &&
+          !!a.observationOnly===!!w.observationOnly && a.topic===w.topic && a.topicVersion===w.topicVersion &&
+          a.question===w.question && (a.topic || a.question || a.original && a.original===w.original) &&
+          a.hit.source===hit.source && (a.wakeAfter??a.at)===(w.wakeAfter??w.at) &&
+          JSON.stringify(a.wakeScope)===JSON.stringify(w.wakeScope));
+        if(same){
+          remember(same);
+          same.alsoTriggered=[...same.alsoTriggered??[],{work:w.id,topic:w.topic,topicVersion:w.topicVersion,
+            question:w.question,reason:w.task,condition:w.wake,hit}];
+          w.state="done";w.finished=now;
+          receipt(m,same,{kind:"event",action:w.wake!.reason,status:"triggered",ref:w.id,result:hit?.evidence});
+          receipt(m,w,{kind:"event",action:"合并同一问题和时点的唤醒",status:"reused",ref:same.id,result:hit?.evidence});
+        } else {
+          w.state="ready";
+          receipt(m,w,{kind:"event",action:w.wakeCause==="deadline"?"到期复查，未确认命中 · "+w.wake!.reason:w.wake!.reason,status:"triggered",ref:w.original,result:hit?.evidence});
+        }
       }
-      if(w.topic && !w.question){
-        const ref=m.topics?.find(t=>t.id===w.topic)?.questionId;
-        if(ref && m.questions.some(q=>q.id===ref && !q.disposition))w.question=ref;
+      if(originals.size){
+        if(due.length)ledger.save(m);
+        else ledger.save(m,progress);
       }
-      const hit=w.hit;
-      const same=hit && m.work.find(a=>a!==w && a.revision===w.revision && a.state==="ready" && !a.snapshot &&
-        !a.dependency && !a.dependencies?.length && a.wake && a.hit?.product===hit.product &&
-        a.hit.close_at===hit.close_at && a.hit.version===hit.version && a.hit.available_at===hit.available_at &&
-        !!a.observationOnly===!!w.observationOnly && a.topic===w.topic && a.topicVersion===w.topicVersion &&
-        a.question===w.question && (a.topic || a.question || a.original && a.original===w.original) &&
-        a.hit.source===hit.source && (a.wakeAfter??a.at)===(w.wakeAfter??w.at) &&
-        JSON.stringify(a.wakeScope)===JSON.stringify(w.wakeScope));
-      if(same){
-        (same.alsoTriggered??=[]).push({work:w.id,topic:w.topic,topicVersion:w.topicVersion,question:w.question,reason:w.task,condition:w.wake,hit});
-        w.state="done";w.finished=now;
-        receipt(m,same,{kind:"event",action:w.wake!.reason,status:"triggered",ref:w.id,result:hit?.evidence});
-        receipt(m,w,{kind:"event",action:"合并同一问题和时点的唤醒",status:"reused",ref:same.id,result:hit?.evidence});
-      } else {
-        w.state="ready";
-        receipt(m,w,{kind:"event",action:w.wakeCause==="deadline"?"到期复查，未确认命中 · "+w.wake!.reason:w.wake!.reason,status:"triggered",ref:w.original,result:hit?.evidence});
+    }catch(error){
+      m.receipts.length=count;
+      for(const [w,old] of originals){
+        for(const key of Object.keys(w) as (keyof Work)[])if(!Object.hasOwn(old,key))delete w[key];
+        Object.assign(w,old);
       }
+      throw error;
     }
-    if(changed)ledger.save(m);
   };
 }

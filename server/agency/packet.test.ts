@@ -7,7 +7,7 @@ import type {ProfessionalInferenceInput} from "../professional-task.ts";
 import {newLedger} from "./ledger.ts";
 import type {Host} from "./host.ts";
 import {knowledgeBase} from "./knowledge.ts";
-import {collaboratorsFor,conversation,departmentMember,packets,packetSnapshot} from "./packet.ts";
+import {collaboratorsFor,compactFields,conversation,departmentMember,packets,packetSnapshot} from "./packet.ts";
 import {fingerprint,researchJobs} from "./research-jobs.ts";
 import {checkMonitors,quietScan} from "./runner.ts";
 import {AnswerIssue,conflictingExample,diagnose} from "./correction.ts";
@@ -60,6 +60,16 @@ it("preserves the exact prefix and ordered tool IDs through restart, and resets 
     expect(JSON.parse(second.at(-1)!.content)).toEqual({delta:true,now:"second",observedAt:1,shown:{volume:3}});
     expect(packetSnapshot(second)).toMatchObject({now:"second",shown:{price:2,volume:3},results:[{ref:"one"},{ref:"two"}]});
     expect(conversation(ledger,m,w,"guide",next,"v2")).toHaveLength(2);
+    expect(conversation(ledger,m,w,"guide",{...next,available:[]},"v1")).toHaveLength(2);
+    const memory={reportRefs:["doc"],hints:[{ref:"doc",text:"evidence ".repeat(40)}],used:12,notice:"old"};
+    const withMemory={...firstData,memory};
+    const prior=conversation(ledger,m,w,"guide",withMemory,"v2");
+    m.receipts[0].input=ledger.artifact({messages:prior});
+    const delta=conversation(ledger,m,w,"guide",{...next,memory:{...memory,used:15,notice:undefined}},"v1");
+    expect(JSON.parse(delta.at(-1)!.content).memoryDelta).toEqual({set:{used:15},clear:["notice"]});
+    expect(packetSnapshot(delta).memory).toEqual({reportRefs:["doc"],hints:memory.hints,used:15});
+    expect(conversation(ledger,m,w,"guide",{...next,memory:{reportRefs:[]}},"v1")).toHaveLength(2);
+    m.receipts[0].input=ledger.artifact({messages:first});
     expect(conversation(ledger,m,w,"updated soul",next,"v1")).toHaveLength(2);
     const more=conversation(ledger,m,w,"guide",{...next,available:["one","file","two"]},"v1");
     expect(JSON.parse(more.at(-1)!.content)).toMatchObject({moreAvailable:["one","two"]});
@@ -202,4 +212,13 @@ it("keeps directory, memory, later and field source keys separate",()=>{
   expect(()=>checkAccess({kind:"memory_read",ref:"q"},access)).toThrow(/access.memory/);
   expect(()=>readDirectory(["file","q"],["file"])).toThrow(/available/);
   expect(readDirectory(["file","file"],["file"])).toEqual(["file"]);
+});
+
+it("packs repeated field rows losslessly without inventing values for sparse columns",()=>{
+  const rows=Array.from({length:20},(_,i)=>({source:"venue",unit:"USD",available_at:i+1,close_at:i,price:i===5?null:i*3}));
+  const packed=compactFields({rows}).rows as {columns:string[];constants:object;values:unknown[][]};
+  expect(JSON.stringify(packed).length).toBeLessThan(JSON.stringify(rows).length);
+  expect(packed.values.map(row=>({...packed.constants,...Object.fromEntries(packed.columns.map((key,i)=>[key,row[i]]))}))).toEqual(rows);
+  const sparse={rows:[...rows,{source:"other"}]};
+  expect(compactFields(sparse)).toBe(sparse);
 });
