@@ -18,6 +18,9 @@ export function mature(ledger:Ledger, v:Report, next:Observation, matchedAt?:num
   if (now<due && c.kind!=="bar" && c.kind!=="price") return;
   const prior=ledger.read<Observation>(v.snapshot);
   if (prior.scope.pool!==next.scope.pool || prior.scope.interval!==width || !prior.scope.include.includes("bars")) return;
+  const window=v.reviewWindow;
+  if(window && (window.pool!==next.scope.pool || window.interval!==width || window.until%width!==0 ||
+    !window.products.every(p=>prior.instruments.some(i=>i.product.id===p) && next.scope.products.includes(p))))return;
   const start=Math.max(prior.as_of,v.at/1000);
   if (now<=start) return;
   // A decision at 10:23 observes the 11:00 close, even though that bar opened at 10:00.
@@ -269,10 +272,14 @@ export function recordReview(m:Mandate, ledger:Ledger, observation:Observation) 
     if (replays.has(v.work) || v.reviewWindow && (v.reviewWindow.interval!==observation.scope.interval ||
       !v.reviewWindow.products.every(p=>observation.scope.products.includes(p)))) continue;
     const matchedAt=m.work.find(w=>w.hit && w.wake?.kind==="condition" &&
+      w.wakeScope?.pool===observation.scope.pool && w.wakeScope.interval===observation.scope.interval &&
       (w.linkedViews?.includes(v.id) || w.original===v.id && JSON.stringify(w.wake)===JSON.stringify(v.next)))?.hit?.close_at;
     const outcome=mature(ledger,v,observation,matchedAt);
     if (!outcome) continue;
     v.outcome=outcome;
+    const initial=m.work.find(w=>w.id===v.work);
+    if(initial && outcome.evidence)receipt(m,initial,{kind:"event",action:"到期市场对照",
+      status:outcome.status==="MARKET_ONLY"?"settled_market":"incomplete",ref:v.id,result:outcome.evidence});
     // A delayed candle may complete a later snapshot. Ask once, only with a complete window.
     if (outcome.status==="INCOMPLETE") {
       if(v.reviewWindow && outcome.findings.length && outcome.findings.every(f=>f.state==="MARKET_ONLY" || f.reason==="NO_BASELINE")){

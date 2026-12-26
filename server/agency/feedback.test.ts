@@ -1,0 +1,83 @@
+import { expect, it } from "vitest";
+import type { Observation, Report, ResearchTopic } from "../../shared/agency.ts";
+import { auditSource } from "./audit-source.ts";
+import { assessmentGap, checkReviewWindows, reviewBasis } from "./feedback.ts";
+import { cursorProgress, cursorSample, feedbackAudit, marketProof, researchContinuation } from "./feedback-audit.ts";
+import { validMarketHit } from "./market-wakes.ts";
+import { topicTransition } from "./planning.ts";
+
+it("separates topic lifecycle from hypothesis version",()=>{
+  const active={status:"active",version:1} as ResearchTopic;
+  const paused={...active,status:"paused" as const};
+  expect(topicTransition(undefined,active)).toBe("opened");
+  expect(topicTransition(active,paused)).toBe("paused");
+  expect(topicTransition(paused,active)).toBe("reopened");
+  expect(topicTransition(active,{...active,version:2})).toBe("revised");
+  expect(topicTransition(paused,{...active,status:"closed"})).toBe("retired");
+  expect(topicTransition(active,{...active,reviewAt:5})).toBeUndefined();
+});
+
+const db=process.env.OMB_L4_AUDIT_DB;
+const until=Date.parse("2026-12-26T17:49:08Z");
+it.runIf(db)("checks every historical assessment against the original report and its own settlement",()=>{
+  const source=auditSource(db!);
+  expect(source.mandate.views.filter(v=>v.at<until)).toHaveLength(319);
+  const feedback=feedbackAudit(source,until);
+  expect(feedback).toHaveLength(200);
+  expect(feedback.every(r=>r.original)).toBe(true);
+  expect(feedback.filter(r=>r.verified)).toHaveLength(173);
+  expect(feedback.filter(r=>r.result==="supported")).toHaveLength(49);
+  const gaps=feedback.filter(r=>r.result==="inconclusive");
+  expect(gaps).toHaveLength(133);
+  expect(["missing_evidence","immature","untestable","other"].map(code=>gaps.filter(r=>r.gap===code).length))
+    .toEqual([70,0,57,6]);
+  const refuted=feedback.filter(r=>r.result==="refuted");
+  expect(refuted).toHaveLength(18);
+  expect(["revised","adopted_only","rejected","retired","unhandled"].map(code=>refuted.filter(r=>r.followup?.state===code).length))
+    .toEqual([8,4,0,0,6]);
+  expect(refuted.filter(r=>r.followup?.topicRef)).toHaveLength(0);
+  expect(refuted.filter(r=>r.followup?.at).every(r=>r.followup!.at!>r.assessedAt)).toBe(true);
+});
+
+it.runIf(db)("rejects future results, crossed windows and review aliases pointing to other decisions",()=>{
+  const source=auditSource(db!),m=source.mandate;
+  const row=feedbackAudit(source,until).find(r=>r.verified && r.result==="refuted")!;
+  const prior=m.views.find(v=>v.id===row.prior)!;
+  const view=m.views.find(v=>v.id===row.assessment)!;
+  const a=view.assessments![0];
+  const obs=source.original<Observation>(view.snapshot!);
+  expect(marketProof(source,prior,obs.as_of)).toBe(true);
+  expect(reviewBasis(prior,obs)?.kind).toBe("market");
+  const early=prior.reviewWindow!.until-1;
+  expect(reviewBasis(prior,{...obs,as_of:early})).toBeUndefined();
+  expect(assessmentGap(prior,{...a,result:"inconclusive"},early,false)).toBe("immature");
+  expect(assessmentGap(prior,a,early,false)).toBeUndefined();
+  expect(marketProof(source,prior,early)).toBe(false);
+  const short={...obs,scope:{...obs.scope,interval:180}};
+  expect(reviewBasis(prior,short)).toBeUndefined();
+  expect(reviewBasis(prior,{...obs,scope:{...obs.scope,pool:"other"}})).toBeUndefined();
+  expect(()=>checkReviewWindows(m,[a],obs,a.ref)).not.toThrow();
+  expect(()=>checkReviewWindows(m,[a,a],obs,a.ref)).toThrow(/once/);
+  expect(()=>checkReviewWindows(m,[a],obs,view.id)).toThrow(/visible question/);
+  expect(()=>checkReviewWindows(m,[a],short,a.ref)).toThrow(/interval/);
+  const missing={...prior,outcome:undefined} as Report;
+  expect(marketProof(source,missing,obs.as_of)).toBe(false);
+});
+
+it.runIf(db)("follows autonomous evidence acquisition, silent delivery, and clock-specific cursor progression",()=>{
+  const source=auditSource(db!),m=source.mandate;
+  const links=researchContinuation(source,until);
+  expect(links.length).toBeGreaterThan(0);
+  expect(links.every(row=>row.interval===900 && row.collected.every(n=>n===180))).toBe(true);
+  expect(links.some(row=>row.silent)).toBe(true);
+  expect(links.every(row=>row.sent<=1 && (!row.silent || !row.sent))).toBe(true);
+  const silent=new Set(m.receipts.filter(r=>r.at<until && r.status==="silent").map(r=>r.ref));
+  expect(m.receipts.filter(r=>r.at<until && r.kind==="message" && silent.has(r.ref)).length).toBe(0);
+  const sample=cursorSample(m);
+  expect(cursorProgress(sample,m).advanced).toBe(0);
+  const hits=m.work.filter(w=>w.at<until && w.hit && w.wakeScope);
+  expect(hits.every(w=>validMarketHit(w,w.wakeScope!,w.hit!,until))).toBe(true);
+  const w=hits.find(w=>w.wakeScope?.interval===180 && w.wake?.interval===180)!;
+  expect(validMarketHit(w,{...w.wakeScope!,interval:900},w.hit!,until)).toBe(false);
+  expect(validMarketHit(w,w.wakeScope!,w.hit!,w.hit!.available_at*1000-1)).toBe(false);
+});

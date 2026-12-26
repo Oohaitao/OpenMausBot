@@ -1,4 +1,5 @@
-import {offerReview} from "./work-review.ts";
+import {checkReviewWindows} from "./feedback.ts";
+import {offerReview,recordFeedback} from "./work-review.ts";
 import {statedInConversation} from "../memory-capture.ts";
 import {isEnglishMemory} from "../memory-language.ts";
 import { investmentMode, canRun, investmentDestination, type Delivery } from "../../shared/agency.ts";
@@ -141,9 +142,10 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
   }
 
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>,
-    enter:(stage:FailureStage)=>void,directory:string[],memoryRefs?:string[],applicationQuestion?:string) {
+    enter:(stage:FailureStage)=>void,directory:string[],memoryRefs?:string[],applicationQuestion?:string,reviewQuestion?:string) {
     const action=decision.action;
     checkReportReferences(m,w,decision,known,directory,memoryRefs);
+    if(obs)checkReviewWindows(m,decision.assessments,obs,reviewQuestion);
     if(w.scanEvents?.some(e=>e.kind==="signal" && e.trigger_value?.wake) &&
       !decision.uses.some(u=>u.ref==="trigger" && u.use!=="cite" && u.reason.trim()))
       throw new AnswerIssue("reference","Adopt or reject trigger in uses. Explain its window and counterevidence.",["trigger"],"trigger_evidence","uses");
@@ -234,6 +236,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     m.views.push(view);
     w.state="done";w.finished=Date.now();w.artifact=ledger.artifact(view);
     receipt(m,w,{kind:"event",action:"保存判断",status:"recorded",ref:view.id,result:w.artifact});
+    if(obs)recordFeedback(m,w,view,obs,ledger);
     if(host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
     if(!w.scenario && !w.revisit) {
       if(w.once) {
@@ -404,7 +407,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
             [required],"review_original","assessments["+index+"].ref");
         }
         stage="plan";
-        await finish(m,w,action,obs,known,value=>{stage=value;},directory,access?.memory,review?.application?review.question:undefined);
+        await finish(m,w,action,obs,known,value=>{stage=value;},directory,access?.memory,review?.application?review.question:undefined,review?.question);
         delete w.savedReport;
       } else if(action.kind==="repair") {
         if(!allowRepair)throw new Error("本次范围不支持正式修复");

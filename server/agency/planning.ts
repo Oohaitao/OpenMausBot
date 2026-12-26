@@ -13,6 +13,16 @@ export function stopBranch(m:Mandate,w:Work,reason:string) {
   for(const child of m.work.filter(c=>c.parent===w.id))stopBranch(m,child,reason);
 }
 
+export function topicTransition(old:ResearchTopic|undefined,t:ResearchTopic){
+  if(!old)return "opened";
+  if(old.status!==t.status){
+    if(t.status==="closed")return "retired";
+    if(t.status==="paused")return "paused";
+    if(old.status==="paused" || old.status==="closed")return "reopened";
+  }
+  if(old.version!==t.version)return "revised";
+}
+
 export function rememberTopic(m:Mandate,t:ResearchTopic) {
   const list=m.topics??=[];
   const prior=list.findIndex(a=>a.id===t.id);
@@ -103,6 +113,9 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
         (restricted || outside) && !["paused","closed"].includes(item.status))throw new Error("新增研究课题超出本人指定范围");
       if(old && old.asset!==asset)throw new Error("修改研究对象请单独立项");
       checkRefs(item.refs,known,"topics["+index+"].refs",available,memory);
+      if(old && ["paused","closed"].includes(old.status)!==["paused","closed"].includes(item.status) && !item.refs.length)
+        throw new AnswerIssue("plan","Cite the evidence for stopping or reopening this topic. Keep other topics separate.",
+          [],"plan","topics["+index+"].refs");
       const now=Date.now();
       const {key,reviewAt,...fields}=item;
       if(key && (bindings.has(key) || m.topics?.some(t=>t.id===key)))throw new AnswerIssue("plan","Choose a unique key for each new topic.",[],"plan","topics.key");
@@ -145,6 +158,9 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
         q.state="abandoned";q.disposition=topic.reason;q.reason=topic.reason;
       }
       rememberTopic(m,topic);
+      const status=topicTransition(previous,topic);
+      if(status)receipt(m,w,{kind:"event",action:"研究课题变更",status,ref:topic.id,trigger:String(topic.version),
+        result:w.snapshot});
       if(q && topic.reviewAt && (topic.reviewAt!==previous?.reviewAt || topic.version!==previous?.version)){
         for(const prior of m.work)if(prior!==w && prior.topic===topic.id && prior.trigger==="review" &&
           prior.state==="waiting" && !prior.dependency && !prior.dependencies?.length)stopBranch(m,prior,"复审时间已调整");

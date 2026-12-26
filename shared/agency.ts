@@ -171,7 +171,8 @@ export type Report = {
   executions?: {at:number; event:number; result:Execution; reviewPending?:boolean}[];
   outcome?: Outcome;
   corrections?: {product:string;close:number;at:number;evidence:string;effect:"changed"|"same"|"unknown"}[];
-  assessments?: {ref:string;result:"supported"|"refuted"|"inconclusive";reason:string;lesson?:string;refs:string[]}[];
+  assessments?: {ref:string;result:"supported"|"refuted"|"inconclusive";reason:string;lesson?:string;refs:string[];
+    gap?:"missing_evidence"|"immature"|"untestable"|"other"}[];
   signalReview?: SignalReview;
   knowledge?: string;
   learning?: {exercise:string; feedback:string; issue:string};

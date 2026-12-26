@@ -254,7 +254,7 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
         const window=await jobs.tool<Observation>(m,w,"evidence",{products:[product],purpose:"Refresh registered monitor evidence",
           interval:prior.interval,lookback:prior.lookback,include,as_of:obs.as_of,factorHistory,frozen_only:true},w.snapshot);
         if(!ready(m,w))return;
-        if(window.origin===obs.id && window.as_of===obs.as_of && window.scope.interval===prior.interval &&
+        if(window.origin===obs.id && window.as_of===obs.as_of && window.scope.pool===prior.pool && window.scope.interval===prior.interval &&
            window.instruments.length===1 && window.instruments[0].product.id===product){
           w.wakeEvidence=ledger.artifact(window);
           (w.evidence??=[]).push(w.wakeEvidence);
@@ -335,7 +335,8 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     const prior=m.scan,last=prior?.at??view.at;
     const seconds=Math.max(300,context.interval);
     const wake=signalsOnly?undefined:m.work.find(w=>w.state==="ready" && !w.stage && w.wake && !w.snapshot && !w.dependency && !w.dependencies?.length);
-    const samePeriod=wake?.hit && wake.wakeScope?.interval===context.interval && wake.hit.close_at*1000>last;
+    const samePeriod=wake?.hit && wake.wakeScope?.pool===context.pool &&
+      wake.wakeScope.interval===context.interval && wake.hit.close_at*1000>last;
     const due=!signalsOnly && (samePeriod || now>=last+seconds*1000) && (prior?.retryAfter??0)<=now;
     const defaults=host.defaults(),listVersion=defaults?.tradeListRevision??0;
     const changed=()=>m.status!=="active" || current(m).version!==revision.version || m.scan!==prior ||
@@ -392,7 +393,8 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
           fresh.every(e=>e.kind==="market" && e.product===hit.product && e.source===hit.source &&
             e.interval===context.interval && e.at===hit.close_at && e.available_at===hit.available_at);
         const compatible=wake && !wake.observationOnly && !wake.once && !wake.revisit && !wake.scenario &&
-          wake.revision===revision.version && (sameClose || !wake.topic && !wake.question &&
+          wake.revision===revision.version && (sameClose || !hit && !wake.topic && !wake.question &&
+          (!wake.wakeScope || wake.wakeScope.pool===context.pool && wake.wakeScope.interval===context.interval) &&
           (!focused || fresh.every(e=>e.products.includes(focused))));
         const existing=compatible && wake.state==="ready"?wake:undefined;
         const task=signals.length?"Assess this signal, its window and counterevidence. Explain adoption or rejection.":

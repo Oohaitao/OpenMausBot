@@ -11,6 +11,14 @@ type Result = {changed:boolean; hit?:MarketHit & {inputs?:unknown[]}; through?:n
 const available=(m:Mandate,w:Work)=>m.status==="active" && w.revision===current(m).version && !w.stage &&
   w.state==="waiting" && !w.dependency && !w.dependencies?.length && !!w.wake;
 
+export function validMarketHit(w:Work,context:Observation["scope"],hit:MarketHit,now:number){
+  const width=context.interval;
+  return (!w.wake?.interval || w.wake.interval===width) && (!w.wake?.product || w.wake.product===hit.product) &&
+    context.products.includes(hit.product) && Number.isSafeInteger(hit.close_at) && hit.close_at>0 &&
+    Number.isSafeInteger(hit.available_at) && hit.available_at>=hit.close_at && hit.available_at*1000<=now &&
+    (width>900 || hit.close_at%width===0);
+}
+
 export function marketWakes(ledger:Ledger,host:Host){
   const retries=new Map<string,number>();
   return async (m:Mandate,now:number)=>{
@@ -55,6 +63,17 @@ export function marketWakes(ledger:Ledger,host:Host){
       for(const [i,w] of tasks.entries()){
         const result=results[i];
         if(!available(m,w) || result.unchanged)continue;
+        const observedAt=Math.max(now,Date.now());
+        const invalid=result.changed && (!result.hit || !validMarketHit(w,probes[i].context,result.hit,observedAt)) ||
+          result.through!=null && (!Number.isSafeInteger(result.through) || result.through*1000>observedAt);
+        if(invalid){
+          if(w.probeGap!=="INVALID_MONITOR_WINDOW"){
+            remember(w);
+            w.probeGap="INVALID_MONITOR_WINDOW";
+            progress.push(w);
+          }
+          continue;
+        }
         const problem=result.gaps?.join("、")||undefined;
         const through=result.gaps?.some(g=>!g.endsWith(":INCOMPLETE_WINDOW"))?undefined:result.through;
         if(result.revision!==w.probeRevision || w.probeGap!==problem || through && through>(w.checkedThrough??0)){
@@ -65,7 +84,7 @@ export function marketWakes(ledger:Ledger,host:Host){
         }
         if(!result.changed || !result.hit)continue;
         const {inputs,...hit}=result.hit;
-        const evidence=ledger.artifact({request:probes[i],hit,inputs,gaps:result.gaps,observedAt:now});
+        const evidence=ledger.artifact({request:probes[i],hit,inputs,gaps:result.gaps,observedAt});
         remember(w);
         w.hit={...hit,evidence};
         w.wakeCause="market";

@@ -9,12 +9,31 @@ import type {HostIssues} from "../host/repair-coordination.ts";
 import {memoryStartMs} from "../memory-epoch.ts";
 import {authoredDecision,personalDecision} from "./continuity.ts";
 import {capitalGap} from "./knowledge.ts";
+import {assessmentGap, reviewBasis, reviewTarget} from "./feedback.ts";
 import {current,receipt,type Ledger} from "./ledger.ts";
 
 const entry=z.string().trim().min(1).refine(isEnglishMemory);
 const answer=z.union([z.object({skip:z.literal(true)}).strict(),
   z.object({before:entry,after:entry,reason:entry,boundary:entry,invalidIf:entry}).strict()]);
 const label="回看本人判断";
+
+export function recordFeedback(m:Mandate,w:Work,view:Report,obs:import("../../shared/agency.ts").Observation,ledger:Ledger){
+  if(w.once || w.revisit || w.scenario || !w.artifact)return;
+  for(const a of view.assessments??[]){
+    const prior=reviewTarget(m,a.ref);
+    if(!prior || m.receipts.some(r=>r.work===w.id && r.kind==="event" && r.action==="原判断复核" && r.ref===prior.id))continue;
+    const basis=reviewBasis(prior,obs);
+    const gap=assessmentGap(prior,a,obs.as_of,!!basis);
+    const link={prior:prior.id,source:prior.work,snapshot:prior.snapshot,subjects:prior.subjects,
+      due:prior.reviewWindow?.until,basis,checkedAt:obs.as_of,assessment:view.id,result:a.result,gap,refs:a.refs,
+      next:view.next.kind,revision:view.revision,work:w.id,topics:view.subjects};
+    receipt(m,w,{kind:"event",action:"原判断复核",status:a.result,ref:prior.id,input:w.artifact,result:ledger.artifact(link)});
+  }
+  const ref=w.feedbackRef;
+  const use=ref && view.uses.find(u=>u.ref===ref && u.use!=="cite" && u.reason.trim());
+  if(use && !m.receipts.some(r=>r.work===w.id && r.action==="反证处理" && r.ref===ref))
+    receipt(m,w,{kind:"event",action:"反证处理",status:use.use,ref,result:w.artifact});
+}
 
 // Attach a reference only while finishing new work. A routine wait, a price move or a citation alone is not a lesson.
 export function offerReview(m:Mandate,w:Work,view:Report){
