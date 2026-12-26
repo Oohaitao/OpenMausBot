@@ -391,64 +391,46 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertEqual(c["non_independent_validation_objects"], 1)
         self.assertEqual(c["withdrawn_or_review_required_knowledge_cited"], 1)
 
+    def _make_bound_ledger(self, *, until_ms: int | None = None):
+        """Build 4 independent C05 research samples -> 2 disjoint ledger-verified pairs."""
+        m = self._base_mandate("m-bound")
+        _make_c05_bundle(self.obj_dir, m, tag="p1a", start_sec=1000, end_sec=2000, cutoff_sec=2000, work_at_ms=2_000_000, freeze_at_ms=2_010_000, parent_q_id="q1a", parent_q_text="Regime alpha one", job_task="Job 1a")
+        _make_c05_bundle(self.obj_dir, m, tag="p1b", start_sec=3000, end_sec=4000, cutoff_sec=4000, work_at_ms=4_000_000, freeze_at_ms=4_010_000, parent_q_id="q1b", parent_q_text="Regime beta two", job_task="Job 1b")
+        _make_c05_bundle(self.obj_dir, m, tag="p2a", start_sec=5000, end_sec=6000, cutoff_sec=6000, work_at_ms=6_000_000, freeze_at_ms=6_010_000, parent_q_id="q2a", parent_q_text="Regime gamma three", job_task="Job 2a")
+        _make_c05_bundle(self.obj_dir, m, tag="p2b", start_sec=7000, end_sec=8000, cutoff_sec=8000, work_at_ms=8_000_000, freeze_at_ms=8_010_000, parent_q_id="q2b", parent_q_text="Regime delta four", job_task="Job 2b")
+        audit = vle.verify_frozen_methods_from_ledger(m, self.obj_dir, until_ms=until_ms)
+        supp = {
+            "quality_verified": True, "risk_verified": True, "quality_degraded": False, "risk_degraded": False,
+            "full_cost_verified": True, "unknown_usage_a": 0, "unknown_usage_b": 0,
+            "error_recurrence_old": 0.2, "error_recurrence_new": 0.1,
+            "manual_resumes_old": 1, "manual_resumes_new": 0,
+            "loss_old": 100.0, "loss_new": 70.0,
+        }
+        pairs = [{**lp, **supp} for lp in audit["gate_candidates"]]
+        return m, audit, pairs
+
     def _full_verified_pair(self, pair_id, base_task, offset_ms=0, **overrides):
         freeze_digest = _write_obj(self.obj_dir, {"pair": pair_id, "method": "m1"})
         pair = {
-            "id": pair_id,
-            "method_id": "m1",
-            "method_version": "v1",
-            "freeze_at_ms": 2000 + offset_ms,
-            "freeze_digest": freeze_digest,
-            "freeze_receipt_id": f"fr-{pair_id}",
-            "fee_bps": 5.0,
-            "slippage_bps": 2.0,
-            "cost_basis": "binance_um_commissionRate",
-            "evidence_digest_verified": True,
-            "pit_violation_count": 0,
-            "quality_verified": True,
-            "risk_verified": True,
-            "quality_degraded": False,
-            "risk_degraded": False,
-            "full_cost_verified": True,
-            "unknown_usage_a": 0,
-            "unknown_usage_b": 0,
-            "error_recurrence_old": 0.2,
-            "error_recurrence_new": 0.1,
-            "manual_resumes_old": 1,
-            "manual_resumes_new": 0,
-            "withdrawn": False,
-            "superseded": False,
-            "review_required": False,
-            "loss_old": 100.0,
-            "loss_new": 70.0,
-            "task_a": {
-                **base_task,
-                "problem_id": f"pa-{pair_id}",
-                "root_id": f"ra-{pair_id}",
-                "input_digest": f"ia-{pair_id}",
-                "observation_digest": f"oa-{pair_id}",
-                "is_attention_child": False,
-                "window_start_ms": offset_ms,
-                "window_end_ms": 1000 + offset_ms,
-                "cutoff_ms": 1000 + offset_ms,
-            },
-            "task_b": {
-                **base_task,
-                "problem_id": f"pb-{pair_id}",
-                "root_id": f"rb-{pair_id}",
-                "input_digest": f"ib-{pair_id}",
-                "observation_digest": f"ob-{pair_id}",
-                "is_attention_child": False,
-                "window_start_ms": 2000 + offset_ms,
-                "window_end_ms": 3000 + offset_ms,
-                "started_at_ms": 2000 + offset_ms,
-            },
+            "id": pair_id, "method_id": "m1", "method_version": "v1",
+            "freeze_at_ms": 2000 + offset_ms, "freeze_digest": freeze_digest, "freeze_receipt_id": f"fr-{pair_id}",
+            "later_receipt_id": f"lr-{pair_id}", "fee_bps": 5.0, "slippage_bps": 2.0, "cost_basis": "binance_um",
+            "evidence_digest_verified": True, "pit_violation_count": 0,
+            "quality_verified": True, "risk_verified": True, "quality_degraded": False, "risk_degraded": False,
+            "full_cost_verified": True, "unknown_usage_a": 0, "unknown_usage_b": 0,
+            "error_recurrence_old": 0.2, "error_recurrence_new": 0.1,
+            "manual_resumes_old": 1, "manual_resumes_new": 0,
+            "withdrawn": False, "superseded": False, "review_required": False,
+            "loss_old": 100.0, "loss_new": 70.0,
+            "task_a": {**base_task, "problem_id": f"pa-{pair_id}", "root_id": f"ra-{pair_id}", "input_digest": f"ia-{pair_id}", "observation_digest": f"oa-{pair_id}", "is_attention_child": False, "window_start_ms": offset_ms, "window_end_ms": 1000 + offset_ms, "cutoff_ms": 1000 + offset_ms},
+            "task_b": {**base_task, "problem_id": f"pb-{pair_id}", "root_id": f"rb-{pair_id}", "input_digest": f"ib-{pair_id}", "observation_digest": f"ob-{pair_id}", "is_attention_child": False, "window_start_ms": 2000 + offset_ms, "window_end_ms": 3000 + offset_ms, "started_at_ms": 2500 + offset_ms},
         }
         pair.update(overrides)
         return pair
 
     def test_a05_strict_12_dimension_l4_gate_and_math_separation(self):
         self.assertEqual(vle.evaluate_non_overlapping_windows_and_gain()["verdict"], "PENDING_OBSERVATION")
+        self.assertEqual(vle.evaluate_non_overlapping_windows_and_gain()["market_scout_gate"]["status"], "NOT_APPLICABLE")
 
         base_task = {
             "owner": 1, "agent": "chief", "policy": "obs", "pool": "p1", "trigger": "scan",
@@ -458,55 +440,115 @@ class TestVerifyL4Evidence(unittest.TestCase):
             "model_signature": "gpt-6.3-astra:high",
         }
 
-        bare = vle.evaluate_non_overlapping_windows_and_gain([{
-            "id": "bare-1",
-            "freeze_at_ms": 2000,
-            "loss_old": 100.0,
-            "loss_new": 50.0,
-            "task_a": {**base_task, "problem_id": "pa", "window_start_ms": 0, "window_end_ms": 1000},
-            "task_b": {**base_task, "problem_id": "pb", "window_start_ms": 2000, "window_end_ms": 3000},
-        }])
-        self.assertTrue(bare["math_gain"]["positive"])
-        self.assertFalse(bare["l4_accepted"])
-        self.assertEqual(bare["verdict"], "PENDING_OBSERVATION")
+        # 1. Bare {loss_old, loss_new} & forged full-True external JSON CANNOT pass without ledger binding
+        p_ext1 = self._full_verified_pair("ext1", base_task, 0)
+        p_ext2 = self._full_verified_pair("ext2", base_task, 10_000)
+        ext_only = vle.evaluate_non_overlapping_windows_and_gain([p_ext1, p_ext2])
+        self.assertTrue(ext_only["math_gain"]["positive"])
+        self.assertFalse(ext_only["l4_accepted"])
+        self.assertEqual(ext_only["verdict"], "PENDING_OBSERVATION")
+        self.assertEqual(ext_only["reason"], "unbound_external_math_reference_only")
+        forged = vle.evaluate_non_overlapping_windows_and_gain([p_ext1, p_ext2], ledger_audit={"gate_candidates": []})
+        self.assertFalse(forged["l4_accepted"])
+        self.assertEqual(forged["unbound_pairs"], 2)
+        self.assertEqual(forged["valid_verified_pairs"], 0)
 
-        p1 = self._full_verified_pair("1", base_task, 0)
-        single = vle.evaluate_non_overlapping_windows_and_gain([p1], objects_dir=self.obj_dir)
+        # 2. Empty cohort {} -> REJECT_INCOMPARABLE
+        empty_coh = vle.evaluate_non_overlapping_windows_and_gain([{"id": "e1", "task_a": {}, "task_b": {}, "loss_old": 10, "loss_new": 5}])
+        self.assertEqual(empty_coh["verdict"], "REJECT_INCOMPARABLE")
+
+        # 3. Real ledger-bound non-Scout L4 pass (2 disjoint pairs; Scout is NOT_APPLICABLE)
+        _m, audit, pairs = self._make_bound_ledger()
+        self.assertEqual(len(pairs), 2)
+        single = vle.evaluate_non_overlapping_windows_and_gain([pairs[0]], ledger_audit=audit, objects_dir=self.obj_dir)
         self.assertEqual(single["verdict"], "PENDING_OBSERVATION")
+        self.assertEqual(single["valid_verified_pairs"], 1)
         self.assertEqual(single["reason"], "insufficient_sample_size")
 
-        p2 = self._full_verified_pair("2", base_task, 10_000)
-        good = vle.evaluate_non_overlapping_windows_and_gain(
-            [p1, p2],
-            objects_dir=self.obj_dir,
-            market_scout={"s_cost": 10, "p_escalate": 0.2, "c_cost": 100, "scans": 10, "critical_events": 2, "missed_critical_events": 0},
-        )
+        good = vle.evaluate_non_overlapping_windows_and_gain(pairs, ledger_audit=audit, objects_dir=self.obj_dir)
         self.assertEqual(good["verdict"], "VALIDATED_POSITIVE_GAIN")
         self.assertTrue(good["l4_accepted"])
-        self.assertTrue(good["market_scout_gate"]["passes"])
+        self.assertEqual(good["market_scout_gate"]["status"], "NOT_APPLICABLE")
+        self.assertIsNone(good["scout_expansion_allowed"])
 
+        # 4. Duplicate pair CANNOT inflate valid_verified_pairs from 1 to 2
+        dup = vle.evaluate_non_overlapping_windows_and_gain([pairs[0], pairs[0]], ledger_audit=audit, objects_dir=self.obj_dir)
+        self.assertEqual(dup["valid_verified_pairs"], 1)
+        self.assertEqual(dup["duplicate_or_reused_pairs"], 1)
+        self.assertFalse(dup["l4_accepted"])
+
+        # 5. Equal freeze_at == b.started_at_ms MUST fail strict `<`
+        eq_audit = {"gate_candidates": [{
+            **audit["gate_candidates"][0],
+            "freeze_at_ms": 4_000_000,
+            "task_b": {**audit["gate_candidates"][0]["task_b"], "window_start_ms": 4_000_000, "started_at_ms": 4_000_000},
+        }]}
+        eq_res = vle.evaluate_non_overlapping_windows_and_gain([{**pairs[0], "freeze_at_ms": 4_000_000}], ledger_audit=eq_audit, objects_dir=self.obj_dir)
+        self.assertFalse(eq_res["l4_accepted"])
+        self.assertEqual(eq_res["pairs"][0]["checks"]["non_overlapping_window"], "FAIL")
+
+        # 6. Regression, expiry, withdrawal, contamination -> REJECT_NEGATIVE_GAIN
         for bad_override in (
             {"error_recurrence_new": 0.5},
             {"manual_resumes_new": 2},
             {"withdrawn": True},
+            {"expired": True},
+            {"expires_at_ms": 3_000_000},
             {"retrospective": True},
             {"later_evidence": {"id": "x"}},
             {"independent_validation": False},
             {"view_corrected": True},
             {"quality_degraded": True},
-            {"b_negative": True},
             {"loss_old": 70.0, "loss_new": 95.0},
         ):
-            bad_pair = self._full_verified_pair("bad", base_task, 20_000, **bad_override)
-            res = vle.evaluate_non_overlapping_windows_and_gain([bad_pair], objects_dir=self.obj_dir)
+            res = vle.evaluate_non_overlapping_windows_and_gain([{**pairs[0], **bad_override}], ledger_audit=audit, objects_dir=self.obj_dir)
             self.assertEqual(res["verdict"], "REJECT_NEGATIVE_GAIN", msg=str(bad_override))
             self.assertFalse(res["l4_accepted"])
 
-        incomp = vle.evaluate_non_overlapping_windows_and_gain([{
-            **self._full_verified_pair("m", base_task, 30_000),
-            "task_b": {**p1["task_b"], "model_signature": "cheaper-model"},
-        }], objects_dir=self.obj_dir)
-        self.assertEqual(incomp["verdict"], "REJECT_INCOMPARABLE")
+        # 7. Scout expansion separation: blocks ONLY when Scout is involved
+        scout_pending = vle.evaluate_non_overlapping_windows_and_gain(pairs, ledger_audit=audit, scout_expansion=True, objects_dir=self.obj_dir)
+        self.assertEqual(scout_pending["verdict"], "PENDING_OBSERVATION")
+        self.assertEqual(scout_pending["market_scout_gate"]["status"], "PENDING_OBSERVATION")
+        self.assertFalse(scout_pending["scout_expansion_allowed"])
+
+        scout_miss = vle.evaluate_non_overlapping_windows_and_gain(
+            pairs, ledger_audit=audit, objects_dir=self.obj_dir,
+            market_scout={"s_cost": 10, "p_escalate": 0.2, "c_cost": 100, "scans": 5, "critical_events": 3, "missed_critical_events": 1},
+        )
+        self.assertFalse(scout_miss["l4_accepted"])
+        self.assertEqual(scout_miss["market_scout_gate"]["status"], "REJECT")
+
+        scout_ok = vle.evaluate_non_overlapping_windows_and_gain(
+            pairs, ledger_audit=audit, objects_dir=self.obj_dir,
+            market_scout={"s_cost": 10, "p_escalate": 0.2, "c_cost": 100, "scans": 5, "critical_events": 3, "missed_critical_events": 0},
+        )
+        self.assertEqual(scout_ok["verdict"], "VALIDATED_POSITIVE_GAIN")
+        self.assertTrue(scout_ok["scout_expansion_allowed"])
+
+    def test_until_ms_and_disjoint_pairing_and_mandate_expiry(self):
+        # 1. until_ms blocks future freeze receipts from polluting historical windows
+        m, _audit, _pairs = self._make_bound_ledger()
+        cut_audit = vle.verify_frozen_methods_from_ledger(m, self.obj_dir, until_ms=5_000_000)
+        self.assertEqual(cut_audit["frozen_receipts_total"], 2)  # p2a/p2b excluded!
+        self.assertEqual(cut_audit["independent_pair_count"], 1)
+
+        # 2. 3 samples (s1, s2, s3) yield ONLY 1 disjoint pair without replacement (NOT 3!)
+        m3 = self._base_mandate("m-three")
+        for tag, s_sec, w_ms, q_txt in (
+            ("s1", 1000, 2_000_000, "Three sample one"),
+            ("s2", 3000, 4_000_000, "Three sample two"),
+            ("s3", 5000, 6_000_000, "Three sample three"),
+        ):
+            _make_c05_bundle(self.obj_dir, m3, tag=tag, start_sec=s_sec, end_sec=s_sec + 1000, cutoff_sec=s_sec + 1000, work_at_ms=w_ms, freeze_at_ms=w_ms + 10_000, parent_q_id=f"q-{tag}", parent_q_text=q_txt, job_task=f"Job {tag}")
+        self.assertEqual(vle.verify_frozen_methods_from_ledger(m3, self.obj_dir)["independent_pair_count"], 1)
+
+        # 3. Expired mandate revision (profile.until <= freeze_at) is rejected
+        m_exp = self._base_mandate("m-exp")
+        m_exp["revisions"][0]["profile"]["until"] = 2_005_000
+        _make_c05_bundle(self.obj_dir, m_exp, tag="e1", start_sec=1000, end_sec=2000, cutoff_sec=2000, work_at_ms=2_000_000, freeze_at_ms=2_010_000, parent_q_id="qe1", parent_q_text="Expired mandate q", job_task="Expired job")
+        exp_audit = vle.verify_frozen_methods_from_ledger(m_exp, self.obj_dir)
+        self.assertEqual(exp_audit["verified_samples"], 0)
+        self.assertIn("mandate_revision_expired", exp_audit["invalid_samples"][0]["issues"])
 
     def test_market_scout_empty_sample_guard(self):
         # Empty / omitted critical_events or missed_critical_events or scans=0 MUST stay PENDING_OBSERVATION
@@ -517,7 +559,7 @@ class TestVerifyL4Evidence(unittest.TestCase):
             {"s_cost": 10, "p_escalate": 0.1, "c_cost": 100, "critical_events": 2},
             {"s_cost": 10, "p_escalate": 0.1, "c_cost": 100, "scans": 0, "critical_events": 2, "missed_critical_events": 0},
         ):
-            out = vle._evaluate_scout_gate(spec)
+            out = vle._evaluate_scout_gate(spec, required=True)
             self.assertEqual(out["status"], "PENDING_OBSERVATION", msg=str(spec))
             self.assertIsNone(out["passes"], msg=str(spec))
 

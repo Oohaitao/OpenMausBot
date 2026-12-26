@@ -1255,19 +1255,40 @@ def _independent_tasks(a_id: dict[str, Any], b_id: dict[str, Any], freeze_at_ms:
     )
 
 
+def _pair_ledger_key(receipt_id: Any, later_receipt_id: Any, freeze_digest: Any) -> tuple[str, str, str]:
+    return (str(receipt_id or ""), str(later_receipt_id or ""), str(freeze_digest or ""))
+
+
+def _is_rev_expired(revisions_by_ver: dict[Any, dict[str, Any]], rev_ver: Any, *times_ms: int) -> bool:
+    rev = revisions_by_ver.get(rev_ver) or {}
+    profile = rev.get("profile") if isinstance(rev.get("profile"), dict) else {}
+    until_val = profile.get("until")
+    if not _is_finite_num(until_val):
+        return False
+    return any(t >= int(until_val) for t in times_ms if t > 0)
+
+
 def verify_frozen_methods_from_ledger(
     mandate: dict[str, Any],
     objects_dir: str | Path,
+    *,
+    until_ms: int | None = None,
 ) -> dict[str, Any]:
     """A05: Directly audit C05 `冻结研究方法` and C06 `冻结独立对照口径` receipts from raw storage."""
     obj_root = Path(objects_dir)
-    receipts = mandate.get("receipts") or []
-    knowledge = mandate.get("knowledge") or []
+    all_receipts = mandate.get("receipts") or []
+    receipts = [r for r in all_receipts if until_ms is None or int(r.get("at") or 0) < until_ms]
+    k_all_by_id = {k["id"]: k for k in mandate.get("knowledge") or [] if k.get("id")}
+    knowledge = [k for k in mandate.get("knowledge") or [] if until_ms is None or int(k.get("at") or 0) < until_ms]
     skills = mandate.get("skills") or []
     views = {v["id"]: v for v in mandate.get("views") or [] if v.get("id")}
     work_by_id = {w["id"]: w for w in mandate.get("work") or [] if w.get("id")}
     questions_by_id = {q["id"]: q for q in mandate.get("questions") or [] if q.get("id")}
     revisions_by_ver = {r.get("version"): r for r in mandate.get("revisions") or [] if r.get("version") is not None}
+    studies_total = sum(
+        1 for s in mandate.get("studies") or []
+        if until_ms is None or int(s.get("at") or 0) < until_ms
+    )
 
     frozen_rows = [r for r in receipts if r.get("action") == _FROZEN_METHOD_ACTION]
     verified_samples: list[dict[str, Any]] = []
@@ -1311,14 +1332,21 @@ def verify_frozen_methods_from_ledger(
             or view_obj.get("work") != w.get("id")
             or view_obj.get("withdrawn")
             or view_obj.get("scenario")
-            or any(isinstance(c, dict) and c.get("effect") != "same" for c in (view_obj.get("corrections") or []))
+            or any(
+                isinstance(c, dict) and c.get("effect") != "same"
+                and (until_ms is None or int(c.get("at") or 0) * 1000 < until_ms)
+                for c in (view_obj.get("corrections") or [])
+            )
         ):
             issues.append("view_missing_withdrawn_or_corrected")
-        if any(
-            k.get("view") == sample.get("view") and (k.get("withdrawn") or k.get("reviewRequired"))
-            for k in knowledge
-        ):
-            issues.append("knowledge_withdrawn_or_review_required")
+        for k in knowledge:
+            if k.get("view") != sample.get("view"):
+                continue
+            rr_ms, rr_unk = _knowledge_invalidated_at_ms(k, k_all_by_id, receipts, kind="reviewRequired")
+            wd_ms, wd_unk = _knowledge_invalidated_at_ms(k, k_all_by_id, receipts, kind="withdrawn")
+            if rr_unk or wd_unk or any(t is not None and (until_ms is None or t < until_ms) for t in (rr_ms, wd_ms)):
+                issues.append("knowledge_withdrawn_or_review_required")
+                break
         if job and job.get("stage") == "skill" and skills:
             matched_skills = [s for s in skills if s.get("work") == job.get("id")]
             if matched_skills and any(s.get("status") != "available" for s in matched_skills):
@@ -1364,6 +1392,17 @@ def verify_frozen_methods_from_ledger(
             issues.append("job_finished_after_view")
         if w and view_obj and _is_finite_num(w.get("finished")) and _is_finite_num(view_obj.get("at")) and int(view_obj["at"]) > int(w["finished"]):
             issues.append("view_after_parent_finished")
+        if until_ms is not None and (
+            cutoff * 1000 >= until_ms
+            or end * 1000 > until_ms
+            or (w and _is_finite_num(w.get("at")) and int(w["at"]) >= until_ms)
+            or (w and _is_finite_num(w.get("finished")) and int(w["finished"]) >= until_ms)
+            or (job and _is_finite_num(job.get("finished")) and int(job["finished"]) >= until_ms)
+            or (view_obj and _is_finite_num(view_obj.get("at")) and int(view_obj["at"]) >= until_ms)
+        ):
+            issues.append("sample_after_window_until")
+        if w and _is_rev_expired(revisions_by_ver, w.get("revision"), int(w.get("at") or 0), freeze_at):
+            issues.append("mandate_revision_expired")
         if obs_obj is not None and _is_finite_num(obs_obj.get("as_of")):
             if int(obs_obj["as_of"]) != cutoff:
                 issues.append("observation_as_of_mismatch")
@@ -1439,14 +1478,46 @@ def verify_frozen_methods_from_ledger(
             "financial_return_proven": financial_return_proven,
         })
 
-    # Pair chronologically preserving rejected, negative, and insufficient task-B outcomes
+    # Pair chronologically WITHOUT replacement (no sample/root reused across positive pairs),
+    # while still capturing any later negative/rejected sample matched against an eligible prior freeze.
     ordered = sorted(verified_samples, key=lambda x: (int(x["identity"]["started"]), x["freeze_at_ms"]))
     independent_pairs: list[dict[str, Any]] = []
     gate_candidates: list[dict[str, Any]] = []
-    for i, a in enumerate(ordered):
-        if a["status"] != "frozen" or a["stance"] != "adopt" or not a["qualified"] or a["negative"]:
+    used_indices: set[int] = set()
+    used_roots: set[str] = set()
+
+    def _task_dict(s: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "problem_id": s["identity"]["question"],
+            "identity_question": s["identity"]["question"],
+            "scope": s["identity"]["scope"],
+            "work_id": s["identity"]["work"],
+            "view_id": s["view"],
+            "job_id": s["job"],
+            "event": s["identity"]["event"],
+            "origin": s["identity"].get("origin"),
+            "topic": s["identity"].get("topic"),
+            "roots": s["identity"]["roots"],
+            "started_at_ms": int(s["identity"]["started"]),
+            "is_attention_child": False,
+            "input_digest": s["input"],
+            "observation_digest": s["observation"],
+            "window_start_ms": s["start"] * 1000,
+            "window_end_ms": s["end"] * 1000,
+            "cutoff_ms": s["cutoff"] * 1000,
+        }
+
+    for j, b in enumerate(ordered):
+        if j in used_indices:
             continue
-        for b in ordered[i + 1:]:
+        is_neg_or_rej = bool(b["negative"] or b["stance"] == "reject")
+        match_i = None
+        for i in range(j):
+            a = ordered[i]
+            if a["status"] != "frozen" or a["stance"] != "adopt" or not a["qualified"] or a["negative"]:
+                continue
+            if not is_neg_or_rej and (i in used_indices or (set(a["identity"]["roots"]) & used_roots) or (set(b["identity"]["roots"]) & used_roots)):
+                continue
             if b["view"] == a["view"] or b["job"] == a["job"]:
                 continue
             if b["method"] != a["method"] or b["version"] != a["version"] or b["signature"] != a["signature"] or b["criterion"] != a["criterion"]:
@@ -1457,72 +1528,52 @@ def verify_frozen_methods_from_ledger(
                 continue
             if not _independent_tasks(a["identity"], b["identity"], a["freeze_at_ms"]):
                 continue
-            independent_pairs.append({
-                "earlier": a["receipt"],
-                "later": b["receipt"],
-                "method": str(a["method"])[:12],
-                "criterion": a["criterion"],
-                "b_status": b["status"],
-                "b_stance": b["stance"],
-                "both_qualified": bool(a["qualified"] and b["qualified"]),
-                "negative": bool(b["negative"]),
-                "financial_return_proven": bool(a["financial_return_proven"] and b["financial_return_proven"]),
-            })
-            # Map directly into 12-dimension gate without fabricating missing costs/metrics
-            gate_candidates.append({
-                "id": f"c05-{a['receipt']}-{b['receipt']}",
-                "source": "c05_frozen_method",
-                "criterion": a["criterion"],
-                "method_id": a["method"],
-                "method_version": a["version"],
-                "freeze_at_ms": a["freeze_at_ms"],
-                "freeze_digest": a["freeze_digest"],
-                "freeze_receipt_id": a["receipt_id"],
-                "b_stance": b["stance"],
-                "b_negative": bool(b["negative"]),
-                "fee_bps": b["fee_bps"],
-                "slippage_bps": b["slippage_bps"],
-                "cost_basis": b["cost_basis"],
-                "evidence_digest_verified": True,
-                "pit_violation_count": 0,
-                "withdrawn": False,
-                "superseded": False,
-                "review_required": False,
-                "task_a": {
-                    "problem_id": a["identity"]["question"],
-                    "identity_question": a["identity"]["question"],
-                    "scope": a["identity"]["scope"],
-                    "work_id": a["identity"]["work"],
-                    "event": a["identity"]["event"],
-                    "origin": a["identity"].get("origin"),
-                    "topic": a["identity"].get("topic"),
-                    "roots": a["identity"]["roots"],
-                    "started_at_ms": int(a["identity"]["started"]),
-                    "is_attention_child": False,
-                    "input_digest": a["input"],
-                    "observation_digest": a["observation"],
-                    "window_start_ms": a["start"] * 1000,
-                    "window_end_ms": a["end"] * 1000,
-                    "cutoff_ms": a["cutoff"] * 1000,
-                },
-                "task_b": {
-                    "problem_id": b["identity"]["question"],
-                    "identity_question": b["identity"]["question"],
-                    "scope": b["identity"]["scope"],
-                    "work_id": b["identity"]["work"],
-                    "event": b["identity"]["event"],
-                    "origin": b["identity"].get("origin"),
-                    "topic": b["identity"].get("topic"),
-                    "roots": b["identity"]["roots"],
-                    "started_at_ms": int(b["identity"]["started"]),
-                    "is_attention_child": False,
-                    "input_digest": b["input"],
-                    "observation_digest": b["observation"],
-                    "window_start_ms": b["start"] * 1000,
-                    "window_end_ms": b["end"] * 1000,
-                    "cutoff_ms": b["cutoff"] * 1000,
-                },
-            })
+            match_i = i
+            break
+        if match_i is None:
+            continue
+        a = ordered[match_i]
+        used_indices.add(j)
+        if not is_neg_or_rej:
+            used_indices.add(match_i)
+            used_roots.update(a["identity"]["roots"])
+            used_roots.update(b["identity"]["roots"])
+        independent_pairs.append({
+            "earlier": a["receipt"],
+            "later": b["receipt"],
+            "method": str(a["method"])[:12],
+            "criterion": a["criterion"],
+            "b_status": b["status"],
+            "b_stance": b["stance"],
+            "both_qualified": bool(a["qualified"] and b["qualified"]),
+            "negative": bool(b["negative"]),
+            "financial_return_proven": bool(a["financial_return_proven"] and b["financial_return_proven"]),
+        })
+        gate_candidates.append({
+            "id": f"c05-{a['receipt']}-{b['receipt']}",
+            "source": "c05_frozen_method",
+            "ledger_verified": True,
+            "criterion": a["criterion"],
+            "method_id": a["method"],
+            "method_version": a["version"],
+            "freeze_at_ms": a["freeze_at_ms"],
+            "freeze_digest": a["freeze_digest"],
+            "freeze_receipt_id": a["receipt_id"],
+            "later_receipt_id": b["receipt_id"],
+            "later_freeze_digest": b["freeze_digest"],
+            "b_stance": b["stance"],
+            "b_negative": bool(b["negative"]),
+            "fee_bps": b["fee_bps"],
+            "slippage_bps": b["slippage_bps"],
+            "cost_basis": b["cost_basis"],
+            "evidence_digest_verified": True,
+            "pit_violation_count": 0,
+            "withdrawn": False,
+            "superseded": False,
+            "review_required": False,
+            "task_a": _task_dict(a),
+            "task_b": _task_dict(b),
+        })
 
     # Part B: Audit C06 `冻结独立对照口径` receipts (without reading Codex runtime outputs)
     comp_rows = [r for r in receipts if r.get("action") == _FROZEN_COMPARISON_ACTION]
@@ -1568,9 +1619,20 @@ def verify_frozen_methods_from_ledger(
                 issues.append("comparison_freeze_time_invalid")
         if w and _is_finite_num(w.get("finished")) and freeze_at < int(w["finished"]):
             issues.append("comparison_freeze_before_finish")
+        if until_ms is not None and (
+            (_is_finite_num(f_cut) and float(f_cut) * 1000 >= until_ms)
+            or (w and _is_finite_num(w.get("at")) and int(w["at"]) >= until_ms)
+            or (w and _is_finite_num(w.get("finished")) and int(w["finished"]) >= until_ms)
+            or (v and _is_finite_num(v.get("at")) and int(v["at"]) >= until_ms)
+        ):
+            issues.append("comparison_after_window_until")
+        if w and _is_rev_expired(revisions_by_ver, w.get("revision"), int(w.get("at") or 0), freeze_at):
+            issues.append("mandate_revision_expired")
         if issues:
             invalid_comps.append({"receipt": rid_short, "issues": issues})
             continue
+        raw_settled = (v.get("outcome") or {}).get("assessedAt") if v and isinstance(v.get("outcome"), dict) else None
+        settled_ok = raw_settled if (_is_finite_num(raw_settled) and (until_ms is None or int(raw_settled) < until_ms)) else None
         verified_comps.append({
             "receipt": rid_short,
             "receipt_id": str(row.get("id") or ""),
@@ -1586,7 +1648,7 @@ def verify_frozen_methods_from_ledger(
             "until_sec": float(f_until),
             "cutoff_sec": float(f_cut),
             "task": task_id,
-            "settled_at_ms": ((v.get("outcome") or {}).get("assessedAt") if v and isinstance(v.get("outcome"), dict) else None),
+            "settled_at_ms": settled_ok,
         })
 
     comp_pairs: list[dict[str, Any]] = []
@@ -1614,10 +1676,48 @@ def verify_frozen_methods_from_ledger(
         else:
             a = waiting_comps.pop(match_idx)
             comp_pairs.append({"earlier": a["receipt"], "later": b["receipt"], "policy": str(a["policy"])[:12]})
+            gate_candidates.append({
+                "id": f"c06-{a['receipt']}-{b['receipt']}",
+                "source": "c06_frozen_comparison",
+                "ledger_verified": True,
+                "method_id": a["policy"],
+                "method_version": "cost-v1",
+                "freeze_at_ms": a["freeze_at_ms"],
+                "freeze_digest": a["freeze_digest"],
+                "freeze_receipt_id": a["receipt_id"],
+                "later_receipt_id": b["receipt_id"],
+                "later_freeze_digest": b["freeze_digest"],
+                "evidence_digest_verified": True,
+                "pit_violation_count": 0,
+                "withdrawn": False,
+                "superseded": False,
+                "review_required": False,
+                "task_a": {
+                    "problem_id": a["task"]["question"], "identity_question": a["task"]["question"],
+                    "scope": a["task"]["scope"], "group": a["group"], "work_id": a["task"]["work"],
+                    "view_id": a["view"], "event": a["task"]["event"], "origin": a["task"].get("origin"),
+                    "topic": a["task"].get("topic"), "roots": a["task"]["roots"], "required": a["required"],
+                    "started_at_ms": int(a["task"]["started"]), "is_attention_child": False,
+                    "input_digest": a["input"], "observation_digest": a["report"],
+                    "window_start_ms": int(a["from_sec"] * 1000), "window_end_ms": int(a["until_sec"] * 1000),
+                    "cutoff_ms": int(a["cutoff_sec"] * 1000),
+                },
+                "task_b": {
+                    "problem_id": b["task"]["question"], "identity_question": b["task"]["question"],
+                    "scope": b["task"]["scope"], "group": b["group"], "work_id": b["task"]["work"],
+                    "view_id": b["view"], "event": b["task"]["event"], "origin": b["task"].get("origin"),
+                    "topic": b["task"].get("topic"), "roots": b["task"]["roots"], "required": b["required"],
+                    "started_at_ms": int(b["task"]["started"]), "is_attention_child": False,
+                    "input_digest": b["input"], "observation_digest": b["report"],
+                    "window_start_ms": int(b["from_sec"] * 1000), "window_end_ms": int(b["until_sec"] * 1000),
+                    "cutoff_ms": int(b["cutoff_sec"] * 1000),
+                },
+            })
 
     return {
+        "until_utc": _format_utc(until_ms),
         "frozen_receipts_total": len(frozen_rows),
-        "studies_total": len(mandate.get("studies") or []),
+        "studies_total": studies_total,
         "verified_samples": len(verified_samples),
         "invalid_samples": invalid_samples,
         "independent_pairs": independent_pairs,
@@ -1649,10 +1749,18 @@ REQUIRED_L4_DIMENSIONS = (
 )
 
 
+def _has_cohort_fields(task: dict[str, Any]) -> bool:
+    if task.get("scope") or task.get("group"):
+        return True
+    return bool(task.get("pool") and task.get("interval") and task.get("products"))
+
+
 def evaluate_non_overlapping_windows_and_gain(
     candidates: list[dict[str, Any]] | None = None,
     *,
+    ledger_audit: dict[str, Any] | None = None,
     market_scout: dict[str, Any] | None = None,
+    scout_expansion: bool = False,
     objects_dir: str | Path | None = None,
     min_pairs: int = 2,
 ) -> dict[str, Any]:
@@ -1661,6 +1769,13 @@ def evaluate_non_overlapping_windows_and_gain(
     Never accepts bare `{loss_old, loss_new}` with omitted booleans as L4 success.
     """
     obj_root = Path(objects_dir) if objects_dir else None
+    scout_involved = bool(
+        scout_expansion
+        or market_scout is not None
+        or any(isinstance(p, dict) and p.get("involves_scout") for p in (candidates or []))
+    )
+    scout_gate = _evaluate_scout_gate(market_scout, required=scout_involved)
+    scout_allowed = (scout_gate["passes"] is True) if scout_involved else None
 
     if not candidates:
         return {
@@ -1679,51 +1794,117 @@ def evaluate_non_overlapping_windows_and_gain(
             "incomparable_pairs": 0,
             "non_overlapping_pairs": 0,
             "valid_verified_pairs": 0,
+            "unbound_pairs": 0,
+            "duplicate_or_reused_pairs": 0,
             "min_pairs_required": min_pairs,
             "missing_evidence_dimensions": list(REQUIRED_L4_DIMENSIONS),
             "d_values": [],
             "mean_d": None,
             "median_d": None,
             "positive_share": None,
-            "market_scout_gate": _evaluate_scout_gate(market_scout),
+            "market_scout_gate": scout_gate,
+            "scout_expansion_allowed": scout_allowed,
         }
+
+    # Build authoritative ledger-verified lookup map (never trust bare external booleans/receipt_id)
+    ledger_map: dict[tuple[str, str, str], dict[str, Any]] = {}
+    if ledger_audit is not None:
+        for lp in ledger_audit.get("gate_candidates") or []:
+            if lp.get("ledger_verified") is True:
+                ledger_map[_pair_ledger_key(lp.get("freeze_receipt_id"), lp.get("later_receipt_id"), lp.get("freeze_digest"))] = lp
 
     d_values: list[float] = []
     incomparable = 0
     non_overlapping = 0
     negative_or_degraded = 0
     valid_verified = 0
+    unbound_pairs = 0
+    duplicate_or_reused_pairs = 0
+    seen_pair_keys: set[tuple[Any, ...]] = set()
+    used_entities: set[str] = set()
+    used_roots: set[str] = set()
     missing_dims_all: set[str] = set()
     pair_details = []
 
-    for pair in candidates:
+    for raw_pair in candidates:
+        checks: dict[str, str] = {}
+        issues: list[str] = []
+        pair = dict(raw_pair)
+        ledger_bound = False
+        lp = None
+        if ledger_audit is not None:
+            lkey = _pair_ledger_key(raw_pair.get("freeze_receipt_id"), raw_pair.get("later_receipt_id"), raw_pair.get("freeze_digest"))
+            cand_lp = ledger_map.get(lkey)
+            if cand_lp is not None:
+                ra_in = raw_pair.get("task_a") or {}
+                rb_in = raw_pair.get("task_b") or {}
+                la = cand_lp.get("task_a") or {}
+                lb = cand_lp.get("task_b") or {}
+                if (
+                    raw_pair.get("method_id") in (None, cand_lp.get("method_id"))
+                    and raw_pair.get("method_version") in (None, cand_lp.get("method_version"))
+                    and ra_in.get("work_id") in (None, la.get("work_id"))
+                    and rb_in.get("work_id") in (None, lb.get("work_id"))
+                    and ra_in.get("input_digest") in (None, la.get("input_digest"))
+                    and rb_in.get("input_digest") in (None, lb.get("input_digest"))
+                    and ra_in.get("observation_digest") in (None, la.get("observation_digest"))
+                    and rb_in.get("observation_digest") in (None, lb.get("observation_digest"))
+                ):
+                    lp = cand_lp
+                    ledger_bound = True
+                    # Overwrite provenance strictly from ledger (external input may only downgrade, never upgrade)
+                    for k in ("source", "criterion", "method_id", "method_version", "freeze_at_ms", "freeze_digest", "freeze_receipt_id", "later_receipt_id", "later_freeze_digest", "b_stance", "b_negative"):
+                        if k in lp:
+                            pair[k] = lp[k]
+                    pair["task_a"] = dict(la)
+                    pair["task_b"] = dict(lb)
+                    pair["evidence_digest_verified"] = True
+                    if not (_is_finite_num(raw_pair.get("pit_violation_count")) and int(raw_pair["pit_violation_count"]) > 0):
+                        pair["pit_violation_count"] = 0
+                    for k in ("fee_bps", "slippage_bps", "cost_basis"):
+                        if lp.get(k) is not None:
+                            pair[k] = lp[k]
+                    for flag in ("withdrawn", "superseded", "review_required"):
+                        pair[flag] = True if raw_pair.get(flag) is True else bool(lp.get(flag))
+            if not ledger_bound:
+                unbound_pairs += 1
+                issues.append("UNBOUND_TO_LEDGER")
+        else:
+            unbound_pairs += 1
+            issues.append("UNBOUND_EXTERNAL_MATH_ONLY")
+
         task_a = pair.get("task_a") or {}
         task_b = pair.get("task_b") or {}
         freeze_at = pair.get("freeze_at_ms")
-        checks: dict[str, str] = {}
-        issues: list[str] = []
 
-        # Cohort comparability check
-        cohort_ok = _cohort_key(task_a) == _cohort_key(task_b)
+        # Cohort comparability check (empty dicts never compare equal!)
+        cohort_ok = _has_cohort_fields(task_a) and _has_cohort_fields(task_b) and _cohort_key(task_a) == _cohort_key(task_b)
         if not cohort_ok:
             incomparable += 1
             issues.append("INCOMPARABLE_COHORT")
 
-        # 1. frozen_method
+        # 1. frozen_method (requires authoritative ledger binding)
         freeze_digest = pair.get("freeze_digest")
         freeze_receipt = pair.get("freeze_receipt_id")
-        method_ok = (
-            bool(pair.get("method_id"))
-            and bool(pair.get("method_version"))
-            and _is_finite_num(freeze_at) and int(freeze_at) > 0
-            and bool(freeze_receipt or freeze_digest)
-        )
-        if method_ok and obj_root is not None and isinstance(freeze_digest, str) and len(freeze_digest) == 64:
-            fpath = obj_root / freeze_digest
-            if not fpath.is_file() or hashlib.sha256(fpath.read_bytes()).hexdigest() != freeze_digest:
-                method_ok = False
-                issues.append("FREEZE_DIGEST_INVALID")
-        checks["frozen_method"] = "PASS" if method_ok else "MISSING"
+        if ledger_audit is None:
+            method_ok = False
+            checks["frozen_method"] = "MISSING"
+        elif not ledger_bound:
+            method_ok = False
+            checks["frozen_method"] = "FAIL"
+        else:
+            method_ok = (
+                bool(pair.get("method_id"))
+                and bool(pair.get("method_version"))
+                and _is_finite_num(freeze_at) and int(freeze_at) > 0
+                and bool(freeze_receipt and freeze_digest)
+            )
+            if method_ok and obj_root is not None and _is_sha256(freeze_digest):
+                _, f_err = _read_verified_object(obj_root, freeze_digest)
+                if f_err:
+                    method_ok = False
+                    issues.append("FREEZE_DIGEST_INVALID")
+            checks["frozen_method"] = "PASS" if method_ok else "MISSING"
 
         # 2. independent_problem (enforce full C05 TaskIdentity when identity fields are present)
         pa, pb = task_a.get("problem_id"), task_b.get("problem_id")
@@ -1792,10 +1973,13 @@ def evaluate_non_overlapping_windows_and_gain(
         a_cutoff = task_a.get("cutoff_ms", a_e)
         if all(_is_finite_num(v) for v in (a_s, a_e, b_s, b_e, b_started, a_cutoff, freeze_at)):
             a_si, a_ei, b_si, b_ei = int(a_s), int(a_e), int(b_s), int(b_e)
+            a_started = task_a.get("started_at_ms", a_si)
             if (
                 a_si < a_ei and b_si < b_ei
                 and a_ei <= b_si
-                and int(a_cutoff) <= int(freeze_at) <= int(b_started)
+                and int(a_started) <= int(freeze_at) < int(b_started)
+                and int(a_cutoff) <= int(freeze_at)
+                and int(freeze_at) <= b_si
             ):
                 checks["non_overlapping_window"] = "PASS"
                 non_overlapping += 1
@@ -1805,15 +1989,15 @@ def evaluate_non_overlapping_windows_and_gain(
         else:
             checks["non_overlapping_window"] = "MISSING"
 
-        # 5. evidence_digest_verified (never defaulted True)
-        if pair.get("evidence_digest_verified") is True and pair.get("pit_violation_count") == 0:
-            checks["evidence_digest_verified"] = "PASS"
-        elif pair.get("evidence_digest_verified") is False or (
-            _is_finite_num(pair.get("pit_violation_count")) and int(pair["pit_violation_count"]) > 0
-        ):
+        # 5. evidence_digest_verified (requires ledger binding; never trust external self-report)
+        if ledger_audit is not None and not ledger_bound:
+            checks["evidence_digest_verified"] = "FAIL"
+        elif _is_finite_num(pair.get("pit_violation_count")) and int(pair["pit_violation_count"]) > 0:
             checks["evidence_digest_verified"] = "FAIL"
             negative_or_degraded += 1
             issues.append("EVIDENCE_DIGEST_OR_PIT_FAILED")
+        elif ledger_bound and pair.get("evidence_digest_verified") is True and pair.get("pit_violation_count") == 0:
+            checks["evidence_digest_verified"] = "PASS"
         else:
             checks["evidence_digest_verified"] = "MISSING"
 
@@ -1875,18 +2059,26 @@ def evaluate_non_overlapping_windows_and_gain(
         else:
             checks["user_intervention"] = "MISSING"
 
-        # 11. not_withdrawn_or_invalidated (also block retrospective / later_evidence / non-independent contamination)
+        # 11. not_withdrawn_or_invalidated (block retrospective / later_evidence / non-independent / expired)
         wd, sup, rr = pair.get("withdrawn"), pair.get("superseded"), pair.get("review_required")
+        b_start_chk = task_b.get("started_at_ms", task_b.get("window_start_ms"))
+        expired = (
+            pair.get("expired") is True
+            or (_is_finite_num(pair.get("expires_at_ms")) and _is_finite_num(b_start_chk) and int(b_start_chk) >= int(pair["expires_at_ms"]))
+        )
         contaminated = (
             pair.get("retrospective") is True
             or pair.get("later_evidence") is not None
             or pair.get("independent_validation") is False
             or pair.get("view_corrected") is True
         )
-        if wd is True or sup is True or rr is True or contaminated:
+        if wd is True or sup is True or rr is True or contaminated or expired:
             checks["not_withdrawn_or_invalidated"] = "FAIL"
             negative_or_degraded += 1
-            issues.append("CONTAMINATED_RETROSPECTIVE_OR_INVALIDATED" if contaminated else "METHOD_WITHDRAWN_OR_INVALIDATED")
+            issues.append(
+                "METHOD_EXPIRED" if expired
+                else ("CONTAMINATED_RETROSPECTIVE_OR_INVALIDATED" if contaminated else "METHOD_WITHDRAWN_OR_INVALIDATED")
+            )
         elif wd is False and sup is False and rr is False:
             checks["not_withdrawn_or_invalidated"] = "PASS"
         else:
@@ -1911,11 +2103,50 @@ def evaluate_non_overlapping_windows_and_gain(
         else:
             issues.append("MISSING_LOSS_VALUES")
 
+        # Reject duplicate pairs and reused root tasks/samples across valid pairs
+        pair_key = (
+            pair.get("freeze_receipt_id"), pair.get("later_receipt_id"), pair.get("freeze_digest"),
+            task_a.get("work_id"), task_b.get("work_id"),
+            task_a.get("input_digest"), task_b.get("input_digest"),
+        )
+        ent_keys = {
+            f"{tag}:{val}"
+            for tag, val in (
+                ("r", pair.get("freeze_receipt_id")), ("r", pair.get("later_receipt_id")),
+                ("w", task_a.get("work_id")), ("w", task_b.get("work_id")),
+                ("v", task_a.get("view_id")), ("v", task_b.get("view_id")),
+                ("j", task_a.get("job_id")), ("j", task_b.get("job_id")),
+                ("i", task_a.get("input_digest")), ("i", task_b.get("input_digest")),
+                ("o", task_a.get("observation_digest")), ("o", task_b.get("observation_digest")),
+            )
+            if val
+        }
+        pair_roots = {
+            str(x) for x in (
+                *(task_a.get("roots") or []), *(task_b.get("roots") or []),
+                task_a.get("root_id"), task_b.get("root_id"),
+                task_a.get("problem_id"), task_b.get("problem_id"),
+            ) if x
+        }
+        is_dup_or_reused = (pair_key in seen_pair_keys) or bool(ent_keys & used_entities) or bool(pair_roots & used_roots)
+        if is_dup_or_reused:
+            duplicate_or_reused_pairs += 1
+            checks["independent_problem"] = "FAIL"
+            issues.append("DUPLICATE_PAIR_OR_REUSED_ROOT")
+
         pair_missing = [k for k, v in checks.items() if v == "MISSING"]
         pair_failed = [k for k, v in checks.items() if v == "FAIL"]
         missing_dims_all.update(pair_missing)
-        if cohort_ok and not pair_missing and not pair_failed and not b_rejected and pair.get('b_negative') is not True and d_val is not None and d_val > 0:
+        if (
+            ledger_bound and cohort_ok and not is_dup_or_reused
+            and not pair_missing and not pair_failed
+            and not b_rejected and pair.get("b_negative") is not True
+            and d_val is not None and d_val > 0
+        ):
             valid_verified += 1
+            seen_pair_keys.add(pair_key)
+            used_entities.update(ent_keys)
+            used_roots.update(pair_roots)
 
         pair_details.append({
             "id": pair.get("id"),
@@ -1954,9 +2185,21 @@ def evaluate_non_overlapping_windows_and_gain(
     elif negative_or_degraded > 0 or (mean_d is not None and mean_d <= 0):
         verdict = "REJECT_NEGATIVE_GAIN"
         reason = "negative_gain_or_quality_risk_regression"
+    elif ledger_audit is None:
+        verdict = "PENDING_OBSERVATION"
+        reason = "unbound_external_math_reference_only"
+    elif unbound_pairs > 0:
+        verdict = "PENDING_OBSERVATION"
+        reason = "unbound_pairs_present"
+    elif duplicate_or_reused_pairs > 0 and not sample_ok:
+        verdict = "PENDING_OBSERVATION"
+        reason = "duplicate_or_reused_pairs_excluded"
     elif missing_dims_all or not sample_ok:
         verdict = "PENDING_OBSERVATION"
         reason = "insufficient_sample_size" if (not [d for d in missing_dims_all if d != "sample_sufficiency"] and not sample_ok) else "missing_required_evidence"
+    elif scout_involved and scout_gate["passes"] is not True:
+        verdict = "PENDING_OBSERVATION"
+        reason = "scout_gate_not_passed"
     else:
         verdict = "VALIDATED_POSITIVE_GAIN"
         reason = "all_12_l4_dimensions_verified"
@@ -1971,6 +2214,8 @@ def evaluate_non_overlapping_windows_and_gain(
         "incomparable_pairs": incomparable,
         "non_overlapping_pairs": non_overlapping,
         "valid_verified_pairs": valid_verified,
+        "unbound_pairs": unbound_pairs,
+        "duplicate_or_reused_pairs": duplicate_or_reused_pairs,
         "min_pairs_required": min_pairs,
         "negative_or_degraded_count": negative_or_degraded,
         "missing_evidence_dimensions": sorted(missing_dims_all),
@@ -1979,13 +2224,16 @@ def evaluate_non_overlapping_windows_and_gain(
         "median_d": math_gain["median_d"],
         "positive_share": math_gain["positive_share"],
         "pairs": pair_details,
-        "market_scout_gate": _evaluate_scout_gate(market_scout),
+        "market_scout_gate": scout_gate,
+        "scout_expansion_allowed": scout_allowed,
     }
 
-def _evaluate_scout_gate(scout: dict[str, Any] | None) -> dict[str, Any]:
-    """Require explicit non-empty critical-event samples before Scout can pass (C06 scoutGate)."""
+def _evaluate_scout_gate(scout: dict[str, Any] | None, *, required: bool = False) -> dict[str, Any]:
+    """Require explicit non-empty critical-event samples only when Scout expansion is involved."""
     if not scout:
-        return {"status": "PENDING_OBSERVATION", "passes": None, "reason": "no_scout_data"}
+        if not required:
+            return {"status": "NOT_APPLICABLE", "applicable": False, "passes": None, "reason": "no_scout_expansion"}
+        return {"status": "PENDING_OBSERVATION", "applicable": True, "passes": None, "reason": "no_scout_data"}
     s_cost = scout.get("s_cost")
     p_escalate = scout.get("p_escalate")
     c_cost = scout.get("c_cost")
@@ -3398,19 +3646,51 @@ def verify_l4_evidence(
     inventory = recompute_historical_inventory(mandate, inv_cutoff)
     integrity = audit_evidence_integrity_and_pit(mandate, objects_dir, from_ms, until_ms)
 
-    frozen_audit = verify_frozen_methods_from_ledger(mandate, objects_dir)
-    candidates = None
+    frozen_audit = verify_frozen_methods_from_ledger(mandate, objects_dir, until_ms=until_ms)
+    ledger_candidates = list(frozen_audit.get("gate_candidates") or [])
     scout_spec = None
+    scout_exp = False
+    ext_ref = None
     if candidate_json:
         payload = json.loads(Path(candidate_json).read_text(encoding="utf-8"))
+        ext_pairs = payload.get("pairs") if isinstance(payload, dict) else (payload if isinstance(payload, list) else [])
         if isinstance(payload, dict):
-            candidates = payload.get("pairs")
             scout_spec = payload.get("market_scout")
-        elif isinstance(payload, list):
-            candidates = payload
-    elif frozen_audit.get("gate_candidates"):
-        candidates = frozen_audit["gate_candidates"]
-    method_gain = evaluate_non_overlapping_windows_and_gain(candidates, market_scout=scout_spec, objects_dir=objects_dir)
+            scout_exp = bool(payload.get("scout_expansion") or scout_spec is not None)
+        by_key = {
+            _pair_ledger_key(lp.get("freeze_receipt_id"), lp.get("later_receipt_id"), lp.get("freeze_digest")): dict(lp)
+            for lp in ledger_candidates
+        }
+        allow_supp = (
+            "loss_old", "loss_new", "quality_verified", "risk_verified", "quality_degraded", "risk_degraded",
+            "full_cost_verified", "unknown_usage_a", "unknown_usage_b", "error_recurrence_old", "error_recurrence_new",
+            "manual_resumes_old", "manual_resumes_new", "involves_scout", "expired", "expires_at_ms",
+            "withdrawn", "superseded", "review_required", "retrospective", "later_evidence",
+            "independent_validation", "view_corrected", "pit_violation_count",
+        )
+        unbound_ext: list[dict[str, Any]] = []
+        for ep in ext_pairs or []:
+            if not isinstance(ep, dict):
+                continue
+            ekey = _pair_ledger_key(ep.get("freeze_receipt_id"), ep.get("later_receipt_id"), ep.get("freeze_digest"))
+            if ekey in by_key:
+                for fld in allow_supp:
+                    if fld in ep:
+                        by_key[ekey][fld] = ep[fld]
+            else:
+                unbound_ext.append(ep)
+        candidates = list(by_key.values())
+        if unbound_ext:
+            ext_ref = evaluate_non_overlapping_windows_and_gain(unbound_ext, ledger_audit=None, objects_dir=objects_dir)
+    else:
+        candidates = ledger_candidates
+    method_gain = evaluate_non_overlapping_windows_and_gain(
+        candidates,
+        ledger_audit=frozen_audit,
+        market_scout=scout_spec,
+        scout_expansion=scout_exp,
+        objects_dir=objects_dir,
+    )
 
     return {
         "verifier": "verify_l4_evidence/1",
@@ -3431,6 +3711,7 @@ def verify_l4_evidence(
         "integrity_and_pit": integrity,
         "frozen_methods_audit": frozen_audit,
         "method_gain_evaluation": method_gain,
+        **({"external_candidate_math_reference": ext_ref} if ext_ref is not None else {}),
         **({"historical_quality_a04": analyze_historical_quality(mandate, objects_dir, inv_cutoff)} if include_a04 else {}),
         **({"optimization_a07": analyze_100x_optimization(mandate, objects_dir, usage_map, from_ms, until_ms)} if include_a07 else {}),
     }
