@@ -411,10 +411,12 @@ def recompute_window_accounting(
     missing_cached_input_requests = 0
     cached_input_total = 0
     cache_reported_input_total = 0
-    subsequent_cache_requests = 0
+    subsequent_total_requests = 0
+    subsequent_all_input = 0
+    subsequent_reported_requests = 0
     subsequent_cache_hits = 0
     subsequent_cached_input = 0
-    subsequent_input_total = 0
+    subsequent_reported_input = 0
     seen_work_for_cache: set[str] = set()
 
     provider_elapsed_ms_total = 0
@@ -444,6 +446,8 @@ def recompute_window_accounting(
     blocked_owner_works: set[str] = set()
     per_work_in_window: dict[str, dict[str, Any]] = {}
     message_groups: dict[tuple[Any, Any, Any], list[dict[str, Any]]] = defaultdict(list)
+    view_messages: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    view_silents: Counter[tuple[str, str]] = Counter()
     silent_in_window = 0
 
     for r in mandate.get("receipts") or []:
@@ -479,6 +483,10 @@ def recompute_window_accounting(
                 manual_resumes += 1
         if r.get("kind") == "tool" and within(int(r.get("at") or 0)):
             tool_calls += 1
+        if r.get("kind") == "event" and r.get("status") == "silent" and r.get("ref") and int(r.get("at") or 0) < until_ms:
+            view_silents[(str(r.get("work") or ""), str(r["ref"]))] += 1
+        if r.get("kind") == "message" and r.get("ref") and r_end < until_ms:
+            view_messages[(str(r.get("work") or ""), str(r["ref"]))].append(r)
         if r.get("kind") == "message" and within(r_end):
             message_groups[(r.get("work"), r.get("ref") or r.get("id"), r.get("action"))].append(r)
 
@@ -638,15 +646,18 @@ def recompute_window_accounting(
             cached = usage_obj.get("cachedInput")
             is_subsequent = owner["id"] in seen_work_for_cache
             seen_work_for_cache.add(owner["id"])
+            if is_subsequent:
+                subsequent_total_requests += 1
+                subsequent_all_input += inp
             if _is_nonneg_int(cached) and int(cached) <= inp:
                 clamped = int(cached)
                 cache_reports += 1
                 cached_input_total += clamped
                 cache_reported_input_total += inp
                 if is_subsequent:
-                    subsequent_cache_requests += 1
+                    subsequent_reported_requests += 1
                     subsequent_cached_input += clamped
-                    subsequent_input_total += inp
+                    subsequent_reported_input += inp
                     if clamped > 0:
                         subsequent_cache_hits += 1
             else:
@@ -677,8 +688,8 @@ def recompute_window_accounting(
             orphan_usage_in_window += 1
 
     # Separate cross-window works across ALL measured receipts & owner finished timestamp
-    cross_window_works = []
-    unfinished_works = []
+    cross_window_work_ids: set[str] = set()
+    unfinished_work_ids: set[str] = set()
     for wid in per_work_in_window:
         wobj = work_by_id.get(wid) or {}
         finished = wobj.get("finished")
@@ -690,12 +701,14 @@ def recompute_window_accounting(
             or any(e >= until_ms for e in ends)
             or (_is_finite_num(finished) and int(finished) >= until_ms)
         ):
-            cross_window_works.append(wid[:10])
+            cross_window_work_ids.add(wid)
         if (
             wid in work_has_unfinished_receipt
             or (wobj.get("state") in ("ready", "waiting", "running", "unknown") and wid in work_has_active_before_until)
         ):
-            unfinished_works.append(wid[:10])
+            unfinished_work_ids.add(wid)
+    cross_window_works = [wid[:10] for wid in cross_window_work_ids]
+    unfinished_works = [wid[:10] for wid in unfinished_work_ids]
 
     # Delivery chain audit aligned with C06 05a090cfe
     delivery_statuses = [_delivery_status(rows) for rows in message_groups.values()]
@@ -706,7 +719,7 @@ def recompute_window_accounting(
         "duplicate": sum(1 for st in delivery_statuses if st == "duplicate"),
     }
 
-    # Non-withdrawn judgments inside [from_ms, until_ms)
+    # Non-withdrawn judgments inside [from_ms, until_ms): separate judged vs proven-effective original problems
     views_in_window = [
         v
         for v in mandate.get("views") or []
@@ -717,12 +730,64 @@ def recompute_window_accounting(
     ]
     judgments = len(views_in_window)
     judged_works = len({v["work"] for v in views_in_window if v.get("work") in work_by_id})
-    effective_problems = len({
-        work_problem.get(v["work"], str((root_work(work_by_id[v["work"]], follow_attention=True)).get("question") or v["work"]))
-        for v in views_in_window
-        if v.get("work") in work_by_id
-    })
+    judged_problem_ids: set[str] = set()
+    delivered_or_silent_problem_ids: set[str] = set()
+    settled_problem_ids: set[str] = set()
+    verified_effective_problem_ids: set[str] = set()
+    for v in views_in_window:
+        vw = v.get("work")
+        if vw not in work_by_id:
+            continue
+        wobj = work_by_id[vw]
+        owner_obj = root_work(wobj, follow_attention=False)
+        origin_obj = root_work(owner_obj, follow_attention=True)
+        pid = work_problem.get(vw, str(origin_obj.get("question") or origin_obj["id"]))
+        judged_problem_ids.add(pid)
+
+        clean_done = (
+            wobj.get("state") == "done"
+            and _is_finite_num(wobj.get("finished")) and int(wobj["finished"]) < until_ms
+            and owner_obj["id"] not in cross_window_work_ids
+            and owner_obj["id"] not in unfinished_work_ids
+            and v.get("action") not in (None, "", "unresolved")
+        )
+        vkey = (str(vw), str(v.get("id") or ""))
+        sil_cnt = view_silents.get(vkey, 0)
+        msg_rows = view_messages.get(vkey, [])
+        delivery_proven = (sil_cnt == 1 and not msg_rows) or (sil_cnt == 0 and _delivery_status(msg_rows) == "sent")
+        if delivery_proven:
+            delivered_or_silent_problem_ids.add(pid)
+
+        out_obj = v.get("outcome") if isinstance(v.get("outcome"), dict) else {}
+        assessed_at = out_obj.get("assessedAt")
+        rw = v.get("reviewWindow") if isinstance(v.get("reviewWindow"), dict) else None
+        rw_until_ms = int(rw["until"]) * 1000 if (rw and _is_finite_num(rw.get("until"))) else None
+        findings = out_obj.get("findings") if isinstance(out_obj.get("findings"), list) else []
+        settled_proven = (
+            out_obj.get("status") in ("MARKET_ONLY", "EXECUTED", "FILLED")
+            and _is_finite_num(assessed_at) and int(assessed_at) < until_ms
+            and not any(isinstance(f, dict) and f.get("state") == "INCOMPLETE" for f in findings)
+            and (rw_until_ms is None or (rw_until_ms < until_ms and int(assessed_at) >= rw_until_ms))
+        )
+        if settled_proven:
+            settled_problem_ids.add(pid)
+        if clean_done and delivery_proven and settled_proven:
+            verified_effective_problem_ids.add(pid)
+
+    judged_problems = len(judged_problem_ids)
+    effective_problems = len(verified_effective_problem_ids)
+    unverified_judged_problems = len(judged_problem_ids - verified_effective_problem_ids)
     distinct_problems = len(set(work_problem.values()))
+    subsequent_missing_cache_requests = subsequent_total_requests - subsequent_reported_requests
+    denom_clean = (
+        effective_problems > 0
+        and unknown_usage == 0
+        and unverified_judged_problems == 0
+        and not cross_window_works
+        and not unfinished_works
+        and delivery_audit["unconfirmed"] == 0
+        and delivery_audit["duplicate"] == 0
+    )
     blocked_work_ids = {
         wid for wid in per_work_in_window
         if per_work_in_window[wid]["state"] == "blocked" or wid in blocked_owner_works
@@ -761,6 +826,11 @@ def recompute_window_accounting(
             "judgments": judgments,
             "blocked_works": len(blocked_work_ids),
             "distinct_original_problems": distinct_problems,
+            "judged_original_problems": judged_problems,
+            "delivered_or_silent_original_problems": len(delivered_or_silent_problem_ids),
+            "settled_original_problems": len(settled_problem_ids),
+            "verified_effective_original_problems": effective_problems,
+            "unverified_judged_original_problems": unverified_judged_problems,
             "effective_original_problems": effective_problems,
             "cross_window_works": sorted(cross_window_works),
             "unfinished_works": sorted(unfinished_works),
@@ -779,10 +849,11 @@ def recompute_window_accounting(
         },
         "ratios": {
             "tokens_per_judgment": round(total["tokens"] / judgments) if judgments and unknown_usage == 0 else None,
+            "tokens_per_judged_problem": (
+                round(total["tokens"] / judged_problems) if judged_problems and unknown_usage == 0 else None
+            ),
             "tokens_per_effective_problem": (
-                round(total["tokens"] / effective_problems)
-                if effective_problems and unknown_usage == 0
-                else None
+                round(total["tokens"] / effective_problems) if denom_clean else None
             ),
             "cache_hit_ratio_all_reported": (
                 round(cached_input_total / cache_reported_input_total, 6)
@@ -792,13 +863,23 @@ def recompute_window_accounting(
             "cache_reports": cache_reports,
             "cached_input": cached_input_total,
             "cache_reported_input": cache_reported_input_total,
-            "subsequent_cache_requests": subsequent_cache_requests,
+            "subsequent_total_requests": subsequent_total_requests,
+            "subsequent_reported_requests": subsequent_reported_requests,
+            "subsequent_missing_cache_requests": subsequent_missing_cache_requests,
+            "subsequent_cache_requests": subsequent_reported_requests,
             "subsequent_cache_hits": subsequent_cache_hits,
             "subsequent_cached_input": subsequent_cached_input,
-            "subsequent_input_total": subsequent_input_total,
+            "subsequent_reported_input": subsequent_reported_input,
+            "subsequent_all_input": subsequent_all_input,
+            "subsequent_input_total": subsequent_reported_input,
             "subsequent_cache_ratio": (
-                round(subsequent_cached_input / subsequent_input_total, 6)
-                if subsequent_input_total > 0
+                round(subsequent_cached_input / subsequent_reported_input, 6)
+                if subsequent_reported_input > 0
+                else None
+            ),
+            "subsequent_cache_coverage_ratio": (
+                round(subsequent_reported_requests / subsequent_total_requests, 6)
+                if subsequent_total_requests > 0
                 else None
             ),
         },
@@ -1259,6 +1340,14 @@ def _pair_ledger_key(receipt_id: Any, later_receipt_id: Any, freeze_digest: Any)
     return (str(receipt_id or ""), str(later_receipt_id or ""), str(freeze_digest or ""))
 
 
+def _snapshot_pit_count(obs_obj: dict[str, Any] | None, label: str) -> int | None:
+    if not isinstance(obs_obj, dict) or "instruments" not in obs_obj or "as_of" not in obs_obj:
+        return None
+    viols: list[dict[str, Any]] = []
+    _audit_snapshot_pit(obs_obj, label, viols, [])
+    return len(viols)
+
+
 def _is_rev_expired(revisions_by_ver: dict[Any, dict[str, Any]], rev_ver: Any, *times_ms: int) -> bool:
     rev = revisions_by_ver.get(rev_ver) or {}
     profile = rev.get("profile") if isinstance(rev.get("profile"), dict) else {}
@@ -1363,6 +1452,9 @@ def verify_frozen_methods_from_ledger(
         obs_obj, o_err = _read_verified_object(obj_root, sample.get("observation"))
         if o_err or obs_obj is None:
             issues.append(f"observation_{o_err}")
+        obs_pit = _snapshot_pit_count(obs_obj, str(sample.get("observation") or "")[:12])
+        if obs_pit is not None and obs_pit > 0:
+            issues.append("observation_pit_violation")
 
         # Verify TaskIdentity strictly against original work (never confuse with top-level sample.question)
         ident = sample.get("identity")
@@ -1476,6 +1568,7 @@ def verify_frozen_methods_from_ledger(
             "cost_basis": cost_basis,
             "after_fee_slippage": after_fee_slippage,
             "financial_return_proven": financial_return_proven,
+            "pit_violation_count": obs_pit,
         })
 
     # Pair chronologically WITHOUT replacement (no sample/root reused across positive pairs),
@@ -1538,9 +1631,12 @@ def verify_frozen_methods_from_ledger(
             used_indices.add(match_i)
             used_roots.update(a["identity"]["roots"])
             used_roots.update(b["identity"]["roots"])
+        pair_pit = None if (a["pit_violation_count"] is None or b["pit_violation_count"] is None) else (a["pit_violation_count"] + b["pit_violation_count"])
         independent_pairs.append({
             "earlier": a["receipt"],
             "later": b["receipt"],
+            "earlier_receipt_id": a["receipt_id"],
+            "later_receipt_id": b["receipt_id"],
             "method": str(a["method"])[:12],
             "criterion": a["criterion"],
             "b_status": b["status"],
@@ -1548,9 +1644,10 @@ def verify_frozen_methods_from_ledger(
             "both_qualified": bool(a["qualified"] and b["qualified"]),
             "negative": bool(b["negative"]),
             "financial_return_proven": bool(a["financial_return_proven"] and b["financial_return_proven"]),
+            "pit_violation_count": pair_pit,
         })
         gate_candidates.append({
-            "id": f"c05-{a['receipt']}-{b['receipt']}",
+            "id": f"c05-{a['receipt_id']}-{b['receipt_id']}",
             "source": "c05_frozen_method",
             "ledger_verified": True,
             "criterion": a["criterion"],
@@ -1567,7 +1664,7 @@ def verify_frozen_methods_from_ledger(
             "slippage_bps": b["slippage_bps"],
             "cost_basis": b["cost_basis"],
             "evidence_digest_verified": True,
-            "pit_violation_count": 0,
+            "pit_violation_count": pair_pit,
             "withdrawn": False,
             "superseded": False,
             "review_required": False,
@@ -1602,9 +1699,23 @@ def verify_frozen_methods_from_ledger(
             or any(isinstance(c, dict) and c.get("effect") != "same" for c in (v.get("corrections") or []))
         ):
             issues.append("view_missing_withdrawn_or_corrected")
+        if not isinstance(payload.get("criteria"), dict) or not payload["criteria"]:
+            issues.append("comparison_missing_criteria")
         _, r_err = _read_verified_object(obj_root, row.get("input"))
         if r_err:
             issues.append(f"report_{r_err}")
+        if w and v and w.get("snapshot") and v.get("snapshot") and w["snapshot"] != v["snapshot"]:
+            issues.append("snapshot_mismatch")
+        snap_digest = (v.get("snapshot") if v else None) or (w.get("snapshot") if w else None)
+        snap_pit: int | None = None
+        if snap_digest:
+            snap_obj, s_err = _read_verified_object(obj_root, snap_digest)
+            if s_err or snap_obj is None:
+                issues.append(f"snapshot_{s_err}")
+            else:
+                snap_pit = _snapshot_pit_count(snap_obj, str(snap_digest)[:12])
+                if snap_pit is not None and snap_pit > 0:
+                    issues.append("observation_pit_violation")
         task_id = freeze.get("task")
         if w:
             issues.extend(_verify_identity_against_work(task_id, mandate, w, views, questions_by_id, revisions_by_ver))
@@ -1648,6 +1759,8 @@ def verify_frozen_methods_from_ledger(
             "until_sec": float(f_until),
             "cutoff_sec": float(f_cut),
             "task": task_id,
+            "snapshot": snap_digest,
+            "pit_violation_count": snap_pit,
             "settled_at_ms": settled_ok,
         })
 
@@ -1675,9 +1788,19 @@ def verify_frozen_methods_from_ledger(
             waiting_comps.append(b)
         else:
             a = waiting_comps.pop(match_idx)
-            comp_pairs.append({"earlier": a["receipt"], "later": b["receipt"], "policy": str(a["policy"])[:12]})
+            cpit = None if (a["pit_violation_count"] is None or b["pit_violation_count"] is None) else (a["pit_violation_count"] + b["pit_violation_count"])
+            comp_pairs.append({
+                "earlier": a["receipt"],
+                "later": b["receipt"],
+                "earlier_receipt_id": a["receipt_id"],
+                "later_receipt_id": b["receipt_id"],
+                "earlier_freeze_digest": a["freeze_digest"],
+                "later_freeze_digest": b["freeze_digest"],
+                "policy": a["policy"],
+                "pit_violation_count": cpit,
+            })
             gate_candidates.append({
-                "id": f"c06-{a['receipt']}-{b['receipt']}",
+                "id": f"c06-{a['receipt_id']}-{b['receipt_id']}",
                 "source": "c06_frozen_comparison",
                 "ledger_verified": True,
                 "method_id": a["policy"],
@@ -1688,7 +1811,7 @@ def verify_frozen_methods_from_ledger(
                 "later_receipt_id": b["receipt_id"],
                 "later_freeze_digest": b["freeze_digest"],
                 "evidence_digest_verified": True,
-                "pit_violation_count": 0,
+                "pit_violation_count": cpit,
                 "withdrawn": False,
                 "superseded": False,
                 "review_required": False,
@@ -1698,7 +1821,7 @@ def verify_frozen_methods_from_ledger(
                     "view_id": a["view"], "event": a["task"]["event"], "origin": a["task"].get("origin"),
                     "topic": a["task"].get("topic"), "roots": a["task"]["roots"], "required": a["required"],
                     "started_at_ms": int(a["task"]["started"]), "is_attention_child": False,
-                    "input_digest": a["input"], "observation_digest": a["report"],
+                    "input_digest": a["input"], "observation_digest": a["snapshot"], "report_digest": a["report"],
                     "window_start_ms": int(a["from_sec"] * 1000), "window_end_ms": int(a["until_sec"] * 1000),
                     "cutoff_ms": int(a["cutoff_sec"] * 1000),
                 },
@@ -1708,7 +1831,7 @@ def verify_frozen_methods_from_ledger(
                     "view_id": b["view"], "event": b["task"]["event"], "origin": b["task"].get("origin"),
                     "topic": b["task"].get("topic"), "roots": b["task"]["roots"], "required": b["required"],
                     "started_at_ms": int(b["task"]["started"]), "is_attention_child": False,
-                    "input_digest": b["input"], "observation_digest": b["report"],
+                    "input_digest": b["input"], "observation_digest": b["snapshot"], "report_digest": b["report"],
                     "window_start_ms": int(b["from_sec"] * 1000), "window_end_ms": int(b["until_sec"] * 1000),
                     "cutoff_ms": int(b["cutoff_sec"] * 1000),
                 },
@@ -1859,8 +1982,11 @@ def evaluate_non_overlapping_windows_and_gain(
                     pair["task_a"] = dict(la)
                     pair["task_b"] = dict(lb)
                     pair["evidence_digest_verified"] = True
-                    if not (_is_finite_num(raw_pair.get("pit_violation_count")) and int(raw_pair["pit_violation_count"]) > 0):
-                        pair["pit_violation_count"] = 0
+                    ext_pit = raw_pair.get("pit_violation_count")
+                    if _is_finite_num(ext_pit) and int(ext_pit) > 0:
+                        pair["pit_violation_count"] = int(ext_pit)
+                    else:
+                        pair["pit_violation_count"] = lp.get("pit_violation_count")
                     for k in ("fee_bps", "slippage_bps", "cost_basis"):
                         if lp.get(k) is not None:
                             pair[k] = lp[k]
@@ -3752,11 +3878,12 @@ def _main(argv: list[str] | None = None) -> int:
             f"requests={acc['total']['requests']} tokens={acc['total']['tokens']} "
             f"corr_tokens={acc['breakdown']['correction_total_tokens']} "
             f"blocked_tokens={acc['breakdown']['blocked_work']['tokens']} "
-            f"problems={acc['counts']['effective_original_problems']}/{acc['counts']['distinct_original_problems']} "
+            f"problems=eff:{acc['counts']['verified_effective_original_problems']}/judged:{acc['counts']['judged_original_problems']}/tot:{acc['counts']['distinct_original_problems']} "
             f"judgments={acc['counts']['judgments']} judged_works={acc['counts']['judged_works']} "
             f"blocked_works={acc['counts']['blocked_works']} "
-            f"cache_sub={acc['ratios']['subsequent_cached_input']}/{acc['ratios']['subsequent_input_total']} "
-            f"({acc['ratios']['subsequent_cache_hits']}/{acc['ratios']['subsequent_cache_requests']}) | "
+            f"cache_sub={acc['ratios']['subsequent_cached_input']}/{acc['ratios']['subsequent_reported_input']} "
+            f"(hit={acc['ratios']['subsequent_cache_hits']}/rep={acc['ratios']['subsequent_reported_requests']}/tot={acc['ratios']['subsequent_total_requests']}, "
+            f"miss={acc['ratios']['subsequent_missing_cache_requests']}, all_inp={acc['ratios']['subsequent_all_input']}) | "
             f"history views={inv['judgments']} evals={inv['evaluations_total']} "
             f"knowledge={inv['knowledge_total']} studies={inv['studies_total']} | "
             f"digests={pit['digest_valid']}/{pit['referenced_objects']} pit_violations={pit['pit_violation_count']} | "

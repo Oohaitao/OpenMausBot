@@ -355,8 +355,17 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertEqual(acc["breakdown"]["blocked_work"]["tokens"], 2500)
         self.assertEqual(acc["breakdown"]["overlap_correction_and_blocked"]["tokens"], 1400)
         self.assertEqual(acc["breakdown"]["attention"]["tokens"], 900)
+        self.assertEqual(acc["ratios"]["subsequent_total_requests"], 1)
+        self.assertEqual(acc["ratios"]["subsequent_reported_requests"], 1)
+        self.assertEqual(acc["ratios"]["subsequent_missing_cache_requests"], 0)
         self.assertEqual(acc["ratios"]["subsequent_cache_hits"], 1)
         self.assertEqual(acc["ratios"]["subsequent_cached_input"], 900)
+        self.assertEqual(acc["ratios"]["subsequent_reported_input"], 1200)
+        self.assertEqual(acc["ratios"]["subsequent_all_input"], 1200)
+        self.assertEqual(acc["counts"]["judged_original_problems"], 1)
+        self.assertEqual(acc["counts"]["verified_effective_original_problems"], 0)  # w2 crosses window & lacks assessedAt
+        self.assertEqual(acc["counts"]["unverified_judged_original_problems"], 1)
+        self.assertIsNone(acc["ratios"]["tokens_per_effective_problem"])
         self.assertEqual(acc["cost_dimensions"]["known_usd"], 0.05)
         self.assertTrue(acc["tool_bytes_constancy"]["w1"]["constant"])
 
@@ -751,21 +760,22 @@ class TestVerifyL4Evidence(unittest.TestCase):
 
     def test_c06_frozen_comparison_real_format_and_rejections(self):
         m = self._base_mandate("m-c06")
-        for tag, f_from, f_until, cut, w_at, f_at, settled_ms, q_txt in (
-            ("c1", 1000, 2000, 1500, 1_500_000, 1_600_000, 2_100_000, "Compare window one"),
-            ("c2", 3000, 4000, 3500, 3_500_000, 3_600_000, 4_100_000, "Compare window two"),
+        for tag, rid, f_from, f_until, cut, w_at, f_at, settled_ms, q_txt in (
+            ("c1", "samepref-1111", 1000, 2000, 1500, 1_500_000, 1_600_000, 2_100_000, "Compare window one"),
+            ("c2", "samepref-2222", 3000, 4000, 3500, 3_500_000, 3_600_000, 4_100_000, "Compare window two"),
         ):
             wid, vid, qid = f"cw-{tag}", f"cv-{tag}", f"cq-{tag}"
+            snap = _write_obj(self.obj_dir, {"as_of": cut, "instruments": [{"data": {"bars": [{"close_at": cut - 60, "available_at": cut - 10}]}}]})
             rep = _write_obj(self.obj_dir, {"id": vid, "work": wid})
-            w = {"id": wid, "revision": 3, "state": "done", "event": f"scan:{tag}", "question": qid, "task": q_txt, "at": w_at, "finished": w_at + 50_000, "artifact": rep}
-            v = {"id": vid, "work": wid, "at": w_at + 40_000, "outcome": {"assessedAt": settled_ms}}
+            w = {"id": wid, "revision": 3, "state": "done", "event": f"scan:{tag}", "question": qid, "task": q_txt, "at": w_at, "finished": w_at + 50_000, "artifact": rep, "snapshot": snap}
+            v = {"id": vid, "work": wid, "at": w_at + 40_000, "snapshot": snap, "outcome": {"assessedAt": settled_ms}}
             ident = _make_identity(m, w, q_txt)
-            freeze = {"policy": "pol-1", "task": ident, "group": "grp-1", "input": f"inp-{tag}", "view": vid, "report": rep, "from": f_from, "until": f_until, "cutoff": cut, "required": ["bars"]}
+            freeze = {"policy": "pol-1-full-policy-id", "task": ident, "group": "grp-1", "input": f"inp-{tag}", "view": vid, "report": rep, "from": f_from, "until": f_until, "cutoff": cut, "required": ["bars"]}
             res_h = _write_obj(self.obj_dir, {"criteria": {"version": "cost-v1"}, "freeze": freeze})
             m["questions"].append({"id": qid, "text": q_txt})
             m["work"].append(w)
             m["views"].append(v)
-            m["receipts"].append({"id": f"cr-{tag}", "work": wid, "kind": "event", "action": "冻结独立对照口径", "status": "frozen", "ref": vid, "input": rep, "result": res_h, "at": f_at})
+            m["receipts"].append({"id": rid, "work": wid, "kind": "event", "action": "冻结独立对照口径", "status": "frozen", "ref": vid, "input": rep, "result": res_h, "at": f_at})
 
         # Add withdrawn view comparison -> must be rejected
         m["views"].append({"id": "cv-bad", "work": "cw-bad", "withdrawn": True, "at": 5_000_000})
@@ -777,6 +787,104 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertEqual(fc["verified"], 2)
         self.assertEqual(len(fc["invalid"]), 1)
         self.assertEqual(fc["paired_count"], 1)
+        # Full receipt IDs & policy preserved (zero 8-char prefix collision!)
+        pr = fc["pairs"][0]
+        self.assertEqual(pr["earlier_receipt_id"], "samepref-1111")
+        self.assertEqual(pr["later_receipt_id"], "samepref-2222")
+        self.assertEqual(pr["policy"], "pol-1-full-policy-id")
+        self.assertEqual(pr["pit_violation_count"], 0)
+        cand = next(x for x in audit["gate_candidates"] if x["source"] == "c06_frozen_comparison")
+        self.assertEqual(cand["id"], "c06-samepref-1111-samepref-2222")
+        self.assertEqual(cand["pit_violation_count"], 0)
+
+        # Missing snapshot -> pit_violation_count MUST stay None (never hardcoded 0!) -> MISSING in gate
+        m_nosnap = self._base_mandate("m-c06-nosnap")
+        for tag, rid, f_from, f_until, cut, w_at, f_at, settled_ms, q_txt in (
+            ("n1", "ns-1111", 1000, 2000, 1500, 1_500_000, 1_600_000, 2_100_000, "No snap one"),
+            ("n2", "ns-2222", 3000, 4000, 3500, 3_500_000, 3_600_000, 4_100_000, "No snap two"),
+        ):
+            wid, vid, qid = f"nw-{tag}", f"nv-{tag}", f"nq-{tag}"
+            rep = _write_obj(self.obj_dir, {"id": vid, "work": wid})
+            w = {"id": wid, "revision": 3, "state": "done", "event": f"scan:{tag}", "question": qid, "task": q_txt, "at": w_at, "finished": w_at + 50_000, "artifact": rep}
+            v = {"id": vid, "work": wid, "at": w_at + 40_000, "outcome": {"assessedAt": settled_ms}}
+            ident = _make_identity(m_nosnap, w, q_txt)
+            freeze = {"policy": "pol-ns", "task": ident, "group": "grp-1", "input": f"inp-{tag}", "view": vid, "report": rep, "from": f_from, "until": f_until, "cutoff": cut, "required": ["bars"]}
+            res_h = _write_obj(self.obj_dir, {"criteria": {"version": "cost-v1"}, "freeze": freeze})
+            m_nosnap["questions"].append({"id": qid, "text": q_txt})
+            m_nosnap["work"].append(w)
+            m_nosnap["views"].append(v)
+            m_nosnap["receipts"].append({"id": rid, "work": wid, "kind": "event", "action": "冻结独立对照口径", "status": "frozen", "ref": vid, "input": rep, "result": res_h, "at": f_at})
+        ns_audit = vle.verify_frozen_methods_from_ledger(m_nosnap, self.obj_dir)
+        self.assertIsNone(ns_audit["gate_candidates"][0]["pit_violation_count"])
+        ns_gate = vle.evaluate_non_overlapping_windows_and_gain(ns_audit["gate_candidates"], ledger_audit=ns_audit, objects_dir=self.obj_dir)
+        self.assertEqual(ns_gate["pairs"][0]["checks"]["evidence_digest_verified"], "MISSING")
+        self.assertFalse(ns_gate["l4_accepted"])
+
+        # PiT-violating C06 snapshot -> rejected!
+        m_pit = self._base_mandate("m-c06-pit")
+        bad_snap = _write_obj(self.obj_dir, {"as_of": 1500, "instruments": [{"data": {"bars": [{"close_at": 1440, "available_at": 1600}]}}]})
+        rep = _write_obj(self.obj_dir, {"id": "pv-1", "work": "pw-1"})
+        w = {"id": "pw-1", "revision": 3, "state": "done", "event": "scan:p1", "question": "pq-1", "task": "Bad PiT", "at": 1_500_000, "finished": 1_550_000, "artifact": rep, "snapshot": bad_snap}
+        v = {"id": "pv-1", "work": "pw-1", "at": 1_540_000, "snapshot": bad_snap, "outcome": {"assessedAt": 2_100_000}}
+        ident = _make_identity(m_pit, w, "Bad PiT")
+        res_h = _write_obj(self.obj_dir, {"criteria": {"version": "cost-v1"}, "freeze": {"policy": "pol-p", "task": ident, "group": "grp-1", "input": "inp-p", "view": "pv-1", "report": rep, "from": 1000, "until": 2000, "cutoff": 1500, "required": ["bars"]}})
+        m_pit["questions"].append({"id": "pq-1", "text": "Bad PiT"})
+        m_pit["work"].append(w)
+        m_pit["views"].append(v)
+        m_pit["receipts"].append({"id": "pr-1", "work": "pw-1", "kind": "event", "action": "冻结独立对照口径", "status": "frozen", "ref": "pv-1", "input": rep, "result": res_h, "at": 1_600_000})
+        pit_audit = vle.verify_frozen_methods_from_ledger(m_pit, self.obj_dir)
+        self.assertIn("observation_pit_violation", pit_audit["frozen_comparisons"]["invalid"][0]["issues"])
+
+    def test_c07_cache_missing_subsequent_and_verified_effective_problems(self):
+        base_ms = 1_798_300_000_000
+        until_ms = base_ms + 100_000
+        mandate = self._base_mandate("m-c07", base_ms=base_ms)
+        mandate["work"] = [
+            {"id": "w-ok", "revision": 3, "state": "done", "trigger": "scan", "question": "q-ok", "finished": base_ms + 5000},
+            {"id": "w-unver", "revision": 3, "state": "done", "trigger": "scan", "question": "q-unver", "finished": base_ms + 6000},
+        ]
+        mandate["receipts"] = [
+            {"id": "m1", "work": "w-ok", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 1000, "elapsedMs": 100},
+            {"id": "m2", "work": "w-ok", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 2000, "elapsedMs": 100},
+            {"id": "m3", "work": "w-ok", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 3000, "elapsedMs": 100},
+            {"id": "s1", "work": "w-ok", "kind": "event", "status": "silent", "ref": "v-ok", "at": base_ms + 5100},
+            {"id": "m4", "work": "w-unver", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 4000, "elapsedMs": 100},
+        ]
+        mandate["views"] = [
+            # Proven effective: done + silent + settled before until_ms
+            {"id": "v-ok", "work": "w-ok", "at": base_ms + 4900, "action": "wait", "reviewWindow": {"until": (base_ms + 10_000) // 1000}, "outcome": {"status": "MARKET_ONLY", "assessedAt": base_ms + 11_000, "findings": [{"state": "MARKET_ONLY"}]}},
+            # Unverified: no delivery/silent, no settled outcome
+            {"id": "v-unver", "work": "w-unver", "at": base_ms + 5900, "action": "wait"},
+        ]
+        usage, _ = vle.index_usage_samples([
+            {"investment": {"mandate": "m-c07", "work": "w-ok", "receipt": "m1"}, "input": 1000, "output": 0, "cachedInput": None, "usageStatus": "complete", "at": base_ms + 1200},
+            {"investment": {"mandate": "m-c07", "work": "w-ok", "receipt": "m2"}, "input": 2000, "output": 0, "cachedInput": 1000, "usageStatus": "complete", "at": base_ms + 2200},
+            {"investment": {"mandate": "m-c07", "work": "w-ok", "receipt": "m3"}, "input": 3000, "output": 0, "cachedInput": None, "usageStatus": "complete", "at": base_ms + 3200},
+            {"investment": {"mandate": "m-c07", "work": "w-unver", "receipt": "m4"}, "input": 1000, "output": 0, "cachedInput": None, "usageStatus": "complete", "at": base_ms + 4200},
+        ])
+        acc = vle.recompute_window_accounting(mandate, usage, base_ms, until_ms)
+        r = acc["ratios"]
+        # Subsequent requests: m2 (reported, hit) + m3 (missing!) -> total=2, reported=1, missing=1, hits=1
+        self.assertEqual(r["subsequent_total_requests"], 2)
+        self.assertEqual(r["subsequent_reported_requests"], 1)
+        self.assertEqual(r["subsequent_missing_cache_requests"], 1)
+        self.assertEqual(r["subsequent_cache_hits"], 1)
+        self.assertEqual(r["subsequent_reported_input"], 2000)
+        self.assertEqual(r["subsequent_all_input"], 5000)
+        self.assertEqual(r["subsequent_cache_ratio"], 0.5)
+        self.assertEqual(r["subsequent_cache_coverage_ratio"], 0.5)
+        # Compat keys
+        self.assertEqual(r["subsequent_cache_requests"], 1)
+        self.assertEqual(r["subsequent_input_total"], 2000)
+        # Problem denominators
+        c = acc["counts"]
+        self.assertEqual(c["judged_original_problems"], 2)
+        self.assertEqual(c["delivered_or_silent_original_problems"], 1)
+        self.assertEqual(c["settled_original_problems"], 1)
+        self.assertEqual(c["verified_effective_original_problems"], 1)
+        self.assertEqual(c["unverified_judged_original_problems"], 1)
+        self.assertIsNone(r["tokens_per_effective_problem"])
+        self.assertEqual(r["tokens_per_judged_problem"], 3500)
 
     def test_a04_quality_analysis_no_misattribution_or_time_travel(self):
         base_ms = 1_798_300_000_000
