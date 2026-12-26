@@ -3443,61 +3443,141 @@ def analyze_100x_optimization(
         if w.get("stage") == "delegate" and within(int(w.get("at") or 0))
     )
 
-    # 6. Identify strictly repeated identical-error unchanged-evidence self-corrections
+    # 6. Audit self-corrections by observed hindsight outcome & exact-duplicate model calls.
+    # Legacy coarse (reference, refs) labels cover distinct errors (e.g. unknown_ref vs memory_stance),
+    # and even identical reasons can succeed on retry; never classify them as ex-ante provably avoidable.
     usage_idx = _normalize_usage_index(usage_by_receipt)
     usage_provided = bool(usage_idx)
+    withdrawn_views = {
+        str(v.get("id") or "")
+        for v in (mandate.get("views") or [])
+        if isinstance(v, dict) and v.get("withdrawn")
+    }
     correcting_by_ref: dict[tuple[str, str], dict[str, Any]] = {}
+    failed_after_ref: set[tuple[str, str]] = set()
+    recorded_times_by_work: dict[str, list[int]] = defaultdict(list)
     new_evidence_times_by_work: dict[str, list[int]] = defaultdict(list)
     for r in win_receipts:
         wid = str(r.get("work") or "")
         at_ms = int(r.get("at") or 0)
-        if r.get("kind") == "event" and r.get("status") == "correcting" and r.get("ref"):
-            correcting_by_ref[(wid, str(r["ref"]))] = r
-        elif r.get("kind") in ("tool", "memory") and r.get("status") in ("returned", "read", "recalled"):
+        kind = r.get("kind")
+        status = r.get("status")
+        ref_id = str(r.get("ref") or "")
+        if kind == "event" and status == "correcting" and ref_id:
+            correcting_by_ref[(wid, ref_id)] = r
+            failed_after_ref.add((wid, ref_id))
+        elif kind == "event" and status == "blocked" and ref_id:
+            failed_after_ref.add((wid, ref_id))
+        elif kind == "event" and status == "recorded" and r.get("action") in ("保存判断", "计划变更"):
+            if r.get("action") == "保存判断" and ref_id and ref_id in withdrawn_views:
+                continue
+            recorded_times_by_work[wid].append(at_ms)
+        elif kind in ("tool", "memory") and status in ("returned", "read", "recalled"):
             new_evidence_times_by_work[wid].append(at_ms)
 
-    seen_corr_err: dict[tuple[str, str, str], int] = {}
-    provably_avoidable_repeat_corr_req = 0
-    provably_avoidable_repeat_corr_tok = 0
-    repeat_corr_details: list[dict[str, Any]] = []
-    for r in sorted(win_receipts, key=lambda x: int(x.get("at") or 0)):
-        if r.get("kind") != "model" or r.get("status") not in ("received", "done"):
-            continue
-        is_corr = str(r.get("action") or "").startswith("负责人自纠") or (
-            bool(r.get("ref")) and r.get("action") != "负责人判断"
-        )
-        if not is_corr:
-            continue
-        wid = str(r.get("work") or "")
-        ev = correcting_by_ref.get((wid, str(r.get("ref") or "")))
-        if ev is None:
-            continue
-        diag = ev.get("diagnosis") if isinstance(ev.get("diagnosis"), dict) else {}
-        code = str(diag.get("code") or "")
-        field = re.sub(r"\[\d+\]", "[]", str(diag.get("field") or ""))
-        if not code or code == "unknown":
-            continue
-        ev_at = int(ev.get("at") or 0)
-        sig = (wid, code, field)
-        prev_at = seen_corr_err.get(sig)
-        samples = usage_idx.get(r["id"]) if usage_provided else [r.get("usage")]
+    def _receipt_tokens(rec: dict[str, Any]) -> int:
+        samples = usage_idx.get(rec["id"]) if usage_provided else [rec.get("usage")]
         tok = 0
         for s in samples or []:
             if isinstance(s, dict) and _is_nonneg_int(s.get("input")) and _is_nonneg_int(s.get("output")):
                 tok += int(s["input"]) + int(s["output"])
-        if prev_at is not None:
-            had_new_ev = any(prev_at < t < ev_at for t in new_evidence_times_by_work.get(wid, []))
-            if not had_new_ev:
-                provably_avoidable_repeat_corr_req += 1
-                provably_avoidable_repeat_corr_tok += tok
-                repeat_corr_details.append({
-                    "receipt_prefix": str(r.get("id") or "")[:8],
+        return tok
+
+    seen_ok_model_inputs: set[tuple[str, str, str]] = set()
+    ex_ante_exact_dup_req = 0
+    ex_ante_exact_dup_tok = 0
+    exact_dup_details: list[dict[str, Any]] = []
+
+    seen_corr_by_work: dict[str, tuple[int, str, str, str]] = {}
+    hindsight_failed_corr_req = 0
+    hindsight_failed_corr_tok = 0
+    hindsight_failed_coarse_repeat_req = 0
+    hindsight_failed_coarse_repeat_tok = 0
+    successful_recovery_corr_req = 0
+    successful_recovery_corr_tok = 0
+    unknown_outcome_corr_req = 0
+    unknown_outcome_corr_tok = 0
+    correction_audit_details: list[dict[str, Any]] = []
+
+    sorted_win_receipts = sorted(win_receipts, key=lambda x: (int(x.get("at") or 0), str(x.get("id") or "")))
+    for r in sorted_win_receipts:
+        if r.get("kind") != "model" or r.get("status") not in ("received", "done"):
+            continue
+        wid = str(r.get("work") or "")
+        rid = str(r.get("id") or "")
+        action = str(r.get("action") or "")
+        r_at = int(r.get("at") or 0)
+        tok = _receipt_tokens(r)
+        inp_hash = r.get("input")
+        if _is_sha256(inp_hash):
+            dup_key = (wid, action, str(inp_hash).lower())
+            if dup_key in seen_ok_model_inputs:
+                ex_ante_exact_dup_req += 1
+                ex_ante_exact_dup_tok += tok
+                exact_dup_details.append({
+                    "receipt_prefix": rid[:8],
                     "work_prefix": wid[:8],
-                    "code": code,
-                    "field": field,
+                    "action": action,
                     "tokens": tok,
                 })
-        seen_corr_err[sig] = ev_at
+            elif (wid, rid) not in failed_after_ref:
+                seen_ok_model_inputs.add(dup_key)
+
+        is_corr = action.startswith("负责人自纠") or (
+            bool(r.get("ref")) and action != "负责人判断"
+        )
+        if not is_corr:
+            continue
+        ev = correcting_by_ref.get((wid, str(r.get("ref") or "")))
+        diag = (ev.get("diagnosis") if (ev is not None and isinstance(ev.get("diagnosis"), dict)) else {})
+        code = str(diag.get("code") or "")
+        field = re.sub(r"\[\d+\]", "[]", str(diag.get("field") or ""))
+        ev_res = _load(ev.get("result")) if ev is not None else None
+        reason = str((ev_res or {}).get("reason") or "") if isinstance(ev_res, dict) else ""
+        is_coarse_ref = code == "reference" and field == "refs"
+        ev_at = int(ev.get("at") or r_at) if ev is not None else r_at
+
+        prev = seen_corr_by_work.get(wid)
+        same_coarse_as_prev = False
+        same_reason_as_prev = False
+        had_new_ev = False
+        if prev is not None:
+            prev_at, prev_code, prev_field, prev_reason = prev
+            same_coarse_as_prev = bool(code and code != "unknown" and code == prev_code and field == prev_field)
+            same_reason_as_prev = bool(reason and reason == prev_reason)
+            had_new_ev = any(prev_at < t < ev_at for t in new_evidence_times_by_work.get(wid, []))
+        if ev is not None and code and code != "unknown":
+            seen_corr_by_work[wid] = (ev_at, code, field, reason)
+
+        if (wid, rid) in failed_after_ref:
+            outcome = "hindsight_failed"
+            hindsight_failed_corr_req += 1
+            hindsight_failed_corr_tok += tok
+            if same_coarse_as_prev and not had_new_ev:
+                hindsight_failed_coarse_repeat_req += 1
+                hindsight_failed_coarse_repeat_tok += tok
+        elif any(t > r_at for t in recorded_times_by_work.get(wid, [])):
+            outcome = "succeeded_recovery"
+            successful_recovery_corr_req += 1
+            successful_recovery_corr_tok += tok
+        else:
+            outcome = "unknown_outcome"
+            unknown_outcome_corr_req += 1
+            unknown_outcome_corr_tok += tok
+
+        correction_audit_details.append({
+            "receipt_prefix": rid[:8],
+            "work_prefix": wid[:8],
+            "code": code,
+            "field": field,
+            "coarse_label_insufficient": is_coarse_ref,
+            "same_coarse_as_prev": same_coarse_as_prev,
+            "same_reason_as_prev": same_reason_as_prev,
+            "had_new_evidence": had_new_ev,
+            "outcome": outcome,
+            "ex_ante_provable": False,
+            "tokens": tok,
+        })
 
     # Compute retained primary productive tokens per original problem (must stay > 0!)
     retained_by_problem: dict[str, int] = defaultdict(int)
@@ -3521,33 +3601,70 @@ def analyze_100x_optimization(
 
     items = [
         {
-            "item": "同一工作同一错误在无新增证据下的重复自纠（如 自纠 2/2 · reference）",
-            "category": "相同错误重复自纠",
-            "evidence_tier": "provably_avoidable",
-            "current_count": provably_avoidable_repeat_corr_req,
-            "current_tokens": provably_avoidable_repeat_corr_tok,
-            "avoidable_count": provably_avoidable_repeat_corr_req,
-            "avoidable_tokens": provably_avoidable_repeat_corr_tok,
+            "item": "完全相同输入哈希的确定性重复模型调用（事前可证可省）",
+            "category": "无新增证据的模型调用",
+            "evidence_tier": "provably_avoidable" if ex_ante_exact_dup_req > 0 else "no_waste_observed",
+            "current_count": ex_ante_exact_dup_req,
+            "current_tokens": ex_ante_exact_dup_tok,
+            "avoidable_count": ex_ante_exact_dup_req,
+            "avoidable_tokens": ex_ante_exact_dup_tok,
             "estimated_gain": (
-                f"{round(provably_avoidable_repeat_corr_tok / total_tokens * 100, 2)}%（零损失有效判断与风控质量）"
-                if total_tokens else "0%"
+                f"{round(ex_ante_exact_dup_tok / total_tokens * 100, 2)}%（事前可证确定性重复）"
+                if total_tokens and ex_ante_exact_dup_tok > 0 else "0 Token（本窗无事前可证可省的重复模型调用）"
             ),
-            "evidence": f"命中 {provably_avoidable_repeat_corr_req} 次同 work+code+field 且中间无新证据的重复自纠：{repeat_corr_details}",
-            "risk": "仅停止无新证据的同错重试；首次引用校验与错误定位必须保留。",
-            "minimal_verification": "在 C01 部署后核对同一 work 内同 code+field 重复自纠次数是否降为 0。",
+            "evidence": f"同 work+action+input_sha256 且前次未失败的完全重复调用={ex_ante_exact_dup_req} 次：{exact_dup_details}；旧版宽泛 reference/refs 不再计入事前可证节省。",
+            "risk": "仅跳过输入完全相同且前次已成功的确定性重复请求。",
+            "minimal_verification": "核对后续窗口同 work+action+input_sha256 重复模型调用为 0。",
         },
         {
-            "item": "全部协议自纠（含首次 reference / memory_ref / plan）",
+            "item": "事后失败的自纠回合（含旧版宽泛 reference/refs 二次自纠，非事前可证）",
+            "category": "相同错误重复自纠",
+            "evidence_tier": "candidate_saving",
+            "current_count": hindsight_failed_corr_req,
+            "current_tokens": hindsight_failed_corr_tok,
+            "avoidable_count": hindsight_failed_corr_req,
+            "avoidable_tokens": hindsight_failed_corr_tok,
+            "provably_avoidable_tokens": 0,
+            "estimated_gain": (
+                f"{round(hindsight_failed_corr_tok / total_tokens * 100, 2)}%（候选节省，非事前已证）"
+                if total_tokens else "0%"
+            ),
+            "evidence": (
+                f"事后失败自纠 {hindsight_failed_corr_req} 次 / {hindsight_failed_corr_tok} Token"
+                f"（其中旧版宽泛同 code+field 且无新证据子集 {hindsight_failed_coarse_repeat_req} 次 / {hindsight_failed_coarse_repeat_tok} Token）；"
+                "因 coarse reference/refs 无法区分 unknown_ref 与 memory_stance 且事后失败不能事前预知，仅作候选节省。"
+            ),
+            "risk": "若直接裁切自纠重试而非从上游消除首轮错误，将误伤可恢复的有效判断（见成功自纠反例）。",
+            "minimal_verification": "细化错误诊断码并在 C01 修复后对照独立自然窗口统计同类失败是否归零。",
+        },
+        {
+            "item": "成功自纠恢复回合（产出有效判断或继续推进，不可裁切）",
+            "category": "相同错误重复自纠",
+            "evidence_tier": "productive_recovery_excluded",
+            "current_count": successful_recovery_corr_req,
+            "current_tokens": successful_recovery_corr_tok,
+            "avoidable_count": 0,
+            "avoidable_tokens": 0,
+            "estimated_gain": "0 Token（保留：事后已恢复并保存判断/推进计划，严禁标为事前可省）",
+            "evidence": f"本窗共有 {successful_recovery_corr_req} 次自纠后成功保存判断或推进计划（{successful_recovery_corr_tok} Token），已从事前可省及事后失败候选中剔除。",
+            "risk": "将其计入浪费会直接破坏有效判断覆盖率。",
+            "minimal_verification": "只能通过上游减少首轮协议错误触发率来降低，不能删除恢复回合。",
+        },
+        {
+            "item": "全部协议自纠（含首次触发与成功恢复回合，条件情景 S1）",
             "category": "相同错误重复自纠",
             "evidence_tier": "conditional_scenario",
             "current_count": corr_req,
             "current_tokens": corr_tok,
-            "avoidable_count": max(0, corr_req - provably_avoidable_repeat_corr_req),
+            "avoidable_count": corr_req,
             "avoidable_tokens": corr_tok,
-            "estimated_gain": f"{round(corr_tok / total_tokens * 100, 2)}%（条件情景 S1，需 C01 实证）" if total_tokens else "0%",
-            "evidence": f"window 内自纠共 {corr_req} 次 / {corr_tok} Token（其中已扣重复无新证据 {provably_avoidable_repeat_corr_tok} Token，与受阻工作重叠 {overlap_tok} Token）。",
-            "risk": "尚未有修复后对照窗口；严禁放松引用校验换取节省。",
-            "minimal_verification": "对比 C01 修复前后同类 scan 工作的自纠触发率。",
+            "estimated_gain": f"{round(corr_tok / total_tokens * 100, 2)}%（条件情景 S1，需 C01 上游首轮修复实证）" if total_tokens else "0%",
+            "evidence": (
+                f"window 内自纠共 {corr_req} 次 / {corr_tok} Token"
+                f"（事后失败 {hindsight_failed_corr_tok} Token，成功恢复 {successful_recovery_corr_tok} Token，结果未知 {unknown_outcome_corr_tok} Token，与受阻工作重叠 {overlap_tok} Token）。"
+            ),
+            "risk": "尚未有修复后对照窗口；严禁放松引用校验或裁切自纠重试换取节省。",
+            "minimal_verification": "对比 C01 修复前后同类 scan 工作的首轮自纠触发率与判断成功率。",
         },
         {
             "item": "因 reference 阻断派生的 attention 恢复工作（非自纠部分）",
@@ -3647,6 +3764,48 @@ def analyze_100x_optimization(
     ]
     items.sort(key=lambda x: (-int(x["avoidable_tokens"]), -int(x["avoidable_count"])))
 
+    candidate_savings = {
+        "hindsight_failed_corrections": {
+            **_ratio(hindsight_failed_corr_tok, hindsight_failed_corr_req),
+            "coarse_repeat_subset_requests": hindsight_failed_coarse_repeat_req,
+            "coarse_repeat_subset_tokens": hindsight_failed_coarse_repeat_tok,
+            "note": "Observed only in hindsight after call failed; legacy coarse reference/refs cannot prove repeat or lossless skipping ex-ante.",
+        },
+        "s1_avoid_all_protocol_corrections": {
+            **_ratio(s1_tok, s1_req),
+            "preserves_all_original_problems": preserves_all_original_problems,
+            "retained_by_problem": dict(sorted(retained_by_problem.items())),
+            "includes_successful_recovery_requests": successful_recovery_corr_req,
+            "includes_successful_recovery_tokens": successful_recovery_corr_tok,
+            "condition": "Requires C01 upstream turn-1 fix verified on a subsequent independent natural window; never by deleting retry turns or weakening reference checks.",
+        },
+        "s2_prevent_block_and_attention_cascade": {
+            **_ratio(s2_tok, s2_req),
+            "preserves_all_original_problems": preserves_all_original_problems,
+            "retained_by_problem": dict(sorted(retained_by_problem.items())),
+            "includes_successful_recovery_tokens": successful_recovery_corr_tok,
+            "condition": "Requires C01 preventing reference block so attention cascade does not trigger while keeping productive judgment turns for every original problem.",
+        },
+    }
+
+    self_correction_outcome_audit = {
+        "successful_recovery": {
+            "requests": successful_recovery_corr_req,
+            "tokens": successful_recovery_corr_tok,
+        },
+        "hindsight_failed": {
+            "requests": hindsight_failed_corr_req,
+            "tokens": hindsight_failed_corr_tok,
+            "coarse_repeat_subset_requests": hindsight_failed_coarse_repeat_req,
+            "coarse_repeat_subset_tokens": hindsight_failed_coarse_repeat_tok,
+        },
+        "unknown_outcome": {
+            "requests": unknown_outcome_corr_req,
+            "tokens": unknown_outcome_corr_tok,
+        },
+        "details": correction_audit_details,
+    }
+
     evidence_tiers = {
         "actually_saved": {
             "avoidable_requests": 0,
@@ -3657,8 +3816,11 @@ def analyze_100x_optimization(
             "reason": "single_baseline_window_no_post_fix_paired_sample",
         },
         "provably_avoidable": {
-            **_ratio(provably_avoidable_repeat_corr_tok, provably_avoidable_repeat_corr_req),
-            "repeat_correction_details": repeat_corr_details,
+            **_ratio(ex_ante_exact_dup_tok, ex_ante_exact_dup_req),
+            "exact_duplicate_model_details": exact_dup_details,
+            "coarse_reference_refs_insufficient_for_ex_ante_proof": True,
+            "excluded_successful_recovery_tokens": successful_recovery_corr_tok,
+            "excluded_hindsight_failed_tokens": hindsight_failed_corr_tok,
             "tool_payload_duplicates": {
                 "dup_evidence_same_as_of": dup_evidence_products,
                 "dup_news_reads": dup_news_reads,
@@ -3666,19 +3828,10 @@ def analyze_100x_optimization(
                 "model_tokens": 0,
             },
         },
+        "candidate_savings": candidate_savings,
         "conditional_scenarios": {
-            "s1_avoid_all_protocol_corrections": {
-                **_ratio(s1_tok, s1_req),
-                "preserves_all_original_problems": preserves_all_original_problems,
-                "retained_by_problem": dict(sorted(retained_by_problem.items())),
-                "condition": "Requires C01 verified on a subsequent independent natural window without weakening reference checks.",
-            },
-            "s2_prevent_block_and_attention_cascade": {
-                **_ratio(s2_tok, s2_req),
-                "preserves_all_original_problems": preserves_all_original_problems,
-                "retained_by_problem": dict(sorted(retained_by_problem.items())),
-                "condition": "Requires C01 preventing reference block so attention cascade does not trigger while keeping productive judgment turns for every original problem.",
-            },
+            "s1_avoid_all_protocol_corrections": candidate_savings["s1_avoid_all_protocol_corrections"],
+            "s2_prevent_block_and_attention_cascade": candidate_savings["s2_prevent_block_and_attention_cascade"],
         },
         "unproven_estimates": {
             "retired_invalid_union_ceiling": {
@@ -3726,16 +3879,21 @@ def analyze_100x_optimization(
             "dup_evidence_same_as_of": dup_evidence_products,
             "near_dup_fields": near_dup_fields,
         },
+        "self_correction_outcome_audit": self_correction_outcome_audit,
         "evidence_tiers": evidence_tiers,
         "bounds": {
             "actually_saved": evidence_tiers["actually_saved"],
             "provably_avoidable": evidence_tiers["provably_avoidable"],
-            "conditional_s1_protocol_corrections": evidence_tiers["conditional_scenarios"]["s1_avoid_all_protocol_corrections"],
-            "conditional_s2_with_attention_cascade": evidence_tiers["conditional_scenarios"]["s2_prevent_block_and_attention_cascade"],
+            "candidate_savings": candidate_savings,
+            "conditional_s1_protocol_corrections": candidate_savings["s1_avoid_all_protocol_corrections"],
+            "conditional_s2_with_attention_cascade": candidate_savings["s2_prevent_block_and_attention_cascade"],
             "honesty_note": (
                 f"Single {total_requests}-request baseline: actually saved = 0 Token; "
-                f"provably avoidable (unchanged-evidence duplicate self-correction only) = {provably_avoidable_repeat_corr_tok} Token "
-                f"({provably_avoidable_repeat_corr_req} req); "
+                f"ex-ante provably avoidable (exact duplicate model inputs only) = {ex_ante_exact_dup_tok} Token "
+                f"({ex_ante_exact_dup_req} req); "
+                f"candidate hindsight-failed corrections = {hindsight_failed_corr_tok} Token ({hindsight_failed_corr_req} req, "
+                f"coarse repeat subset {hindsight_failed_coarse_repeat_tok} Token); "
+                f"successful recovery excluded from waste = {successful_recovery_corr_tok} Token ({successful_recovery_corr_req} req); "
                 f"conditional S1 = {s1_tok} Token ({_ratio(s1_tok)['multiplier']}x); "
                 f"conditional S2 (retaining all original problems) = {s2_tok} Token ({_ratio(s2_tok)['multiplier']}x, "
                 f"remaining {max(0, total_tokens - s2_tok)} Token). "

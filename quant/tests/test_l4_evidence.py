@@ -1118,9 +1118,13 @@ class TestVerifyL4Evidence(unittest.TestCase):
 
         tiers = res["evidence_tiers"]
         self.assertEqual(tiers["actually_saved"]["avoidable_tokens"], 0)
-        # Only repeat unchanged-evidence 自纠 2/2 (2500), NOT 自纠 1/2 (2000)!
-        self.assertEqual(tiers["provably_avoidable"]["avoidable_tokens"], 2500)
-        self.assertEqual(tiers["provably_avoidable"]["avoidable_requests"], 1)
+        # Coarse reference/refs retries cannot be proven avoidable ex-ante -> 0!
+        self.assertEqual(tiers["provably_avoidable"]["avoidable_tokens"], 0)
+        self.assertEqual(tiers["provably_avoidable"]["avoidable_requests"], 0)
+        self.assertTrue(tiers["provably_avoidable"]["coarse_reference_refs_insufficient_for_ex_ante_proof"])
+        hf = tiers["candidate_savings"]["hindsight_failed_corrections"]
+        self.assertEqual(hf["avoidable_tokens"], 4500)
+        self.assertEqual(hf["coarse_repeat_subset_tokens"], 2500)
         s1_t = tiers["conditional_scenarios"]["s1_avoid_all_protocol_corrections"]
         s2_t = tiers["conditional_scenarios"]["s2_prevent_block_and_attention_cascade"]
         self.assertEqual(s1_t["avoidable_tokens"], 4500)
@@ -1129,6 +1133,65 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertTrue(s2_t["preserves_all_original_problems"])
         self.assertEqual(s2_t["remaining_tokens"], 2500)  # retains w1(1000) + w3(1500)
         self.assertFalse(tiers["unproven_estimates"]["retired_invalid_union_ceiling"]["valid"])
+
+    def test_a07_counterexamples_coarse_ref_hindsight_and_successful_recovery(self):
+        base_ms = 1_798_305_700_000
+        # W1 counterexample: unknown_ref -> memory_stance -> memory_stance (blocked)
+        r_unknown = _write_obj(self.obj_dir, {"reason": "Use only shown evidence or read the original from available."})
+        r_stance = _write_obj(self.obj_dir, {"reason": "Use the supplied directory and access lists. Read originals before citing missing details."})
+
+        m_w1 = self._base_mandate("m-a07-w1", base_ms=base_ms)
+        m_w1["work"] = [{"id": "w1", "revision": 3, "state": "blocked", "trigger": "scan", "question": "q1"}]
+        m_w1["receipts"] = [
+            {"id": "m1", "work": "w1", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 100},
+            {"id": "e1", "work": "w1", "kind": "event", "status": "correcting", "action": "自纠 1/2 · reference", "ref": "m1", "result": r_unknown, "diagnosis": {"code": "reference", "field": "refs"}, "at": base_ms + 200},
+            {"id": "m2", "work": "w1", "kind": "model", "source": "api", "action": "负责人自纠 1/2", "ref": "m1", "status": "received", "at": base_ms + 250},
+            {"id": "e2", "work": "w1", "kind": "event", "status": "correcting", "action": "自纠 2/2 · reference", "ref": "m2", "result": r_stance, "diagnosis": {"code": "reference", "field": "refs"}, "at": base_ms + 300},
+            {"id": "m3", "work": "w1", "kind": "model", "source": "api", "action": "负责人自纠 2/2", "ref": "m2", "status": "received", "at": base_ms + 350},
+            {"id": "eb", "work": "w1", "kind": "event", "status": "blocked", "action": "判断未通过校验 · reference · refs", "ref": "m3", "at": base_ms + 400},
+        ]
+        u_w1, _ = vle.index_usage_samples([
+            {"investment": {"mandate": "m-a07-w1", "work": "w1", "receipt": "m1"}, "input": 16867, "output": 0, "usageStatus": "complete", "at": base_ms + 150},
+            {"investment": {"mandate": "m-a07-w1", "work": "w1", "receipt": "m2"}, "input": 18231, "output": 0, "usageStatus": "complete", "at": base_ms + 280},
+            {"investment": {"mandate": "m-a07-w1", "work": "w1", "receipt": "m3"}, "input": 19379, "output": 0, "usageStatus": "complete", "at": base_ms + 380},
+        ])
+        res_w1 = vle.analyze_100x_optimization(m_w1, self.obj_dir, u_w1, base_ms, base_ms + 10_000)
+        self.assertEqual(res_w1["evidence_tiers"]["actually_saved"]["avoidable_tokens"], 0)
+        self.assertEqual(res_w1["evidence_tiers"]["provably_avoidable"]["avoidable_tokens"], 0)
+        self.assertEqual(res_w1["evidence_tiers"]["candidate_savings"]["hindsight_failed_corrections"]["coarse_repeat_subset_tokens"], 19379)
+        m3_audit = [d for d in res_w1["self_correction_outcome_audit"]["details"] if d["receipt_prefix"] == "m3"][0]
+        self.assertTrue(m3_audit["coarse_label_insufficient"])
+        self.assertFalse(m3_audit["same_reason_as_prev"])
+        self.assertEqual(m3_audit["outcome"], "hindsight_failed")
+        self.assertFalse(m3_audit["ex_ante_provable"])
+
+        # W2 counterexample: two identical memory_stance failures, then 自纠 2/2 (17060) SUCCEEDS
+        m_w2 = self._base_mandate("m-a07-w2", base_ms=base_ms)
+        m_w2["work"] = [{"id": "w2", "revision": 3, "state": "done", "trigger": "scan", "question": "q2"}]
+        m_w2["views"] = [{"id": "v_ok", "withdrawn": False}]
+        m_w2["receipts"] = [
+            {"id": "d1", "work": "w2", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 100},
+            {"id": "c1", "work": "w2", "kind": "event", "status": "correcting", "action": "自纠 1/2 · reference", "ref": "d1", "result": r_stance, "diagnosis": {"code": "reference", "field": "refs"}, "at": base_ms + 200},
+            {"id": "d2", "work": "w2", "kind": "model", "source": "api", "action": "负责人自纠 1/2", "ref": "d1", "status": "received", "at": base_ms + 250},
+            {"id": "c2", "work": "w2", "kind": "event", "status": "correcting", "action": "自纠 2/2 · reference", "ref": "d2", "result": r_stance, "diagnosis": {"code": "reference", "field": "refs"}, "at": base_ms + 300},
+            {"id": "d3", "work": "w2", "kind": "model", "source": "api", "action": "负责人自纠 2/2", "ref": "d2", "status": "received", "at": base_ms + 350},
+            {"id": "ok", "work": "w2", "kind": "event", "status": "recorded", "action": "保存判断", "ref": "v_ok", "at": base_ms + 400},
+        ]
+        u_w2, _ = vle.index_usage_samples([
+            {"investment": {"mandate": "m-a07-w2", "work": "w2", "receipt": "d1"}, "input": 14564, "output": 0, "usageStatus": "complete", "at": base_ms + 150},
+            {"investment": {"mandate": "m-a07-w2", "work": "w2", "receipt": "d2"}, "input": 16068, "output": 0, "usageStatus": "complete", "at": base_ms + 280},
+            {"investment": {"mandate": "m-a07-w2", "work": "w2", "receipt": "d3"}, "input": 17060, "output": 0, "usageStatus": "complete", "at": base_ms + 380},
+        ])
+        res_w2 = vle.analyze_100x_optimization(m_w2, self.obj_dir, u_w2, base_ms, base_ms + 10_000)
+        self.assertEqual(res_w2["evidence_tiers"]["actually_saved"]["avoidable_tokens"], 0)
+        self.assertEqual(res_w2["evidence_tiers"]["provably_avoidable"]["avoidable_tokens"], 0)
+        self.assertEqual(res_w2["self_correction_outcome_audit"]["successful_recovery"]["tokens"], 17060)
+        self.assertEqual(res_w2["self_correction_outcome_audit"]["successful_recovery"]["requests"], 1)
+        hf_w2 = res_w2["evidence_tiers"]["candidate_savings"]["hindsight_failed_corrections"]
+        self.assertEqual(hf_w2["avoidable_tokens"], 16068)
+        self.assertEqual(hf_w2["avoidable_requests"], 1)
+        s1_w2 = res_w2["evidence_tiers"]["candidate_savings"]["s1_avoid_all_protocol_corrections"]
+        self.assertEqual(s1_w2["includes_successful_recovery_tokens"], 17060)
 
 
 if __name__ == "__main__":
