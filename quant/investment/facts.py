@@ -1,8 +1,8 @@
 """Owner-scoped market and account observations for the investment lead."""
 import json
 from datetime import datetime, timezone
-from math import isfinite
-from time import time
+from math import isclose, isfinite
+from time import monotonic, time
 
 from clickhouse_connect.driver.exceptions import ClickHouseError
 from cryptography.fernet import InvalidToken
@@ -203,6 +203,32 @@ def market_data(product, seconds, count, as_of, groups, *, history=False, receiv
         data["bars"] = [dict(row, close_at=row["t"]+seconds,
                              available_at=max(row["available_at"], row["t"]+seconds))
                         for row in rows if row["t"]+seconds <= as_of]
+        if not prefix and rows and ("flow" in groups or not received_through):
+            # Only match complete minute sets in the same source and base unit.
+            # A missing flow source must not discard the independent OHLCV.
+            try:
+                flows = query("market_flow_1m", """
+                    intDiv(toUnixTimestamp(ts),{period:UInt32})*{period:UInt32} AS t,
+                    groupUniqArray(source) AS origins,
+                    sum(taker_buy_volume) AS buy, sum(taker_sell_volume) AS sell,
+                    max(intDiv(toUnixTimestamp64Milli(ingested_at)+999,1000)) AS flow_time,
+                    countIf(isFinite(taker_buy_volume) AND isFinite(taker_sell_volume)
+                        AND taker_buy_volume>=0 AND taker_sell_volume>=0) AS valid
+                """, "GROUP BY t HAVING count()=valid AND valid*60={period:UInt32}",
+                   "AND modulo(toUnixTimestamp64Milli(ts),60000)=0 AND toUnixTimestamp(ts)+60<={end:Int64}")
+                by_time = {f["t"]: f for f in flows}
+                for bar in data["bars"]:
+                    f = by_time.get(bar["t"])
+                    if not f or f["origins"] != [bar["source"]] or bar["sources"] != f["origins"]:
+                        continue
+                    total = f["buy"] + f["sell"]
+                    if not total > 0 or not bar["v"] or not isclose(total, bar["v"], rel_tol=1e-7):
+                        continue
+                    bar.update(taker_buy_volume=f["buy"], taker_sell_volume=f["sell"], taker_buy_ratio=f["buy"]/total,
+                               flow_available_at=max(f["flow_time"], bar["available_at"]))
+            except (ClickHouseError, OSError, TimeoutError):
+                if "flow" in groups:
+                    raise
     for name, table, fields in [
         ("book", "market_orderbook_1m", "best_bid_avg, best_ask_avg, spread_avg, imbalance_avg, sample_count"),
         ("derivatives", "market_asset_metrics", "open_interest, funding_rate, mark_price, oracle_price"),
@@ -446,7 +472,8 @@ def _instrument(conn, product, settings, at, *, historical=False, prior=None, qu
                 factor_policy="OBSERVED_HISTORY_BY_CUTOFF" if factor_history else "LATEST_COMPLETED_BAR_OBSERVED_BY_CUTOFF" if "factors" in groups else None,
                 fx=dict(quote_to_usd=fx, observed_at=fx_at, source="quant_equity_quote_fx"),
                 units=dict(time="UTC seconds", price="bar.quote_unit" if product["market"]=="CRYPTO" else product["currency"],
-                           volume="base", q="source quote" if product["market"]=="CRYPTO" else product["currency"],
+                           volume="base", taker_buy_ratio="fraction of same-source base volume",
+                           q="source quote" if product["market"]=="CRYPTO" else product["currency"],
                            funding_rate="native indicative ratio, Binance per settlement / Hyperliquid hourly",
                            open_interest="venue units, compare only within source"))
 
@@ -503,6 +530,74 @@ def _collection_coverage(collection, items):
                                                                     default=None)))
 
 
+# Private to this process. A rebind cannot reuse the former key's fee schedule.
+_fee_quotes = {}
+
+
+def _study_costs(conn, owner, group, settings, candidates, selected, portfolio):
+    """Freeze symbol-specific taker fees and an explicit adverse research scenario.
+    An entry tolerance is never reported as measured slippage or used to set leverage.
+    """
+    if (not portfolio or portfolio.get("status") != "AVAILABLE" or group["venue"] != "binance"
+            or not group["bound"] or settings.feeBps is not None and settings.slippageBps is not None):
+        return {}
+    from services.trading_venue_positions import _binance_reader, BINANCE_PORTFOLIO_URL
+    focus = dict.fromkeys([*settings.follow, *selected, *(settings.target_products or [])])
+    result, reader, wallet, attempts = {}, None, None, 0
+    budget = monotonic() + 2.0
+    for key in focus:
+        product = candidates.get(key)
+        if not product or product["venue"] != "binance" or product["kind"] != "PERPETUAL":
+            continue
+        if attempts >= 4:
+            break
+        attempts += 1
+        observed = int(time())
+        fee, slip = settings.feeBps, settings.slippageBps
+        if fee is None:
+            try:
+                if wallet is None:
+                    wallet = bound_wallet(conn, owner, group)
+                cache_key = (digest(wallet["api_key_encrypted"]), product["symbol"])
+                stamp, cached = _fee_quotes.get(cache_key, (0, None))
+                if cached is None and 0 <= observed - stamp < 300:
+                    continue
+                if 0 <= observed - stamp < 3600 and cached is not None:
+                    fee, observed = cached, stamp
+                else:
+                    # Research quotes are optional. Do not hold up a scan on a slow venue.
+                    if monotonic() >= budget:
+                        continue
+                    if len(_fee_quotes) >= 128:
+                        _fee_quotes.pop(next(iter(_fee_quotes)))
+                    _fee_quotes[cache_key] = observed, None
+                    if reader is None:
+                        reader = _binance_reader(wallet, synchronize=True, timeout=(0.6, 0.9))
+                    if monotonic() >= budget:
+                        continue
+                    terms = reader(BINANCE_PORTFOLIO_URL+"/papi/v1/um/commissionRate", symbol=product["symbol"])
+                    if terms.get("symbol") != product["symbol"]:
+                        break
+                    fee = float(terms["takerCommissionRate"]) * 10000
+                    observed = int(time())
+                    if isfinite(fee) and fee >= 0:
+                        _fee_quotes[cache_key] = observed, fee
+            except (RequestException, InvalidToken, OSError, KeyError, ValueError, TypeError, AttributeError):
+                break
+        if slip is None:
+            limit = portfolio["limits"].get("entry_deviation")
+            if not limit or float(limit) <= 0:
+                continue
+            slip = float(limit)*10000
+        if not (isfinite(fee) and isfinite(slip) and fee >= 0 and slip >= 0):
+            continue
+        result[key] = dict(feeBps=fee, slippageBps=slip, as_of=int(time()), fee_observed_at=observed,
+                           fee_source="mandate" if settings.feeBps is not None else "binance_um_commissionRate",
+                           slippage_source="mandate" if settings.slippageBps is not None else "entry_deviation_stress_per_side",
+                           realized=False)
+    return result
+
+
 def snapshot(owner, settings, *, market_only=False, grant_reader=None):
     with read_engine().connect() as conn:
         group = _group(conn, owner, settings.pool)
@@ -533,7 +628,14 @@ def snapshot(owner, settings, *, market_only=False, grant_reader=None):
             discovery = scan(conn, catalog_items, group, settings, start, at, portfolio=portfolio, public=public, owner=owner)
             if not keys:
                 keys = list(discovery["reasons"])
+        costs = _study_costs(conn, owner, group, settings, candidates, keys, portfolio)
+        # Discovery retains its own earlier cutoff. No fee retrieved after the freeze can enter the study.
+        if costs:
+            at = max(at, max(c["as_of"] for c in costs.values()))
         items = [_instrument(conn, catalog_items[key], settings, at, quote=public[0].get(key)) for key in keys]
+        for item in items:
+            if item["product"]["id"] in costs:
+                item["study_costs"] = costs[item["product"]["id"]]
         if (discovery is None or settings.products) and "news" in settings.include:
             try:
                 with conn.begin_nested():
@@ -633,11 +735,14 @@ def evidence(owner, request):
                 quote = frozen_quote(product, quotes[key], include, cutoff) if key in quotes else cached.get(key)
                 items.append(_instrument(conn, product, settings, cutoff, historical=True, prior=prior.get(key),
                                          quote=quote, factor_history=request.factorHistory))
+                frozen_costs = prior.get(key, {}).get("study_costs")
+                if frozen_costs and frozen_costs["as_of"] <= cutoff:
+                    items[-1]["study_costs"] = frozen_costs
     scoped = settings.model_dump()
     if settings.target_products is None:
         scoped.pop("target_products")
     scoped["products"] = [row["product"]["id"] for row in items]
-    later = _later_evidence(items, scoped, original, request.purpose) if "bars" in include else None
+    later = _later_evidence(items, scoped, original, request.purpose) if "bars" in include and not getattr(request, "frozen_only", False) else None
     return _receipt(origin=original["id"], as_of=cutoff, purpose=request.purpose,
                     scope=scoped, instruments=items, portfolio=None, unavailable=missing,
                     public_gaps=public_gaps, later_evidence=later, evidence_only=True)
@@ -648,7 +753,12 @@ def _market_revision(product, width, first, end, groups, now):
     prefix, scope, received = _series(product)
     revisions = []
     client = get_clickhouse_client()
-    for table in (["market_klines_1m", "market_asset_metrics"] if "derivatives" in groups else ["market_klines_1m"]):
+    tables = ["market_klines_1m"]
+    if "derivatives" in groups:
+        tables.append("market_asset_metrics")
+    if "flow" in groups and not prefix:
+        tables.append("market_flow_1m")
+    for table in tables:
         row = client.query(f"""
             SELECT count(), max(toUnixTimestamp64Milli({received})), max(toUnixTimestamp(ts))
             FROM {prefix}{table} WHERE {scope}
@@ -676,7 +786,7 @@ def _evaluate(bars, key, width, rules, after, now):
         latest = dict(product=key, source=rows[-1].get("source"), **hit)
         if hit["matched"]:
             units = [(rows[-1].get("quote_unit") if not r or r.metric == "close" else
-                      "ratio" if r.metric == "volume_ratio" else "percent") for r in rules]
+                      "ratio" if r.metric in ("volume_ratio", "taker_buy_ratio") else "percent") for r in rules]
             first = dict(latest, version=digest(clean(rows[-1])), inputs=clean(rows), units=units)
             break
     return first, latest, through
@@ -708,11 +818,14 @@ def changed_batch(owner, probes):
                     results[i]["gaps"].append("PRODUCT_OUTSIDE_MANDATE")
                     continue
                 product = eligible[key]
-                group = (settings.pool, key, product["market"], product["venue"], product["series"], width, needs_metrics)
+                needs_flow = any(r and r.metric == "taker_buy_ratio" for r in rules)
+                group = (settings.pool, key, product["market"], product["venue"], product["series"], width, needs_metrics, needs_flow)
                 batches.setdefault(group, []).append((i, rules, after))
-    for (_, key, _, _, _, width, needs_metrics), items in batches.items():
+    for (_, key, _, _, _, width, needs_metrics, needs_flow), items in batches.items():
         product = catalog_items[key]
         fields = {"bars", "derivatives"} if needs_metrics else {"bars"}
+        if needs_flow:
+            fields.add("flow")
         start = min(after // width - max(map(rule_bars, rules)) + 1 for _, rules, after in items)
         # A permanent gap (for example, a weekend) must not hide later closes.
         # Chunk long interruptions, retaining the lookback across boundaries.

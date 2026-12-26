@@ -23,7 +23,8 @@ from services.research_python_policy import check_code
 VERSION = "program/1"
 RESULT_BYTES = 64 * 1024
 FIELDS = {
-    "bars": ("t", "close_at", "closedUTC", "source", "sources", "quote_unit", "available_at", "o", "h", "l", "c", "v", "q", "minutes", "session"),
+    "bars": ("t", "close_at", "closedUTC", "source", "sources", "quote_unit", "available_at", "o", "h", "l", "c", "v", "q", "minutes", "session",
+             "taker_buy_volume", "taker_sell_volume", "taker_buy_ratio", "flow_available_at"),
     "book": ("t", "available_at", "source", "best_bid_avg", "best_ask_avg", "spread_avg", "imbalance_avg", "sample_count"),
     "derivatives": ("t", "available_at", "source", "open_interest", "funding_rate", "mark_price", "oracle_price"),
     "factors": ("timestamp", "available_at", "source", "close_at", "factor_name", "factor_category", "value", "unit", "period"),
@@ -60,6 +61,9 @@ def market_dataset(snapshot):
                 if event is not None and seen is not None and event <= seen <= at:
                     sample = _select(row, FIELDS[key])
                     if key == "bars":
+                        if not event <= (row.get("flow_available_at") or 0) <= at:
+                            for name in ("taker_buy_volume", "taker_sell_volume", "taker_buy_ratio", "flow_available_at"):
+                                sample.pop(name, None)
                         sample["closedUTC"] = datetime.fromtimestamp(event, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
                     rows.append(sample)
             data[key] = rows
@@ -77,11 +81,14 @@ def query_fields(snapshot, request):
     product = next((i for i in dataset["instruments"] if i["product"]["id"] == request.product), None)
     if not product:
         raise ValueError("PRODUCT_OUTSIDE_SNAPSHOT")
-    if request.group == "bars" and any(k in request.fields for k in ("taker_buy_ratio", "taker_buy_volume")):
-        raise ValueError("TAKER_BUY_VOLUME_NOT_COLLECTED")
+
     if any(name not in FIELDS[request.group] for name in request.fields):
         raise ValueError("UNKNOWN_DATASET_FIELD")
     rows = product["data"].get(request.group, [])
+    if request.group == "bars" and any(k.startswith("taker_") or k=="flow_available_at" for k in request.fields):
+        rows = [dict(r, available_at=max(r["available_at"], r.get("flow_available_at", 0))) for r in rows]
+        if request.aggregate != "rows" and len({r.get("source") for r in rows}) > 1 and not request.provider:
+            raise ValueError("DIFFERENT_FLOW_SOURCES")
     if request.venue and product["product"]["venue"] != request.venue:
         raise ValueError("PRODUCT_VENUE_MISMATCH")
     if request.provider:

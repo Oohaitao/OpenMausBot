@@ -35,13 +35,21 @@ DEFAULT_FEEDS = (
     'https://feeds.feedburner.com/TheHackersNews',
     'https://www.wired.com/feed/tag/ai/latest/rss',
 )
+# Fixed first-party release endpoints for explicit evidence requests only.
+# They are never added to the background collector's subscription list.
+OFFICIAL_RELEASES = (
+    'https://www.federalreserve.gov/feeds/press_all.xml',
+    'https://www.bls.gov/feed/news_release/cpi.rss',
+    'https://www.bls.gov/feed/news_release/empsit.rss',
+    'https://www.ecb.europa.eu/rss/press.html',
+)
 # Home 网关的双栈虚拟地址只适用于内置的 HTTPS 原址。自定义源仍须解析到公网。
 _GATEWAY_RANGES = (ip_network("198.18.0.0/15"), ip_network("2001:2::/48"))
 
 
 def _allowed_address(url, address):
     ip = ip_address(address)
-    return ip.is_global or (url in DEFAULT_FEEDS and any(ip in network for network in _GATEWAY_RANGES))
+    return ip.is_global or (url in DEFAULT_FEEDS + OFFICIAL_RELEASES and any(ip in network for network in _GATEWAY_RANGES))
 
 
 # Common RSS namespace prefixes

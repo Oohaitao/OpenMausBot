@@ -62,6 +62,7 @@ export function upkeepEnabled(bot: Pick<UpkeepBot, "memoryUpkeep" | "memoryEnabl
 }
 
 export interface UpkeepDeps {
+  nativeSelf?:()=>boolean;
   experiences?:import("./agent-experience.ts").AgentExperience;
   reviewIdentity?:(id:string)=>{botId:string;version:string;soul?:string}|undefined;
   reviewWork?:(bot:string,now:number,ask:(prompt:string)=>Promise<string|null>)=>Promise<void>;
@@ -614,7 +615,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       if (item.candidate.kind === "preference" && heldBySkill([item.candidate.evidence ?? "", item.candidate.text], skillTexts)) return [];
       return [{ ...item, aboutMe: item.aboutMe && statedInConversation(item.candidate, turns, true) }];
     });
-    const { added, topics } = await writing(id, () => {
+    // Owner preferences go to About me. Personal events have one durable writer, GBrain.
+    const { added, topics } = deps.nativeSelf?.()?{added:0,topics:0}:await writing(id, () => {
       let added = 0;
       let topics = 0;
       conversations.forEach((conversation, i) => {
@@ -634,7 +636,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       if (newFacts.length) aboutMe += deps.addToAboutMe(from, newFacts);
       for (const item of learned) if (item.supersedes) aboutMe += deps.addToAboutMe(from, [item.text], item.supersedes);
     }
-    const organized = await organize(id);
+    const organized = deps.nativeSelf?.()?0:await organize(id);
     const report: CaptureReport = { at, added, topics, aboutMe, organized };
     if (cancelled(started)) return report;
     record(id, { lastCapture: report });
@@ -793,7 +795,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const at = now().getTime();
     const today = memoryDate(now());
     const stopped: TidyReport = { at, expired: 0, duplicates: 0, superseded: 0, deferred: 0, contradictionsChecked: false, note: "Memory upkeep is off or paused; no further changes were made." };
-    if (cancelled(started) || !upkeepEnabled(bot)) return stopped;
+    if (deps.nativeSelf?.() || cancelled(started) || !upkeepEnabled(bot)) return stopped;
     ensureWorkspace(botId);
     const organized = await organize(botId);
     if (cancelled(started) || !upkeepEnabled(deps.bot(botId))) return stopped;
@@ -940,6 +942,10 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return late;
     }
     const dreamt = parseDream(answer, conversations.length, notebook.length);
+    if(deps.nativeSelf?.()){
+      dreamt.outdated=[];
+      dreamt.learned=dreamt.learned.filter(item=>item.aboutUser);
+    }
     const skillTexts = deps.skillTexts?.(botId) ?? [];
     dreamt.learned = dreamt.learned.filter((item) => checkDreamFacts(item.text, item.from, item.evidence, conversations) && !isForgotten(item.text) && !heldBySkill([...item.evidence ?? [], item.text], skillTexts));
     dreamt.outdated = dreamt.outdated.filter((item) => checkDreamFacts(item.now, item.from, item.evidence, conversations) && !isForgotten(item.now));
@@ -956,7 +962,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         }
         if (outdated.length) recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "dream", before, after: readRaw(botId, "MEMORY.md") });
       }
-      const candidates: Candidate[] = dreamt.learned.map((item) => ({
+      const candidates: Candidate[] = (deps.nativeSelf?.()?[]:dreamt.learned).map((item) => ({
         text: item.text,
         kind: "preference",
         aboutUser: item.aboutUser,
@@ -1057,6 +1063,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
               return cancelled(started) || !upkeepEnabled(deps.bot(bot.id))?null:answer;
             };
             const at=now().getTime();
+            await deps.experiences.project(bot.id).catch(()=>log("Pending derived profile for "+bot.id));
             await deps.experiences.review(bot.id,at,deps.timeZone?.()??"Asia/Singapore",reflect);
             if(!cancelled(started) && !deps.busy(bot.id))await deps.reviewWork?.(bot.id,at,reflect);
           } catch {
@@ -1065,7 +1072,9 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         }
         if (cancelled(started)) return;
         try {
-          if (deps.busy(bot.id) || !dreamDue(bot.id)) continue;
+          // Owner preferences already have a capture path. Do not run a second automatic
+          // pass over the same private history or write another personality notebook.
+          if (deps.nativeSelf?.() || deps.busy(bot.id) || !dreamDue(bot.id)) continue;
           await dream(bot.id);
         } catch (error) {
           log(`memory upkeep: dream failed for ${bot.id}: ${(error as Error).message}`);

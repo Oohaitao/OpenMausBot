@@ -188,7 +188,18 @@ def build_internal_scope(*, entity=None, visibility=None, source_id=SOURCE, acco
     src = source_id or SOURCE
     ent = entity.strip() if isinstance(entity, str) and entity.strip() else None
 
+    # Peer links are authored by verified host collaboration, never a Quant account or a public page.
+    if ent and ent.lower().startswith("openmausbot-link-"):
+        raise ValueError("GBRAIN_SCOPE_DENIED")
     if domain is not None:
+        if domain not in ("agent_private", "account_private", "user_fact", "peer_relation", "shared_knowledge"):
+            raise ValueError("GBRAIN_SCOPE_DENIED")
+        if domain != "shared_knowledge" and (visibility == "world" or not (subject_id or ent)):
+            raise ValueError("GBRAIN_SCOPE_DENIED")
+        if domain == "peer_relation" and (not peer_id or peer_id == subject_id):
+            raise ValueError("GBRAIN_SCOPE_DENIED")
+        if domain == "shared_knowledge" and (visibility == "private" or _is_agent_private(ent) or _is_account_private(ent)):
+            raise ValueError("GBRAIN_SCOPE_DENIED")
         vis = visibility or ('world' if domain == 'shared_knowledge' else 'private')
         scope = {'subject_id': subject_id or ent or 'quant', 'domain': domain, 'visibility': vis, 'source_id': src}
         if domain == 'account_private':
@@ -202,6 +213,8 @@ def build_internal_scope(*, entity=None, visibility=None, source_id=SOURCE, acco
     if _is_agent_private(ent):
         return {'subject_id': subject_id or ent, 'domain': 'agent_private', 'visibility': 'private', 'source_id': src, 'entity': ent}
 
+    if visibility == 'private' and not (ent or subject_id or account_id):
+        raise ValueError("GBRAIN_SCOPE_DENIED")
     if _is_account_private(ent) or visibility == 'private':
         acct = str(account_id or _extract_account_id(ent) or subject_id or ent or 'quant')
         scope = {'subject_id': subject_id or ent or f'account-{acct}', 'account_id': acct, 'domain': 'account_private', 'visibility': 'private', 'source_id': src}
@@ -292,13 +305,8 @@ def _http_request(transport, method, path, payload, timeout):
 
 def _handle_error_response(status, body, *, tool_name=None, arguments=None):
     code = body.get('code') or body.get('error')
-    if tool_name == 'forget':
-        if code == 'not_found' or status == 404:
-            return {
-                'state': 'committed', 'expired': True, 'already_absent': True,
-                'id': (arguments or {}).get('fact_id', (arguments or {}).get('id')),
-                'confirmation': 'REMOTE_NOT_FOUND',
-            }
+    # A missing target cannot prove either ownership or withdrawal. Only the
+    # committed response of the correct scope may report already_absent.
     if body.get('reason') == 'entity_not_entity':
         raise MemoryUnavailable('GBRAIN_ENTITY_NOT_ENTITY')
     if tool_name == 'get_page' and code == 'page_not_found':
@@ -319,7 +327,10 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
     try:
         transport = _configuration(configuration)
         _kind, _target, read_only = transport
-        if read_only and name in ('remember', 'forget', 'put_page'):
+        if read_only and name not in (None, 'whoami', 'get_write_request', 'recall', 'get_page', 'list_pages',
+                                      'index_memories', 'expand_memories', 'mental_model_get', 'mental_model_list',
+                                      'consolidation_status', 'utility_stats', 'peer_profile_get', 'peer_profile_list',
+                                      'dialectic_recall'):
             raise MemoryUnavailable('GBRAIN_WRITE_SCOPE_REQUIRED')
         values = os.environ if configuration is None else configuration
         timeout = int(values.get('GBRAIN_TIMEOUT_SECONDS') or '120')
@@ -396,6 +407,18 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
             return _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
 
         if name == 'forget':
+            if args.get('slug') is not None:
+                if 'fact_id' in args or 'id' in args:
+                    raise MemoryUnavailable('GBRAIN_AMBIGUOUS_TARGET')
+                scope = explicit_scope or build_internal_scope(entity=args['slug'], visibility=args.get('visibility'), source_id=effective_source)
+                payload = dict(scope=scope, slug=args['slug'], request_id=args.get('request_id') or str(uuid4()), reason=args.get('reason') or 'withdrawn')
+                status, body = _http_request(transport, 'POST', '/internal/v1/memories/withdraw', payload, timeout)
+                result = _unwrap_internal_reply(status, body, tool_name=name, arguments=args)
+                if (result.get('state') != 'committed' or result.get('expired') is not True
+                        or result.get('slug') != args['slug'] or result.get('request_id') != payload['request_id']
+                        or result.get('source_id') != scope['source_id'] or result.get('domain') != scope['domain']):
+                    raise MemoryUnavailable('GBRAIN_DOCUMENT_WITHDRAW_UNCONFIRMED')
+                return result
             fact_id = str(args.get('fact_id') if args.get('fact_id') is not None else args.get('id', ''))
             entity = args.get('entity')
             visibility = args.get('visibility')

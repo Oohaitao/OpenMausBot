@@ -124,14 +124,36 @@ def grant_status(conn, owner, group):
     return dict(enabled=grant["enabled"], revision=grant["revision"], updated=grant["updated"], supported=supported)
 
 
-def current_risk(owner, snapshot):
+def current_risk(owner, snapshot, *, check_cross_market=False):
+    from time import time
+    from decimal import Decimal
+    from services.trading_market_capital import binance_other_exposure
     # 行情和资金保留原时点，硬风控始终按当下有效设置计算。
     pool = snapshot["scope"]["pool"]
     with read_engine().connect() as conn:
         group = _group(conn, owner, pool)
         grant = grant_status(conn, owner, group)
         limits = account_limits(conn, group)
-    return dict(snapshot, portfolio=dict(snapshot["portfolio"], limits=limits)), grant
+        account = dict(snapshot["portfolio"], limits=limits)
+        for key in ("verified_spot_usd", "cross_market_at", "cross_market_gap"):
+            account.pop(key, None)
+        if (check_cross_market and group["bound"] and group["venue"] == "binance"
+                and account["status"] == "AVAILABLE" and 0 <= int(time())-snapshot["as_of"] <= 120):
+            # Keep the present exposure check distinct from the frozen market evidence.
+            try:
+                rate = max(Decimal(str(i["fx"]["quote_to_usd"])) for i in snapshot["instruments"]
+                           if i["product"].get("currency") == "USDT" and i.get("fx",{}).get("quote_to_usd")
+                           and 0 <= int(time()) - (i["fx"].get("observed_at") or 0) <= 120)
+                if not rate.is_finite() or rate <= 0:
+                    raise ValueError("FX_MISSING_OR_STALE")
+                spot = binance_other_exposure(bound_wallet(conn, owner, group), rate)
+                account.update(verified_spot_usd={s:str(v) for s,v in spot.items()}, cross_market_at=int(time()))
+                account["blockers"] = [b for b in account["blockers"] if b != "SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED"]
+            except Exception as exc:
+                allowed = {"CROSS_MARKET_PENDING_ORDER", "COIN_M_PROTECTION_UNCONFIRMED",
+                           "MARGIN_LIABILITY_UNCONFIRMED", "SPOT_VALUATION_UNAVAILABLE"}
+                account["cross_market_gap"] = str(exc) if str(exc) in allowed else "CROSS_MARKET_READ_INCOMPLETE"
+    return dict(snapshot, portfolio=account), grant
 
 
 def outstanding(owner, acknowledged):

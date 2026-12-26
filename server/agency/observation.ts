@@ -1,3 +1,4 @@
+import {reviewPublication} from "./publication-links.ts";
 import type { Catalog, Discovery, DiscoveryEvent, InvestmentDefaults, Mandate, MarketContext, Observation, Work } from "../../shared/agency.ts";
 import { assetKey, researchScope } from "../../shared/investment-scope.ts";
 import type { Host } from "./host.ts";
@@ -40,7 +41,7 @@ export function freshEvents(m:Mandate,seen:Set<string>,events:DiscoveryEvent[]) 
       if(versions.has(id) || last && e.available_at<last.available_at)continue;
       versions.add(id);
       latest.set(key,e);
-      if(last && e.severity===last.severity)continue;
+      if(!e.revision && last && e.severity===last.severity)continue;
     }else if(seen.has(e.id))continue;
     seen.add(e.id);
     fresh.push(e);
@@ -215,6 +216,8 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     if(previousSnapshot){
       // The old requests remain in the ledger. Recompute the recall cutoff for the new facts.
       delete w.recall;delete w.memoryRecallBudget;
+      if(w.wakeEvidence)w.evidence=w.evidence?.filter(id=>id!==w.wakeEvidence);
+      delete w.wakeEvidence;
       delete w.experienceRefs;delete w.experienceTokens;delete w.feedbackRef;
       delete w.signalHistory;
       receipt(m,w,{kind:"event",action:"推理重试前更新资金与行情",status:"refreshed",ref:previousSnapshot,result:w.snapshot});
@@ -236,6 +239,28 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     }
     if(!ready(m,w))return;
     recordReview(m,ledger,obs);
+    // Carry the owner's chosen short monitor window with the first prompt. Freeze at
+    // the new decision cutoff. Never refresh a wallet or backfill on this read.
+    if(prior && w.hit && !w.once && !w.revisit && !w.scenario && prior.pool===obs.scope.pool &&
+       prior.interval!==obs.scope.interval && prior.lookback<=24 && prior.include.includes("bars") &&
+       obs.scope.products.includes(w.hit.product) && prior.products.includes(w.hit.product)){
+      const product=w.hit.product;
+      const origin=m.views.find(v=>v.id===w.original && !v.withdrawn && v.revision===w.revision);
+      const previous=origin && m.work.findLast(t=>t.parent===origin.work && t.stage==="evidence" && t.state==="done" &&
+        t.inputs?.interval===prior.interval && Array.isArray(t.inputs.products) && t.inputs.products.includes(product));
+      const include=prior.include.filter(k=>obs.scope.include.includes(k) && ["bars","derivatives","factors"].includes(k));
+      const factorHistory=include.includes("factors")?previous?.inputs?.factorHistory:undefined;
+      if(include.includes("bars"))try{
+        const window=await jobs.tool<Observation>(m,w,"evidence",{products:[product],purpose:"Refresh registered monitor evidence",
+          interval:prior.interval,lookback:prior.lookback,include,as_of:obs.as_of,factorHistory,frozen_only:true},w.snapshot);
+        if(!ready(m,w))return;
+        if(window.origin===obs.id && window.as_of===obs.as_of && window.scope.interval===prior.interval &&
+           window.instruments.length===1 && window.instruments[0].product.id===product){
+          w.wakeEvidence=ledger.artifact(window);
+          (w.evidence??=[]).push(w.wakeEvidence);
+        }
+      }catch{receipt(m,w,{kind:"event",action:"原监控周期补证缺失，可按需重查",status:"unavailable"});}
+    }
     if(w.scanEvents?.some(e=>e.kind==="signal") && !w.once && !w.revisit && !w.scenario){
       const history=priorSignals(m,w,obs);
       if(history.length)w.signalHistory=history;
@@ -345,7 +370,7 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     if(changed())return;
     const seen=new Set(prior?.seen??[]);
     const regular=result?[...changedFacts(result,prior),...result.events.filter(e=>e.kind!=="signal" && e.available_at<=result!.as_of)]:[];
-    const fresh=freshEvents(m,seen,[...updates,...regular]);
+    const fresh=freshEvents(m,seen,[...updates,...regular]).filter(e=>!e.revision || !reviewPublication(ledger,m,e));
     const signals=fresh.filter(e=>e.kind==="signal"), news=fresh.filter(e=>e.kind==="news");
     const macro=news.some(e=>e.source==="情报负责人");
     m.signalCursor=cursor;

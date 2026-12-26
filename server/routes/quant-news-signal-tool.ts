@@ -2,7 +2,7 @@ import { macroNewsStatus } from "../quant-role-context.ts";
 import { z } from "zod";
 import { QUANT_SOURCES, type QuantMarketType } from "../../shared/quant-market.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
-import { quantAccountForIdentity, readQuantEngine } from "./quant.ts";
+import { quantAccountForIdentity, readQuantEngine, requestQuantEngine } from "./quant.ts";
 
 const marketSymbol = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:._/-]{0,19}$/);
 const symbol = marketSymbol.optional();
@@ -11,6 +11,8 @@ const limit = z.number().int().min(1).max(20).optional();
 const epoch = z.number().int().min(1).max(253_402_300_799);
 const request = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("source_status") }),
+  z.strictObject({action:z.literal("official_releases"),query:z.string().trim().min(1).max(250),
+    offset:z.number().int().min(0).optional(),as_of:epoch.optional()}),
   z.strictObject({ action: z.literal("macro_status"), job_id: z.uuid().optional(), digest_id: z.uuid().optional() }),
   z.strictObject({ action: z.literal("equity_events"), account_id: z.number().int().positive().max(2_147_483_647),
     instrument_id: z.string().startsWith("US_EQUITY/").max(512), start: epoch, end: epoch, as_of: epoch.optional(), limit }),
@@ -38,6 +40,15 @@ export function createQuantNewsSignalToolRoute(deps: {
     if (!deps.allowed()) return json(res, 403, { error: "This turn cannot read quant news and signals." });
     const parsed = request.safeParse(await deps.read());
     if (!parsed.success) return json(res, 400, { error: "Invalid quant news or signal query." });
+    if(parsed.data.action==="official_releases"){
+      const owner=quantAccountForIdentity(deps.identity(),process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
+      if(owner===undefined)return json(res,403,{error:"No quant account is linked to your sign-in."});
+      const {query,offset,as_of}=parsed.data;
+      if(offset && !as_of)return json(res,400,{error:"Use the original as_of to continue this result."});
+      const result=await requestQuantEngine(process.env,"/investment/intelligence",{},owner,deps.signal,{query,offset,as_of,official:true});
+      deps.active();
+      return json(res,result.status,result.body);
+    }
     const { action, ...options } = parsed.data;
     if (parsed.data.action === "equity_events") {
       if (deps.market === "CRYPTO" || (deps.accountId !== undefined && deps.accountId !== parsed.data.account_id) ||

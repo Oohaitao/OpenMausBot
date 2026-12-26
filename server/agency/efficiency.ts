@@ -1,4 +1,4 @@
-import type { Efficiency, EfficiencyWindow, Mandate, Receipt, Report, Work } from "../../shared/agency.ts";
+import type { InferenceSpend, Efficiency, EfficiencyWindow, Mandate, Receipt, Report, Work } from "../../shared/agency.ts";
 
 export function triggerOf(w:Work) {
   if(w.trigger)return w.trigger;
@@ -72,10 +72,30 @@ function compare(samples:Sample[],only?:string):Efficiency["comparisons"]{
 }
 
 // Count receipt references once. Missing usage is observable, never an estimate of zero.
+const quarterHour=900_000;
+function spend(rows:Receipt[]):InferenceSpend{
+  const out:InferenceSpend={requests:rows.length,unknown:0,input:0,output:0,cacheReports:0,cachedInput:0,calls:{}};
+  for(const row of rows){
+    const key=[row.source??"unknown",row.trigger??"unknown",row.actualModel??row.model?.model??"unknown"].join("/");
+    out.calls[key]=(out.calls[key]??0)+1;
+    const u=row.usage;
+    if(!u || row.usageStatus==="unavailable" || row.usageStatus==="partial")out.unknown++;
+    if(!u || row.usageStatus==="unavailable")continue;
+    out.input+=u.input;out.output+=u.output;
+    if(u.cachedInput!=null){out.cacheReports++;out.cachedInput=(out.cachedInput??0)+Math.min(u.input,Math.max(0,u.cachedInput));}
+  }
+  if(out.unknown || out.cacheReports!==rows.length)out.cachedInput=null;
+  return out;
+}
+
 export function efficiency(list:Mandate[],only?:string):Efficiency {
   const groups=new Map<string,Efficiency["groups"][number]>();
   const seen=new Set<string>(), solved=new Set<string>();
   const samples:Sample[]=[];
+  // Bucket by completion, not by the time the monitor was armed. A work can span several windows.
+  const end=Math.floor(Date.now()/quarterHour)*quarterHour;
+  const recentWindows=Array.from({length:96},(_,i)=>({start:end-i*quarterHour,rows:[] as Receipt[],works:new Set<string>(),judgments:0}));
+  const slot=(at:number)=>recentWindows[(end-Math.floor(at/quarterHour)*quarterHour)/quarterHour];
   let replays=0,resumeCalls=0,judgments=0,progress=0,waits=0,unchanged=0,inconclusive=0,unresolved=0,failedWork=0;
   let requests=0,reported=0,cacheReports=0,input=0,output=0,reused=0,retries=0,failures=0;
   let cached:number|null=0;
@@ -93,6 +113,7 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
       const w=work.get(v.work);
       if(v.withdrawn || v.scenario || w?.revisit)continue;
       judgments++;
+      const bucket=slot(v.at);if(bucket)bucket.judgments++;
       let outcome:Outcome="other";
       const before=solved.size;
       if(v.uses.length && v.action!=="unresolved"){
@@ -147,6 +168,8 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
       group.requests++; requests++;
       if(!["received","requested","done"].includes(row.status)){failures++;group.failures++;}
       const root=w?.parent??row.work;
+      const bucket=slot(row.at+(row.elapsedMs??0));
+      if(bucket && row.status!=="requested"){bucket.rows.push(row);bucket.works.add(root);}
       if(resume.delete(row.work))resumeCalls++;
       const entries=calls.get(root)??[];entries.push(row);calls.set(root,entries);
       if(row.usage?.cachedInput==null || row.usageStatus==="unavailable" || row.usageStatus==="partial"){
@@ -184,7 +207,11 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
     opportunities.push("部分同类工作的每项成果用量超过前期两倍，请对照原件和研究质量检查变化");
   const net=requests && reported===requests && cached!=null?input-cached+output:null;
   if(unchanged)opportunities.push("出现相同证据结论下的重复等待，可核对反例、复审条件和遗漏机会");
-  return {requests,reported,cacheReports,input,output,cached,failures,reused,retries,replays,resumeCalls,comparisons,completed:solved.size,
+  const recentWork=only?undefined:samples.filter(s=>s.v).sort((a,b)=>b.v!.at-a.v!.at).slice(0,48)
+    .map(s=>({...spend(s.calls),work:s.w.id,trigger:triggerOf(s.w),finished:s.v!.at,interval:s.w.context?.interval}));
+  return {recentWork,recentWindows:only?undefined:recentWindows.map(({start,rows,works,judgments})=>({
+      ...spend(rows),start,works:works.size,judgments})),
+    requests,reported,cacheReports,input,output,cached,failures,reused,retries,replays,resumeCalls,comparisons,completed:solved.size,
     net,judgments,progress,waits,unchanged,inconclusive,unresolved,failedWork,perJudgment:judgments && net!=null?Math.round(net/judgments):null,
     measuredWorks:complete.length,sampleWorks:samples.length,median,p95:percentile(.95),perResult:solved.size && net!=null?
       Math.round(net/solved.size):null,groups:[...groups.values()],opportunities};

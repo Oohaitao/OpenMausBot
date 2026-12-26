@@ -202,7 +202,7 @@ export function conversationPassages(input: RecallInput, query: string): RecallP
 export function buildRecall(input: RecallInput): RecallResult | null {
   const query = recallQuery(input.message);
   if (!query) return null;
-  const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
+  const memoryIds = input.memoryIds ?? [input.botId];
   const topics = memoryIds.flatMap((id) => topicPassages(id, query));
   const notes = selectMemoryPassages([...memoryIds.flatMap((id) => memoryPassages(id, query)), ...archivePassages(memoryIds, query)], topics);
   return renderRecall([...notes, ...conversationPassages(input, query)]);

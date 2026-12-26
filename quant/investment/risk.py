@@ -4,6 +4,7 @@ from time import time
 
 from services.trading_plans.portfolio_risk import available_entry_margin, check_limits
 from services.trading_risk_policy import RiskLimits, runtime_policy
+from services.trading_plans.position_kernel import decimal
 
 
 _CONFLICTS = {
@@ -18,12 +19,56 @@ _CONFLICTS = {
 _OBSERVATION_WARNINGS = {
     "SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED", "POSITION_PROTECTION_UNVERIFIED",
     "PENDING_ORDERS_NEED_RECONCILIATION", "BINANCE_UM_ALGO_ORDERS_UNAVAILABLE", "COSTS_INCOMPLETE",
+    "OBSERVATION_ONLY_CONTRACT", "CROSS_MARKET_UNVERIFIED",
 }
 
 
 def _um_contract(product):
     return (product.get("venue") == "binance" and product.get("kind") == "PERPETUAL"
             and product.get("settlement") in {"USDT", "USDC"})
+
+
+def executable_contract(product):
+    return (_um_contract(product) and product["settlement"] == product.get("currency") == "USDT"
+            and decimal(product.get("multiplier") or 0) == 1)
+
+
+def protected_stop(position, orders):
+    qty = decimal(position["quantity"])
+    side = "SELL" if qty > 0 else "BUY"
+    mark = decimal(position["mark_price"])
+    stops = [o for o in orders if o["venue_symbol"] == position["venue_symbol"] and o["side"] == side
+             and o.get("position_side") in (None, "BOTH", position.get("position_side"))
+             and o["order_type"] in ("STOP", "STOP_MARKET") and (o["reduce_only"] or o["close_position"])
+             and o.get("trigger_price") and (mark-decimal(o["trigger_price"]))*qty > 0]
+    if not stops or (not any(o["close_position"] for o in stops)
+                     and sum(decimal(o["quantity"] or 0) for o in stops) < abs(qty)):
+        return None
+    result = (min if qty > 0 else max)(decimal(o["trigger_price"]) for o in stops)
+    return result if result > 0 else None
+
+
+def remaining_positions(account, targeted, rates, *, strict):
+    """Value each untargeted leg once, using its own settlement conversion and covering stop."""
+    remaining, gaps = [], []
+    for position in account["positions"]:
+        symbol = position["venue_symbol"]
+        if symbol in targeted:
+            continue
+        rate = next((v for currency, v in rates.items() if symbol.endswith(currency)), None)
+        if not rate or rate <= 0 or not position.get("mark_price") or decimal(position["mark_price"]) <= 0:
+            gaps.append("OTHER_EXPOSURE_UNCONFIRMED")
+            continue
+        stop = protected_stop(position, account.get("orders") or [])
+        if not stop or stop <= 0:
+            gaps.append("POSITION_PROTECTION_UNVERIFIED")
+            stop = None
+        if strict and not symbol.endswith("USDT"):
+            gaps.append("OTHER_EXPOSURE_UNCONFIRMED")
+        remaining.append(dict(symbol=symbol, quantity=position["quantity"],
+                              reference_price=decimal(position["mark_price"])*rate,
+                              stop_loss=stop*rate if stop else None))
+    return remaining, gaps
 
 
 def _position_legs(account, product):
@@ -65,7 +110,8 @@ def assess(snapshot, request):
         blockers.append("CAPITAL_STALE")
     if request.expires_at is not None and request.expires_at <= now:
         blockers.append("INTENT_EXPIRED")
-    if account.get("positions"):
+    if account.get("positions") and any(not p.get("mark_price") or not protected_stop(p, account.get("orders") or [])
+                                        for p in account["positions"]):
         blockers.append("POSITION_PROTECTION_UNVERIFIED")
     if account.get("orders"):
         blockers.append("PENDING_ORDERS_NEED_RECONCILIATION")
@@ -96,7 +142,7 @@ def assess(snapshot, request):
         cash_shortfall_usd=str(max(D(0), -cash)) if capital_known and equity>0 else None,
         available_net_of_margin=True, adjustments=[], orders_sent=0, orders_authorized=False,
         execution="NO_SUBMISSION", actual_fill=None, realized_pnl=None, blockers=blockers,
-        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/5", risk_parameters=limits.model_dump(),
+        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/6", risk_parameters=limits.model_dump(),
         assessment_scope="BINANCE_UM" if local else "ACCOUNT",
         valid_until=None, expires_at=request.expires_at)
     deadlines = [balance_at + 120] if capital_known else []
@@ -132,6 +178,13 @@ def assess(snapshot, request):
         cost_rate = (D(str(scope["feeBps"])) + D(str(scope["slippageBps"]))) / 10000
     reservations = []
     used = set()
+    targeted, rates = set(), {}
+    for instrument in products.values():
+        fx = instrument.get("fx") or {}
+        currency = instrument["product"].get("currency")
+        if (currency in ("USDT","USDC") and fx.get("quote_to_usd") and fx.get("observed_at")
+                and fx["observed_at"] <= snapshot["as_of"] and 0 <= now - fx["observed_at"] <= 120):
+            rates[currency] = max(rates.get(currency, D(0)), D(str(fx["quote_to_usd"])))
     for target in request.targets:
         if target.product not in products or target.product in used:
             raise ValueError("INVALID_OR_DUPLICATED_PRODUCT")
@@ -147,6 +200,12 @@ def assess(snapshot, request):
                       stress_up_20_usd=None, stress_down_20_usd=None, incremental_margin_usd=None,
                       holding_cost_usd=None, holding_cost_basis="FUNDING_SETTLEMENT_UNVERIFIED")
         report["adjustments"].append(result)
+        result["contract_executable"] = executable_contract(product)
+        if not result["contract_executable"]:
+            blockers.append("OBSERVATION_ONLY_CONTRACT")
+        if product["symbol"] in targeted:
+            raise ValueError("DUPLICATE_SYMBOL")
+        targeted.add(product["symbol"])
         if product["venue"] != account.get("venue"):
             blockers.append("DIFFERENT_VENUE")
             continue
@@ -219,30 +278,46 @@ def assess(snapshot, request):
         if added and (not target.stop or target.max_risk is None or not target.exit.strip()):
             blockers.append("LOSS_BOUND_OR_EXIT_MISSING")
             continue
-        stop = D(str(target.stop or price))
-        loss = abs(price-stop)*unit*abs(size)
+        held_row = next((p for p in account["positions"] if p["venue_symbol"] == product["symbol"]), None)
+        protection = protected_stop(held_row, account.get("orders") or []) if held_row and held_row.get("mark_price") else None
+        stop = D(str(target.stop)) if target.stop else protection
+        loss = abs(price-stop)*unit*abs(size) if stop else None
+        if size and not stop:
+            blockers.append("POSITION_PROTECTION_UNVERIFIED")
         if size and target.stop and ((price-stop)*size <= 0 or abs(price-stop)/price < D(str(limits.stop_min))):
             blockers.append("STOP_DIRECTION_OR_DISTANCE_INVALID")
         if size and getattr(target, "take_profit", None) is not None:
             take = D(str(target.take_profit))
             if (take-price)*size <= 0 or abs(take-price)/price < D(str(limits.take_profit_min)):
                 blockers.append("TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID")
-        if loss > min(equity * D(str(target.max_risk if target.max_risk is not None else 1)),
+        if loss is not None and loss > min(equity * D(str(target.max_risk if target.max_risk is not None else 1)),
                       proposed_margin * D(str(limits.stop_risk))):
             blockers.append("AI_OR_ACCOUNT_LOSS_LIMIT")
         if incremental > room:
             blockers.append("ENTRY_MARGIN_LIMIT")
-        result.update(stress_at_stop_usd=str(loss))
+        result.update(stress_at_stop_usd=str(loss) if loss is not None else None)
         reservations.append(dict(symbol=product["symbol"], quantity=size, reference_price=price*unit,
-                                 stop_loss=stop*unit, margin=incremental))
+                                 stop_loss=stop*unit if stop else None, margin=incremental))
     if len(reservations) == len(request.targets):
-        report["limits_scope"] = "TARGETS_ONLY"
+        remaining, gaps = remaining_positions(account, targeted, rates, strict=False)
+        blockers.extend(gaps)
+        spot = account.get("verified_spot_usd")
+        report["limits_scope"] = "ACCOUNT" if spot is not None and not gaps else "BINANCE_UM_PARTIAL" if gaps else "BINANCE_UM"
+        if account.get("venue") != "binance":
+            report["limits_scope"] = "PARTIAL"
+        report["other_positions"] = len(remaining)
+        if spot is not None:
+            report["cross_market_at"] = account.get("cross_market_at")
+        if account.get("cross_market_gap"):
+            report["cross_market_gap"] = account["cross_market_gap"]
+            blockers.append("CROSS_MARKET_UNVERIFIED")
         total = sum(r["margin"] for r in reservations)
         if total > cash:
             blockers.append("CASH_RESERVE_CONFLICT")
         try:
-            report["limits"] = check_limits(policy, equity=equity, margin_used=margin, positions=[],
-                                            reservations=reservations[:-1], proposed=reservations[-1])
+            report["limits"] = check_limits(policy, equity=equity, margin_used=margin, positions=remaining,
+                                            reservations=reservations[:-1], proposed=reservations[-1],
+                                            spot_usd=spot, observation=True)
         except ValueError as error:
             blockers.append(str(error))
     if all(row["estimated_trade_cost_usd"] is not None for row in report["adjustments"]):

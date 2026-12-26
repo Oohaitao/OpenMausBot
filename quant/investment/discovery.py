@@ -203,6 +203,16 @@ def macro_events(rows, eligible, through):
     for row in rows:
         summary = row["summary"]
         facts = {str(f["id"]): f for f in row["facts"]}
+        change = summary.get("revision")
+        if change:
+            correction = [facts[k] for k in change["source_ids"] if k in facts and facts[k]["available_at"] <= row["available_at"]]
+            if correction and len(correction) == len(change["source_ids"]):
+                key = "correction:" + str(row["id"])
+                refs = [dict(ref=str(f["id"]), source=f["source"], url=f["url"], published_at=f.get("published_at"),
+                             available_at=f["available_at"]) for f in correction]
+                result[key] = dict(id=key, kind="news", products=[], source="情报负责人", ref=str(row["id"]),
+                                   title="宏观报告修订", summary=change["reason"], revision=change, related=refs,
+                                   url=refs[0]["url"], at=row["available_at"], available_at=row["available_at"])
         for event in summary.get("events") or [summary]:
             evidence = [facts[str(key)] for key in event.get("source_ids", []) if str(key) in facts]
             if not evidence:

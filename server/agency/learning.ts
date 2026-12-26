@@ -6,7 +6,7 @@ import {current,type Ledger} from "./ledger.ts";
 export type Lesson={text:string; evidence:MemoryEvidence};
 const hash=(input:unknown)=>createHash("sha256").update(JSON.stringify(input)).digest("hex");
 const method=(s:Study)=>hash([s.product.id,s.interval,s.horizon_bars,s.method,s.method_version,s.experiment,
-  s.fee_bps_per_side,s.slippage_bps_per_side,s.library]);
+  s.fee_bps_per_side,s.slippage_bps_per_side,s.cost_evidence?.slippage_source,s.cost_evidence?.fee_source,s.library]);
 const adopted=(v:Report,ref:string)=>v.uses.some(u=>u.ref===ref && u.use==="adopt" && u.reason.trim());
 const eligible=(m:Mandate,v:Report)=>v.at>=memoryStartMs && !v.scenario && !v.withdrawn &&
   !m.work.find(w=>w.id===v.work)?.revisit;
@@ -63,7 +63,8 @@ export function executionLessons(ledger:Ledger,m:Mandate,v:Report,event:number,v
       if(!view.snapshot || !eligible(other,view) || view.intent?.pool!==pool || !view.executions?.length)continue;
       const obs=ledger.read<Observation>(view.snapshot);
       if(obs.scope.pool!==pool || obs.as_of*1000<memoryStartMs)continue;
-      const interval=obs.scope.interval,benchmark=obs.scope.slippageBps??0;
+      const interval=obs.scope.interval,benchmark=obs.scope.slippageBps;
+      if(benchmark==null)continue;
       const from=Math.floor(obs.as_of/interval)*interval;
       for(const notice of view.executions) {
         const ref="live-"+m.owner+"-"+notice.event;
@@ -137,7 +138,7 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
     const prior=independentStudy(s,studies);
     if(!prior)continue;
     const market=s.product.market;
-    const boundary="Revalidate if costs change, funding is missing or the holdout edge disappears.";
+    const boundary=(s.cost_evidence?.slippage_source==="entry_deviation_stress_per_side"?"Adverse entry-tolerance stress on each side, not realized slippage. ":"")+"Revalidate if costs change, funding is missing or the holdout edge disappears.";
     result.push({text:market+" · "+s.product.symbol+" · "+s.interval+"s · "+s.method+" "+s.method_version+
       ". Horizon "+s.horizon_bars+" bars. Independent holdout n="+s.holdout.n+", mean net of fees and slippage "+s.holdout.after_fee_slippage+
       ". Rule "+JSON.stringify(s.experiment??s.method)+". Through "+new Date(s.holdout_ranges.at(-1)![1]*1000).toISOString()+". "+boundary,

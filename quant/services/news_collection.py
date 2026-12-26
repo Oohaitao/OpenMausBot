@@ -107,7 +107,7 @@ def mirror_news(rows):
     if not records:
         return
     client = get_clickhouse_client()
-    cold = [key for key in records if key not in _mirrored]
+    cold = list(records)  # A classification worker may have published this version since our last observation.
     if cold:
         existing = client.query("""
             SELECT url_hash, argMax(tuple(toUnixTimestamp64Milli(published_at), source, url, url_hash,
@@ -187,12 +187,15 @@ def _store(items, keywords, *, refresh_calendar=False, coverage=None):
         missing = articles.keys() - rows.keys()
         if missing:
             rows.update(_known_articles(connection, missing))
-    mirror_news(rows[key] for key in sorted(articles) if key in rows)
     if coverage is not None:
         covered = articles.keys() & rows.keys()
         coverage.update(eligible=len(articles), stored=len(covered),
+                        evidence={digest(key): [rows[key]['id'], sha256(key[1].encode()).hexdigest(),
+                                                int(rows[key]['fetched_at'].replace(tzinfo=timezone.utc).timestamp())]
+                                  for key in covered},
                         missing=sorted(digest(key) for key in articles.keys() - covered),
                         confirmed={digest(key) for key in covered})
+    mirror_news(rows[key] for key in sorted(articles) if key in rows)
     return inserted
 
 
@@ -232,7 +235,11 @@ def collection_health(owner):
             continue
         name, key = source_id(feed)
         status = worker.get("sources", {}).get(key, {}) if mode == "openmausbot" else {}
-        sources.append(dict(source=name, last_article=latest.get(name), **status))
+        # Keep the receipt map inside the worker and the scoped verifier.
+        public = {k: v for k, v in status.items() if k != "coverage"}
+        if status.get("coverage"):
+            public["coverage"] = {k: v for k, v in status["coverage"].items() if k != "evidence"}
+        sources.append(dict(source=name, last_article=latest.get(name), **public))
     last_insert = max((v for v in latest.values() if v), default=None)
     state = ("disabled" if not enabled else "unknown" if not mode or mode == "unknown" else
              "stale" if not last_insert or now-last_insert>86400 else
@@ -242,6 +249,62 @@ def collection_health(owner):
     return dict(state=state, collector=mode, worker_at=worker.get("timestamp"), last_insert=last_insert,
                 sources=sources, last_report=report, job=dict(last) if last else None,
                 schedule=dict(schedule) if schedule else None, as_of=now)
+
+
+def publication_coverage(owner):
+    """Correlate a real feed batch with its post-commit index, mirror and downstream receipts.
+    Keep URLs, article content, and account identifiers out of the host issue ledger.
+    """
+    from services.canonical_market.realtime_cache import read_cache
+    worker = read_cache("quant:worker:news")
+    now = int(time.time())
+    if worker.get("collector") != "openmausbot" or not 0 <= now - int(worker.get("timestamp", 0)) <= 300:
+        return []
+    enabled, feeds, _, _ = _configuration()
+    if not enabled:
+        return []
+    active = {source_id(f)[1] for f in feeds if f.get("enabled", True)}
+    statuses = {k: s for k, s in worker.get("sources", {}).items() if k in active and s.get("coverage")
+                and s.get("error") in (None, "coverage", "mirror") and s.get("checked")}
+    targets = {v[1] for s in statuses.values() for v in s["coverage"].get("evidence", {}).values()}
+    mirror, downstream = {}, set()
+    if targets:
+        # Multiple revisions are legitimate. Detect physically repeated identical versions
+        # without merging the table or equating a sentiment update with a duplicate.
+        rows = get_clickhouse_client().query("""
+            SELECT url_hash, count() - uniqExact(tuple(published_at,source,url,title,content,symbols,
+                   categories,sentiment_score,impact_level,ai_summary,sentiment_source)) AS repeated
+            FROM market_news WHERE url_hash IN {keys:Array(String)} GROUP BY url_hash
+        """, parameters={"keys": list(targets)}).result_rows
+        mirror = {key: int(n) for key, n in rows}
+        with read_engine().connect() as conn:
+            downstream = set(conn.execute(text("""
+                SELECT DISTINCT cited.id FROM (
+                    SELECT summary FROM macro_digest_versions WHERE owner_id=:owner AND available_at<=:now
+                    ORDER BY available_at DESC LIMIT 8
+                ) AS d CROSS JOIN LATERAL (
+                    SELECT json_array_elements_text(CAST(d.summary AS json)->'source_ids') AS id
+                    UNION ALL
+                    SELECT json_array_elements_text(event->'source_ids') AS id
+                    FROM json_array_elements(CAST(d.summary AS json)->'events') AS event
+                ) AS cited
+            """), dict(owner=owner, now=now)).scalars())
+    result = []
+    for feed, status in statuses.items():
+        coverage = status["coverage"]
+        evidence = coverage.get("evidence", {})
+        if len(evidence) != coverage["stored"] or any(len(v) != 3 for v in evidence.values()):
+            continue
+        missing = set(coverage["missing"])
+        absent = {key for key, (_, url, _) in evidence.items() if url not in mirror}
+        complete = {key: str(article) for key, (article, url, _) in evidence.items() if url in mirror}
+        result.append(dict(feed=feed, checked=status["checked"], eligible=coverage["eligible"],
+                           missing=sorted(missing), absent=sorted(absent), confirmed=complete,
+                           repeated={key: mirror[url] for key, (_, url, _) in evidence.items() if mirror.get(url)},
+                           fetched={key: v[2] for key, v in evidence.items()},
+                           downstream=[key for key, article in complete.items() if article in downstream],
+                           last_change=status.get("last_change")))
+    return result
 
 
 def collect_pass(last_fetch, statuses=None):
@@ -288,6 +351,16 @@ def collect_pass(last_fetch, statuses=None):
             status.update(success=checked, failures=0, error=None)
         except Exception as error:
             issue = getattr(error, "stage", stage)
+            # A transport error neither proves nor clears a previous ingestion gap.
+            if stage == "storage" and "evidence" in coverage:
+                # PG has committed. Check the mirror independently even after an ambiguous write.
+                coverage.pop("confirmed", None)
+                if coverage["missing"]:
+                    coverage.update(since=previous.get("since", int(time.time())))
+                status.update(received=len(items), inserted=None, coverage=coverage)
+                issue = "mirror"
+            elif previous:
+                status["coverage"] = previous
             status.update(checked=int(time.time()), error=issue, failures=status.get("failures", 0)+1)
             logger.error("News collection failed (%s, %s): %s", name, issue, type(error).__name__)
     return not any(status.get("failures") for status in statuses.values())

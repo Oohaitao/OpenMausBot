@@ -1,3 +1,4 @@
+import {accountEvidence,confirmAccount} from "./account-memory.ts";
 import {isEnglishMemory} from "../memory-language.ts";
 import { createHash } from "node:crypto";
 import type { Knowledge, Mandate, MemoryEvidence, Observation, Report, Work } from "../../shared/agency.ts";
@@ -63,7 +64,18 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
         await withdraw(other,child,"依据已撤回").catch(()=>undefined);
     }
     const input={id:k.remote,requestId:k.withdrawalRequest,reason:k.reason};
-    const result=k.evidence?.domain==="shared"?await client.forget(input):await expirePrivateFact(client,{...input,entity:k.entity});
+    let remoteEntity=k.entity;
+    if(k.evidence?.domain==="account" && host){
+      const prior=k.withdrawalBinding;
+      if(prior && (prior.remote!==k.remote || prior.request!==k.withdrawalRequest))throw new Error("account_withdrawal_mismatch");
+      remoteEntity=await confirmAccount(ledger,host,m,k,!!prior);
+      if(prior && prior.entity!==remoteEntity)throw new Error("account_binding_changed");
+      if(!prior){
+        k.withdrawalBinding={entity:remoteEntity,remote:k.remote,request:k.withdrawalRequest};
+        ledger.save(m);
+      }
+    }
+    const result=k.evidence?.domain==="shared"?await client.forget(input):await expirePrivateFact(client,{...input,entity:remoteEntity});
     k.state = "withdrawn";
     const work = m.work.find(w => w.id === m.views.find(v => v.id === k.view)?.work)!;
     receipt(m,work,{kind:"memory",action:"撤回",status:result.state,ref:k.id,result:ledger.artifact(result)});
@@ -98,11 +110,20 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     try {
       const input={requestId:k.request,entity:k.entity,fact:k.text,provenance:k.source};
       const confirmed=reconcile?await client.factReceipt(k.request,k.entity):undefined;
-      const result=confirmed??(shared?await client.rememberAnchored({...input,provenance:"investment/"+k.id+"/"+evidence.sources.join("/").slice(0,410)},false):
-        host && evidence?.domain==="account"?await host.tool<{id:string;status:string}>(m.owner!,"memory",{
-          action:"remember",pool:current(m).profile.market!.pool,epoch:k.epoch,at:k.at,request:k.request,source:k.source,text:k.text,
-          layer:evidence.layer,evidence,
+      const parents=(evidence?.parents??[]).map(id=>candidatesFor(m).find(p=>p.id===id && p.evidence?.domain===evidence?.domain)?.remote);
+      if(parents.some(id=>!id))throw new Error("memory_parent_unverified");
+      const parentIds=parents.filter((id):id is string=>!!id);
+      const result=confirmed??(shared?await client.rememberAnchored({...input,
+        provenance:"investment/"+k.id+"/"+evidence.sources.join("/").slice(0,410),
+        event:{category:evidence.layer==="MEDIUM_TERM"?"experience":"method",cue:evidence.boundary||k.source,
+          refs:evidence.sources,parents:parentIds,counterexample:evidence.method?.startsWith("refuted:"),validFrom:v.at}},false):
+        host && evidence?.domain==="account"?await host.tool<{id:string;status:string;entity:string;requestId:string}>(m.owner!,"memory",{
+          action:"remember",...accountEvidence(ledger,m,k),at:k.at,text:k.text,evidence,parent_ids:parentIds,retry:!!old,
         }):await client.rememberPrivate(input));
+      if("entity" in result){
+        if(!result.entity || !result.requestId)throw new Error("account_receipt_mismatch");
+        k.accountReceipt={entity:result.entity,requestId:result.requestId};
+      }
       if("conflictProposalRef" in result && result.conflictProposalRef)throw new Error("gbrain_fact_contested");
       delete k.writeError;
       if(replacing && result.id===replacing.remote && replacing.text!==text)
@@ -173,7 +194,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
         else observations[index]=row;
         if(review.result==="refuted"){
           k.reviewRequired=evidence;
-          if(k.remote)recall.reportRefuted(m,"assess:"+v.id,[k]);
+          if(k.remote)recall.reportRefuted(m,v.work,k,evidence);
         }
       }
       const work=m.work.find(row=>row.id===v.work)!;

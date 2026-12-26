@@ -59,7 +59,7 @@ export type Change = { version: number; at: number; reason: string; profile: Pro
 export type EvidenceUse = { ref: string; use: "adopt" | "reject" | "cite"; reason: string };
 export type Holding = { product: string; weight: number; stop: number | null; take_profit?: number | null; max_risk: number | null; exit: string };
 export type MarketRule = {
-  metric: "return_pct" | "range_pct" | "volume_ratio" | "distance_sma_pct" | "volatility_pct" | "close" | "funding_pct" | "oi_change_pct";
+  metric: "return_pct" | "range_pct" | "volume_ratio" | "taker_buy_ratio" | "distance_sma_pct" | "volatility_pct" | "close" | "funding_pct" | "oi_change_pct";
   window: number;
   operator: "gt" | "gte" | "lt" | "lte";
   threshold: number;
@@ -195,6 +195,7 @@ export type PoolHit = {
   source:string; recorded_at:number; signals_triggered:SignalMatch[];
 };
 export type DiscoveryEvent = {
+  revision?:{original:string;kind:"correction"|"withdrawal";reason:string;source_ids:string[]};
   trigger_value?:PoolHit; symbol?:string; interval?:number;
   severity?:string; summary?:string; upcoming?:boolean; invalidation?:string[];
   related?:{ref:string;source:string;url:string;available_at:number;published_at?:number|null}[];
@@ -247,6 +248,7 @@ export type Study = {
   interval: number;
   fee_bps_per_side: number|null;
   slippage_bps_per_side: number|null;
+  cost_evidence?: {fee_source:string;slippage_source:string;as_of:number;realized:false}|null;
   library: string;
   input: string;
   training: Record<string, unknown>;
@@ -312,6 +314,8 @@ export type Work = {
   evidence?: string[];
   evidenceProducts?: string[];
   native?: NativeJob;
+  publicationCheck?:{phase:"discovery"|"coordination"|"verify"|"closed";candidate?:import("./telegram.ts").RepairChange;
+    chief?:string;proof:string;report?:string;job?:NativeJob;next?:number};
   dependencies?: string[];
   recall?: WorkRecall;
   experienceRefs?:string[];
@@ -321,6 +325,7 @@ export type Work = {
   memoryRecallBudget?: {epoch:number;used:number;ceiling:number};
   researchMode?: "list" | "discovery" | "specific";
   wakeScope?: MarketContext;
+  wakeEvidence?:string;
   wakeCause?:"time"|"deadline"|"market";
   wakeAfter?: number;
   linkedViews?: string[];
@@ -376,7 +381,7 @@ export type MemorySource = {
 };
 export type RecallItem = {
   ref:string; text:string; source:string; at:number; remote:string; layer?:MemoryLayer; domain?:MemoryEvidence["domain"];
-  external?:MemorySource; original?:boolean; sent?:string; invalid?:"changed"|"unverified"|"ignored"|"withdrawn";
+  accountEntity?:string; external?:MemorySource; original?:boolean; sent?:string; invalid?:"changed"|"unverified"|"ignored"|"withdrawn";
 };
 export type MemoryCandidate = {
   ref:string; title:string; slug:string; layer:MemoryLayer; revision:string; at:number;
@@ -387,6 +392,9 @@ export type RecallCall = {
   dropped:number; skipped?:string[]; refs:string[];
 };
 export type WorkRecall = {
+  referenceSkill?:{ref:string;version:string;revision:string;files:unknown};
+  hints?:{ref:string;summary:string;counter?:boolean;version?:string;entity?:string;at?:number}[];
+  notice?:string;
   key:string; status:string; items:RecallItem[]; candidates?:MemoryCandidate[]; calls?:RecallCall[];
   tokens?:number; budget?:number; cutoff?:number;
 };
@@ -400,6 +408,8 @@ export type Knowledge = {
   source: string; request: string; remote?: string; state: string; replaces?: string;
   withdrawn?: number; reason?: string; withdrawalRequest?: string;
   writeError?:string; supersededBy?:string;
+  accountReceipt?:{entity:string;requestId:string};
+  withdrawalBinding?:{entity:string;remote:string;request:string};
   reviewRequired?:string; observations?:{view:string;result:string;reason:string;evidence:string}[];
 };
 export type Attachment = { id: string; at: number; name: string; body: string; sha256: string; original?: string };
@@ -435,7 +445,7 @@ export type Mandate = {
 export type OperationStatus = { tracking:string; healthy:boolean; protection:string; delivery:string; unknown:number; uncertainWork?:string };
 export type Summary = Pick<Mandate, "id" | "domain" | "created" | "updated" | "status"> &
   { operation?:OperationStatus; inference?: {success?:number; failure?:number; error?:string; retry?:number; pending:number}; pendingRepairs?:{id:string;problem:string}[]; onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
-export type Bar = { source?:string; sources?:string[]; quote_unit?:string; t: number; close_at: number; c: number; o: number; h: number; l: number; v: number; q: number; available_at: number; session: string };
+export type Bar = { taker_buy_ratio?:number; taker_buy_volume?:number; taker_sell_volume?:number; flow_available_at?:number; source?:string; sources?:string[]; quote_unit?:string; t: number; close_at: number; c: number; o: number; h: number; l: number; v: number; q: number; available_at: number; session: string };
 export type Collection = {
   source:string;market:string;as_of:number;enabled:boolean|null;status:"AVAILABLE"|"UNAVAILABLE";
   selected_symbols:string[];retention_days:number|null;
@@ -455,6 +465,7 @@ export type Observation = {
   discovery?: Discovery | null;
   portfolio: { status: string; accounts: {id: number}[]; blockers: string[]; positions?: unknown[]; orders?: unknown[] } & Record<string, unknown>;
   instruments: {product: Product; quote?:PublicQuote;
+    study_costs?:{feeBps:number;slippageBps:number;fee_source:string;slippage_source:string;as_of:number;realized:false};
     recent_factors?: {factor_name:string;unit:string;period:string;source:string;value:number;close_at:number;available_at:number}[];
     backfill?:{source:string;venue:string;symbol:string;interval:number;start:number;end_exclusive:number;
       added:number;missing:number;fetched_at:number;status:"COMPLETE"|"PARTIAL"}; closed: number; requested: number; gaps: number; missing: Source[];
@@ -542,7 +553,13 @@ export type EfficiencyWindow = {
   counterexamples:number; risks:number; reviewed:number; since:number; until:number;
   requests:number; unknownUsage:number; manualResumes:number; scripts:number; fields:number; elapsedMedianMs:number|null;
 };
+export type InferenceSpend = {
+  requests:number;unknown:number;input:number;output:number;cacheReports:number;cachedInput:number|null;
+  calls:Record<string,number>;
+};
 export type Efficiency = {
+  recentWindows?:Array<InferenceSpend & {start:number;works:number;judgments:number}>;
+  recentWork?:Array<InferenceSpend & {work:string;trigger:string;finished:number;interval?:number}>;
   requests:number; reported:number; cacheReports:number; input:number; output:number; cached:number|null; failures:number; completed:number;
   net:number|null; judgments:number; progress:number; waits:number; unchanged:number; inconclusive:number; unresolved:number; failedWork:number; perJudgment:number|null;
   measuredWorks:number; sampleWorks:number; median:number|null; p95:number|null; perResult:number|null; reused:number; retries:number;replays:number;resumeCalls:number;

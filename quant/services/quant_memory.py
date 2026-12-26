@@ -1451,7 +1451,7 @@ def _ensure_entity_anchor_page(entity):
     _ANCHORED_ENTITIES.add(entity)
 
 
-def _remember_fact(entity,key,fact,provenance,*,reconcile=True):
+def _remember_fact(entity,key,fact,provenance,*,reconcile=True,evidence=None):
     _ensure_entity_anchor_page(entity)
     args={
         'entity':entity,'infer_entity':False,'kind':'belief','visibility':'private',
@@ -1459,6 +1459,10 @@ def _remember_fact(entity,key,fact,provenance,*,reconcile=True):
         'request_id':str(uuid5(NAMESPACE_URL,key)),'fact':canonical_json(fact)}
     if reconcile is False:
         args['reconcile']=False
+    if evidence:
+        for field in ('memory_category','trigger_cue','evidence_refs','parent_fact_ids','is_counterexample'):
+            if field in evidence:
+                args[field]=evidence[field]
     result=call_memory_tool('remember',args)
     return committed_fact_receipt(result)
 

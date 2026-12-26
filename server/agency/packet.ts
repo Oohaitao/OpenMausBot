@@ -13,7 +13,7 @@ import type { KnowledgeBase } from "./knowledge.ts";
 import { current, receipt, topicFocus, type Ledger } from "./ledger.ts";
 import { InferenceBreakerError, isRetryableInferenceError, type InferenceBreaker } from "./inference-breaker.ts";
 import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
-import { briefing, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
+import { briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
 
 type Fields=Record<string,unknown>;
 
@@ -127,9 +127,17 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       const expanded=w.activeRead?.includes(item.id);
       if(item.stage==="evidence"){
         const obs=raw as Observation;
-        const detail=briefing(obs,factsForAgent(obs),expanded?Object.keys(factsForAgent(obs)):[]);
-        results.push({...head,as_of:obs.as_of,interval:obs.scope.interval,unavailable:raw.unavailable,
-          data:detail.shown,available:detail.available,
+        const window=!expanded && shortWindow(obs);
+        const refs=factsForAgent(obs);
+        const detail=briefing(obs,refs,expanded?Object.keys(refs):[]);
+        const covered=new Set(window?[...Object.keys(window.series),...Object.keys(window.deferredToRead??{})].map(k=>"0."+k):[]);
+        const extra=Object.fromEntries(Object.entries(detail.shown).filter(([key])=>!covered.has(key)));
+        if(window && extra.product0){
+          const {units,requested,closed,gaps,missing,as_of,...meta}=extra.product0 as Fields;
+          extra.product0=meta;
+        }
+        results.push({...head,as_of:window?undefined:obs.as_of,interval:window?undefined:obs.scope.interval,unavailable:raw.unavailable,
+          data:extra,window:window||undefined,available:detail.available,
           later_evidence:obs.later_evidence && {as_of:obs.later_evidence.as_of,
             coverage:obs.later_evidence.instruments.map(i=>i.backfill)}});
       } else if(item.stage==="intelligence" && !expanded) {
@@ -174,9 +182,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       const {topic}=topicFocus(m,w,obs);
       const self=await host.experiences.read(p.agent,w.experienceRefs?1200:Math.max(0,available),
         {cutoff:recall.cutoff,query:[w.task,topic?.question,topic?.hypothesis,w.hit?.product,...w.scanEvents?.map(e=>e.title)??[]].filter(Boolean).join(" "),
-          refs:w.experienceRefs,liveCorrections:true}).catch(()=>undefined);
+          refs:w.experienceRefs,liveCorrections:true,ambient:true}).catch(()=>undefined);
       if(!ready(m,w))throw new Error("委托已变更");
       personalStatus=self?.status??"unavailable";
+      if(self?.status==="ready" && !w.experienceRefs)w.correctionVersion=host.experiences.correctionVersion?.(p.agent);
       if(self){
         if(!w.experienceRefs && (self.items.length || self.status==="ready")){
           w.experienceRefs=self.items.map(item=>item.ref);
@@ -195,10 +204,20 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         earlier.push({ref:item.ref,text:item.text,title:item.external.title,start:item.external.start,end:item.external.end,more:item.external.more});
         continue;
       }
-      memories[item.ref]={...item,sent:undefined};
+      memories[item.ref]={...item,sent:undefined,accountEntity:undefined};
     }
     if(obs && !w.revisit && !w.scenario)focusEvidence(m,w,obs,shown);
     const results=outputs(m,w,available,shown);
+    if(obs && w.wakeEvidence){
+      const window=ledger.read<Observation>(w.wakeEvidence);
+      if(window.origin===obs.id && window.as_of===obs.as_of){
+        const compact=shortWindow(window);
+        available.push("wake.window");
+        const full=factsForAgent(window);
+        shown["wake.window"]=compact && !w.activeRead?.includes("wake.window")?compact:
+          {interval:window.scope.interval,as_of:window.as_of,data:briefing(window,full,Object.keys(full)).shown};
+      }
+    }
     const context=workContext(m,w,obs,host.settingsError?.());
     const attention=obs && workAttention(m,w,obs);
     if(attention){
@@ -241,7 +260,31 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         units:input?.instruments.map(i=>({product:i.product.id,units:i.units})),
         sample:digestResult(original),note:"历史样例。核对时点、产品和版本后再适配。"};
     }
-    for(const row of context.backlog??[])available.push(row.id);
+    // A directory is expandable but is never evidence for an individual question.
+    const queue=context.backlog??[];
+    const monitorIndex="directory.monitors";
+    if(context.monitors.length){
+      available.push(monitorIndex);
+      if(w.activeRead?.includes(monitorIndex))shown[monitorIndex]=context.monitors.map(item=>({
+        ...item,condition:m.work.find(a=>a.id===item.id)?.wake}));
+      // Only the active topic and actual trigger need full rules on every request.
+      if(context.monitors.length>4)context.monitors=context.monitors.map(item=>{
+        const condition=item.condition;
+        if(!condition || item.gap || item.topic && item.topic===context.focus || item.id===w.id)return item;
+        return {...item,condition:{kind:condition.kind,product:condition.product,reason:undefined}};
+      });
+    }
+    const later=queue.slice(6);
+    const pages=[] as string[];
+    for(let i=0;i<later.length;i+=24){
+      const key="directory.backlog."+(1+i/24);
+      pages.push(key);
+      if(w.activeRead?.includes(key))shown[key]=later.slice(i,i+24);
+    }
+    const selected=queue.filter((_q,i)=>i<6 || w.expanded?.includes("directory.backlog."+(1+Math.floor((i-6)/24))));
+    for(const row of selected)available.push(row.id);
+    available.push(...pages);
+    context.backlog=queue.length?queue.slice(0,6):undefined;
     for(const q of context.pending)if(q.view && !available.includes(q.id))available.push(q.id);
     for(const q of context.pending)if(q.view && (q.id===context.reviewQuestion || w.activeRead?.includes(q.id))){
       const v=m.views.find(item=>item.id===q.view && !item.withdrawn);
@@ -307,7 +350,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const original=correcting && m.receipts.find(r=>r.id===correcting.original && r.work===w.id);
     const lastSearch=recall.calls?.at(-1);
     // This endpoint is stateless. Keep required facts in the prefix and append the changing turn last.
-    const packet={...context,privateCorrection:privateContext && w.trigger==="ask" && !w.once,
+    const prior=context.prior;
+    const sameReview=prior && context.pending.find(q=>q.id===context.reviewQuestion && q.view===prior.id && shown[q.id]);
+    const packet={...context,prior:sameReview && prior?{
+      ...prior,claim:undefined,counter:undefined,invalidation:undefined,outcome:undefined,
+      reviewRef:sameReview.id,feedbackRef:"reviewResult"}:prior,remainingQuestions:later.length||undefined,privateCorrection:privateContext && w.trigger==="ask" && !w.once,
       ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
@@ -315,13 +362,15 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       methods:methods.length?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
       reportRefs:[...Object.keys(memories),...earlier.map(i=>i.ref)],
+      hints:recall.hints?.filter(h=>!recall.items.some(i=>"fact:"+i.remote===h.ref)).map(({entity,at,...hint})=>hint),
+      verify:recall.notice,referenceSkill:recall.referenceSkill,
       candidates:recall.candidates?.filter(c=>c.status==="available" || c.status==="too_large"),
       dropped:lastSearch?.dropped,excluded:recall.items.filter(i=>i.invalid).map(i=>({ref:i.ref,reason:i.invalid})),
       lastRead:m.work.filter(a=>a.parent===w.id && a.stage==="memory_read").map(a=>a.artifact?ledger.read(a.artifact):a.problem),
     },
       correction:correcting && {...correcting,previous:original?.result && JSON.stringify(ledger.read(original.result)).slice(0,1600),
         instruction:"仅修正上述错误。核对本次实际可见的证据、未决问题和已有成果，不得重复交办。"},
-      results,available,readPreviously:w.expanded,now:new Date().toISOString()};
+      results,available:[...new Set(available)],readPreviously:w.expanded,now:new Date().toISOString()};
     return {packet,tools,memories,facts:shown};
   }
   async function ask(m:Mandate,w:Work,obs?:Observation) {
@@ -394,6 +443,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(ready(m,w) && !result.error) {
       w.savedReport=r.id;
       for(const item of w.recall?.items??[])if(Object.hasOwn(memories,item.ref))item.sent??=r.id;
+      if(!w.revisit && !w.scenario){
+        memory.reportShown?.(m,w,r.id);
+        const personalRefs=w.experienceRefs?.filter(ref=>Object.hasOwn(memories,ref));
+        if(personalRefs?.length)host.experiences?.reportShown?.(p.agent,"work:"+w.id,personalRefs);
+      }
     }
     ledger.save(m);
     if(!ready(m,w))throw new Error("委托已更新");
@@ -448,7 +502,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     await memory.verify(m,w);
     if(w.experienceRefs?.some(ref=>Object.hasOwn(shown,ref)) && host.experiences){
       const agent=current(m).profile.agent;
-      const original=await host.experiences.read(agent,1200,{refs:w.experienceRefs,cutoff:w.recall?.cutoff,liveCorrections:true}).catch(()=>undefined);
+      const original=await host.experiences.read(agent,1200,{refs:w.experienceRefs,cutoff:w.recall?.cutoff,liveCorrections:true,ambient:true}).catch(()=>undefined);
       for(const ref of w.experienceRefs){
         const prior=shown[ref] as {version?:string;support?:unknown}|undefined;
         if(!prior)continue;

@@ -53,10 +53,10 @@ export function createSharedMemoryRoutes(env: NodeJS.ProcessEnv = process.env): 
     }
     if (forget) {
       if (!memory.writable) return json(res, 403, { error: "GBrain write access is not configured.", errorKey: "serverError.sharedMemory.writeScope" });
-      const result = memoryForget.safeParse(await readBody(req, 8_000));
+      const result = z.union([memoryForget,memoryForget.pick({requestId:true,reason:true}).extend({slug:memorySlug}).strict()]).safeParse(await readBody(req, 8_000));
       if (!result.success) return json(res, 400, { error: "Invalid memory forget request.", errorKey: "serverError.sharedMemory.forgetInput" });
       try {
-        const receipt = await memory.forget(result.data);
+        const receipt = "slug" in result.data ? await memory.withdrawDocument(result.data) : await memory.forget(result.data);
         return json(res, 200, receipt);
       } catch (error) {
         if (error instanceof Error && error.message === "gbrain_forget_not_exposed") {

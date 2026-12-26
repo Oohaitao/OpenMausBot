@@ -48,6 +48,30 @@ export function workAttention(m:Mandate,w:Work,obs:Observation){
   };
 }
 
+// An inspection is a new read-only question. It never repeats the failed action or
+// makes a fresh model call merely to probe a provider's exhausted quota.
+export function attendStall(m:Mandate,now:number,startedAt:number){
+  const {profile,version}=current(m);
+  if(m.domain!=="investment" || m.status!=="active" || !profile.market || profile.until && profile.until<=now)return;
+  const open=unfinished(m);
+  if(open.some(w=>w.stage==="repair" || w.state==="ready" || w.state==="running" ||
+    w.native && ["running","accepted"].includes(w.native.status)))return;
+  const last=m.views.findLast(v=>v.revision===version && !v.withdrawn && !v.scenario);
+  const failed=open.findLast(w=>!w.stage && !w.observationOnly && w.state==="blocked" && !w.event.startsWith("attention:") &&
+    m.receipts.some(r=>r.work===w.id && r.status==="blocked" && r.at>=startedAt));
+  const stale=m.scan?.error && m.scan.at && (m.scan.at>=startedAt || (m.scan.retryAfter??0)-300_000>=startedAt) &&
+    now-m.scan.at>=Math.max(900,profile.market.interval*2)*1000;
+  if(!failed && !stale || !failed && last?.next.kind==="none")return;
+  const ref=failed && m.receipts.findLast(r=>r.work===failed.id && r.status==="blocked");
+  if(failed && (!ref || now-ref.at<60_000 || /额度|退避|熔断中|503|quota|rate.limit/i.test(failed.problem??"")))return;
+  const key=["attention",version,failed?.question??ref?.id??"scan",failed?.topicVersion??(failed?0:m.scan!.at)].join(":");
+  if(m.work.some(w=>w.event===key))return;
+  const work=enqueue(m,key,"检查本委托停滞的原因，核实当前证据、可用能力和待办，独立决定补查、请示或暂缓。不得重发旧动作。",
+    {trigger:"attention",observationOnly:true,original:last?.id,anchors:failed?.question?[failed.question]:undefined});
+  receipt(m,work,{kind:"event",action:"原问题停滞",status:"attention",ref:ref?.id??last?.id});
+  return work;
+}
+
 // A newly settled observation may merit one independent look at an unattended hypothesis. No timer,
 // no historical backfill and no repeated wake for a second observation of the same version.
 export function reviewOpportunity(m:Mandate,firstNew:number,now:number){

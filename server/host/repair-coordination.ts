@@ -13,6 +13,8 @@ export type HostRecovery={
 export type HostIssues={
   id:"repairs";domain:"host";owner:number;recent:HostIncident[];work:Work[];receipts:Mandate["receipts"];
   publicationsFrom?:number;
+  revisionCursor?:number;
+  feeds?:Record<string,import("./publication-recovery.ts").Coverage>;
 };
 export const faultKey=(owner:number,fault:string,agent:string)=>JSON.stringify(
   [owner,"openmausbot.service","workflow",fault,["tool_server","bot_memory"].includes(fault)?agent:undefined]);

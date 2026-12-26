@@ -6,7 +6,7 @@ import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts"
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
-import { appliedFeedback, authoredDecision, priorCounterexample, reviewOpportunity } from "./continuity.ts";
+import { appliedFeedback, authoredDecision, priorCounterexample, reviewOpportunity, attendStall } from "./continuity.ts";
 import { cancelActive, current, enqueue, id, latest, question, receipt, topicFocus, type Ledger } from "./ledger.ts";
 import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
@@ -21,6 +21,7 @@ import { signalWindow } from "./outcome.ts";
 import { observationService } from "./observation.ts";
 
 export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repairs,breaker:InferenceBreaker=createInferenceBreaker()) {
+  const startedAt=Date.now();
   breaker.restore(ledger.all().flatMap(m=>m.receipts));
   const active=new Set<string>(),checking=new Set<string>();
   const checkWakes=marketWakes(ledger,host);
@@ -400,6 +401,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     const firstNew=m.questions.length;
     await observations.scan(m,now);
     if(m.questions.length>firstNew && !host.settingsError?.() && reviewOpportunity(m,firstNew,now))ledger.save(m);
+    if(!host.settingsError?.() && !breaker.deferUntil(effectiveSelection(m)) && attendStall(m,now,startedAt))ledger.save(m);
     // 推理期间保留信号游标检查。工作仍由同一 pump 串行提交。
     void pump(m).catch(()=>console.warn("Mandate work failed",m.id));
   }

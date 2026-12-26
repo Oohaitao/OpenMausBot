@@ -1,4 +1,4 @@
-import {reviewWork} from "./work-review.ts";
+import {reviewWork,businessOrigin,reflectBusiness} from "./work-review.ts";
 import {jsonPayload} from "../memory-capture.ts";
 import {isEnglishMemory} from "../memory-language.ts";
 import {soulSystemPrompt} from "../bot-folder.ts";
@@ -720,9 +720,16 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     return !!evidence && !evidence.corrections.some(c=>c.effect!=="same" && c.at*1000>=evidence.at) &&
       (!application || evidence.review?.application?.source===application);
   };
-  const reflect=async(bot:string,now:number,ask:(prompt:string)=>Promise<string|null>)=>{
-    if(host.experiences && host.available() && client.writable)
-      await reviewWork(list(),ledger,host.experiences,bot,now,ask);
+  const reviewBooks=()=>{
+    const user=owner();
+    return user?[...list(),ledger.hostIssues(user)]:list();
   };
-  return {route,incoming,repair,openWork,consumption,originalRequest,decision,reflect,start(){syncSignalList(); runtime.start();},stop:runtime.stop};
+  const business=(bot:string,source:string)=>businessOrigin(reviewBooks(),ledger,bot,source);
+  const reflect=async(bot:string,now:number,ask:(prompt:string)=>Promise<string|null>)=>{
+    if(host.experiences && host.available() && client.writable){
+      if(await reflectBusiness(reviewBooks(),ledger,host.experiences,bot,now,ask))return;
+      await reviewWork(list(),ledger,host.experiences,bot,now,ask);
+    }
+  };
+  return {route,incoming,repair,openWork,consumption,originalRequest,decision,business,reflect,start(){syncSignalList(); runtime.start();},stop:runtime.stop};
 }

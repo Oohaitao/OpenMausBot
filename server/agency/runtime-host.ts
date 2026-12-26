@@ -96,13 +96,17 @@ export function investmentRuntime(deps:Runtime) {
           ...(run.error?{error:{type:"step_failed" as const,step,message:run.error}}:{})});
     },
     newsLead:deps.newsLead,
-    async newsReceipts(owner) {
+    async newsReceipts(owner,after) {
       const agent=deps.newsLead?.();
       if(!agent || !store.bot(agent) || deps.held(agent))return;
-      const response=await requestQuantEngine(process.env,"/news/publication-health",{},owner);
+      const response=await requestQuantEngine(process.env,"/news/publication-health",after==null?{}:{after:String(after)},owner);
       if(response.status!==200)return;
-      const {jobs,as_of}=response.body as Omit<import("../host/publication-recovery.ts").NewsReadings,"agent">;
-      if(Array.isArray(jobs) && Math.abs(Date.now()-as_of*1000)<120_000)return {agent,jobs,as_of};
+      const {jobs,as_of,coverage,revisions}=response.body as Omit<import("../host/publication-recovery.ts").NewsReadings,"agent">;
+      if(Array.isArray(jobs) && Math.abs(Date.now()-as_of*1000)<120_000)return {agent,jobs,as_of,coverage,
+        revisions:revisions?.map(r=>{
+          const authors=r.thread && r.task?store.bots.filter(b=>store.taskByThread(b.id,r.thread!)?.professionalTask?.taskId===r.task):[];
+          return {...r,author:authors.length===1?authors[0].id:undefined};
+        })};
     },
     repairHost:()=>deps.telegram()?.repairHost,
     available:deps.available,

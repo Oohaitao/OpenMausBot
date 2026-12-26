@@ -13,7 +13,7 @@ from services.trading_risk_policy import RiskLimits, runtime_policy
 from .authorization import binding, client_for
 from .facts import _group, account_limits, capital, products
 from .live_ledger import Journal, business_day, client_id, database
-from .risk import assess
+from .risk import assess, executable_contract, protected_stop, remaining_positions
 
 # Single Home API process. The transaction also rejects an in-flight intent after a restart.
 _locks = {}
@@ -37,18 +37,6 @@ def dec(value):
     require(n.is_finite(), "NUMERIC_EVIDENCE_INVALID")
     return n
 
-
-def protected_stop(position, orders):
-    qty = dec(position["quantity"])
-    side = "SELL" if qty > 0 else "BUY"
-    mark = dec(position["mark_price"])
-    stops = [o for o in orders if o["venue_symbol"] == position["venue_symbol"] and o["side"] == side
-             and o["order_type"] in ("STOP", "STOP_MARKET") and (o["reduce_only"] or o["close_position"])
-             and o.get("trigger_price") and (mark-dec(o["trigger_price"]))*qty > 0]
-    if not stops or (not any(o["close_position"] for o in stops)
-                     and sum(dec(o["quantity"] or 0) for o in stops) < abs(qty)):
-        return None
-    return (min if qty > 0 else max)(dec(o["trigger_price"]) for o in stops)
 
 
 def venue_terms(client, symbol):
@@ -79,8 +67,7 @@ def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=N
         item = assets[row["product"]]
         product = item["product"]
         symbol = product["symbol"]
-        require(product["venue"] == "binance" and product["kind"] == "PERPETUAL"
-                and product["settlement"] == "USDT" and dec(product["multiplier"]) == 1, "UNSUPPORTED_CONTRACT")
+        require(executable_contract(product), "UNSUPPORTED_CONTRACT")
         require(symbol not in targeted, "DUPLICATE_SYMBOL")
         targeted.add(symbol)
         previous = dec(row["actual_quantity"])
@@ -160,14 +147,8 @@ def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=N
             require(not old_stop or (stop-old_stop)*target > 0, "STOP_MAY_ONLY_TIGHTEN")
             plans.append(dict(client=client_id(*j.key, work, len(plans)), symbol=symbol, protection_only=True,
                               reduce=True, before=str(previous), stop=str(stop), amount="0", reference=str(price)))
-    remaining = []
-    for symbol, position in held.items():
-        if symbol in targeted:
-            continue
-        stop = protected_stop(position, account["orders"])
-        require(stop and symbol.endswith("USDT"), "OTHER_EXPOSURE_UNCONFIRMED")
-        remaining.append(dict(symbol=symbol, quantity=position["quantity"], reference_price=position["mark_price"],
-                              stop_loss=stop))
+    remaining, gaps = remaining_positions(account, targeted, {"USDT": usdt_usd}, strict=True)
+    require(not gaps, "OTHER_EXPOSURE_UNCONFIRMED")
     require(plans and reservations, "NO_ADJUSTMENT")
     require(cash >= sum(r["margin"] for r in reservations)+costs, "CASH_AFTER_COSTS")
     spot = {}

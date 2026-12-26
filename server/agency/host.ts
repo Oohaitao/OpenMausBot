@@ -24,7 +24,7 @@ export interface Host {
     Promise<{ok:boolean;summary:string;reading:object}>;
   checkMemory?(m:import("../../shared/agency.ts").Mandate):Promise<{ok:boolean;summary:string;reading:object}>;
   newsLead?():string|undefined;
-  newsReceipts?(owner:number):Promise<import("../host/publication-recovery.ts").NewsReadings | undefined>;
+  newsReceipts?(owner:number,after?:number):Promise<import("../host/publication-recovery.ts").NewsReadings | undefined>;
   hostRecovery?:import("../host/repair-coordination.ts").HostRecovery;
   repairHost?(): import("./repair.ts").RepairHost | undefined;
   recordSkill?(run:{agent:string;work:string;name:string;hash:string;input:string;start:number;error?:string}):void;

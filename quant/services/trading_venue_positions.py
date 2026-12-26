@@ -70,21 +70,21 @@ def _position(source, identifier, symbol, quantity, entry, mark, pnl, liquidatio
             'liquidation_price': liquidation, 'leverage': leverage, 'observed_at': observed_at}
 
 
-def _binance_reader(wallet, *, synchronize=False):
+def _binance_reader(wallet, *, synchronize=False, timeout=REQUEST_TIMEOUT):
     cipher = existing_cipher()
     key = cipher.decrypt(wallet['api_key_encrypted'].encode()).decode()
     secret = cipher.decrypt(wallet['secret_key_encrypted'].encode())
     offset = 0
     if synchronize:
         started = time.time_ns() // 1_000_000
-        reply = _payload(requests.get(BINANCE_TIME_URL, timeout=REQUEST_TIMEOUT, allow_redirects=False))
+        reply = _payload(requests.get(BINANCE_TIME_URL, timeout=timeout, allow_redirects=False))
         offset = int(reply['serverTime']) - (started + time.time_ns() // 1_000_000) // 2
 
     def get(url, **parameters):
         query = urlencode({**parameters, 'timestamp': time.time_ns() // 1_000_000 + offset, 'recvWindow': 5000})
         signature = hmac.digest(secret, query.encode(), 'sha256').hex()
         return _payload(requests.get(url, params=query + '&signature=' + signature,
-                                    headers={'X-MBX-APIKEY': key}, timeout=REQUEST_TIMEOUT, allow_redirects=False))
+                                    headers={'X-MBX-APIKEY': key}, timeout=timeout, allow_redirects=False))
 
     return get
 

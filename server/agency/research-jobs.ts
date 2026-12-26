@@ -67,7 +67,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
   async function assess(m:Mandate,w:Work,targets:Holding[],expiresAt?:number, refreshed?:string) {
     const parent=w.parent?m.work.find(a=>a.id===w.parent)!:w;
     const key=refreshed??riskInput(parent,targets);
-    const settings={...funds(m,parent),targets,assessment_scope:parent.assessmentScope??current(m).profile.assessmentScope??"ACCOUNT",
+    const settings={...funds(m,parent),targets,current_exposure:!parent.revisit && !parent.scenario,assessment_scope:parent.assessmentScope??current(m).profile.assessmentScope??"ACCOUNT",
       expires_at:expiresAt && Math.floor(expiresAt/1000)};
     // 账户边界和授权可随时变更。保留历史回执，每次正式判断按现值核算。
     if(!refreshed && key!==parent.snapshot)receipt(m,w,{kind:"tool",action:"合并同一时点的目标证据",status:"read",result:key});
@@ -83,7 +83,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     if(!parent.snapshot)throw new Error("研究需要已冻结的投资输入");
     const readyJobs=jobs.map(job=>{
       const stage:Work["stage"]=job.kind==="study"?"research":job.kind;
-      if(job.kind==="memory_read" && !parent.recall?.candidates?.some(c=>c.ref===job.ref) &&
+      if(job.kind==="memory_read" && !parent.recall?.hints?.some(h=>h.ref===job.ref) && !parent.recall?.candidates?.some(c=>c.ref===job.ref) &&
         !parent.recall?.items.some(i=>i.ref===job.ref && i.external?.kind==="document" && !i.invalid))
         throw new AnswerIssue("reference","请使用本工作记忆目录或原文的编号",[job.ref]);
       const task=job.kind==="memory_search"?"补查记忆 "+job.query:job.kind==="memory_read"?"读取共享原文":
@@ -92,7 +92,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
         job.kind==="discover"?"查找线索 "+job.query:job.kind==="intelligence"?"查询公开情报 "+job.query:"测算组合影响";
       const refs="refs" in job?job.refs:[];
       checkRefs(refs,new Set(Object.keys(shown)));
-      let source=job.kind!=="intelligence" && "source" in job && job.source?m.work.find(a=>a.parent===parent.id && a.id===job.source &&
+      let source=job.kind!=="intelligence" && "source" in job && job.source?job.source==="wake.window"?parent.wakeEvidence:m.work.find(a=>a.parent===parent.id && a.id===job.source &&
         a.stage==="evidence" && a.state==="done")?.artifact:parent.snapshot;
       if(!source)throw new AnswerIssue("reference","请使用已交付的补查工作编号");
       if("sourceMode" in job && job.sourceMode==="later"){
@@ -275,10 +275,10 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     const scope=ledger.read<Observation>(w.snapshot!);
     if(!scope.scope.include.includes("news"))throw new Error("委托未选择新闻来源");
     const prior=m.work.filter(a=>a.stage==="intelligence" && a.artifact && a.state==="done");
-    const page=job.source?prior.find(a=>a.parent===parent.id && a.id===job.source && a.inputs?.query===job.query):undefined;
+    const page=job.source?prior.find(a=>a.parent===parent.id && a.id===job.source && a.inputs?.query===job.query && !!a.inputs?.official===!!job.official):undefined;
     if(job.source && !page)throw new Error("原情报批次未找到，不能用当前资料翻旧页");
     const cutoff=page?ledger.read<Intelligence>(page.artifact!).as_of:parent.revisit?scope.as_of:undefined;
-    const report=await tool<Intelligence>(m,w,"intelligence",{query:job.query,offset:job.offset,as_of:cutoff});
+    const report=await tool<Intelligence>(m,w,"intelligence",{query:job.query,official:job.official,offset:job.offset,as_of:cutoff});
     const affected:NonNullable<Intelligence["affected"]>=[];
     // Compare only versions actually seen by this mandate. A restarted RSS
     // reader may have forgotten earlier sightings; the immutable ledger has not.

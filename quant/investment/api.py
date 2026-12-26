@@ -85,6 +85,7 @@ class Evidence(BaseModel):
     as_of: int = Field(gt=0)
     products: list[str] = Field(min_length=1)
     purpose: str = Field(min_length=1)
+    frozen_only: bool = False
     factorHistory: str | None = None
     interval: Interval | None = None
     lookback: int | None = Field(default=None, ge=1, le=2000)
@@ -92,7 +93,7 @@ class Evidence(BaseModel):
 
 
 class MetricRule(BaseModel, extra="forbid"):
-    metric: Literal["return_pct", "range_pct", "volume_ratio", "distance_sma_pct", "volatility_pct", "close",
+    metric: Literal["return_pct", "range_pct", "volume_ratio", "taker_buy_ratio", "distance_sma_pct", "volatility_pct", "close",
                     "funding_pct", "oi_change_pct"]
     window: int = Field(ge=1, le=2000)
     operator: Literal["gt", "gte", "lt", "lte"]
@@ -102,6 +103,8 @@ class MetricRule(BaseModel, extra="forbid"):
     def check_window(self):
         if self.metric in ("close", "funding_pct") and self.window != 1:
             raise ValueError("POINT_METRIC_REQUIRES_ONE_BAR")
+        if self.metric == "taker_buy_ratio" and not 0 <= self.threshold <= 1:
+            raise ValueError("TAKER_RATIO_REQUIRES_FRACTION")
         if self.metric == "volatility_pct" and self.window < 2:
             raise ValueError("VOLATILITY_REQUIRES_TWO_RETURNS")
         return self
@@ -199,6 +202,7 @@ class Target(BaseModel):
 
 class Assessment(BaseModel):
     snapshot: dict
+    current_exposure: bool = False
     assessment_scope: Literal['ACCOUNT', 'BINANCE_UM'] = 'ACCOUNT'
     reserve: float = Field(default=0, ge=0, le=1)
     reserve_usd: float = Field(default=0, ge=0)
@@ -352,7 +356,8 @@ def feasibility(x_quant_user_id: Owner, request: Assessment):
     if not request.snapshot.get("portfolio") or request.snapshot.get("origin"):
         raise HTTPException(422, "EVIDENCE_HAS_NO_ACCOUNT")
     try:
-        snapshot_now, grant = current_risk(x_quant_user_id, request.snapshot)
+        snapshot_now, grant = current_risk(x_quant_user_id, request.snapshot, check_cross_market=bool(
+            request.current_exposure and request.targets and request.assessment_scope == "ACCOUNT"))
         result = assess(snapshot_now, request)
         result["accountGrant"] = {k: grant[k] for k in ("enabled", "revision", "updated", "supported")}
         if grant["enabled"] and grant["supported"]:

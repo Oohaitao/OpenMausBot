@@ -65,6 +65,7 @@ export async function executeProposal(m:Mandate,w:Work,v:Report,obs:Observation,
     v.execution={status:"OBSERVATION",reason:mode.eligible?"GRANT_CHANGED":mode.reason,orders:[]};
     return;
   }
+  if(risk.warnings?.includes("OBSERVATION_ONLY_CONTRACT"))return refuse("UNSUPPORTED_CONTRACT");
   if(risk.conflicts?.length || risk.missing?.some(code=>!["CAPITAL_STALE","FX_MISSING_OR_STALE","PRICE_MISSING_OR_STALE"].includes(code)))
     return refuse(issue!);
   const started=obs.fetched_at*1000;

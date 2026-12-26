@@ -53,6 +53,13 @@ def _indicator(metric, rows):
             return None
         low = min(row["l"] for row in rows)
         return 100 * (max(row["h"] for row in rows) - low) / low
+    if metric == "taker_buy_ratio":
+        buys = [row.get("taker_buy_volume") for row in rows]
+        sells = [row.get("taker_sell_volume") for row in rows]
+        if any(x is None or not isfinite(x) or x < 0 for x in buys + sells):
+            return None
+        total = sum(buys) + sum(sells)
+        return sum(buys) / total if total > 0 else None
     if metric == "volume_ratio":
         if any(row.get("v") is None or row["v"] < 0 for row in rows):
             return None
@@ -80,6 +87,15 @@ def observe_rule(rows, rule, period, cutoff):
     if not _continuous(rows, period, cutoff):
         return None
     available = max(row["available_at"] for row in rows)
+    if rule and rule.metric == "taker_buy_ratio":
+        source = rows[-1].get("source")
+        if not source or any(r.get("source") != source or r.get("sources") != [source] for r in rows):
+            return None
+        for row in rows:
+            seen = row.get("flow_available_at")
+            if seen is None or not row["close_at"] <= seen <= cutoff:
+                return None
+            available = max(available, seen)
     if rule and rule.metric in DERIVATIVE_METRICS:
         for bar in rows:
             observation = bar.get("derivatives")
@@ -96,6 +112,10 @@ def observe_rule(rows, rule, period, cutoff):
 
 
 def observe_conditions(rows, rules, period, cutoff):
+    if any(r and r.metric == "taker_buy_ratio" for r in rules):
+        source = rows[-1].get("source") if rows else None
+        if not source or any(r.get("source") != source or r.get("sources") != [source] for r in rows):
+            return None
     values = [observe_rule(rows[-rule_bars(rule):], rule, period, cutoff) for rule in rules]
     if not all(values):
         return None
@@ -195,6 +215,12 @@ def study(snapshot, request):
     period = snapshot["scope"]["interval"]
     bars = with_metrics(item["data"], period)
     fee, slip = (snapshot["scope"].get(k) for k in ("feeBps", "slippageBps"))
+    basis = item.get("study_costs")
+    if basis and 0 < basis["as_of"] <= snapshot["as_of"]:
+        fee = fee if fee is not None else basis["feeBps"]
+        slip = slip if slip is not None else basis["slippageBps"]
+    else:
+        basis = None
     costs = 2 * (fee + slip) / 10000 if None not in (fee, slip) else None
     # Split BEFORE computing transformations. Never carry lookback across the split.
     split = len(bars) * 7 // 10
@@ -267,12 +293,12 @@ def study(snapshot, request):
         training={**series_stats(train, costs), **train_info},
         holdout={**series_stats(holdout, costs), **holdout_info},
         holdout_ranges=[[x["start"], x["end"]] for x in holdout],
-        fee_bps_per_side=fee, slippage_bps_per_side=slip, cost_roundtrip=costs,
+        fee_bps_per_side=fee, slippage_bps_per_side=slip, cost_roundtrip=costs, cost_evidence=basis,
         unknowns=missing, diagnostic="IID_ONLY", out_of_time=False,
         independent_validation=False, realized_profit=None)
     if request.method == "experiment":
         rule = request.experiment
-        unit = {"close": item["product"]["currency"], "volume_ratio": "ratio"}.get(rule.metric, "percent")
+        unit = {"close": item["product"]["currency"], "volume_ratio": "ratio", "taker_buy_ratio": "ratio"}.get(rule.metric, "percent")
         result.update(method_version="condition/1", experiment=rule.model_dump(by_alias=True))
         result["design"].update(metric_unit=unit, overlap_scope="SIGNAL_TO_EXIT_WITHIN_GROUP",
                                 comparison="UNMATCHED_SAME_DIRECTION_AND_HORIZON_GROUPS_MAY_OVERLAP",

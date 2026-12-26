@@ -1,15 +1,83 @@
 import type {RepairChange} from "../../shared/telegram.ts";
+import {investigate,handBack} from "./publication-review.ts";
+import {recordRevisions,type PublicationChange} from "../agency/publication-links.ts";
 import {id,receipt,type Ledger} from "../agency/ledger.ts";
 import {macroConsumption} from "../agency/continuity.ts";
 import type {HostIssues} from "./repair-coordination.ts";
 
 type Job={id:string;labels:boolean;state:string;verified:boolean;created_at?:string;applied?:boolean;finished_at:string;error_code?:string;digest_id?:string};
-export type NewsReadings={agent:string;as_of:number;jobs:Job[]};
+export type Coverage={feed:string;checked:number;eligible:number;missing:string[];absent:string[];
+  confirmed:Record<string,string>;repeated:Record<string,number>;downstream:string[];
+  fetched:Record<string,number>;last_change?:number};
+export type NewsReadings={agent:string;as_of:number;jobs:Job[];coverage?:Coverage[]|null;revisions?:PublicationChange[]};
+
+function inspectFeed(ledger:Ledger,book:HostIssues,reading:NewsReadings,row:Coverage){
+  const feeds=book.feeds??={};
+  const prior=feeds[row.feed];
+  if(!row.checked || row.checked>reading.as_of || prior && row.checked<=prior.checked || !row.eligible)return;
+  feeds[row.feed]=row;
+  if(!prior || prior.checked*1000<book.publicationsFrom!)return;
+  const previous=book.work.findLast(w=>w.inputs?.feed===row.feed &&
+    (w.repair??w.publicationCheck?.candidate)?.incident?.agent===reading.agent);
+  const c=previous?.repair??previous?.publicationCheck?.candidate;
+  const repeated=Object.keys(row.repeated).filter(k=>prior.confirmed[k] && row.repeated[k]>(prior.repeated[k]??0));
+  const missing=row.missing.filter(k=>prior.missing.includes(k)),absent=row.absent.filter(k=>prior.absent.includes(k));
+  const currentGaps=[...missing,...absent,...repeated];
+  if(previous && c){
+    const targets=(previous.inputs?.originals as string[] | undefined)??[];
+    const covered=targets.length>0 && targets.every(k=>row.confirmed[k]);
+    if(c.status==="restored" && c.followup?.state!=="completed"){
+      const after=previous.finished??Infinity;
+      const fresh=row.downstream.filter(k=>row.confirmed[k] && row.fetched[k]*1000>after && !targets.includes(k));
+      const stable=targets.every(k=>prior.confirmed[k] && (row.repeated[k]??0)<=(prior.repeated[k]??0));
+      if(covered && stable && fresh.length && prior.checked*1000>after && !row.missing.length &&
+          !row.absent.length && !repeated.length && fresh.every(k=>!row.repeated[k])){
+        const proof={feed:row.feed,originals:targets.map(k=>[k,row.confirmed[k]]),
+          downstream:fresh.map(k=>[k,row.confirmed[k],row.fetched[k]]),mirror:"no new duplicates in successive polls"};
+        if(c.followup && previous.publicationCheck?.proof!==ledger.artifact(proof)){
+          c.followup={state:"pending",delivery:"received"};
+          handBack(ledger,book,previous,proof);
+        }
+      }
+      return;
+    }
+    if(["pending","deferred","approved","running","unknown"].includes(c.status)){
+      if(c.status==="pending" && previous.publicationCheck?.phase==="closed" && !previous.repair){
+        c.status="expired";
+        return;
+      }
+      if(covered && previous.inputs?.fault!=="duplicate" && !c.task && !currentGaps.length){
+        c.status="expired";previous.state="done";previous.finished=Date.now();
+        if(previous.publicationCheck)previous.publicationCheck.phase="closed";
+        receipt(book,previous,{kind:"event",action:"原件与镜像已恢复，停止未执行变更",status:"expired",result:ledger.artifact(row)});
+      }
+      return;
+    }
+    if(currentGaps.some(k=>targets.includes(k)) || prior.checked*1000<=(previous.finished??c.incident!.last))return;
+  }
+  if(!currentGaps.length)return;
+  const fault=missing.length?"missing":absent.length?"mirror":"duplicate";
+  const problem={missing:"同源连续两批有合格原稿未入库",mirror:"同源连续两批原稿已入库但缺镜像",
+    duplicate:"同一原稿的同一镜像版本新增重复记录"}[fault];
+  const workId=id(),at=row.checked*1000;
+  const change:RepairChange={id:workId,problem,status:"pending",service:"openmausbot-quant-worker@news.service",
+    check:{source:"workflow",field:"collection"},refs:[...new Set(currentGaps)],
+    scope:"仅核对并修复原采集进程的读取、入库与镜像逻辑，不改库表、历史数据、配置或策略。",
+    impact:"原稿与下游可能不一致",interruption:"如需重启，仅限新闻采集进程",
+    incident:{agent:reading.agent,key:JSON.stringify([book.owner,reading.agent,row.feed,fault]),first:prior.checked*1000,last:at,count:2}};
+  const pick=(r:Coverage)=>({checked:r.checked,eligible:r.eligible,
+    evidence:change.refs.map(key=>({key,missing:r.missing.includes(key),absent:r.absent.includes(key),
+      article:r.confirmed[key],repeated:r.repeated[key]??0}))});
+  investigate(ledger,book,{id:workId,at,state:"waiting",revision:1,stage:"repair",task:problem,
+    event:"collection:"+row.feed+":"+at,inputs:{publication:"collection",feed:row.feed,fault,originals:[...change.refs]}},
+    change,{feed:row.feed,previous:pick(prior),current:pick(row)});
+}
+
 const binding=new Set(["QUANT_PROFESSIONAL_BINDING_MISMATCH","QUANT_PROFESSIONAL_SELECTION_MISMATCH",
   "QUANT_PROFESSIONAL_SCOPE_MISMATCH","PROFESSIONAL_ROUTED_MODEL_MISMATCH"]);
 const invalid=new Set(["PROFESSIONAL_SCHEMA_MISMATCH","PROFESSIONAL_INVALID_JSON","PROFESSIONAL_INVALID_RESULT",
   "NEWS_CLASSIFICATION_REFERENCE_INVALID","NEWS_CLASSIFICATION_REFERENCE_DUPLICATE",
-  "MACRO_SOURCE_REFERENCE_INVALID","MACRO_EVENT_EVIDENCE_INVALID","MACRO_OUTPUT_INVALID"]);
+  "MACRO_SOURCE_REFERENCE_INVALID","MACRO_EVENT_EVIDENCE_INVALID","MACRO_REVISION_EVIDENCE_INVALID","MACRO_OUTPUT_INVALID"]);
 function reason(job:Job){
   if(job.state==="COMPLETED")return job.verified?undefined:"unconfirmed";
   if(job.state!=="FAILED")return;
@@ -22,9 +90,13 @@ function reason(job:Job){
 export function observePublications(ledger:Ledger,book:HostIssues,reading:NewsReadings) {
   if(!book.publicationsFrom){
     book.publicationsFrom=reading.as_of*1000;
-    ledger.save(book);
+    book.revisionCursor=reading.as_of;
+    for(const row of reading.coverage??[])inspectFeed(ledger,book,reading,row);
     return;
   }
+  recordRevisions(ledger,book,reading.revisions??[],reading.as_of);
+  for(const row of reading.coverage??[])inspectFeed(ledger,book,reading,row);
+  ledger.save(book);
   // A report may reach the portfolio after later publications have left the two-row health sample.
   for(const work of book.work){
     const followup=work.repair?.followup;
@@ -33,6 +105,7 @@ export function observePublications(ledger:Ledger,book:HostIssues,reading:NewsRe
     const seen=macroConsumption(ledger.all(),book.owner,followup.digest);
     if(!seen.received)continue;
     followup.delivery="received";
+    if(followup.state==="pending")handBack(ledger,book,work,{digest:followup.digest,seen});
     receipt(book,work,{kind:"event",action:"投资侧已收到原报告",status:"received",ref:followup.digest,
       result:ledger.artifact(seen)});
     ledger.save(book);
@@ -42,17 +115,20 @@ export function observePublications(ledger:Ledger,book:HostIssues,reading:NewsRe
     if(!latest || !Number.isFinite(Date.parse(latest.finished_at)))continue;
     const kind=labels?"classification":"digest", name=labels?"新闻分类":"宏观报告";
     const at=Date.parse(latest.finished_at),fault=reason(latest);
-    const previous=book.work.findLast(w=>w.inputs?.publication===kind && w.repair?.incident?.agent===reading.agent);
-    const change=previous?.repair;
+    const previous=book.work.findLast(w=>w.inputs?.publication===kind &&
+      (w.repair??w.publicationCheck?.candidate)?.incident?.agent===reading.agent);
+    const change=previous?.repair??previous?.publicationCheck?.candidate;
     if(change && previous){
       const newer=at>change.incident!.last;
       const success=latest.state==="COMPLETED" && latest.verified &&
         (labels?latest.applied===true:!!latest.digest_id);
-      if(change.status==="restored" && change.followup?.state!=="completed"){
+      if(change.status==="restored" && change.followup?.state!=="completed" && !change.followup?.digest){
         const created=Date.parse(latest.created_at??"");
         if(newer && success && created>(previous.finished??0) && at>=created){
           const seen=latest.digest_id && macroConsumption(ledger.all(),book.owner,latest.digest_id);
-          change.followup={state:"completed",digest:latest.digest_id,delivery:labels?"not_requested":seen && seen.received?"received":"published"};
+          if(previous.publicationCheck?.phase==="verify" || change.followup?.view===latest.id)continue;
+          change.followup={state:"pending",view:latest.id,digest:latest.digest_id,delivery:labels?"not_requested":seen && seen.received?"received":"published"};
+          if(labels || seen && seen.received)handBack(ledger,book,previous,{job:latest,seen});
           receipt(book,previous,{kind:"event",action:name+"已取得新业务回执",status:"completed",ref:latest.id,
             result:ledger.artifact({digest:latest.digest_id,finished:at,seen})});
           ledger.save(book);
@@ -62,6 +138,7 @@ export function observePublications(ledger:Ledger,book:HostIssues,reading:NewsRe
         if(success && !change.task){
           change.status="expired";change.issue="已出现新的业务成功回执，停止未执行的变更";
           previous.state="done";previous.finished=Date.now();
+          if(previous.publicationCheck)previous.publicationCheck.phase="closed";
           receipt(book,previous,{kind:"event",action:change.issue,status:"expired",ref:latest.id});
           ledger.save(book);
         }else if(fault){
@@ -89,8 +166,8 @@ export function observePublications(ledger:Ledger,book:HostIssues,reading:NewsRe
       impact:name+"未取得可信结果，保留前一版原件",interruption:"可能重启对应组件，不补发原任务或更改模型",
       incident:{agent:reading.agent,key:JSON.stringify([book.owner,reading.agent,kind,fault]),first,last:at,count:2}};
     const work={id:workId,at,state:"waiting" as const,revision:1,stage:"repair" as const,task:problem,
-      event:"publication:"+latest.id,repair,inputs:{publication:kind}};
-    book.work.push(work);
+      event:"publication:"+latest.id,inputs:{publication:kind}};
+    investigate(ledger,book,work,repair,{fault,jobs:observed});
     for(const job of observed)receipt(book,work,{kind:"event",action:problem,status:"host_fault",ref:job.id,
       result:ledger.artifact({id:job.id,fault:reason(job),finished:job.finished_at})});
     ledger.save(book);

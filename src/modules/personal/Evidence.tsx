@@ -106,10 +106,11 @@ export function evidenceName(m:Mandate,ref:string) {
 }
 
 const metricNames:Record<string,string>={
-  funding_pct:"资金费率",oi_change_pct:"未平仓量变化",return_pct:"涨跌幅",range_pct:"振幅",volume_ratio:"量比",distance_sma_pct:"偏离均线幅度",volatility_pct:"波动率",close:"收盘价",
+  funding_pct:"资金费率",oi_change_pct:"未平仓量变化",return_pct:"涨跌幅",range_pct:"振幅",volume_ratio:"量比",taker_buy_ratio:"主动买入占比",distance_sma_pct:"偏离均线幅度",volatility_pct:"波动率",close:"收盘价",
 };
 const operators:Record<string,string>={gt:">",gte:"≥",lt:"<",lte:"≤"};
 function metricValue(metric:string,n:number) {
+  if(metric==="taker_buy_ratio")return Number((100*n).toFixed(4))+"%";
   return String(n)+(metric.endsWith("_pct")?"%":metric==="volume_ratio"?" 倍":"");
 }
 export function triggerDetail(c:Condition,interval?:number) {
@@ -450,6 +451,8 @@ const riskReason:Record<string,string>={
   LOSS_BOUND_OR_EXIT_MISSING:"没有给出可核对的止损、风险上限或退出条件。",STOP_DIRECTION_OR_DISTANCE_INVALID:"止损方向或距离不符合约束。",AI_OR_ACCOUNT_LOSS_LIMIT:"预估止损损失超过上限。",
   NO_SUPPORTED_READ_CONNECTION:"该资金池尚无可核实的实账户读数。",CAPITAL_MISSING:"缺少账户资金，不能据此估算可用额度。",
   CAPITAL_STALE:"余额已过有效期，无法确认当前可用资金。",COSTS_INCOMPLETE:"手续费或滑点未核实，本次未计入调仓成本。",SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED:"现货和币本位敞口未核对，不能认定整个组合的风险。",
+  OBSERVATION_ONLY_CONTRACT:"该合约仅支持观察估算，不能执行。",CROSS_MARKET_UNVERIFIED:"跨市场敞口未核实，当前估算仅覆盖已知持仓。",
+  OTHER_EXPOSURE_UNCONFIRMED:"其他持仓的计价、保护或汇率无法确认。",
   PENDING_ORDERS_NEED_RECONCILIATION:"挂单尚未对账，仅按已成交持仓估算。",POSITION_PROTECTION_UNVERIFIED:"现有仓位的保护情况还未核实。",
   CASH_RESERVE_DEFICIT:"当前可用资金不足以覆盖现金预留。",CASH_RESERVE_CONFLICT:"拟议目标将占用已预留的资金。",
   CAPITAL_UNAVAILABLE:"未取得可用的资金回执。",EQUITY_UNAVAILABLE:"账户净值尚未确认。",

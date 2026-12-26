@@ -11,12 +11,13 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from pydantic import BaseModel, Field
 
 from services.evidence_hash import digest
-from services.news.rss_adapter import RSSAdapter
+from services.news.rss_adapter import OFFICIAL_RELEASES, RSSAdapter
 from services.news_collection import _configuration
 
 
 class Intelligence(BaseModel):
     query: str = Field(max_length=250)
+    official: bool = False
     offset: int = Field(default=0, ge=0)
     as_of: int | None = Field(default=None, gt=0)
 
@@ -42,6 +43,10 @@ def _canonical(link):
 def _fetch(url):
     # 只向已配置的公开源请求，查询词、持仓和资金池均留在本机。
     items = RSSAdapter().fetch([], {"url": url})
+    # Do not label a third-party target embedded in an official feed as first-party.
+    if url in OFFICIAL_RELEASES:
+        host = urlsplit(url).hostname.removeprefix("www.")
+        items = [item for item in items if (urlsplit(item.source_url).hostname or "").lower().removeprefix("www.") == host]
     return urlsplit(url).hostname, items, ceil(time())
 
 
@@ -99,7 +104,7 @@ def _batch(feeds):
 
 def public_reports(request: Intelligence):
     enabled, configured, keywords, _ = _configuration()
-    feeds = tuple(dict.fromkeys(f["url"] for f in configured if f.get("enabled", True)
+    feeds = OFFICIAL_RELEASES if request.official else tuple(dict.fromkeys(f["url"] for f in configured if f.get("enabled", True)
                                 and f.get("adapter", "rss_generic") == "rss_generic" and _canonical(f.get("url", ""))))
     result = dict(query=request.query, as_of=request.as_of, offset=request.offset, items=[], sources=[],
                   total=0, next_offset=None, fetched_at=None)
@@ -115,7 +120,12 @@ def public_reports(request: Intelligence):
         return dict(result, id=None, gaps=["NO_OBSERVATION_AT_CUTOFF"])
 
     query = request.query.strip()
+    # Keywords are only applied to the local frozen response, never interpolated in a URL.
     terms = [query, *keywords.get(query.upper(), [])]
+    if request.official:
+        aliases = {"美联储": ["Federal Reserve", "FOMC"], "非农": ["Employment Situation", "payroll"],
+                   "通胀": ["Consumer Price Index", "CPI", "inflation"], "欧洲央行": ["ECB", "European Central Bank"]}
+        terms.extend(aliases.get(query, []))
     pattern = re.compile("|".join(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])"
                                   if t.isascii() else re.escape(t) for t in terms if t), re.I)
     rows = [r for r in batch["items"] if pattern.search(r["title"]+" "+r["summary"])]

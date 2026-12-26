@@ -46,7 +46,7 @@ export function sharedSources(ledger:Ledger,client:Client) {
     return {ref:id(),source:external.slug,remote:hit.id,at,text:hit.text,external,domain:"shared",layer:hit.memoryLayer??"MEDIUM_TERM"};
   }
   async function windowAt(slug:string,offset:number,until:number) {
-    const {page}=await client.page(slug,undefined,{offset,length:windowSize});
+    const {page}=await client.page(slug,undefined,{offset,length:windowSize},until);
     if(page.slug!==slug || page.type==="entity" || page.visibility==="private" || !page.revision ||
       !page.memoryLayer || !page.content.trim() || (page.byteStart??0)!==offset)throw new Error("原件未核实");
     const meta=page.updatedAt?page:await client.pageMetadata(slug);

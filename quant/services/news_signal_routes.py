@@ -19,7 +19,7 @@ from services.news.equity_corporate_actions import (
     save_corporate_action_collection,
 )
 from services.news.sec_edgar_adapter import SecEvidenceUnavailable, fetch_evidence, read_evidence, save_evidence
-from services.news_collection import write_engine, collection_health
+from services.news_collection import write_engine, collection_health, publication_coverage
 from services.news_factor_evidence import news_factor_asof
 from services.news_market_context import load_market_context
 from services.news_publication import CLASSIFIER_NAMESPACE, DigestRequest, NAMESPACE, queue_digest
@@ -448,7 +448,7 @@ def macro_jobs(x_quant_user_id: Identity, account_id: Account | None = None,
 
 
 @router.get('/news/publication-health')
-def publication_health(x_quant_user_id: Identity):
+def publication_health(x_quant_user_id: Identity, after: int | None = None):
     """Only persisted jobs of the active publisher, never chat text or task payloads."""
     now = int(time.time())
     with read_engine().connect() as connection:
@@ -478,7 +478,29 @@ def publication_health(x_quant_user_id: Identity):
             WHERE j.rank <= 2 ORDER BY j.rank
         """), {'owner': x_quant_user_id, 'now': now, 'prefix': NAMESPACE + '%',
                'classifier': CLASSIFIER_NAMESPACE + '%'}).mappings().all()
-    return {'jobs': [dict(row) for row in rows], 'as_of': now}
+        revisions = [] if after is None else connection.execute(text("""
+            SELECT id, available_at, facts, summary -> 'revision' AS revision, news_agent_run_id AS job,
+                   summary #>> '{provenance,professional,thread}' AS thread,
+                   summary #>> '{provenance,professional,task_id}' AS task
+            FROM macro_digest_versions WHERE owner_id=:owner AND available_at BETWEEN :after AND :now
+              AND summary -> 'revision' ->> 'original' IS NOT NULL
+            ORDER BY available_at, id
+        """), {'owner': x_quant_user_id, 'now': now, 'after': max(0, after)}).mappings().all()
+    try:
+        coverage = publication_coverage(x_quant_user_id)
+    except Exception:
+        # A mirror outage must not erase the independent job evidence.
+        coverage = None
+    changes = []
+    for row in revisions:
+        change = dict(row)
+        cited = set(change['revision']['source_ids'])
+        related = [dict(ref=str(f["id"]), source=f["source"], url=f["url"], published_at=f.get("published_at"),
+                        available_at=f["available_at"]) for f in change.pop('facts')
+                   if str(f["id"]) in cited and f["available_at"] <= row["available_at"]]
+        if cited and cited == {r['ref'] for r in related}:
+            changes.append(dict(change, related=related))
+    return {'jobs': [dict(row) for row in rows], 'as_of': now, 'coverage': coverage, 'revisions': changes}
 
 
 @router.get('/signals/catalog')

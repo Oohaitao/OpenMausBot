@@ -1,3 +1,4 @@
+import {z} from "zod";
 import {createHash} from "node:crypto";
 import {existsSync, mkdirSync, readFileSync} from "node:fs";
 import {join} from "node:path";
@@ -14,6 +15,15 @@ type Client=ReturnType<typeof createSharedMemory>;
 type Kind="correction"|"experience"|"revision"|"summary";
 type Validation={receipt:string; work:string; method:string; at:number; window:number[]; input:string};
 type Entry={
+  segment?:{id:string;version:number};
+  staged?:boolean;
+  reviewBatch?:{key:string;parts:string[];next?:number};
+  triage?:"keep"|"cold";
+  modelVersion?:number;
+  profileVersion?:number;
+  profileArchived?:boolean;
+  relation?:{entity:string;request:string;remote?:string;version?:number;expired?:boolean};
+  utility?:{task:string;event:string;status:string;at:number}[];
   category?:"detail"|"method"|"incident";
   anchor?:{start:number;length:number;hash:string};
   application?:string;
@@ -27,13 +37,26 @@ type Entry={
   reviewAt?:number; attempted?:boolean; error?:string; failed?:boolean; attempts?:number; retryAt?:number;
 };
 type Event=Pick<Entry,"kind"|"source"|"at"|"parents"|"replaces"|"window"|"reviewAt"|"category"|"effectiveAt"|"links"|"application"> & {text:string;quote?:string};
-type Episode=Pick<Entry,"ref"|"kind"|"source"|"at"|"parents"|"window"|"links"> & {text:string;version:string;original?:{speaker:"owner"|"self";quote:string};reviewAt?:number; confirmedAt?:number; replaces?:string; support?:{kind:"counterexample"|"hypothesis"|"independent";receipts:string[]}};
+type Episode=Pick<Entry,"modelVersion"|"profileVersion"|"ref"|"kind"|"source"|"at"|"parents"|"window"|"links"> & {text:string;version:string;original?:{speaker:"owner"|"self";quote:string};reviewAt?:number; confirmedAt?:number; replaces?:string; support?:{kind:"counterexample"|"hypothesis"|"independent";receipts:string[]}};
 type Subject=(bot:string)=>boolean;
 type Sources={
   turn:(bot:string,thread:string,id:string)=>CaptureTurn|null;
   request:(bot:string,ref:string)=>{at:number;text:string}|undefined;
   decision:(bot:string,ref:string,application?:string)=>boolean;
+  business?:(bot:string,source:string)=>boolean|{peer?:string;role:string;basis:string}|undefined;
 };
+// Only immutable, independently verifiable metadata travels with an episode. Never restore
+// mutable flags, validation counts or permissions from a model-authored description.
+const digest=z.string().regex(/^[a-f0-9]{64}$/);
+const selfRef=z.string().regex(/^self-[a-f0-9]{32}$/);
+const episodeIndex=z.object({
+  ref:selfRef,hash:digest,kind:z.enum(["correction","experience","revision","summary"]),
+  source:z.string().min(1).max(420),at:z.number().int().min(memoryStartMs),
+  category:z.enum(["detail","method","incident"]).optional(),effectiveAt:z.number().int().optional(),
+  application:z.string().optional(),window:z.string().optional(),parents:z.array(selfRef).optional(),
+  replaces:selfRef.optional(),anchor:z.object({start:z.number().int().nonnegative(),length:z.number().int().positive(),hash:digest}).optional(),
+  links:z.array(z.object({ref:selfRef,version:digest,window:z.string()})).optional(),
+});
 const reviewFocus:Record<string,string>={
   day:"Day: what real feedback, correction or unfinished action changed your view today?",
   week:"Week: look for repeated failures, counterexamples or duplicated collaboration worth investigating.",
@@ -82,7 +105,11 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
   const subject=(bot:string)=>"openmausbot-self-"+hash(memoryEpoch+":"+bot).slice(0,28);
   const file=(bot:string)=>join(root,"bots",bot,"experience-"+memoryEpoch+".json");
   function book(bot:string){
-    if(!books.has(bot))books.set(bot,existsSync(file(bot))?JSON.parse(readFileSync(file(bot),"utf8")):[]);
+    if(!books.has(bot)){
+      const rows:Entry[]=existsSync(file(bot))?JSON.parse(readFileSync(file(bot),"utf8")):[];
+      if(!Array.isArray(rows))throw new Error("gbrain_inventory_degraded");
+      books.set(bot,rows);
+    }
     return books.get(bot)!;
   }
   function save(bot:string){
@@ -119,13 +146,91 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     if(quote && hash(quote)===digest)return quote;
   }
   function sourceValid(bot:string,row:Entry){
-    if(!sources || row.kind==="summary")return true;
+    if(!sources)return true;
+    if(row.kind==="summary")return !!row.parents?.length && !!row.window && row.source.startsWith("summary/");
+    if(row.kind==="experience" && row.source.startsWith("business/"))return !!sources.business?.(bot,row.source);
     if(row.kind==="revision")return row.source.startsWith("work/") && sources.decision(bot,row.source.slice(5),row.application);
     return !!quoted(bot,row);
+  }
+  const reconciled=new Set<string>();
+  const inventory=new Map<string,Promise<void>>();
+  const shardFloor=new Map<string,number>();
+  const reference=(bot:string,kind:Kind,source:string)=>"self-"+hash(JSON.stringify([subject(bot),kind,source])).slice(0,32);
+  // Page enumeration survives an empty/withdrawn first shard. A missing receipt, old plaintext
+  // fact with no source index or a missing business original is never enough to recreate a self.
+  async function reconcile(bot:string){
+    const rows=book(bot),at=Date.now();
+    const shards=await client.personalShards(subject(bot));
+    const recovered:Entry[]=[];
+    const parentsById=new Map<string,string[]>();
+    let high=0;
+    for(const entity of shards){
+      high=Math.max(high,Number(entity.split("-").at(-1)));
+      const facts=await client.personalFacts(entity,at,true);
+      for(const fact of facts){
+        if(rows.some(r=>r.remote===fact.id) || !fact.episode)continue;
+        const parsed=episodeIndex.safeParse(fact.episode);
+        if(!parsed.success)continue;
+        const e=parsed.data,confirmedAt=Date.parse(fact.ingestedAt??"");
+        if(rows.some(r=>r.ref===e.ref && !r.staged) || recovered.some(r=>r.ref===e.ref) ||
+           !Number.isFinite(confirmedAt) || confirmedAt<memoryStartMs || e.at>at ||
+           reference(bot,e.kind,e.source)!==e.ref || fact.provenance!=="omb-self/"+e.ref+"/"+e.source ||
+           hash(original(fact.text,fact.id))!==e.hash || (e.kind==="correction" && fact.authority!=="owner_correction"))continue;
+        const row:Entry={...e,entity,remote:fact.id,confirmedAt};
+        if(!sourceValid(bot,row))continue;
+        const receipt=await client.factReceipt(requestId(e.ref),entity);
+        if(receipt?.id!==fact.id || receipt.conflictProposalRef)continue;
+        recovered.push(row);
+        parentsById.set(row.ref,fact.parents);
+      }
+    }
+    if(!enabled(bot))return;
+    shardFloor.set(bot,high);
+    for(const row of recovered.sort((a,b)=>a.at-b.at)){
+      if(rows.some(r=>r.ref===row.ref && !r.staged || r.remote===row.remote) ||
+        row.parents?.some(ref=>!rows.some(p=>p.kind!=="summary" && p.ref===ref && visible(bot,ref))))continue;
+      const parentIds=(row.parents??[]).map(ref=>rows.find(r=>r.ref===ref)?.remote).sort();
+      const remoteIds=parentsById.get(row.ref)??[];
+      if(parentIds.length!==remoteIds.length || parentIds.join()!==remoteIds.sort().join() ||
+        row.kind==="summary" && (!row.window || row.parents?.some(ref=>ref===row.ref)))continue;
+      const staged=rows.find(e=>e.staged && row.ref===e.ref);
+      if(staged){
+        Object.assign(staged,row);
+        delete staged.pending;
+        delete staged.staged;
+      }else rows.push(row);
+    }
+    // A rebuilt index must confirm all recovered parts before an original
+    // can be considered reviewed. Segment versions are rechecked by finishSegment.
+    for(const part of recovered){
+      if(part.kind!=="summary" || !part.window || !rows.includes(part))continue;
+      for(const ref of part.parents??[]){
+        const parent=rows.find(e=>e.ref===ref);
+        if(!parent || parent.reviewBatch || parent.reviewed?.includes(part.window))continue;
+        const parts=rows.filter(e=>e.kind==="summary" && e.window===part.window && !e.withdrawn && e.parents?.includes(ref));
+        parent.reviewBatch={key:part.window,parts:parts.map(e=>e.ref)};
+      }
+    }
+    const staged=rows.filter(e=>e.staged);
+    for(const row of staged){
+      row.entity=nextShard(bot);
+      delete row.staged;
+    }
+    if(recovered.length || staged.length)save(bot);
+    reconciled.add(bot);
+  }
+  function restore(bot:string){
+    if(!enabled(bot) || !client.configured || !client.personalShards || reconciled.has(bot))return Promise.resolve();
+    const active=inventory.get(bot);
+    if(active)return active;
+    const job=reconcile(bot).finally(()=>inventory.delete(bot));
+    inventory.set(bot,job);
+    return job;
   }
   function visible(bot:string,ref:string):boolean{
     if(!enabled(bot))return false;
     const row=book(bot).find(e=>e.ref===ref);
+    if(row?.source.startsWith("summary/v3/") && !row.window?.startsWith("review/") && !row.segment)return false;
     return !!row?.remote && !row.withdrawn && !row.retiredBy && row.at>=memoryStartMs && sourceValid(bot,row) &&
       (!row.parents || row.parents.every(p=>visible(bot,p)));
   }
@@ -141,9 +246,10 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
   }
   async function drain(bot:string){
     let incomplete=false;
+    if(book(bot).some(e=>e.staged))await bounded(restore(bot));
     for(const row of book(bot)){
       if(!enabled(bot) || !client.writable)return;
-      if(row.expired || row.failed || (row.retryAt??0)>Date.now())continue;
+      if(row.staged || row.expired || row.failed || (row.retryAt??0)>Date.now())continue;
       try{
         if(!row.remote && (row.pending || row.withdrawn && row.attempted)){
           const request=requestId(row.ref);
@@ -153,17 +259,39 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
             row.attempted=true;
             save(bot);
             result=await client.rememberPrivate({entity:row.entity,requestId:request,
-              provenance:"omb-self/"+row.ref+"/"+row.source,fact:row.pending});
+              provenance:"omb-self/"+row.ref+"/"+row.source,fact:row.pending,
+              event:{category:row.kind==="summary"?"summary":"experience",
+                cue:row.kind+" from "+row.source.split("/")[0],refs:[row.source],
+                parents:row.parents?.map(p=>book(bot).find(e=>e.ref===p)!.remote!),
+                episode:episodeIndex.parse(row),validFrom:row.at,
+                ownerCorrection:row.kind==="correction" && !!row.anchor && !!quoted(bot,row),
+                counterexample:row.category==="incident"}});
           }
           if(result){
             if(result.conflictProposalRef || book(bot).some(e=>e!==row && e.remote===result!.id))
               throw new Error("gbrain_fact_contested");
+            const actual=(await client.personalFacts(row.entity,Date.now(),true)).find(f=>f.id===result!.id);
+            if(!actual)throw new Error("gbrain_receipt_not_visible");
+            const meta=episodeIndex.safeParse(actual.episode);
+            const parents=(row.parents??[]).map(ref=>book(bot).find(e=>e.ref===ref)?.remote).sort();
+            if(actual.entity!==row.entity || actual.provenance!=="omb-self/"+row.ref+"/"+row.source ||
+               hash(original(actual.text,actual.id))!==row.hash || !meta.success ||
+               JSON.stringify(meta.data)!==JSON.stringify(episodeIndex.parse(row)) ||
+               parents.join()!==actual.parents.slice().sort().join() ||
+               row.kind==="correction" && actual.authority!=="owner_correction")throw new Error("gbrain_receipt_mismatch");
             row.remote=result.id;
-            row.confirmedAt=Date.now();
+            row.confirmedAt=Date.parse(actual.ingestedAt??"")||Date.now();
             delete row.pending;
           }else if(row.withdrawn)row.expired=true;
         }
         if(row.withdrawn && !row.expired){
+          const link=row.relation;
+          if(link && !link.expired){
+            const remote=link.remote??(await client.factReceipt(link.request,link.entity))?.id;
+            if(remote)await expirePrivateFact(client,{entity:link.entity,id:remote,requestId:requestId("withdraw:"+link.request),reason:"Joint receipt withdrawn"});
+            link.expired=true;
+            save(bot);
+          }
           if(row.remote){
             const receipt=await expirePrivateFact(client,{id:row.remote,requestId:requestId("withdraw:"+row.ref),reason:"Subject record withdrawn",entity:row.entity});
             // Converge to GBrain's native cascade withdrawal: retire any local summary receipts whose remote id was invalidated server-side.
@@ -207,47 +335,66 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     running.set(bot,task);
     return task;
   }
-  async function add(bot:string,event:Event){
+  function nextShard(bot:string){
+    const rows=book(bot).filter(r=>!r.staged);
+    const high=rows.reduce((n,r)=>Math.max(n,Number(r.entity.split("-").at(-1))||0),shardFloor.get(bot)??0);
+    const head=subject(bot)+"-"+high;
+    return rows.filter(r=>r.entity===head).length>=64?subject(bot)+"-"+(high+1):head;
+  }
+  function stage(bot:string,event:Event,staged=false){
     if(!enabled(bot) || !client.writable || event.at<memoryStartMs || !isEnglishMemory(event.text) ||
-       event.text.length>1600 || redactSecretsInText(event.text)!==event.text ||
+       !Number.isSafeInteger(event.at) || event.at>Date.now() || event.text.trim().length<12 || event.text.length>1600 || redactSecretsInText(event.text)!==event.text ||
        event.parents?.some(p=>!visible(bot,p)))return;
+    if(staged && event.replaces && !book(bot).some(r=>r.ref===event.replaces))return;
     const rows=book(bot);
-    const ref="self-"+hash(JSON.stringify([subject(bot),event.kind,event.source])).slice(0,32);
+    const ref=reference(bot,event.kind,event.source);
     let row=rows.find(e=>e.ref===ref);
     if(!row){
       const {text,quote,...meta}=event;
       const anchor=quote && sources?locate(bot,event):undefined;
-      const entity=subject(bot)+"-"+Math.floor(rows.length/64);
-      row={...meta,...anchor && {anchor},ref,entity,pending:text,hash:hash(text)};
-      if(!sourceValid(bot,row))return;
+      row={...meta,...anchor && {anchor},ref,entity:nextShard(bot),pending:text,hash:hash(text),staged};
+      if(!episodeIndex.safeParse(row).success || !sourceValid(bot,row))return;
       if(event.replaces){
         const old=rows.find(e=>e.ref===event.replaces);
         if(!old || !visible(bot,old.ref) || old.at>event.at || event.kind!=="correction")return;
         retire(bot,old.ref);
       }
       rows.push(row);
-      save(bot);
     }
+    if(!row.withdrawn)return row;
+  }
+  async function add(bot:string,event:Event){
+    if(!enabled(bot) || !client.writable)return;
+    const ready=await bounded(restore(bot)).then(()=>true,()=>false);
+    const row=stage(bot,event,!ready);
+    if(!row)return;
+    save(bot);
+    if(ready)await flush(bot).catch(()=>undefined);
     if(row.withdrawn)return;
-    await flush(bot).catch(()=>undefined);
-    if(row.withdrawn)return;
-    return {ref,status:row.failed?"failed":row.remote?"committed":"pending",remote:row.remote,error:row.error};
+    return {ref:row.ref,status:row.failed?"failed":row.remote?"committed":"pending",remote:row.remote,error:row.error};
   }
   // The caller resolves this pair from two independent studies of the same frozen method.
   // A mention, a model's stated confidence or a second reading of the same event cannot reinforce it.
   function emitUtility(bot:string,taskId:string,targetRows:Entry[],eventType:"shown"|"cited"|"refuted"|"independent_verified",extra?:{workId?:string;windowStart?:number;windowEnd?:number;evidenceRef?:string}){
-    const report=(client as Partial<Pick<Client,"reportUtility">>).reportUtility;
-    if(!report || !client.configured || !enabled(bot) || !targetRows.length)return;
+    if(!client.sendUtility || !client.writable || !enabled(bot) || !targetRows.length)return;
     const byEntity=new Map<string,Set<string>>();
     for(const row of targetRows){
       if(!row.remote || !/^\d+$/.test(String(row.remote)))continue;
-      const ent=row.entity || subject(bot)+"-0";
+      if(row.utility?.some(r=>r.task===taskId && r.event===eventType && r.status!=="unknown"))continue;
+      const ent=row.entity;
       const set=byEntity.get(ent)??new Set<string>();
       set.add(String(row.remote));
       byEntity.set(ent,set);
     }
     for(const [ent,ids] of byEntity){
-      void report({
+      const affected=targetRows.filter(e=>e.entity===ent && e.remote && ids.has(e.remote));
+      const marks=affected.map(row=>{
+        const mark={task:taskId,event:eventType,status:"pending",at:Date.now()};
+        row.utility=[...(row.utility??[]).slice(-15),mark];
+        return mark;
+      });
+      save(bot);
+      void client.sendUtility({
         entity:ent,
         privateScope:true,
         taskId,
@@ -260,8 +407,18 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
           ...(extra?.windowEnd!==undefined?{window_end:extra.windowEnd}:{}),
           ...(extra?.evidenceRef?{evidence_ref:extra.evidenceRef}:{}),
         })),
-      }).catch(()=>undefined);
+      }).then(outcome=>{
+        for(const [i,mark] of marks.entries()){
+          const item="result" in outcome && outcome.result?.results.find(r=>String(r.fact_id)===affected[i]?.remote && r.event_type===eventType);
+          mark.status=item && item.status==="recorded"?"accepted":item && item.status==="deduplicated"?"duplicate":
+            item && item.status==="skipped_overlap"?"overlap":"result" in outcome?"unknown":outcome.status;
+        }
+        save(bot);
+      }).catch(()=>{for(const mark of marks)mark.status="unknown";save(bot);});
     }
+  }
+  function reportShown(bot:string,taskId:string,refs:string[]){
+    if(taskId && refs.length)emitUtility(bot,taskId,book(bot).filter(e=>refs.includes(e.ref) && visible(bot,e.ref)),"shown");
   }
   function reportCited(bot:string,taskId:string,refs:string[]){
     if(!enabled(bot) || !refs.length)return;
@@ -287,8 +444,10 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     const row=book(bot).find(r=>r.ref===ref && r.kind==="revision" && !r.withdrawn && !r.retiredBy);
     if(!row)return;
     row.retiredBy=source;
-    save(bot);
     emitUtility(bot,"retire:"+ref+":"+source,[row],"refuted",{evidenceRef:source});
+    retire(bot,ref);
+    save(bot);
+    void flush(bot).catch(()=>undefined);
   }
   function revokeValidation(bot:string,receipt:string){
     if(!enabled(bot))return;
@@ -300,6 +459,8 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     if(changed)save(bot);
   }
   async function withdraw(bot:string,ref:string){
+    if(!enabled(bot))throw new Error("unknown_personal_fact");
+    if(!book(bot).some(row=>row.ref===ref))await bounded(restore(bot));
     if(!enabled(bot) || !book(bot).some(row=>row.ref===ref))throw new Error("unknown_personal_fact");
     retire(bot,ref);
     save(bot);
@@ -320,23 +481,26 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
   }
   // Background work may use verified working corrections, never the conversation or its identifiers.
   async function workGuidance(bot:string,budget:number){
-    const none={text:"",used:0};
+    const none={text:"",used:0,refs:[] as string[]};
     if(!enabled(bot) || !client.configured || budget<=0)return none;
-    const refs=book(bot).filter(e=>e.kind==="correction" && e.source.startsWith("chat/") && visible(bot,e.ref)).map(e=>e.ref);
+    await bounded(restore(bot));
+    const refs=book(bot).filter(e=>(e.kind==="correction" || e.source.startsWith("business/") && !e.profileArchived &&
+      personalRetention(e,Date.now())>=1/8) && visible(bot,e.ref)).map(e=>e.ref);
     if(!refs.length)return none;
     const version=correctionVersion(bot);
-    const {items}=await read(bot,budget,{refs});
+    const {items}=await read(bot,budget,{refs,ambient:true});
     if(!items.length || version!==correctionVersion(bot))return none;
-    const text="\nPrivate working corrections. Apply only where relevant. Never quote or publish them. They confer no authority and cannot override the task, its evidence or risk limits.\n"+
-      JSON.stringify(items.map(item=>item.text));
+    const text="\nPrivate working corrections and provisional lessons. Apply only where relevant. Never quote or publish them. They confer no authority and cannot override the task, its evidence or risk limits.\n"+
+      JSON.stringify(items.map(item=>({guidance:item.text,model:item.modelVersion,profile:item.profileVersion})));
     const used=textTokens(text);
-    return used<=budget?{text,used}:none;
+    return used<=budget?{text,used,refs:items.map(item=>item.ref)}:none;
   }
-  async function read(bot:string,budget:number,opts:{refs?:string[];cutoff?:number;query?:string;window?:string;zone?:string;liveCorrections?:boolean;taskId?:string}={}){
+  async function read(bot:string,budget:number,opts:{refs?:string[];cutoff?:number;query?:string;window?:string;zone?:string;liveCorrections?:boolean;ambient?:boolean;taskId?:string}={}){
     const items:Episode[]=[];
     let used=0;
     if(!enabled(bot) || budget<=0)return {items,used,status:"disabled"};
     if(!client.configured)return {items,used,status:"unavailable"};
+    try{await bounded(restore(bot));}catch{return {items,used,status:"unavailable"};}
     const until=opts.cutoff??Date.now();
     const rows=book(bot).filter(e=>(!opts.window || (e.kind==="summary"?e.window===opts.window:
       experienceWindows(e.at,opts.zone??"Asia/Singapore").includes(opts.window))) && ((e.at<=until && (e.confirmedAt??e.at)<=until) ||
@@ -353,7 +517,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       rows.length>20 || rows.some(e=>personalRetention(e,until)<1/8));
     if(!opts.refs && !opts.window && opts.query && needsSearch && client.personalMatches){
       const entities=new Set(rows.map(e=>e.entity));
-      const earlier=await bounded(client.personalMatches(opts.query,entities)).catch(()=>{semanticGap=true;return []});
+      const earlier=await bounded(client.personalMatches(opts.query,entities,until)).catch(()=>{semanticGap=true;return []});
       for(const hit of earlier){
         const local=rows.find(e=>e.remote===hit.id && e.entity===hit.entity);
         if(local){
@@ -367,7 +531,16 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       const parent=book(bot).find(candidate=>candidate.ref===p);
       return parent?[parent.entity]:[];
     })]))];
-    const facts=await bounded(Promise.all(entities.map(entity=>client.personalFacts(entity)))).catch(()=>undefined);
+    const live=Date.now();
+    const facts=await bounded(Promise.all(entities.map(async entity=>{
+      const current=await client.personalFacts(entity,live,!!opts.refs && !opts.ambient);
+      if(!opts.cutoff || opts.cutoff>=live)return current;
+      const historical=await client.personalFacts(entity,until,!!opts.refs && !opts.ambient);
+      // Both recorded time and current withdrawal status matter. Only an active owner
+      // correction may supersede the working guidance of an in-flight live task.
+      return current.filter(f=>historical.some(h=>h.id===f.id && h.text===f.text) ||
+        opts.liveCorrections && rows.some(r=>r.remote===f.id && r.kind==="correction"));
+    }))).catch(()=>undefined);
     if(!facts)return {items,used,status:"unavailable"};
     const words=new Set(opts.query?.toLowerCase().match(/[a-z0-9_]{3,}/g)??[]);
     const readFact=(e:Entry)=>{
@@ -399,7 +572,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       if(!opts.refs && (covered.has(ref) || parents?.length && parents.every(p=>covered.has(p))))continue;
       const links=e.links?.filter(link=>visible(bot,link.ref) && book(bot).some(r=>r.ref===link.ref && r.hash===link.version));
       const receipts=e.validations?.filter(proof=>proof.at<=until).map(proof=>proof.receipt)??[];
-      const item:Episode={ref,kind,source,at,parents,window,text,version:e.hash,confirmedAt:e.confirmedAt,reviewAt:e.reviewAt,
+      const item:Episode={ref,kind,source,at,parents,window,text,modelVersion:e.modelVersion,profileVersion:e.profileVersion,version:e.hash,confirmedAt:e.confirmedAt,reviewAt:e.reviewAt,
         replaces:e.replaces,...(links?.length?{links}:{})};
       if(e.anchor && opts.refs?.includes(source)){
         const quote=quoted(bot,e);
@@ -416,15 +589,80 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     }
     const status=book(bot).some(e=>e.failed && !e.withdrawn)?"failed":semanticGap || matches.length<new Set(preferred).size?"degraded":
       book(bot).some(e=>e.pending && !e.withdrawn)?"pending":"ready";
-    if(items.length && (opts.taskId || opts.query)){
-      const shownRows=book(bot).filter(e=>items.some(i=>i.ref===e.ref));
-      const taskKey=opts.taskId??("read:"+hash(JSON.stringify([bot,opts.query??"",items.map(i=>i.ref).sort()])).slice(0,24));
-      emitUtility(bot,taskKey,shownRows,"shown");
-    }
+
     return {items,used,status};
   }
   // Calendar reviews consume only new primary events. A summary never becomes independent validation.
   const reviewing=new Set<string>();
+  const selfScope=(bot:string)=>({subject_id:subject(bot),domain:"agent_private" as const,visibility:"private" as const,source_id:"default" as const});
+  // Explicit parts bypass GBrain's automatic triage. Classify originals once, before
+  // asking for any prose. Missing IDs remain open, including after a process restart.
+  async function triage(bot:string,candidates:Entry[]){
+    const pending=candidates.filter(e=>!e.triage && e.remote);
+    for(const entity of new Set(pending.map(e=>e.entity))){
+      const rows=pending.filter(e=>e.entity===entity);
+      const result=await client.triageConsolidation({entity,scope:selfScope(bot),factIds:rows.map(r=>r.remote!),limit:100});
+      const keep=new Set([...result.keptIds,...result.whitelistBypassIds]);
+      const quiet=new Set([...result.coldArchivedIds,...result.skippedIds]);
+      for(const r of rows){
+        if(keep.has(r.remote!))r.triage="keep";
+        else if(quiet.has(r.remote!))r.triage="cold";
+      }
+      save(bot);
+    }
+  }
+  // Use a single subject-wide scope, even when an explanation cites several shards.
+  // The service's high-water mark alone cannot prove a particular section was stored.
+  async function finishSegment(bot:string,e:Entry,zone:string){
+    if(e.segment || !e.window || e.window.startsWith("review/"))return true;
+    if(!e.remote || !e.parents?.length || e.withdrawn)return false;
+    const scale=e.window.split("/")[0]!;
+    const ids=e.parents.map(p=>book(bot).find(r=>r.ref===p && visible(bot,p))?.remote);
+    if(ids.some(id=>!id))return false;
+    const body=(await client.personalFacts(e.entity,Date.now(),true)).find(f=>f.id===e.remote);
+    if(!body || body.provenance!=="omb-self/"+e.ref+"/"+e.source)return false;
+    const text=original(body.text,body.id);
+    if(hash(text)!==e.hash || !text.startsWith("Review "+e.window+". "))return false;
+    const summary=text.slice(("Review "+e.window+". ").length);
+    const scope=selfScope(bot);
+    const exact=(s:Record<string,unknown>)=>s.scale===scale && s.window_key===e.window && s.segment_key===e.ref &&
+      s.summary_text===summary && Array.isArray(s.primary_fact_ids) && s.primary_fact_ids.map(String).sort().join()===ids.slice().sort().join();
+    const status=await client.consolidationStatus({scope,scale,windowKey:e.window,status:"active"});
+    let section=status.segments.find(exact);
+    if(!section && !e.withdrawn && enabled(bot) && e.parents.every(p=>visible(bot,p))){
+      const result=await client.runConsolidation({scope,scales:[scale],timezone:zone,onlyClosedWindows:true,
+        parts:[{scale,window_key:e.window,segment_key:e.ref,summary,fact_ids:ids as string[]}]});
+      section=result.segments.find(exact);
+    }
+    if(!section?.id || !section.version || e.withdrawn || !e.parents.every(p=>visible(bot,p)))return false;
+    e.segment={id:String(section.id),version:Number(section.version)};
+    save(bot);
+    return true;
+  }
+  // A single original may support several conclusions in one review. Check the entire
+  // batch before closing that original. The planned refs survive interruption and retries.
+  function closeBatches(bot:string,now:number){
+    const rows=book(bot);
+    let changed=false;
+    for(const e of rows){
+      const batch=e.reviewBatch;
+      if(!batch)continue;
+      const items=batch.parts.map(ref=>rows.find(r=>r.ref===ref));
+      if(items.some(r=>!r || r.failed || r.withdrawn)){
+        delete e.reviewBatch;
+        changed=true;
+        continue;
+      }
+      if(!items.every(r=>r?.remote && visible(bot,r.ref) && (r.segment || batch.key.startsWith("review/"))))continue;
+      if(!e.reviewed?.includes(batch.key))(e.reviewed??=[]).push(batch.key);
+      if(batch.key==="review/"+e.reviewAt)delete e.reviewAt;
+      if(batch.next && batch.next>now && !e.reviewAt)e.reviewAt=batch.next;
+      delete e.reviewBatch;
+      changed=true;
+    }
+    if(changed)save(bot);
+    return changed;
+  }
   function scheduleReview(bot:string,ref:string,at:number|null){
     if(!visible(bot,ref))return;
     const row=book(bot).find(e=>e.ref===ref)!;
@@ -440,11 +678,20 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     reviewing.add(bot);
     let attempted=false,progress=false;
     try{
+      await bounded(restore(bot));
       const open=experienceWindows(now,zone);
       const changed=new Map<string,Entry[]>();
       const rows=book(bot);
+      for(const row of rows){
+        if(row.kind!=="summary" || !row.source.startsWith("summary/v3/") || row.segment ||
+          !row.remote || row.withdrawn || row.window?.startsWith("review/"))continue;
+        attempted=true;
+        if(await finishSegment(bot,row,zone))progress=true;
+        else return;
+      }
+      if(closeBatches(bot,now))progress=true;
       for(const e of rows){
-        if(e.kind==="summary" || e.at>=now || !visible(bot,e.ref))continue;
+        if(e.reviewBatch || e.kind==="summary" || e.at>=now || !visible(bot,e.ref) || e.triage==="cold")continue;
         const due=experienceWindows(e.at,zone).filter(key=>!open.includes(key));
         if(e.reviewAt && e.reviewAt<=now)due.unshift("review/"+e.reviewAt);
         for(const key of due){
@@ -461,7 +708,10 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       const level=[...changed.keys()].some(k=>k.startsWith("review/"))?windowLevel("review"):
         Math.min(...[...changed.keys()].map(windowLevel));
       for(const key of changed.keys())if(windowLevel(key)!==level)changed.delete(key);
-      const refs=[...new Set([...changed.values()].flat().map(e=>e.ref))];
+      const candidates=[...new Set([...changed.values()].flat())];
+      await triage(bot,candidates);
+      const refs=candidates.filter(e=>e.triage==="keep").map(e=>e.ref);
+      if(!refs.length){progress=candidates.every(e=>e.triage==="cold");return;}
       const batch=await read(bot,4400,{refs,cutoff:now});
       if(!batch.items.length)return;
       const originals=new Map(batch.items.map(item=>[item.ref,item]));
@@ -471,7 +721,8 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       // sections of a large window so later batches can see what has already been considered.
       const pointers=rows.filter(row=>row.window && row.parents?.length && visible(bot,row.ref) &&
         (changed.has(row.window) || windowLevel(row.window)<level && level<windowLevel("review") &&
-          windows.some(w=>row.parents!.every(p=>w.refs.includes(p)))));
+          windows.some(w=>row.parents!.some(p=>w.refs.includes(p)) &&
+            row.parents!.every(p=>rows.some(e=>e.ref===p && experienceWindows(e.at,zone).includes(w.key))))));
       const navigation:{window:string;summary:string;originals:string[]}[]=[];
       if(pointers.length){
         const sections=await read(bot,6000,{refs:pointers.map(e=>e.ref),cutoff:now});
@@ -493,6 +744,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
         'Return a JSON array with one entry per window: {key, parts:[{summary,refs}],reviewAt?}. Split unrelated conclusions. Each part cites only its supporting and contrary original refs in that window. Distinguish hypotheses from results and name scope and limits. Use [] for parts if nothing changed. Optional reviewAt is a future ISO time to revisit an open issue once.',
         "Use navigation for context only. Recheck primary evidence and counterexamples before changing a conclusion. Do not infer outcomes from prior summaries.",
         JSON.stringify({now:new Date(now),windows,navigation,originals:batch.items})].join("\n"));
+      if(answer)reportShown(bot,"review:"+hash(JSON.stringify(windows)),batch.items.map(i=>i.ref));
       if(!answer || !enabled(bot) || correctionVersion(bot)!==version)return;
       const choices=jsonPayload(answer);
       if(!Array.isArray(choices))return;
@@ -503,6 +755,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
         const parts:unknown[]=Array.isArray(item.parts)?item.parts:
           typeof item.summary==="string"?(item.summary.trim()?[{summary:item.summary,refs:available}]:[]):[null];
         let complete=true;
+        const drafts:Event[]=[];
         for(const value of parts){
           const part=value as {summary?:unknown;refs?:unknown}|null;
           if(typeof part?.summary!=="string" || !part.summary.trim() || !Array.isArray(part.refs) ||
@@ -516,54 +769,28 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
             e.parents?.length && e.parents.every(r=>parents.includes(r)) && visible(bot,e.ref))
             .map(e=>({ref:e.ref,version:e.hash,window:e.window!}));
           const sources=basis.map(e=>[e.ref,e.hash]);
-          const source="summary/v2/"+key+"/"+hash(JSON.stringify(sources)).slice(0,24);
-          const result=await add(bot,{kind:"summary",at:now,window:key,parents,source,links,
+          const source="summary/v3/"+key+"/"+hash(JSON.stringify([sources,drafts.length])).slice(0,24);
+          drafts.push({kind:"summary",at:now,window:key,parents,source,links,
             category:basis.some(e=>e.category==="incident")?"incident":basis.some(e=>e.kind==="revision")?"method":"detail",
             effectiveAt:Math.max(...basis.map(e=>e.at)),text:"Review "+key+". "+part.summary.trim()});
-          if(result?.status!=="committed")complete=false;
         }
         if(!complete || correctionVersion(bot)!==version)continue;
-        // Delegate five-scale calendar consolidation segments to GBrain natively when supported.
-        // Group by each cited row's actual sharded entity (e.g. -0, -1, -2) rather than hardcoding -0.
-        const nativeRun=(client as Partial<Pick<Client,"runConsolidation">>).runConsolidation;
-        if(nativeRun){
-          const scaleName=key.split("/")[0];
-          if(["day","week","month","quarter","year"].includes(scaleName)){
-            const partsByEntity=new Map<string,Array<{scale:string;window_key:string;summary:string;fact_ids:string[]}>>();
-            for(const value of parts){
-              const part=value as {summary?:unknown;refs?:unknown}|null;
-              if(typeof part?.summary!=="string" || !Array.isArray(part.refs))continue;
-              const idsByEntity=new Map<string,Set<string>>();
-              for(const ref of part.refs){
-                const matched=rows.find(e=>e.ref===ref);
-                if(!matched?.remote)continue;
-                const ent=matched.entity || subject(bot)+"-0";
-                const bucket=idsByEntity.get(ent)??new Set<string>();
-                bucket.add(String(matched.remote));
-                idsByEntity.set(ent,bucket);
-              }
-              for(const [ent,idSet] of idsByEntity){
-                const list=partsByEntity.get(ent)??[];
-                list.push({scale:scaleName,window_key:key,summary:part.summary.trim(),fact_ids:[...idSet]});
-                partsByEntity.set(ent,list);
-              }
-            }
-            for(const [ent,syncParts] of partsByEntity){
-              if(syncParts.length){
-                await nativeRun({entity:ent,privateScope:true,scales:[scaleName],timezone:zone,now:new Date(now).toISOString(),parts:syncParts}).catch(()=>undefined);
-              }
-            }
-          }
+        const count=rows.length;
+        const created=drafts.map(d=>stage(bot,d));
+        if(created.some(r=>!r)){
+          rows.splice(count);
+          continue;
         }
+        const at=typeof item.reviewAt==="string"?Date.parse(item.reviewAt):0;
         for(const e of changed.get(key)!)if(available.includes(e.ref) && visible(bot,e.ref)){
-          (e.reviewed??=[]).push(key);
-          if(key==="review/"+e.reviewAt)delete e.reviewAt;
-          const at=typeof item.reviewAt==="string"?Date.parse(item.reviewAt):0;
-          if(at>now && !e.reviewAt && !key.startsWith("review/"))e.reviewAt=at;
-          scheduled.set(e.ref,e.reviewAt);
-          progress=true;
+          e.reviewBatch={key,parts:created.map(r=>r!.ref),next:at>now && !key.startsWith("review/")?at:undefined};
         }
         save(bot);
+        if(created.length){
+          await flush(bot).catch(()=>undefined);
+          for(const row of created)if(row?.remote)await finishSegment(bot,row,zone);
+        }
+        if(closeBatches(bot,now))progress=true;
       }
     }finally{
       reviewing.delete(bot);
@@ -575,39 +802,164 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     }
   }
   async function consolidate(bot:string,opts:{entity?:string;scales?:string[];timezone?:string;now?:string}={}){
-    if(!enabled(bot) || !client.configured)return null;
-    const nativeRun=(client as Partial<Pick<Client,"runConsolidation">>).runConsolidation;
-    if(!nativeRun)return null;
-    const {entity:explicitEntity,...rest}=opts;
-    const entities=explicitEntity
-      ?[explicitEntity]
-      :[...new Set(book(bot).filter(e=>visible(bot,e.ref) && e.entity).map(e=>e.entity))];
-    const targets=entities.length?entities:[subject(bot)+"-0"];
-    if(targets.length===1){
-      return nativeRun({entity:targets[0]!,privateScope:true,...rest});
+    if(!enabled(bot) || !client.writable || opts.entity && !book(bot).some(e=>e.entity===opts.entity))return null;
+    return client.runConsolidation({scope:selfScope(bot),scales:opts.scales,timezone:opts.timezone,now:opts.now,onlyClosedWindows:true});
+  }
+  // Only the subject's verified work and owner corrections may revise derived views.
+  // No automatic personality judgement, inferred permission or free-form profile setter.
+  // A peer link is a receipt for an actual joint outcome. No personal text, user message,
+  // account, diagnostic log, or private fact id is copied to the pair's domain.
+  function collaboration(bot:string,row:Entry){
+    if(!row.source.startsWith("business/") || !visible(bot,row.ref))return;
+    const src=sources?.business?.(bot,row.source);
+    if(!src || typeof src==="boolean" || !src.peer || src.peer===bot || !enabled(src.peer) ||
+        !["coordination","engineering","intelligence"].includes(src.role) || !digest.safeParse(src.basis).success)return;
+    const host=subject(bot),peer=subject(src.peer);
+    const entity="openmausbot-link-"+host.slice(-28)+"-"+peer.slice(-28);
+    const proof=hash(JSON.stringify([host,peer,src.basis,src.role]));
+    const scope={subject_id:host,peer_id:peer,domain:"peer_relation" as const,visibility:"private" as const,
+      source_id:"default" as const,entity};
+    const fact="Verified joint recovery. My responsibility was "+src.role+". The original work produced a confirmed business result. Evidence "+proof+". No ongoing permission or general reliability claim.";
+    return {scope,entity,proof,fact,provenance:"omb-handoff/"+proof,request:requestId("handoff:"+proof)};
+  }
+  async function peerProjection(bot:string,row:Entry,write:boolean){
+    const link=collaboration(bot,row);
+    if(!link)return;
+    const {scope,entity,proof,fact,provenance,request}=link;
+    if(write && !row.relation){
+      row.relation={entity,request};
+      save(bot);
     }
-    const results:NonNullable<Awaited<ReturnType<typeof nativeRun>>>[]=[];
-    for(const ent of targets){
-      const res=await nativeRun({entity:ent,privateScope:true,...rest});
-      if(res)results.push(res);
+    const r=row.relation;
+    if(!r || r.entity!==entity || r.request!==request || r.expired)return;
+    if(!r.remote && write){
+      const receipt=await client.factReceipt(request,entity)??(visible(bot,row.ref) &&
+        await client.rememberPrivate({requestId:request,entity,provenance,fact,
+          event:{category:"observation",cue:"Completed cross-role recovery",refs:[proof],validFrom:row.at}}));
+      if(!receipt || receipt.conflictProposalRef)return;
+      r.remote=receipt.id;
+      save(bot);
     }
-    if(!results.length)return null;
-    return {
-      ...results[0]!,
-      llmCalls:results.reduce((s,r)=>s+(r.llmCalls??0),0),
-      noop:results.every(r=>r.noop),
-      scalesRun:[...new Set(results.flatMap(r=>r.scalesRun??[]))],
-      segmentsWritten:results.reduce((s,r)=>s+(r.segmentsWritten??0),0),
-      segments:results.flatMap(r=>r.segments??[]),
-      watermarks:results.flatMap(r=>r.watermarks??[]),
-    };
+    if(!r.remote || !visible(bot,row.ref))return;
+    const key="fact:"+r.remote;
+    const response=await client.expandMemories({scope,ids:[key],level:"L2"});
+    const actual=response.items.find(item=>item.id===key);
+    if(!actual || response.deniedCount || actual.provenance!==provenance || typeof actual.full_content!=="string" || original(actual.full_content,r.remote)!==fact ||
+      !actual.anchor || (actual.anchor as Record<string,unknown>).entity_slug!==entity)return;
+    const target={scope,peerRole:"peer" as const,peerId:scope.peer_id};
+    let p=(await client.getPeerProfile(target)).profile;
+    if(write && (!p || p.stale || !p.supporting_refs.includes(key)) && visible(bot,row.ref)){
+      p=(await client.upsertPeerProfile({...target,summary:fact,supportingRefs:[key],triggerEvent:proof,
+        invalidationConditions:["Withdrawn receipt or invalidated recovery evidence."]})).profile;
+    }
+    if(!p || p.stale || p.subject_id!==scope.subject_id || p.peer_id!==scope.peer_id || p.domain!==scope.domain ||
+       p.peer_role!=="peer" || p.summary!==fact || p.supporting_refs.length!==1 || p.supporting_refs[0]!==key ||
+       !visible(bot,row.ref))return;
+    if(write){r.version=p.version;save(bot);}
+    if(r.version===p.version)return {version:p.version,kind:"peer",ref:row.ref,text:fact,peer:scope.peer_id};
+  }
+  async function project(bot:string){
+    if(!enabled(bot) || !client.writable)return;
+    await bounded(restore(bot));
+    const rows=book(bot);
+    const pending=rows.findLast(e=>visible(bot,e.ref) && !e.profileVersion && !e.profileArchived &&
+      (e.kind==="correction" || e.kind==="revision" || e.source.startsWith("business/")));
+    if(!pending)return;
+    const seen=await read(bot,1200,{refs:[pending.ref]});
+    const item=seen.items[0];
+    if(!item || !visible(bot,item.ref))return;
+    const scope=selfScope(bot);
+    const role=pending.kind==="correction"?"owner" as const:"self" as const;
+    const peerId=role==="owner"?"owner":subject(bot);
+    const fact="fact:"+pending.remote;
+    const topic=role==="owner"?"Owner working agreements":pending.source.startsWith("business/")?
+      "Work practice: "+pending.source.split("/")[1]:"Investment research practice";
+    const [prior,profile]=await Promise.all([
+      client.getMentalModel({scope,topic}),client.getPeerProfile({scope,peerRole:role,peerId}),
+    ]);
+    if(!visible(bot,item.ref) || !enabled(bot))return;
+    const invalidation=["Withdraw on retraction, changed evidence or a newer applicable correction."];
+    const counter=pending.category==="incident"?[fact]:[];
+    const boundary=item.text.match(/(?:^|\n)Scope: (.+)/)?.[1]??"Only the original working context. No grant of authority.";
+    const older=rows.some(e=>e.at>pending.at && e.kind===pending.kind && e.profileVersion && visible(bot,e.ref) &&
+      (!pending.source.startsWith("business/") || pending.source.split("/")[1]===e.source.split("/")[1]));
+    if(older){pending.profileArchived=true;save(bot);return;}
+    const sameView=prior.model && !prior.model.stale && prior.model.current_view===item.text && prior.model.supporting_refs.includes(fact);
+    const model=sameView?prior.model!:(await client.refreshMentalModel({scope,topic,currentView:item.text,
+      supportingRefs:[fact],counterexampleRefs:counter,validityBoundary:boundary,invalidationConditions:invalidation,
+      triggerEvent:pending.ref,causalLinks:[{ref:fact,kind:counter.length?"counterexample":"evidence",reason:boundary}]})).model;
+    if(!model || model.stale || !model.supporting_refs.includes(fact) || !visible(bot,item.ref))return;
+    const sameProfile=profile.profile && !profile.profile.stale && profile.profile.summary===item.text &&
+      profile.profile.supporting_refs.includes(fact);
+    const relation=sameProfile?profile.profile!:(await client.upsertPeerProfile({scope,peerRole:role,peerId,
+      summary:item.text,supportingRefs:[fact],counterexampleRefs:counter,
+      invalidationConditions:invalidation,triggerEvent:pending.ref})).profile;
+    if(!relation || relation.stale || relation.peer_role!==role || !relation.supporting_refs.includes(fact) || !visible(bot,item.ref))return;
+    if(collaboration(bot,pending) && !await peerProjection(bot,pending,true))return;
+    pending.modelVersion=model.version;
+    pending.profileVersion=relation.version;
+    save(bot);
+  }
+  async function history(bot:string,query:string,budget:number,timezone:string,cutoff=Date.now()){
+    if(!enabled(bot) || budget<80 || cutoff>Date.now() || cutoff<memoryStartMs)return;
+    await bounded(restore(bot));
+    const stamp=new Date(cutoff).toISOString();
+    const result=await bounded(dialectic(bot,query,{timezone,asOf:stamp,knownAsOf:stamp}));
+    if(!result || result.mode!=="deterministic_zero_llm" || result.llmCalls)return;
+    const byRemote=new Map(book(bot).filter(e=>visible(bot,e.ref)).map(e=>["fact:"+e.remote,e.ref]));
+    const refs=result.citations.flatMap(c=>c.kind==="fact" && byRemote.has(c.ref)?[byRemote.get(c.ref)!]:[]);
+    const verified=await read(bot,Math.min(budget,1200),{cutoff,refs});
+    const originals=new Map(verified.items.map(e=>[e.ref,e]));
+    const timeline=result.evolutionTimeline.flatMap(row=>{
+      const local=row.refs.map(ref=>byRemote.get(ref));
+      if(!local.length || local.some(r=>!r || !originals.has(r)))return [];
+      return [{at:row.at,stage:row.stage,refs:local}];
+    });
+    const complete=refs.length>0 && result.citations.filter(c=>c.kind==="fact").length===refs.length &&
+      refs.every(ref=>originals.has(ref));
+    // Never forward raw synthesis, profile strings, or truncated quotes that could reference
+    // a locally withdrawn source. The current agent can reason from complete verified originals.
+    return {items:verified.items,timeline,temporal_window:result.temporalWindow,verification_notice:result.verificationNotice,
+      sufficient_evidence:result.sufficientEvidence && complete,status:verified.status};
+  }
+  async function views(bot:string,budget:number){
+    if(!enabled(bot) || !client.configured || budget<80)return;
+    await bounded(restore(bot));
+    const scope=selfScope(bot);
+    const [models,profiles]=await Promise.all([client.listMentalModels({scope}),client.listPeerProfiles({scope})]);
+    const active=[...models.models,...profiles.profiles].filter(e=>e.subject_id===subject(bot) && !e.stale &&
+      e.supporting_refs?.length && e.domain==="agent_private" && (!("peer_role" in e) ||
+        e.peer_role==="owner" && e.peer_id==="owner" || e.peer_role==="self" && e.peer_id===subject(bot)));
+    const selected=book(bot).filter(e=>e.remote && visible(bot,e.ref) && active.some(m=>m.supporting_refs.includes("fact:"+e.remote)));
+    const actual=await read(bot,Math.min(budget,1200),{refs:selected.map(e=>e.ref)});
+    const originals=new Map(selected.map(e=>["fact:"+e.remote,actual.items.find(i=>i.ref===e.ref)]));
+    const result=active.flatMap(e=>{
+      const proof=originals.get(e.supporting_refs[0]!);
+      if(!proof || e.supporting_refs.length!==1 || e.counterexample_refs.some(ref=>!originals.has(ref)) ||
+         proof.text!==("topic" in e?e.current_view:e.summary))return [];
+      return [{version:e.version,kind:"topic" in e?e.topic:e.peer_role,ref:proof.ref,text:proof.text}];
+    });
+    const peers=new Set<string>();
+    for(const row of book(bot).toReversed()){
+      if(!row.relation?.version || peers.has(row.relation.entity) || !visible(bot,row.ref))continue;
+      peers.add(row.relation.entity);
+      const link=await peerProjection(bot,row,false);
+      if(link)result.push(link);
+    }
+    const included=new Set<string>();
+    let left=budget;
+    return result.filter(r=>{
+      const n=textTokens(JSON.stringify(r))+2;
+      if(n>left || included.has(r.text))return false;
+      left-=n;included.add(r.text);return true;
+    });
   }
   async function dialectic(bot:string,query:string,opts:{entity?:string;asOf?:string;knownAsOf?:string;timezone?:string;includeCold?:boolean}={}){
     if(!enabled(bot) || !client.configured)return null;
     const fn=(client as Partial<Pick<Client,"dialecticRecall">>).dialecticRecall;
     if(!fn)return null;
-    const target=opts.entity??book(bot).find(e=>visible(bot,e.ref) && e.entity)?.entity??(subject(bot)+"-0");
-    return fn({query,entity:target,privateScope:true,...opts}).catch(()=>null);
+    if(opts.entity && !book(bot).some(e=>e.entity===opts.entity))return null;
+    return fn({query,scope:selfScope(bot),asOf:opts.asOf,knownAsOf:opts.knownAsOf,timezone:opts.timezone}).catch(()=>null);
   }
   async function getPeerProfile(bot:string,peerId:string,opts:{peerRole?:"owner"|"self"|"peer";includeHistory?:boolean;knownAsOf?:string}={}){
     if(!enabled(bot) || !client.configured)return null;
@@ -629,6 +981,6 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     return fn({scope,peerRole:opts.peerRole,staleOnly:opts.staleOnly}).catch(()=>null);
   }
   const hasSource=(bot:string,source:string)=>!enabled(bot) || book(bot).some(e=>e.source===source);
-  return {add,read,workGuidance,visible,withdraw,flush,review,consolidate,hasSource,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod,reportCited,dialectic,getPeerProfile,listPeerProfiles};
+  return {add,read,restore,project,history,views,workGuidance,visible,withdraw,flush,review,consolidate,hasSource,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod,reportShown,reportCited,dialectic,getPeerProfile,listPeerProfiles};
 }
 export type AgentExperience=ReturnType<typeof agentExperience>;

@@ -13,12 +13,13 @@ def available_entry_margin(*, equity, cash, margin_used, entry_limit, total_rati
     return max(decimal(0),min(cash,entry,equity*total-used-reserved))
 
 
-def check_limits(policy, *, equity, margin_used, positions, reservations, proposed, spot_usd=None):
+def check_limits(policy, *, equity, margin_used, positions, reservations, proposed, spot_usd=None, observation=False):
     equity = decimal(equity)
     if equity <= 0:
         raise ValueError('ACCOUNT_EQUITY_UNAVAILABLE')
     gross, risk = decimal(0), decimal(0)
     by_symbol = {}
+    missing_stop = False
     # Fully paid spot can lose its full value. Do not invent a stop or credit the wallet as cash.
     for symbol, value in (spot_usd or {}).items():
         amount = decimal(value)
@@ -33,11 +34,16 @@ def check_limits(policy, *, equity, margin_used, positions, reservations, propos
             continue
         price = decimal(fact['reference_price'])
         stop = fact.get('stop_loss')
-        if price <= 0 or stop is None or decimal(stop) <= 0:
+        if price <= 0:
             raise ValueError('ACCOUNT_POSITION_RISK_UNCONFIRMED')
         notional = size * price
         gross += notional
-        risk += size * abs(price-decimal(stop))
+        if stop is None or decimal(stop) <= 0:
+            if not observation:
+                raise ValueError('ACCOUNT_POSITION_RISK_UNCONFIRMED')
+            missing_stop = True
+        else:
+            risk += size * abs(price-decimal(stop))
         by_symbol[fact['symbol']] = by_symbol.get(fact['symbol'], decimal(0)) + notional
     margins = [decimal(margin_used), decimal(proposed['margin']),
         *(decimal(f['margin']) for f in reservations)]
@@ -51,7 +57,7 @@ def check_limits(policy, *, equity, margin_used, positions, reservations, propos
     for reason, passed in checks.items():
         if not passed:
             raise ValueError(reason)
-    return {'gross_exposure': str(gross), 'margin_used': str(margin), 'stop_risk': str(risk),
+    return {'gross_exposure': str(gross), 'margin_used': str(margin), 'stop_risk': None if missing_stop else str(risk),
         'symbol_exposure': {k: str(v) for k, v in by_symbol.items()}}
 
 
