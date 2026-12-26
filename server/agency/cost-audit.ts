@@ -1,7 +1,7 @@
 import type { Observation, Receipt, Work } from "../../shared/agency.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { AnswerIssue, diagnosisOf } from "./correction.ts";
-import { originalAnswer, verifiedDecision } from "./cost-proof.ts";
+import { deliveryStatus, originalAnswer, verifiedDecision } from "./cost-proof.ts";
 import { chainSpend, indexUsage, joinedRequests, lineage, requestSpend, type RequestRow } from "./request-accounting.ts";
 import { frozenComparison, lossVersion, pairedLoss, stratum, type QualityCost } from "./quality-comparison.ts";
 
@@ -42,7 +42,8 @@ function activity(source:AuditSource,rows:Receipt[],calls:RequestRow[],missing:S
     faults.add(key);
   }
   const messages=rows.filter(r=>r.kind==="message");
-  const sent=messages.filter(r=>r.status==="sent");
+  const deliveries=groupBy(messages,r=>JSON.stringify([r.work,r.ref??r.id,r.action]));
+  const status=[...deliveries.values()].map(deliveryStatus);
   return {toolReceipts:tools.length,invocations:invoked.length,meteredInvocations:invoked.filter(r=>r.elapsedMs!=null).length,
     toolMs:invoked.reduce((t,r)=>t+(r.elapsedMs??0),0),unknownToolTime:invoked.filter(r=>r.elapsedMs==null).length,
     toolFailures:invoked.filter(r=>!["returned","received","done","restored"].includes(r.status)).length,
@@ -50,7 +51,8 @@ function activity(source:AuditSource,rows:Receipt[],calls:RequestRow[],missing:S
     memoryReceipts:memory.length,memoryCalls:memory.filter(r=>["read","indexed","recalled"].includes(r.status)).length,
     duplicateReads,recurrences,unclassified,blocks:rows.filter(r=>r.kind==="event" && r.status==="blocked").length,
     manual:rows.filter(r=>r.kind==="input" || r.action==="本人要求续做").length,
-    sent:sent.length,unconfirmed:messages.length-sent.length,repeated:sent.length-new Set(sent.map(r=>r.ref??r.id)).size};
+    sent:status.filter(s=>s==="sent").length,unconfirmed:status.filter(s=>s==="unconfirmed").length,
+    repeated:status.filter(s=>s==="duplicate").length};
 }
 
 function pairChronologically(candidates:QualityCost[]){

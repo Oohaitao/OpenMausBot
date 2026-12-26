@@ -59,6 +59,19 @@ function checkedRevision(source:AuditSource,v:Report,obs:Observation,children:Wo
   });
 }
 
+export function deliveryStatus(rows:Receipt[]){
+  const messages=rows.filter(r=>r.kind==="message");
+  const sent=messages.filter(r=>r.status==="sent");
+  const end=sent[0];
+  if(sent.length>1)return "duplicate";
+  if(!messages.length)return "none";
+  if(!end?.channel || !end.message || !end.ref || messages.at(-1)!==end ||
+    messages.some(r=>r.ref!==end.ref || r.work!==end.work || r.action!==end.action || r.at>end.at ||
+      !same(r.channel,end.channel) || r.message!=null && r.message!==end.message ||
+      !["pending","sending","sent"].includes(r.status)))return "unconfirmed";
+  return "sent";
+}
+
 export function verifiedDecision(source:AuditSource,w:Work,v:Report,rows:Receipt[],until:number){
   const m=source.mandate;
   if(v.at>=until || v.work!==w.id || v.revision!==w.revision || w.state!=="done" || !w.finished ||
@@ -82,7 +95,7 @@ export function verifiedDecision(source:AuditSource,w:Work,v:Report,rows:Receipt
     c.finished>v.at || !source.original(c.artifact)))return;
   const delivery=own.filter(r=>r.kind==="message" && r.ref===v.id);
   const silent=own.filter(r=>r.kind==="event" && r.ref===v.id && r.status==="silent").length;
-  if(!(silent===1 && !delivery.length || !silent && delivery.length===1 && delivery[0].status==="sent"))return;
+  if(!(silent===1 && !delivery.length || !silent && deliveryStatus(delivery)==="sent"))return;
   const settled=marketProof(source,v,(until-1)/1000);
   const answered=m.questions.some(q=>q.answer===v.id && q.state==="answered" && !q.mergedInto &&
     q.at<=v.at && q.reason?.trim() && q.refs?.length && q.refs.every(ref=>v.uses.some(u=>u.ref===ref)));
