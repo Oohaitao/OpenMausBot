@@ -11,13 +11,17 @@ class PrivateMemory(unittest.TestCase):
         evidence = dict(domain="account", layer="DISTANT_TERM", sources=["a", "b"], parents=["a", "b"],
                         work="work", method="sign-v1", product="BTC", market="CRYPTO", window=[1, 2],
                         interval=900, costs={"adverseBps": [3, 4]}, boundary="venue changes")
-        request = memory.PoolMemory(action="remember", pool="one", epoch=epoch, at=epoch*1000, request="work",
-                                    source="receipt", text="退场成本", layer="DISTANT_TERM", evidence=evidence)
+        request = memory.PoolMemory(action="remember", pool="one", accounts=[12, 15], epoch=epoch, at=epoch*1000,
+                                    request="work", source="receipt",
+                                    text="Exit adverse cost exceeds threshold on thin order book.",
+                                    layer="DISTANT_TERM", evidence=evidence)
         with (patch.object(memory, "read_engine"),
               patch.object(memory, "_group", return_value={"accounts": [{"id": 15}, {"id": 12}]}),
               patch.object(memory, "account_memory_identities", return_value={"adaptive_entity": "owned"}) as identity,
               patch.object(memory, "_remember_fact", return_value={"memory_id": "9", "status": "inserted"}) as save,
               patch.object(memory, "call_memory_tool") as recall):
+            with self.assertRaisesRegex(ValueError, "MEMORY_BINDING_REQUIRED"):
+                memory.pool_memory(7, request.model_copy(update={"accounts": None}))
             with self.assertRaisesRegex(ValueError, "INDEPENDENT_PARENTS_REQUIRED"):
                 memory.pool_memory(7, request.model_copy(update={"evidence": dict(evidence, parents=["a", "a"])}))
             memory.pool_memory(7, request)

@@ -57,10 +57,13 @@ class ResearchMemoryLayerTest(TestCase):
         self.assertIsNone(equity_holdout_memory_proof(rows[0].research_result,rows[0].research_request))
 
     def test_remote_rank_requires_exact_visible_entity_and_source(self):
+        from services.memory_epoch import MEMORY_SINCE
         from services.quant_memory import recall_linked_evidence
         from unittest.mock import patch
         from types import SimpleNamespace
-        rows=[SimpleNamespace(entity='one',gbrain_id='1'),SimpleNamespace(entity='two',gbrain_id='2')]
+        rows=[SimpleNamespace(entity='old',gbrain_id='0',created_at=MEMORY_SINCE-1),
+              SimpleNamespace(entity='one',gbrain_id='1',created_at=MEMORY_SINCE),
+              SimpleNamespace(entity='two',gbrain_id='2',created_at=MEMORY_SINCE)]
         def recall(name,args):
             if args['entity']=='one':
                 return {'facts':[{'id':1,'entity_slug':'wrong','source_id':'default'},
@@ -75,7 +78,7 @@ class ResearchMemoryLayerTest(TestCase):
         with patch('services.quant_memory.call_memory_tool',return_value={'facts':[]}):
             self.assertEqual(recall_linked_evidence(rows,'question'),({},'NO_VISIBLE_MATCHES','NO_PRIVATE_MATCH_OBSERVED'))
         with patch('services.quant_memory.call_memory_tool') as call:
-            self.assertEqual(recall_linked_evidence([SimpleNamespace(entity='one',gbrain_id=None)],'question'),({},'LOCAL_PROOF_ONLY','NOT_QUERIED'))
+            self.assertEqual(recall_linked_evidence([SimpleNamespace(entity='one',gbrain_id=None,created_at=MEMORY_SINCE)],'question'),({},'LOCAL_PROOF_ONLY','NOT_QUERIED'))
             call.assert_not_called()
 
 
@@ -103,27 +106,40 @@ class ResearchMemoryLayerTest(TestCase):
         self.assertIn("m.evidence_ref='research:'||j.id", query)
 
     def test_history_layer_tracks_original_validation_and_revocation(self):
+        from datetime import datetime, timezone
+        from services.memory_epoch import MEMORY_SINCE
         from services.quant_memory import history_memory_classification
         from services.evidence_hash import digest
         class Row(dict):
             __getattr__ = dict.__getitem__
+        base = MEMORY_SINCE
+        pre_reset_payload = {'finding':'Historical validation record', 'strategy_hash':'strategy',
+                             'dataset_hash':'data', 'cost_model_hash':'cost', 'windows':{'rolling_replay':[100,200]}}
+        pre_reset = Row(payload=pre_reset_payload,content_hash=digest(pre_reset_payload),memory_type='strategy_research_finding',
+                        created_at=210,verified_at=210,revoked_at=None,expires_at=None,
+                        research_state=None,evaluation_state='SUPPORTED',
+                        evaluation_created='1970-01-01T00:03:30+00:00',verification_status='SUPPORTED',
+                        strategy_hash='strategy',dataset_hash='data',cost_model_hash='cost',
+                        evaluation_report={'out_of_sample':False,'validation_independence':{'independent':False,'selection_consumed':True}},
+                        evidence_ref='evaluation:example')
+        self.assertEqual(history_memory_classification(pre_reset,300),(None,'BEFORE_MEMORY_RESET'))
         payload = {'finding':'Historical validation record', 'strategy_hash':'strategy',
-                   'dataset_hash':'data', 'cost_model_hash':'cost', 'windows':{'rolling_replay':[100,200]}}
+                   'dataset_hash':'data', 'cost_model_hash':'cost', 'windows':{'rolling_replay':[base+100,base+200]}}
         row=Row(payload=payload,content_hash=digest(payload),memory_type='strategy_research_finding',
-                created_at=210,verified_at=210,revoked_at=None,expires_at=None,
+                created_at=base+210,verified_at=base+210,revoked_at=None,expires_at=None,
                 research_state=None,evaluation_state='SUPPORTED',
-                evaluation_created='1970-01-01T00:03:30+00:00',verification_status='SUPPORTED',
+                evaluation_created=datetime.fromtimestamp(base+210,timezone.utc).isoformat(),verification_status='SUPPORTED',
                 strategy_hash='strategy',dataset_hash='data',cost_model_hash='cost',
                 evaluation_report={'out_of_sample':False,'validation_independence':{'independent':False,'selection_consumed':True}},
                 evidence_ref='evaluation:example')
-        self.assertEqual(history_memory_classification(row,300),('MEDIUM_TERM','CURRENT'))
+        self.assertEqual(history_memory_classification(row,base+300),('MEDIUM_TERM','CURRENT'))
         row['evaluation_report']={'out_of_sample':True,'validation_independence':{'independent':True,'selection_consumed':False}}
-        self.assertEqual(history_memory_classification(row,300),('LONG_TERM','CURRENT'))
-        row['revoked_at']=250
-        self.assertEqual(history_memory_classification(row,300),(None,'REVOKED'))
+        self.assertEqual(history_memory_classification(row,base+300),('LONG_TERM','CURRENT'))
+        row['revoked_at']=base+250
+        self.assertEqual(history_memory_classification(row,base+300),(None,'REVOKED'))
         row['revoked_at']=None
         row['evaluation_state']='REJECTED'
-        self.assertEqual(history_memory_classification(row,300),(None,'EVIDENCE_UNCONFIRMED'))
+        self.assertEqual(history_memory_classification(row,base+300),(None,'EVIDENCE_UNCONFIRMED'))
 
 
     def test_distant_term_groups_by_capability_id_and_anchor_page(self):
