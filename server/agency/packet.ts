@@ -7,6 +7,8 @@ import { macroSources } from "./observation.ts";
 import { appliedFeedback, authoredDecision, priorCounterexample, workAttention } from "./continuity.ts";
 import { methodCandidates,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
+import { evidenceAccess, memoryDirectory, sameCutoff, wakeWindow, type Access } from "./evidence-access.ts";
+import { monitorPolicy } from "./market-scout.ts";
 import { efficiencyAdvice, lightTools, recordUsage, routineWork, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
@@ -50,6 +52,7 @@ type Turn={role:"system"|"user"|"assistant";content:string;tool_calls?:{id:strin
   |{role:"tool";tool_call_id:string;content:string};
 type Snapshot=Fields & {
   identity?:{botId:string;version:string};
+  access?:Access;
   available:string[];shown:Fields;topics?:ResearchTopic[];triggered?:Work["hit"];pending:{id:string}[];
   results:Fields[];prior?:{id:string};cited?:{id:string};capabilities?:{repair:boolean}
 };
@@ -310,7 +313,7 @@ function scanFacts(obs:Observation,w:Work,shown:Fields,available:string[]){
 }
 
 export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,breaker?:InferenceBreaker,hooks:DepartmentHooks={}) {
-  function outputs(m:Mandate,w:Work,available:string[],shown:Fields) {
+  function outputs(m:Mandate,w:Work,available:string[],shown:Fields,sources:string[],later:string[],base?:Observation) {
     const results:Fields[]=[];
     for(const item of m.work) {
       if(item.stage==="memory_search" || item.stage==="memory_read")continue;
@@ -322,6 +325,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       const expanded=w.activeRead?.includes(item.id);
       if(item.stage==="evidence"){
         const obs=raw as Observation;
+        if(!base || item.state!=="done" || item.revision!==w.revision || item.snapshot!==w.snapshot || !sameCutoff(base,obs)){
+          available.pop();
+          results.push({...head,status:"unavailable",problem:"The original evidence no longer matches this work and cutoff."});
+          continue;
+        }
+        sources.push(item.id);
+        if(obs.later_evidence && !w.revisit)later.push(item.id);
         const window=!expanded && shortWindow(obs);
         const refs=factsForAgent(obs);
         const detail=briefing(obs,refs,expanded?Object.keys(refs):[]);
@@ -401,10 +411,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       memories[item.ref]={...item,sent:undefined,accountEntity:undefined};
     }
     if(obs && !w.revisit && !w.scenario)focusEvidence(m,w,obs,shown);
-    const results=outputs(m,w,available,shown);
+    const sources:string[]=[],lateSources:string[]=[];
+    const results=outputs(m,w,available,shown,sources,lateSources,obs);
     if(obs && w.wakeEvidence){
       const window=ledger.read<Observation>(w.wakeEvidence);
-      if(window.origin===obs.id && window.as_of===obs.as_of){
+      if(wakeWindow(w,obs,window)){
+        sources.push("wake.window");
+        if(window.later_evidence && !w.revisit)lateSources.push("wake.window");
         const compact=shortWindow(window);
         available.push("wake.window");
         const full=factsForAgent(window);
@@ -584,14 +597,24 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         universe:universe.map(({id,base,market,venue,currency,kind})=>({id,base,market,venue,currency,kind}))};
     }
     if(routine && obs)scanFacts(obs,w,shown,available);
+    const directoryMemory=memoryDirectory(w,ref=>memory.visibleRef(m,ref,w));
+    const canReadMemory=p.memory && memory.state()!=="unavailable";
+    const access=obs?evidenceAccess(w,obs,canReadMemory?directoryMemory.refs:[],sources,lateSources):undefined;
     const tools=obs?researchTools.filter(fn=>{
       if(routine && !lightTools.has(fn.name))return false;
-      if(fn.name.startsWith("memory_"))return p.memory && memory.state()!=="unavailable";
+      if(fn.name==="memory_read")return !!access?.memory;
+      if(fn.name==="memory_search")return canReadMemory;
       if(fn.name==="intelligence")return obs.scope.include.includes("news");
       if(fn.name==="cli")return !!cli.length;
       if(fn.name==="delegate")return !!collaborators.length;
       if(fn.name==="skill")return !!skills.length;
       return true;
+    }).map(fn=>{
+      if(!["fields","study","program","skill"].includes(fn.name))return fn;
+      const properties={...fn.parameters.properties as Fields};
+      if(!access?.sources)delete properties.source;
+      if(!access?.later)delete properties.sourceMode;
+      return {...fn,parameters:{...fn.parameters,properties}};
     }):undefined;
     const correcting=w.correction;
     const lastSearch=recall.calls?.at(-1);
@@ -599,9 +622,18 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       .toSorted((a,b)=>Number(!!b.gap)-Number(!!a.gap)).slice(0,12)
       .map(({id,condition:c,interval,gap})=>({id,product:c?.product,interval:c?.interval??interval,
         brief:c && monitorBrief(c),gap})):context.monitors;
-    const packet={...context,monitors,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
+    const cooldown=new Map<string,number>();
+    const now=Date.now();
+    for(const a of m.work){
+      if(a.revision!==w.revision || !a.hit || a.wake?.kind!=="condition" || !a.finished)continue;
+      const until=a.finished+monitorPolicy.cooldownSec*1000;
+      if(until>now)cooldown.set(a.hit.product,Math.max(until,cooldown.get(a.hit.product)??0));
+    }
+    const packet={...context,monitors,access,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
       remainingQuestions:later.length||undefined,privateCorrection:privateContext && w.trigger==="ask" && !w.once,
       ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
+        monitorPolicy:independent && !w.once && "evaluateMonitorGuardrail" in hooks?
+          {...monitorPolicy,cooldownUntil:cooldown.size?Object.fromEntries([...cooldown].map(([key,v])=>[key,new Date(v).toISOString()])):undefined}:undefined,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators:routine?undefined:collaborators,cli:routine?undefined:cli,skills:routine?undefined:skills,
           learn:independent && p.memory,repair:independent,components:independent && !routine?componentServices:undefined}},
@@ -609,10 +641,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       methods:methods.length && !routine?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
       reportRefs:[...Object.keys(memories),...earlier.map(i=>i.ref)],
-      hints:recall.hints?.filter(h=>!recall.items.some(i=>"fact:"+i.remote===h.ref)).map(({entity,at,local,...hint})=>hint),
+      hints:directoryMemory.hints?.map(({entity,at,local,...hint})=>hint),
       timeline:recall.timeline,
       verify:recall.notice,referenceSkill:recall.referenceSkill,
-      candidates:recall.candidates?.filter(c=>c.status==="available" || c.status==="too_large"),
+      candidates:directoryMemory.candidates,
       dropped:lastSearch?.dropped,excluded:recall.items.filter(i=>i.invalid).map(i=>({ref:i.ref,reason:i.invalid})),
       lastRead:m.work.filter(a=>a.parent===w.id && a.stage==="memory_read").map(a=>a.artifact?ledger.read(a.artifact):a.problem),
     },
@@ -736,7 +768,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(packet.identity && host.identity){
       const currentIdentity=host.identity(current(m).profile.agent);
       if(packet.identity.botId!==currentIdentity?.botId || packet.identity.version!==currentIdentity.version)
-        throw new AnswerIssue("reference","负责人身份或职责已更新，请用最新身份与原件继续。");
+        throw new AnswerIssue("reference","The assigned identity changed.",[],"identity_changed","identity");
     }
     const shown={...packet.shown};
     // 升级前的普通行情命中展示在顶层 triggered，仍以当时发送的原件为准。
@@ -769,12 +801,12 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     }
     for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w))delete shown[k.ref];
     if(w.correctionVersion && w.correctionVersion!==host.experiences?.correctionVersion?.(current(m).profile.agent))
-      throw new AnswerIssue("reference","本人近期纠正已变化，请重新依据有效经历判断");
+      throw new AnswerIssue("reference","Owner corrections changed.",[],"revoked","memory");
     if(w.feedbackRef && Object.hasOwn(shown,w.feedbackRef)){
       const obs=w.snapshot && ledger.read<Observation>(w.snapshot);
       if(!obs || !priorCounterexample(m,w,obs))delete shown[w.feedbackRef];
     }
-    const action=modelAction(ledger.read<ProfessionalInferenceResult>(row.result));
+    const action=modelAction(ledger.read<ProfessionalInferenceResult>(row.result),m.domain);
     if(action.kind==="report" || action.kind==="plan"){
       // A shortened cue may be displayed but may never replace a topic's wording.
       const topics=packet.topics?.map(t=>{
@@ -788,7 +820,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       const hash=fingerprint(action);
       if(last?.ref===hash)throw new AnswerIssue("repeat","计划没有新增信息，请处理未决问题或给出判断");
     }
-    return {action,shown,available:packet.available,allowRepair:packet.capabilities?.repair,answer:row.result};
+    return {action,shown,available:packet.available,access:packet.access,allowRepair:packet.capabilities?.repair,answer:row.result};
   }
   return {ask,recover};
 }

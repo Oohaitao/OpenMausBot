@@ -15,7 +15,9 @@ import {factorWindows,focusEvidence,parseAction,workContext,factsForAgent} from 
 import {reviewRevisions,recordReview} from "./outcome.ts";
 import {efficiency,efficiencyAdvice} from "./efficiency.ts";
 import {historicalEvidence} from "./telegram-evidence.ts";
-import {investmentAgenda,reviewOpportunity,workAttention} from "./continuity.ts";
+import {accounting} from "./accounting.ts";
+import {evidenceAccess,sameCutoff,wakeWindow} from "./evidence-access.ts";
+import {attendStall,investmentAgenda,reviewOpportunity,workAttention} from "./continuity.ts";
 import {discoveryEvents} from "./packet.ts";
 
 const grant={enabled:true,supported:true,revision:3,updated:1};
@@ -608,4 +610,43 @@ it("counts waiting and unknown usage without fabricating a solved problem or sav
     m.receipts.push({kind:"model",id:work,work,status:"received",usage:{input,cachedInput,output:5}} as never);
   }
   expect(efficiency([m])).toMatchObject({net:null,reported:4,cacheReports:3,median:30,measuredWorks:1,sampleWorks:3});
+});
+
+it("retains the entire monitor span and checks origin, time, account and pool before advertising it",()=>{
+  const w=active().work[0],base={...observed(),id:"main"};
+  w.hit={product:"BTC"} as Work["hit"];
+  w.wakeScope={...base.scope,interval:180,lookback:170};
+  expect(evidenceAccess(w,base,[],[],[])).toMatchObject({supplement:{interval:180,lookback:170}});
+  const short={...observed(),origin:base.id,scope:{...w.wakeScope,lookback:12}};
+  expect(wakeWindow(w,base,short)).toBe(false);
+  w.wakeScope=short.scope;
+  expect(wakeWindow(w,base,short)).toBe(true);
+  expect(sameCutoff(base,{...short,as_of:base.as_of+1})).toBe(false);
+  expect(sameCutoff(base,{...short,scope:{...short.scope,pool:"another"}})).toBe(false);
+  expect(sameCutoff(base,{...short,origin:"another"})).toBe(false);
+  expect(sameCutoff(base,{...short,portfolio:{...short.portfolio,accounts:[]}})).toBe(false);
+  const different=structuredClone(short);
+  different.portfolio.accounts[0].id=2;
+  expect(sameCutoff(base,different)).toBe(false);
+});
+
+it("deduplicates investigations by evidence and retains the cost of a later cancelled block",()=>{
+  const m=active(),w=m.work[0];
+  Object.assign(w,{state:"blocked",question:"q",problem:"review",snapshot:"s1"});
+  m.receipts.push({at:1,id:"b",kind:"event",work:w.id,status:"blocked",action:"review"});
+  const check=attendStall(m,61000,0)!;
+  expect(check).toMatchObject({trigger:"attention",observationOnly:true});
+  check.state="done";
+  expect(attendStall(m,62000,0)).toBeUndefined();
+  w.evidence=["s2"];
+  expect(attendStall(m,63000,0)).toBeDefined();
+  w.state="cancelled";
+  for(const [n,work] of [w,w,check,check].entries())m.receipts.push({id:"m"+n,kind:"model",work:work.id,
+    at:10+n,elapsedMs:2,request:"r"+n,source:"api",action:n%2?"负责人自纠 1/2":"负责人判断",status:"received",usage:{input:20,output:n}});
+  m.receipts.push({...m.receipts.at(-1)!,id:"duplicate"});
+  const result=accounting([m],0,16);
+  expect(result).toMatchObject({works:2,blocked:1,judged:0,corrections:2,perJudgment:null,
+    overlapUnion:{requests:3,tokens:66},total:{requests:4,tokens:86},byProblem:[{id:"q",tokens:86,blocked:1}]});
+  expect(accounting([m],12,15).total.requests).toBe(3);
+  expect(accounting([m],15,16).total.requests).toBe(1);
 });

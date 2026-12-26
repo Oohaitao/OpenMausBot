@@ -19,6 +19,14 @@ export const IDLE_TAKER_RATIO_MAX = 0.58;
 export const MAX_ACTIVE_MONITORS_PER_PRODUCT = 3;
 export const MIN_MONITOR_THRESHOLD_GAP_PCT = 0.35;
 export const CONDITION_WAKE_COOLDOWN_SEC = 900;
+const SHORT_MONITOR_SECONDS = 180;
+
+export const monitorPolicy = {
+  shortIntervalMaxSec: SHORT_MONITOR_SECONDS,
+  shortIntervalCap: MAX_ACTIVE_MONITORS_PER_PRODUCT,
+  minGapPct: MIN_MONITOR_THRESHOLD_GAP_PCT,
+  cooldownSec: CONDITION_WAKE_COOLDOWN_SEC,
+};
 
 const MAX_SCOUT_EVIDENCE_CHARS = 3600;
 
@@ -149,7 +157,7 @@ export function evaluateMonitorGuardrail(input: {
   }
 
   const active = input.existingThresholds.filter((t) => Number.isFinite(t) && t > 0);
-  if (input.intervalSec <= 180 && input.existingThresholds.length >= maxActivePerProduct) {
+  if (input.intervalSec <= SHORT_MONITOR_SECONDS && input.existingThresholds.length >= maxActivePerProduct) {
     return {
       allowed: false,
       reason: "max_active_monitors_per_product_reached",

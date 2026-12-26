@@ -1,5 +1,7 @@
 import type { InferenceSpend, Efficiency, EfficiencyWindow, Mandate, Receipt, Report, Work } from "../../shared/agency.ts";
 
+import { accounting, requestKey } from "./accounting.ts";
+
 export function triggerOf(w:Work) {
   if(w.trigger)return w.trigger;
   if(w.stage)return w.stage;
@@ -96,7 +98,7 @@ function spend(rows:Receipt[]):InferenceSpend{
   return out;
 }
 
-export function efficiency(list:Mandate[],only?:string):Efficiency {
+export function efficiency(list:Mandate[],only?:string):Efficiency & {accounting?:ReturnType<typeof accounting>} {
   const groups=new Map<string,Efficiency["groups"][number]>();
   const seen=new Set<string>(), solved=new Set<string>();
   const samples:Sample[]=[];
@@ -162,7 +164,7 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
         if(!m.receipts.some(r=>r.work===row.work && r.action==="沿用原答复"))reused++;
       }
       if(row.kind!=="model")continue;
-      const key=JSON.stringify(row.request?[row.source,row.model?.instanceId,row.request]:[m.id,row.id]);
+      const key=requestKey(m,row);
       if(seen.has(key))continue;
       seen.add(key);
       const w=work.get(row.work);
@@ -217,7 +219,7 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
   if(unchanged)opportunities.push("出现相同证据结论下的重复等待，可核对反例、复审条件和遗漏机会");
   const recentWork=only?undefined:samples.filter(s=>s.v).sort((a,b)=>b.v!.at-a.v!.at).slice(0,48)
     .map(s=>({...spend(s.calls),work:s.w.id,trigger:triggerOf(s.w),finished:s.v!.at,interval:s.w.context?.interval}));
-  return {recentWork,recentWindows:only?undefined:recentWindows.map(({start,rows,works,judgments})=>({
+  return {accounting:only?undefined:accounting(list),recentWork,recentWindows:only?undefined:recentWindows.map(({start,rows,works,judgments})=>({
       ...spend(rows),start,works:works.size,judgments})),
     requests,reported,cacheReports,input,output,cached,failures,reused,retries,replays,resumeCalls,comparisons,completed:solved.size,
     net,judgments,progress,waits,unchanged,inconclusive,unresolved,failedWork,perJudgment:judgments && net!=null?Math.round(net/judgments):null,

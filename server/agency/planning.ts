@@ -54,7 +54,7 @@ export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unk
     const status=row.state==="waiting"?"waiting":"active";
     const update=plan.topics.find(t=>t.id===old.id);
     if(update){
-      if(update.status!==status)throw new AnswerIssue("plan","同一课题进度冲突，请在 topics 中给出一个状态");
+      if(update.status!==status)throw new AnswerIssue("plan","Set one status per topic in topics.",[],"plan","topics");
       update.refs=[...new Set([...update.refs,...row.refs])];
       if(update.reason!==row.reason)update.reason+="。"+row.reason;
     }else{
@@ -73,10 +73,10 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   const historical=w.scenario || w.revisit || w.once;
   for(const row of plan.changes) {
     const q=m.questions.find(item=>item.id===row.question_id && !item.disposition);
-    if(!q || !known.has(q.id) || (historical && q.id!==w.question))throw new AnswerIssue("plan","changes 只接受 pending.id。请将课题状态写入 topics，不能用课题编号关闭或合并问题");
+    if(!q || !known.has(q.id) || (historical && q.id!==w.question))throw new AnswerIssue("plan","Use pending.id in changes. Set topic status only in topics.",[],"plan","changes.question_id");
     checkRefs(row.refs,known);
     if(row.state==="merged" && (historical || !row.into || !known.has(row.into) || row.into===q.id || !m.questions.some(item=>item.id===row.into && !item.disposition)
-        || plan.changes.some(item=>item.question_id===row.into && item.state==="merged")))throw new AnswerIssue("plan","合并目标不明确");
+        || plan.changes.some(item=>item.question_id===row.into && item.state==="merged")))throw new AnswerIssue("plan","Specify an open target question for the merge.",[],"plan","changes.into");
     const closed=["answered","abandoned","merged"].includes(row.state);
     changes.set(q.id,{...q,state:row.state,reason:row.reason,refs:row.refs,mergedInto:row.state==="merged"?row.into:undefined,
       disposition:closed?row.reason:undefined});
@@ -92,9 +92,9 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       additions.push({id:id(),event:"plan:"+w.id,at:Date.now(),text,state:"investigating"});
     for(const item of plan.topics) {
       const asset=item.asset.trim().toUpperCase();
-      if(!/^(CRYPTO|US_EQUITY)\/[^/\s]+$/.test(asset))throw new AnswerIssue("format","课题 asset 请用市场/基础资产，如 CRYPTO/BTC 或 US_EQUITY/NVDA");
+      if(!/^(CRYPTO|US_EQUITY)\/[^/\s]+$/.test(asset))throw new AnswerIssue("format","Use MARKET/BASE such as CRYPTO/BTC or US_EQUITY/NVDA.",[],"action_schema","topics.asset");
       const old=m.topics?.find(t=>item.id?t.id===item.id:t.asset===asset && t.question===item.question);
-      if(item.id && !old)throw new AnswerIssue("plan","找不到原课题");
+      if(item.id && !old)throw new AnswerIssue("plan","Select an existing topic id.",[],"plan","topics.id");
       const restricted=w.tradeList?.length && !w.tradeList.includes(asset);
       const specific=w.requestScope?.products;
       const outside=!w.targetMarkets?.includes(asset.split("/")[0]) ||
@@ -105,13 +105,13 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       checkRefs(item.refs,known);
       const now=Date.now();
       const {key,reviewAt,...fields}=item;
-      if(key && (bindings.has(key) || m.topics?.some(t=>t.id===key)))throw new AnswerIssue("plan","本轮课题 key 需要唯一");
+      if(key && (bindings.has(key) || m.topics?.some(t=>t.id===key)))throw new AnswerIssue("plan","Choose a unique key for each new topic.",[],"plan","topics.key");
       if(reviewAt && (reviewAt<=now || ["paused","closed"].includes(item.status)))
-        throw new AnswerIssue("plan","仅进行中的课题可以约定未来复审时间");
+        throw new AnswerIssue("plan","Only active work may schedule a future review.",[],"plan","topics.reviewAt");
       const topicId=old?.id??id();
       if(key)bindings.set(key,topicId);
       if(topics.some(t=>t.id===topicId || t.asset===asset && t.question===item.question))
-        throw new AnswerIssue("plan","同一课题请合并为一次修订");
+        throw new AnswerIssue("plan","Combine edits to the same topic.",[],"plan","topics.id");
       const keepReview=old?.reviewAt && old.reviewAt>now && !["paused","closed"].includes(item.status);
       topics.push({...old,...fields,id:topicId,asset,reviewAt:reviewAt??(keepReview?old?.reviewAt:undefined),
         created:old?.created??now,updated:now,work:w.id,source:w.trigger??w.event});
@@ -183,26 +183,26 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
       (c.interval??obs?.scope.interval)===s.scope.interval;
     const source=obs && (matches(obs)?obs:supplements.find(s=>s.origin===obs.id && s.scope.pool===obs.scope.pool &&
       s.as_of===obs.as_of && matches(s) && validWake(c,s)));
-    if(c.interval && !source)throw new AnswerIssue("plan","请先用 evidence 补查同一时点 "+c.interval+" 秒周期的产品行情，再登记监控");
-    if(c.kind==="scan")throw new AnswerIssue("plan","沿用巡查只需设 next.kind=scan，不用另建监控");
-    if(!validWake(c,source))throw new AnswerIssue("plan","请修订监控的产品、数据来源或时间");
+    if(c.interval && !source)throw new AnswerIssue("plan","Fetch evidence at the same cutoff for the "+c.interval+" second interval before registering this monitor.",[],"unavailable_period","interval");
+    if(c.kind==="scan")throw new AnswerIssue("plan","Use next.kind=scan instead of a scan monitor.",[],"monitor_shape","monitors");
+    if(!validWake(c,source))throw new AnswerIssue("plan","Check the monitor product, interval, source and time.",[],"monitor_condition","condition");
     if(!source)return;
     const allowed=source.instruments.filter(({product:p})=>
       (!w.targetMarkets || w.targetMarkets.includes(p.market)) &&
       (!w.tradeList?.length || w.tradeList.includes(assetKey(p))) &&
       (!w.requestScope?.products.length || w.requestScope.products.includes(p.id))).map(i=>i.product.id);
     if(c.product && !allowed.includes(c.product) || c.kind==="bar" && !allowed.length)
-      throw new Error("监控产品超出委托范围，相关证据仅用于本次查证");
+      throw new AnswerIssue("plan","Monitor product outside the mandate.",[],"denied","product");
     return {...source.scope,products:c.product?[c.product]:allowed};
   }
   for(const row of plan.monitors) {
     const prior=m.work.find(a=>a.id===row.id && a.state==="waiting" && a.wake && !a.dependency && !a.dependencies?.length);
-    if(row.id && !prior)throw new AnswerIssue("plan","原监控已变化");
-    if(!row.cancel && !row.condition)throw new AnswerIssue("plan","请说明新的监控条件");
+    if(row.id && !prior)throw new AnswerIssue("plan","Select an active monitor id.",[],"monitor_condition","monitors.id");
+    if(!row.cancel && !row.condition)throw new AnswerIssue("plan","Specify the monitor condition.",[],"monitor_shape","monitors.condition");
     const condition=row.cancel?undefined:row.condition;
     const topic=row.topic?(bindings.get(row.topic)??row.topic):prior?.topic??w.topic;
     if(condition && topic && !m.topics?.some(t=>t.id===topic) && ![...bindings.values()].includes(topic))
-      throw new AnswerIssue("plan","请关联已有课题 id 或本轮课题 key");
+      throw new AnswerIssue("plan","Link an existing topic id or a new topic key.",[],"plan","monitors.topic");
     watches.push({id:prior?.id,topic,condition,scope:condition && scopeFor(condition)});
   }
   // 现有巡查只在新事实到达时唤醒。这里不额外排队，也不产生等本人补件的工作。
