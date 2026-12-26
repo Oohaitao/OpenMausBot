@@ -11,8 +11,10 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import sqlite3
 import sys
+import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,6 +53,19 @@ def _add_amount(bucket: dict[str, int], inp: int, out: int, elapsed: int) -> Non
     bucket["output"] += out
     bucket["tokens"] += inp + out
     bucket["elapsed_ms"] += elapsed
+
+
+_LATEST_RECEIPT_SQL = """
+SELECT r.pos, r.value
+FROM receipt r
+JOIN (
+    SELECT pos, MAX(version) AS version
+    FROM receipt
+    WHERE version <= ?
+    GROUP BY pos
+) latest USING (pos, version)
+ORDER BY r.pos
+"""
 
 
 def load_mandate_readonly(db_path: str | Path) -> dict[str, Any]:
@@ -109,15 +124,7 @@ def load_mandate_readonly(db_path: str | Path) -> dict[str, Any]:
                 raise ValueError(f"Invalid cursor entry at pos={pos}")
             works[idx].update(payload)
 
-        receipt_rows = conn.execute(
-            """
-            SELECT r.pos, r.value
-            FROM receipt r
-            JOIN (SELECT pos, MAX(version) AS version FROM receipt GROUP BY pos) latest
-              USING (pos, version)
-            ORDER BY r.pos
-            """
-        ).fetchall()
+        receipt_rows = conn.execute(_LATEST_RECEIPT_SQL, (head["version"],)).fetchall()
         if len(receipt_rows) != head["receipts"]:
             raise ValueError(f"Receipt row count mismatch: {len(receipt_rows)} != {head['receipts']}")
         receipts = []
@@ -143,37 +150,128 @@ def load_mandate_readonly(db_path: str | Path) -> dict[str, Any]:
         conn.close()
 
 
-def load_usage_jsonl(paths: Iterable[str | Path]) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
-    """Index raw usage JSONL entries by investment.receipt without aggregation."""
-    by_receipt: dict[str, dict[str, Any]] = {}
-    stats = {"files": 0, "lines": 0, "malformed": 0, "linked_investment": 0, "duplicate_receipt_links": 0}
+def _usage_sample_end_ms(item: dict[str, Any]) -> int | None:
+    return _parse_iso_ms(item.get("endedAt") or item.get("at"))
+
+
+def _usage_dedupe_key(rid: str, item: dict[str, Any]) -> str:
+    turn_id = item.get("turnId")
+    if turn_id:
+        return json.dumps([item.get("instanceId"), turn_id], separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(
+        [rid, item.get("startedAt"), item.get("endedAt") or item.get("at")],
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+
+def _usage_entries_conflict(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    old_inv = old.get("investment") if isinstance(old.get("investment"), dict) else {}
+    new_inv = new.get("investment") if isinstance(new.get("investment"), dict) else {}
+    old_out = old.get("outcome") if isinstance(old.get("outcome"), dict) else {}
+    new_out = new.get("outcome") if isinstance(new.get("outcome"), dict) else {}
+    return (
+        old_inv.get("receipt") != new_inv.get("receipt")
+        or old_inv.get("work") != new_inv.get("work")
+        or old_inv.get("mandate") != new_inv.get("mandate")
+        or old.get("input") != new.get("input")
+        or old.get("output") != new.get("output")
+        or old.get("cachedInput") != new.get("cachedInput")
+        or old.get("costUsd") != new.get("costUsd")
+        or old.get("usageStatus") != new.get("usageStatus")
+        or old_out.get("status") != new_out.get("status")
+        or old.get("actualModel") != new.get("actualModel")
+        or _usage_sample_end_ms(old) != _usage_sample_end_ms(new)
+    )
+
+
+def index_usage_samples(samples: Iterable[dict[str, Any]]) -> tuple[dict[str, list[dict[str, Any]]], dict[str, int]]:
+    """Index raw usage entries by investment.receipt without overwriting earlier rows.
+
+    Exact turn duplicates keep the first row and record conflicts if substantive
+    fields differ. Distinct turns sharing a receipt are all retained in time order.
+    """
+    by_receipt: dict[str, list[dict[str, Any]]] = {}
+    seen_by_key: dict[str, dict[str, Any]] = {}
+    stats = {
+        "linked_investment": 0,
+        "duplicate_receipt_links": 0,
+        "exact_turn_duplicates": 0,
+        "multi_turn_receipt_links": 0,
+        "usage_conflicts": 0,
+    }
+    for item in samples:
+        if not isinstance(item, dict):
+            continue
+        inv = item.get("investment")
+        if not isinstance(inv, dict):
+            continue
+        rid_raw = inv.get("receipt")
+        if not rid_raw:
+            stats["usage_conflicts"] += 1
+            continue
+        rid = str(rid_raw)
+        stats["linked_investment"] += 1
+        dkey = _usage_dedupe_key(rid, item)
+        prev = seen_by_key.get(dkey)
+        if prev is not None:
+            stats["duplicate_receipt_links"] += 1
+            stats["exact_turn_duplicates"] += 1
+            if _usage_entries_conflict(prev, item):
+                stats["usage_conflicts"] += 1
+            continue
+        seen_by_key[dkey] = item
+        bucket = by_receipt.setdefault(rid, [])
+        if bucket:
+            stats["duplicate_receipt_links"] += 1
+            stats["multi_turn_receipt_links"] += 1
+        bucket.append(item)
+    for bucket in by_receipt.values():
+        if len(bucket) > 1:
+            bucket.sort(key=lambda s: _usage_sample_end_ms(s) if _usage_sample_end_ms(s) is not None else -1)
+    return by_receipt, stats
+
+
+def _normalize_usage_index(
+    usage_by_receipt: dict[str, Any] | None,
+) -> dict[str, list[dict[str, Any]]]:
+    if not usage_by_receipt:
+        return {}
+    normalized: dict[str, list[dict[str, Any]]] = {}
+    for rid, val in usage_by_receipt.items():
+        if isinstance(val, list):
+            normalized[rid] = [x for x in val if isinstance(x, dict)]
+        elif isinstance(val, dict):
+            normalized[rid] = [val]
+    return normalized
+
+
+def load_usage_jsonl(paths: Iterable[str | Path]) -> tuple[dict[str, list[dict[str, Any]]], dict[str, int]]:
+    """Load raw usage JSONL files and index entries by investment.receipt without overwriting."""
+    raw_items: list[dict[str, Any]] = []
+    file_stats = {"files": 0, "lines": 0, "malformed": 0}
     for raw_path in paths:
         path = Path(raw_path)
         if not path.is_file():
             raise FileNotFoundError(f"Usage JSONL not found: {path}")
-        stats["files"] += 1
+        file_stats["files"] += 1
         with path.open("r", encoding="utf-8") as handle:
             for line in handle:
                 text = line.strip()
                 if not text:
                     continue
-                stats["lines"] += 1
+                file_stats["lines"] += 1
                 try:
                     item = json.loads(text)
                 except ValueError:
-                    stats["malformed"] += 1
+                    file_stats["malformed"] += 1
                     continue
                 if not isinstance(item, dict):
-                    stats["malformed"] += 1
+                    file_stats["malformed"] += 1
                     continue
-                inv = item.get("investment")
-                if isinstance(inv, dict) and inv.get("receipt"):
-                    rid = str(inv["receipt"])
-                    stats["linked_investment"] += 1
-                    if rid in by_receipt:
-                        stats["duplicate_receipt_links"] += 1
-                    by_receipt[rid] = item
-    return by_receipt, stats
+                raw_items.append(item)
+    by_receipt, idx_stats = index_usage_samples(raw_items)
+    return by_receipt, {**file_stats, **idx_stats}
 
 
 def request_dedupe_key(mandate_id: str, receipt: dict[str, Any]) -> str:
@@ -220,18 +318,82 @@ def _is_finite_num(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _is_exact_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_nonneg_int(value: Any) -> bool:
+    return _is_exact_int(value) and value >= 0
+
+
+def _receipt_started_ms(receipt: dict[str, Any]) -> int:
+    started = receipt.get("startedAtMs")
+    return int(started) if _is_finite_num(started) else int(receipt.get("at") or 0)
+
+
+def _receipt_completed_ms(receipt: dict[str, Any]) -> int:
+    elapsed = receipt.get("elapsedMs")
+    return _receipt_started_ms(receipt) + (int(elapsed) if _is_finite_num(elapsed) else 0)
+
+
+def _is_measured_receipt(receipt: dict[str, Any]) -> bool:
+    kind = receipt.get("kind")
+    return (
+        kind in ("model", "tool", "message", "input", "memory")
+        or receipt.get("trigger") == "scout"
+        or receipt.get("status") in ("blocked", "silent")
+        or receipt.get("action") == "本人要求续做"
+    )
+
+
+def _delivery_status(rows: list[dict[str, Any]]) -> str:
+    """Verify coherent delivery chain aligned with C06 05a090cfe:cost-proof.ts."""
+    messages = [r for r in rows if r.get("kind") == "message"]
+    if not messages:
+        return "none"
+    sent = [r for r in messages if r.get("status") == "sent"]
+    if len(sent) > 1:
+        return "duplicate"
+    if not sent:
+        return "unconfirmed"
+    end = sent[0]
+    if (
+        not end.get("channel")
+        or not end.get("message")
+        or not end.get("ref")
+        or messages[-1] is not end
+    ):
+        return "unconfirmed"
+    end_at = int(end.get("at") or 0)
+    for r in messages:
+        if (
+            r.get("ref") != end.get("ref")
+            or r.get("work") != end.get("work")
+            or r.get("action") != end.get("action")
+            or int(r.get("at") or 0) > end_at
+            or r.get("channel") != end.get("channel")
+            or (r.get("message") is not None and r.get("message") != end.get("message"))
+            or r.get("status") not in ("pending", "sending", "sent")
+        ):
+            return "unconfirmed"
+    return "sent"
+
+
 def recompute_window_accounting(
     mandate: dict[str, Any],
-    usage_by_receipt: dict[str, dict[str, Any]],
+    usage_by_receipt: dict[str, Any],
     from_ms: int,
     until_ms: int,
 ) -> dict[str, Any]:
     """Independently recompute UTC [from_ms, until_ms) accounting from raw receipts and usage."""
     work_by_id, _receipt_by_id, _links, root_work = reconstruct_lineage(mandate)
+    usage_index = _normalize_usage_index(usage_by_receipt)
+    usage_provided = bool(usage_index)
     mid = mandate["id"]
     within = lambda ts: from_ms <= ts < until_ms
 
     seen_keys: set[str] = set()
+    matched_usage_receipts: set[str] = set()
     total = _new_amount()
     business = _new_amount()
     correction = _new_amount()
@@ -246,6 +408,7 @@ def recompute_window_accounting(
     scout_amt = _new_amount()
 
     cache_reports = 0
+    missing_cached_input_requests = 0
     cached_input_total = 0
     cache_reported_input_total = 0
     subsequent_cache_requests = 0
@@ -254,11 +417,16 @@ def recompute_window_accounting(
     subsequent_input_total = 0
     seen_work_for_cache: set[str] = set()
 
+    provider_elapsed_ms_total = 0
+    unknown_elapsed_requests = 0
     known_cost_usd = 0.0
     known_cost_requests = 0
     unknown_cost_requests = 0
     unknown_usage = 0
     unmatched_usage = 0
+    invalid_usage_links = 0
+    duplicate_request_keys = 0
+    ambiguous_usage_links = 0
     incomplete_requests = 0
     failures = 0
     manual_resumes = 0
@@ -268,164 +436,275 @@ def recompute_window_accounting(
     work_requests: dict[str, int] = defaultdict(int)
     work_problem: dict[str, str] = {}
     work_tool_bytes: dict[str, list[int]] = defaultdict(list)
-    work_all_finishes: dict[str, list[int]] = defaultdict(list)
+    work_all_starts: dict[str, list[int]] = defaultdict(list)
+    work_all_ends: dict[str, list[int]] = defaultdict(list)
+    work_has_billed_outside: set[str] = set()
+    work_has_active_before_until: set[str] = set()
+    work_has_unfinished_receipt: set[str] = set()
     blocked_owner_works: set[str] = set()
     per_work_in_window: dict[str, dict[str, Any]] = {}
+    message_groups: dict[tuple[Any, Any, Any], list[dict[str, Any]]] = defaultdict(list)
+    silent_in_window = 0
 
     for r in mandate.get("receipts") or []:
         w = work_by_id.get(r.get("work"))
         if not w:
+            if (r.get("kind") == "model" or r.get("trigger") == "scout") and within(int(r.get("at") or 0)):
+                invalid_usage_links += 1
             continue
         owner = root_work(w, follow_attention=False)
         origin = root_work(owner, follow_attention=True)
         problem_id = str(origin.get("question") or origin["id"])
 
+        r_start = _receipt_started_ms(r)
+        r_end = _receipt_completed_ms(r)
+        is_scout = r.get("kind") == "event" and r.get("trigger") == "scout"
+        is_billed = r.get("kind") == "model" or is_scout
+
+        if _is_measured_receipt(r):
+            if int(r.get("at") or 0) < until_ms:
+                work_has_active_before_until.add(owner["id"])
+            if r.get("status") in ("requested", "unknown"):
+                work_has_unfinished_receipt.add(owner["id"])
+            if not is_billed:
+                work_all_starts[owner["id"]].append(r_start)
+                work_all_ends[owner["id"]].append(r_end)
+
         if r.get("kind") == "event" and within(int(r.get("at") or 0)):
             if r.get("status") == "blocked" and (not r.get("ref") or r.get("ref") not in work_by_id):
                 blocked_owner_works.add(owner["id"])
+            if r.get("status") == "silent":
+                silent_in_window += 1
             if r.get("action") == "本人要求续做":
                 manual_resumes += 1
         if r.get("kind") == "tool" and within(int(r.get("at") or 0)):
             tool_calls += 1
+        if r.get("kind") == "message" and within(r_end):
+            message_groups[(r.get("work"), r.get("ref") or r.get("id"), r.get("action"))].append(r)
 
-        is_scout = r.get("kind") == "event" and r.get("trigger") == "scout"
-        if r.get("kind") != "model" and not is_scout:
+        if not is_billed:
             continue
+
+        raw_samples = usage_index.get(r["id"]) or []
+        attached = [
+            s for s in raw_samples
+            if (not (s.get("investment") or {}).get("work") or (s.get("investment") or {})["work"] == r.get("work"))
+            and (not (s.get("investment") or {}).get("mandate") or (s.get("investment") or {})["mandate"] == mid)
+        ]
+        if attached:
+            matched_usage_receipts.add(r["id"])
+        if len(attached) != len(raw_samples):
+            invalid_usage_links += len(raw_samples) - len(attached)
+            unmatched_usage += len(raw_samples) - len(attached)
+
         if r.get("status") == "requested":
             if within(int(r.get("at") or 0)):
                 incomplete_requests += 1
-            continue
-
-        sample = usage_by_receipt.get(r["id"])
-        elapsed = int(r.get("elapsedMs") or 0)
-        if sample is not None:
-            inv = sample.get("investment") or {}
-            if (inv.get("work") and inv["work"] != r.get("work")) or (
-                inv.get("mandate") and inv["mandate"] != mid
-            ):
-                unmatched_usage += 1
+            if not attached:
                 continue
-            finished_ms = _parse_iso_ms(sample.get("endedAt") or sample.get("at")) or (int(r["at"]) + elapsed)
-        else:
-            finished_ms = int(r["at"]) + elapsed
-
-        work_all_finishes[owner["id"]].append(finished_ms)
-        if not within(finished_ms):
-            continue
 
         key = request_dedupe_key(mid, r)
         if key in seen_keys:
+            if within(int(r.get("at") or 0)):
+                duplicate_request_keys += 1
+            if attached:
+                ambiguous_usage_links += 1
             continue
         seen_keys.add(key)
 
-        if usage_by_receipt and sample is None:
-            unmatched_usage += 1
+        calls: list[dict[str, Any] | None] = attached if attached else [None]
+        receipt_elapsed_raw = r.get("elapsedMs")
+        receipt_elapsed_val = int(receipt_elapsed_raw) if _is_nonneg_int(receipt_elapsed_raw) else None
 
-        usage_obj = sample if usage_by_receipt else r.get("usage")
-        usage_status = (sample.get("usageStatus") if sample else r.get("usageStatus")) if usage_by_receipt else r.get("usageStatus")
-        ok = r.get("status") in ("received", "done")
-        if not ok:
-            failures += 1
+        for sample in calls:
+            if sample is not None:
+                finished_ms = _usage_sample_end_ms(sample)
+                if finished_ms is None:
+                    invalid_usage_links += 1
+                    continue
+                started_ms = _parse_iso_ms(sample.get("startedAt")) if sample.get("startedAt") else r_start
+                if started_ms is None or started_ms > finished_ms:
+                    invalid_usage_links += 1
+                    continue
+                if sample.get("actualModel") and r.get("actualModel") and sample["actualModel"] != r["actualModel"]:
+                    invalid_usage_links += 1
+                if (r.get("model") or {}).get("instanceId") and sample.get("instanceId") and (r["model"]["instanceId"] != sample["instanceId"]):
+                    invalid_usage_links += 1
+                if len(calls) > 1 and (not sample.get("turnId") or not isinstance(sample.get("outcome"), dict) or not sample["outcome"].get("status")):
+                    ambiguous_usage_links += 1
+                provider_elapsed: int | None = (finished_ms - started_ms) if sample.get("startedAt") else (receipt_elapsed_val if len(calls) == 1 else None)
+            else:
+                started_ms = r_start
+                finished_ms = r_start + (receipt_elapsed_val or 0)
+                provider_elapsed = receipt_elapsed_val
 
-        if (
-            not isinstance(usage_obj, dict)
-            or usage_status in ("unavailable", "partial")
-            or not _is_finite_num(usage_obj.get("input"))
-            or not _is_finite_num(usage_obj.get("output"))
-        ):
-            unknown_usage += 1
-            continue
+            work_all_starts[owner["id"]].append(started_ms)
+            work_all_ends[owner["id"]].append(finished_ms)
+            if not within(finished_ms):
+                work_has_billed_outside.add(owner["id"])
+                continue
 
-        inp = int(usage_obj["input"])
-        out = int(usage_obj["output"])
-        tok = inp + out
-        if is_scout:
-            _add_amount(scout_amt, inp, out, elapsed)
-            continue
-        if r.get("source") == "cli":
-            _add_amount(cli_amt, inp, out, elapsed)
-            continue
-        if w.get("stage") or r.get("trigger") == "intake":
-            _add_amount(auxiliary_amt, inp, out, elapsed)
-            continue
-        if not ok:
-            _add_amount(failed_amt, inp, out, elapsed)
-            continue
+            if usage_provided and sample is None:
+                unmatched_usage += 1
 
-        _add_amount(total, inp, out, elapsed)
-        work_tokens[owner["id"]] += tok
-        work_requests[owner["id"]] += 1
-        work_problem[owner["id"]] = problem_id
+            usage_obj = sample if usage_provided else r.get("usage")
+            usage_status = (sample.get("usageStatus") if sample else r.get("usageStatus")) if usage_provided else r.get("usageStatus")
+            is_unknown_status = r.get("status") in ("requested", "unknown")
+            if sample is not None and isinstance(sample.get("outcome"), dict) and sample["outcome"].get("status") and len(calls) > 1:
+                ok = (not is_unknown_status) and sample["outcome"]["status"] == "ok"
+            else:
+                ok = (not is_unknown_status) and r.get("status") in ("received", "done") and (
+                    not (sample and isinstance(sample.get("outcome"), dict) and sample["outcome"].get("status"))
+                    or sample["outcome"]["status"] == "ok"
+                )
+            if not ok and not is_unknown_status:
+                failures += 1
 
-        pw_entry = per_work_in_window.setdefault(
-            owner["id"],
-            {
-                "work_prefix": owner["id"][:10],
-                "problem_prefix": problem_id[:10],
-                "trigger": owner.get("trigger") or r.get("trigger") or "unknown",
-                "state": owner.get("state"),
-                "is_attention": owner.get("trigger") == "attention" or str(owner.get("event") or "").startswith("attention:"),
-                "requests": 0,
-                "tokens": 0,
-                "correction_tokens": 0,
-                "tool_bytes": [],
-            },
-        )
-        pw_entry["requests"] += 1
-        pw_entry["tokens"] += tok
+            if (
+                not isinstance(usage_obj, dict)
+                or usage_status in ("unavailable", "partial")
+                or not _is_nonneg_int(usage_obj.get("input"))
+                or not _is_nonneg_int(usage_obj.get("output"))
+            ):
+                unknown_usage += 1
+                continue
 
-        is_correction = str(r.get("action") or "").startswith("负责人自纠") or (
-            bool(r.get("ref")) and r.get("action") != "负责人判断"
-        )
-        is_attention = owner.get("trigger") == "attention" or str(owner.get("event") or "").startswith("attention:")
-        if is_correction:
-            pw_entry["correction_tokens"] += tok
-            _add_amount(attention_correction if is_attention else correction, inp, out, elapsed)
-        else:
-            _add_amount(attention if is_attention else business, inp, out, elapsed)
-        if is_correction or is_attention:
-            _add_amount(correction_or_attention_union, inp, out, elapsed)
+            inp = int(usage_obj["input"])
+            out = int(usage_obj["output"])
+            tok = inp + out
+            r_elapsed = receipt_elapsed_val or 0
+            if is_scout:
+                _add_amount(scout_amt, inp, out, r_elapsed)
+                continue
+            if r.get("source") == "cli":
+                _add_amount(cli_amt, inp, out, r_elapsed)
+                continue
+            if w.get("stage") or r.get("trigger") == "intake":
+                _add_amount(auxiliary_amt, inp, out, r_elapsed)
+                continue
+            if is_unknown_status:
+                continue
+            if not ok:
+                _add_amount(failed_amt, inp, out, r_elapsed)
+                continue
 
-        if owner.get("state") == "blocked" or owner["id"] in blocked_owner_works:
-            _add_amount(blocked_work_amt, inp, out, elapsed)
+            _add_amount(total, inp, out, r_elapsed)
+            if _is_nonneg_int(provider_elapsed):
+                provider_elapsed_ms_total += int(provider_elapsed)
+            else:
+                unknown_elapsed_requests += 1
+
+            work_tokens[owner["id"]] += tok
+            work_requests[owner["id"]] += 1
+            work_problem[owner["id"]] = problem_id
+
+            is_correction = str(r.get("action") or "").startswith("负责人自纠") or (
+                bool(r.get("ref")) and r.get("action") != "负责人判断"
+            )
+            is_attention = owner.get("trigger") == "attention" or str(owner.get("event") or "").startswith("attention:")
+            pw_entry = per_work_in_window.setdefault(
+                owner["id"],
+                {
+                    "work_prefix": owner["id"][:10],
+                    "problem_prefix": problem_id[:10],
+                    "trigger": owner.get("trigger") or r.get("trigger") or "unknown",
+                    "state": owner.get("state"),
+                    "is_attention": is_attention,
+                    "requests": 0,
+                    "tokens": 0,
+                    "correction_tokens": 0,
+                    "primary_non_corr_tokens": 0,
+                    "tool_bytes": [],
+                },
+            )
+            pw_entry["requests"] += 1
+            pw_entry["tokens"] += tok
+
             if is_correction:
-                _add_amount(overlap_correction_and_blocked, inp, out, elapsed)
+                pw_entry["correction_tokens"] += tok
+                _add_amount(attention_correction if is_attention else correction, inp, out, r_elapsed)
+            else:
+                if not is_attention:
+                    pw_entry["primary_non_corr_tokens"] += tok
+                _add_amount(attention if is_attention else business, inp, out, r_elapsed)
+            if is_correction or is_attention:
+                _add_amount(correction_or_attention_union, inp, out, r_elapsed)
 
-        cached = usage_obj.get("cachedInput")
-        is_subsequent = owner["id"] in seen_work_for_cache
-        seen_work_for_cache.add(owner["id"])
-        if _is_finite_num(cached):
-            clamped = max(0, min(inp, int(cached)))
-            cache_reports += 1
-            cached_input_total += clamped
-            cache_reported_input_total += inp
-            if is_subsequent:
-                subsequent_cache_requests += 1
-                subsequent_cached_input += clamped
-                subsequent_input_total += inp
-                if clamped > 0:
-                    subsequent_cache_hits += 1
+            if owner.get("state") == "blocked" or owner["id"] in blocked_owner_works:
+                _add_amount(blocked_work_amt, inp, out, r_elapsed)
+                if is_correction:
+                    _add_amount(overlap_correction_and_blocked, inp, out, r_elapsed)
 
-        cost_usd = sample.get("costUsd") if sample else None
-        if _is_finite_num(cost_usd):
-            known_cost_usd += float(cost_usd)
-            known_cost_requests += 1
-        else:
-            unknown_cost_requests += 1
+            cached = usage_obj.get("cachedInput")
+            is_subsequent = owner["id"] in seen_work_for_cache
+            seen_work_for_cache.add(owner["id"])
+            if _is_nonneg_int(cached) and int(cached) <= inp:
+                clamped = int(cached)
+                cache_reports += 1
+                cached_input_total += clamped
+                cache_reported_input_total += inp
+                if is_subsequent:
+                    subsequent_cache_requests += 1
+                    subsequent_cached_input += clamped
+                    subsequent_input_total += inp
+                    if clamped > 0:
+                        subsequent_cache_hits += 1
+            else:
+                missing_cached_input_requests += 1
 
-        pb = sample.get("promptBytes") if sample else None
-        tools_bytes = ((pb.get("sections") or {}).get("tools")) if isinstance(pb, dict) else None
-        if _is_finite_num(tools_bytes):
-            work_tool_bytes[owner["id"]].append(int(tools_bytes))
-            pw_entry["tool_bytes"].append(int(tools_bytes))
+            cost_usd = sample.get("costUsd") if sample else None
+            if _is_finite_num(cost_usd) and float(cost_usd) >= 0:
+                known_cost_usd += float(cost_usd)
+                known_cost_requests += 1
+            else:
+                unknown_cost_requests += 1
 
-    # Separate cross-window works (requests both inside and outside [from_ms, until_ms))
-    cross_window_works = []
-    for wid, stamps in work_all_finishes.items():
-        if wid not in per_work_in_window:
+            pb = sample.get("promptBytes") if sample else None
+            tools_bytes = ((pb.get("sections") or {}).get("tools")) if isinstance(pb, dict) else None
+            if _is_finite_num(tools_bytes):
+                work_tool_bytes[owner["id"]].append(int(tools_bytes))
+                pw_entry["tool_bytes"].append(int(tools_bytes))
+
+    orphan_usage_in_window = 0
+    for rid, samples in usage_index.items():
+        if rid in matched_usage_receipts:
             continue
-        if any(not within(s) for s in stamps):
+        if any(
+            (s.get("investment") or {}).get("mandate") == mid
+            and (_usage_sample_end_ms(s) is not None and within(int(_usage_sample_end_ms(s) or 0)))
+            for s in samples
+        ):
+            orphan_usage_in_window += 1
+
+    # Separate cross-window works across ALL measured receipts & owner finished timestamp
+    cross_window_works = []
+    unfinished_works = []
+    for wid in per_work_in_window:
+        wobj = work_by_id.get(wid) or {}
+        finished = wobj.get("finished")
+        starts = work_all_starts.get(wid) or []
+        ends = work_all_ends.get(wid) or []
+        if (
+            wid in work_has_billed_outside
+            or any(s < from_ms for s in starts)
+            or any(e >= until_ms for e in ends)
+            or (_is_finite_num(finished) and int(finished) >= until_ms)
+        ):
             cross_window_works.append(wid[:10])
+        if (
+            wid in work_has_unfinished_receipt
+            or (wobj.get("state") in ("ready", "waiting", "running", "unknown") and wid in work_has_active_before_until)
+        ):
+            unfinished_works.append(wid[:10])
+
+    # Delivery chain audit aligned with C06 05a090cfe
+    delivery_statuses = [_delivery_status(rows) for rows in message_groups.values()]
+    delivery_audit = {
+        "sent": sum(1 for st in delivery_statuses if st == "sent"),
+        "silent": silent_in_window,
+        "unconfirmed": sum(1 for st in delivery_statuses if st == "unconfirmed"),
+        "duplicate": sum(1 for st in delivery_statuses if st == "duplicate"),
+    }
 
     # Non-withdrawn judgments inside [from_ms, until_ms)
     views_in_window = [
@@ -456,10 +735,11 @@ def recompute_window_accounting(
         }
         for wid, sizes in work_tool_bytes.items()
     }
+    total_with_provider = {**total, "provider_elapsed_ms": provider_elapsed_ms_total}
 
     return {
         "window_utc": {"from": _format_utc(from_ms), "until": _format_utc(until_ms), "half_open": True},
-        "total": total,
+        "total": total_with_provider,
         "breakdown": {
             "business": business,
             "correction": correction,
@@ -483,12 +763,19 @@ def recompute_window_accounting(
             "distinct_original_problems": distinct_problems,
             "effective_original_problems": effective_problems,
             "cross_window_works": sorted(cross_window_works),
+            "unfinished_works": sorted(unfinished_works),
             "tool_calls": tool_calls,
             "manual_resumes": manual_resumes,
             "failures": failures,
             "unknown_usage": unknown_usage,
             "unmatched_usage": unmatched_usage,
+            "invalid_usage_links": invalid_usage_links,
+            "duplicate_request_keys": duplicate_request_keys,
+            "ambiguous_usage_links": ambiguous_usage_links,
+            "orphan_usage_in_window": orphan_usage_in_window,
             "incomplete_requests": incomplete_requests,
+            "missing_cached_input_requests": missing_cached_input_requests,
+            "delivery_audit": delivery_audit,
         },
         "ratios": {
             "tokens_per_judgment": round(total["tokens"] / judgments) if judgments and unknown_usage == 0 else None,
@@ -517,6 +804,10 @@ def recompute_window_accounting(
         },
         "cost_dimensions": {
             "elapsed_ms": total["elapsed_ms"],
+            "receipt_elapsed_ms": total["elapsed_ms"],
+            "provider_elapsed_ms": provider_elapsed_ms_total,
+            "elapsed_delta_ms": total["elapsed_ms"] - provider_elapsed_ms_total,
+            "unknown_elapsed_requests": unknown_elapsed_requests,
             "tool_calls": tool_calls,
             "manual_resumes": manual_resumes,
             "known_usd": round(known_cost_usd, 6) if known_cost_requests > 0 else None,
@@ -714,6 +1005,10 @@ def audit_evidence_integrity_and_pit(
     unparsed_json = 0
     pit_violations: list[dict[str, Any]] = []
     cost_samples: list[dict[str, Any]] = []
+    retrospective_objects = 0
+    later_evidence_objects = 0
+    non_independent_validation_objects = 0
+    flagged_objects: list[dict[str, Any]] = []
 
     for digest in sorted(referenced):
         path = obj_root / digest
@@ -731,14 +1026,43 @@ def audit_evidence_integrity_and_pit(
         except (ValueError, UnicodeDecodeError):
             unparsed_json += 1
             continue
-        if isinstance(obj, dict) and "instruments" in obj and "as_of" in obj:
-            _audit_snapshot_pit(obj, digest[:12], pit_violations, cost_samples)
+        if isinstance(obj, dict):
+            if "instruments" in obj and "as_of" in obj:
+                _audit_snapshot_pit(obj, digest[:12], pit_violations, cost_samples)
+            flags: list[str] = []
+            if obj.get("retrospective") is True:
+                retrospective_objects += 1
+                flags.append("retrospective")
+            if obj.get("later_evidence") is not None:
+                later_evidence_objects += 1
+                flags.append("later_evidence")
+            if obj.get("independent_validation") is False:
+                non_independent_validation_objects += 1
+                flags.append("independent_validation_false")
+            if flags and len(flagged_objects) < 10:
+                flagged_objects.append({"object_prefix": digest[:12], "flags": flags})
 
-    # Audit outcome holding windows and fee/slippage separation for views in window
+    # Audit withdrawal, corrections, revoked-knowledge citations, and outcome holding windows
+    knowledge_revoked_ids = {
+        str(k["id"]) for k in mandate.get("knowledge") or []
+        if k.get("id") and (k.get("withdrawn") or k.get("reviewRequired") or k.get("state") in ("withdrawn", "superseded"))
+    }
+    withdrawn_views_in_window = 0
+    views_with_changed_corrections = 0
+    withdrawn_or_review_required_knowledge_cited = 0
     outcome_audit = {"market_only": 0, "incomplete": 0, "realized_fills": 0, "other": 0}
     for v in mandate.get("views") or []:
-        if v.get("withdrawn") or not (from_ms <= int(v.get("at") or 0) < until_ms):
+        if not (from_ms <= int(v.get("at") or 0) < until_ms):
             continue
+        if v.get("withdrawn"):
+            withdrawn_views_in_window += 1
+            continue
+        if any(isinstance(c, dict) and c.get("effect") != "same" for c in (v.get("corrections") or [])):
+            views_with_changed_corrections += 1
+        for u in v.get("uses") or []:
+            ref_str = str((u or {}).get("ref") or "")
+            if any(ref_str == kid or ref_str.endswith(kid) for kid in knowledge_revoked_ids):
+                withdrawn_or_review_required_knowledge_cited += 1
         out = v.get("outcome")
         if not isinstance(out, dict):
             continue
@@ -761,6 +1085,15 @@ def audit_evidence_integrity_and_pit(
         "non_json_objects": unparsed_json,
         "pit_violations": pit_violations,
         "pit_violation_count": len(pit_violations),
+        "contamination": {
+            "withdrawn_views_in_window": withdrawn_views_in_window,
+            "views_with_changed_corrections": views_with_changed_corrections,
+            "retrospective_objects": retrospective_objects,
+            "later_evidence_objects": later_evidence_objects,
+            "non_independent_validation_objects": non_independent_validation_objects,
+            "withdrawn_or_review_required_knowledge_cited": withdrawn_or_review_required_knowledge_cited,
+            "flagged_objects": flagged_objects,
+        },
         "outcome_audit": outcome_audit,
         "study_cost_samples": cost_samples[:10],
     }
@@ -787,107 +1120,500 @@ def _cohort_key(task: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
+_METHOD_RULE = "same_method_distinct_input_v1"
+_FROZEN_METHOD_ACTION = "冻结研究方法"
+_FROZEN_COMPARISON_ACTION = "冻结独立对照口径"
+_VALID_METHOD_STATUSES = ("frozen", "insufficient", "rejected", "negative")
+
+
+def _proof_hash(value: Any) -> str:
+    payload = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _clean_query(text: str) -> str:
+    return "".join(
+        ch for ch in text.lower()
+        if not ch.isspace() and not unicodedata.category(ch).startswith("P")
+    )
+
+
+def _is_sha256(val: Any) -> bool:
+    return isinstance(val, str) and len(val) == 64 and all(c in "0123456789abcdef" for c in val.lower())
+
+
+def _read_verified_object(obj_root: Path, digest: Any) -> tuple[dict[str, Any] | None, str | None]:
+    if not _is_sha256(digest):
+        return None, "missing_or_invalid_digest"
+    path = obj_root / digest
+    if not path.is_file():
+        return None, "object_missing"
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        return None, "digest_mismatch"
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None, "invalid_json"
+    if not isinstance(obj, dict):
+        return None, "non_object_json"
+    return obj, None
+
+
+def _verify_identity_against_work(
+    ident: Any,
+    mandate: dict[str, Any],
+    w: dict[str, Any],
+    views_by_id: dict[str, dict[str, Any]],
+    questions_by_id: dict[str, dict[str, Any]],
+    revisions_by_ver: dict[Any, dict[str, Any]],
+) -> list[str]:
+    """Verify C05/C06 TaskIdentity fields strictly against the original work and mandate."""
+    issues: list[str] = []
+    if not isinstance(ident, dict):
+        return ["missing_identity"]
+    for key in ("scope", "work", "question", "event", "mandate"):
+        if not isinstance(ident.get(key), str) or not ident[key]:
+            issues.append(f"identity_missing_{key}")
+    roots = ident.get("roots")
+    if not isinstance(roots, list) or not roots or not all(isinstance(r, str) and r for r in roots):
+        issues.append("identity_missing_roots")
+    started = ident.get("started")
+    if not _is_finite_num(started) or int(started) <= 0:
+        issues.append("identity_invalid_started")
+    if issues:
+        return issues
+
+    if ident["work"] != w.get("id"):
+        issues.append("identity_work_mismatch")
+    if ident["mandate"] != mandate.get("id"):
+        issues.append("identity_mandate_mismatch")
+    if _is_finite_num(w.get("at")) and int(started) != int(w["at"]):
+        issues.append("identity_started_mismatch")
+
+    orig_view_id = w.get("original")
+    if orig_view_id:
+        src_v = views_by_id.get(orig_view_id)
+        if not src_v or ident.get("origin") != src_v.get("work"):
+            issues.append("identity_origin_mismatch")
+    elif ident.get("origin") is not None:
+        issues.append("identity_unexpected_origin")
+
+    if w.get("topic") is not None and ident.get("topic") != w.get("topic"):
+        issues.append("identity_topic_mismatch")
+    if isinstance(w.get("event"), str) and w["event"] and ident["event"] != _proof_hash(w["event"]):
+        issues.append("identity_event_mismatch")
+
+    raw_roots: set[str] = set()
+    for fld in ("question", "topic"):
+        if isinstance(w.get(fld), str) and w[fld]:
+            raw_roots.add(w[fld])
+    for a in w.get("anchors") or []:
+        if isinstance(a, str) and a:
+            raw_roots.add(a)
+    for item in w.get("alsoTriggered") or []:
+        if isinstance(item, dict):
+            for fld in ("topic", "question"):
+                if isinstance(item.get(fld), str) and item[fld]:
+                    raw_roots.add(item[fld])
+    if raw_roots:
+        expected_roots = sorted(_proof_hash([mandate["id"], r]) for r in raw_roots)
+        if sorted(roots) != expected_roots:
+            issues.append("identity_roots_mismatch")
+
+    rev = revisions_by_ver.get(w.get("revision")) or {}
+    profile = rev.get("profile") if isinstance(rev.get("profile"), dict) else {}
+    market = profile.get("market") if isinstance(profile.get("market"), dict) else {}
+    if mandate.get("owner") is not None and profile.get("agent") and mandate.get("domain") and market.get("pool"):
+        expected_scope = _proof_hash([mandate["owner"], profile["agent"], mandate["domain"], market["pool"], w.get("revision")])
+        if ident["scope"] != expected_scope:
+            issues.append("identity_scope_mismatch")
+
+    q_obj = questions_by_id.get(w.get("question"))
+    if q_obj is not None:
+        if q_obj.get("mergedInto"):
+            issues.append("identity_question_merged")
+        cleaned = _clean_query(str(q_obj.get("text") or w.get("task") or ""))
+        if not cleaned or ident["question"] != _proof_hash(cleaned):
+            issues.append("identity_question_mismatch")
+    return issues
+
+
+def _independent_tasks(a_id: dict[str, Any], b_id: dict[str, Any], freeze_at_ms: int) -> bool:
+    """Exact port of C05 independence.ts:independentTasks."""
+    if not all(k in a_id and k in b_id for k in ("scope", "work", "event", "question", "roots", "started")):
+        return False
+    return (
+        a_id["scope"] == b_id["scope"]
+        and a_id["work"] != b_id["work"]
+        and a_id["event"] != b_id["event"]
+        and b_id.get("origin") != a_id["work"]
+        and a_id["question"] != b_id["question"]
+        and (not a_id.get("topic") or a_id.get("topic") != b_id.get("topic"))
+        and not (set(a_id["roots"]) & set(b_id["roots"]))
+        and int(a_id["started"]) <= int(freeze_at_ms) < int(b_id["started"])
+    )
+
+
 def verify_frozen_methods_from_ledger(
     mandate: dict[str, Any],
     objects_dir: str | Path,
 ) -> dict[str, Any]:
-    """A05: Directly audit C05 `冻结研究方法` receipts, studies, and SHA-256 digests from raw storage."""
+    """A05: Directly audit C05 `冻结研究方法` and C06 `冻结独立对照口径` receipts from raw storage."""
     obj_root = Path(objects_dir)
     receipts = mandate.get("receipts") or []
     knowledge = mandate.get("knowledge") or []
-    views = {v["id"]: v for v in mandate.get("views") or []}
-    work_by_id = {w["id"]: w for w in mandate.get("work") or []}
-    frozen_rows = [r for r in receipts if r.get("action") == "冻结研究方法"]
+    skills = mandate.get("skills") or []
+    views = {v["id"]: v for v in mandate.get("views") or [] if v.get("id")}
+    work_by_id = {w["id"]: w for w in mandate.get("work") or [] if w.get("id")}
+    questions_by_id = {q["id"]: q for q in mandate.get("questions") or [] if q.get("id")}
+    revisions_by_ver = {r.get("version"): r for r in mandate.get("revisions") or [] if r.get("version") is not None}
 
-    verified_samples = []
-    invalid_samples = []
+    frozen_rows = [r for r in receipts if r.get("action") == _FROZEN_METHOD_ACTION]
+    verified_samples: list[dict[str, Any]] = []
+    invalid_samples: list[dict[str, Any]] = []
+
     for row in frozen_rows:
+        rid_short = str(row.get("id") or "")[:8]
         issues: list[str] = []
-        res_hash = row.get("result")
-        inp_hash = row.get("input")
-        if not isinstance(res_hash, str) or len(res_hash) != 64:
-            issues.append("missing_freeze_digest")
-            invalid_samples.append({"receipt": str(row.get("id") or "")[:8], "issues": issues})
+        if row.get("status") not in _VALID_METHOD_STATUSES:
+            invalid_samples.append({"receipt": rid_short, "issues": [f"status_{row.get('status') or 'missing'}"]})
             continue
-        res_path = obj_root / res_hash
-        if not res_path.is_file():
-            issues.append("freeze_object_missing")
-            invalid_samples.append({"receipt": str(row.get("id") or "")[:8], "issues": issues})
+        sample, err = _read_verified_object(obj_root, row.get("result"))
+        if err or sample is None:
+            invalid_samples.append({"receipt": rid_short, "issues": [f"freeze_object_{err}"]})
             continue
-        raw = res_path.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != res_hash:
-            issues.append("freeze_digest_mismatch")
-            invalid_samples.append({"receipt": str(row.get("id") or "")[:8], "issues": issues})
-            continue
-        try:
-            sample = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            issues.append("freeze_object_invalid_json")
-            invalid_samples.append({"receipt": str(row.get("id") or "")[:8], "issues": issues})
-            continue
-        if isinstance(inp_hash, str) and len(inp_hash) == 64:
-            inp_path = obj_root / inp_hash
-            if not inp_path.is_file() or hashlib.sha256(inp_path.read_bytes()).hexdigest() != inp_hash:
-                issues.append("job_artifact_digest_invalid")
-        start = int(sample.get("start") or 0)
-        end = int(sample.get("end") or 0)
-        cutoff = int(sample.get("cutoff") or 0)
-        if not (0 < start < end <= cutoff):
-            issues.append("invalid_sample_chronology")
+        if sample.get("rule") != _METHOD_RULE:
+            issues.append("invalid_method_rule")
+
+        w = work_by_id.get(row.get("work"))
+        job = work_by_id.get(row.get("ref"))
         view_obj = views.get(sample.get("view"))
-        if not view_obj or view_obj.get("withdrawn"):
-            issues.append("view_missing_or_withdrawn")
+        if not w or w.get("state") != "done" or w.get("artifact") != sample.get("report"):
+            issues.append("parent_work_mismatch")
+        if (
+            not job
+            or job.get("id") != sample.get("job")
+            or not w
+            or job.get("parent") != w.get("id")
+            or sample.get("work") != w.get("id")
+            or job.get("revision") != w.get("revision")
+            or job.get("stage") not in ("skill", "program", "research")
+            or job.get("state") != "done"
+            or job.get("artifact") != row.get("input")
+            or sample.get("artifact") != row.get("input")
+            or job.get("snapshot") != sample.get("observation")
+        ):
+            issues.append("job_or_parent_mismatch")
+        if (
+            not view_obj
+            or not w
+            or view_obj.get("work") != w.get("id")
+            or view_obj.get("withdrawn")
+            or view_obj.get("scenario")
+            or any(isinstance(c, dict) and c.get("effect") != "same" for c in (view_obj.get("corrections") or []))
+        ):
+            issues.append("view_missing_withdrawn_or_corrected")
         if any(
             k.get("view") == sample.get("view") and (k.get("withdrawn") or k.get("reviewRequired"))
             for k in knowledge
         ):
             issues.append("knowledge_withdrawn_or_review_required")
-        if issues:
-            invalid_samples.append({"receipt": str(row.get("id") or "")[:8], "issues": issues})
-        else:
-            verified_samples.append({
-                "receipt": str(row.get("id") or "")[:8],
-                "status": row.get("status"),
-                "freeze_at_ms": int(row.get("at") or 0),
-                "method": sample.get("method"),
-                "version": sample.get("version"),
-                "signature": sample.get("signature"),
-                "criterion": sample.get("criterion"),
-                "input": sample.get("input"),
-                "observation": sample.get("observation"),
-                "question": sample.get("question"),
-                "start": start,
-                "end": end,
-                "cutoff": cutoff,
-                "stance": sample.get("stance"),
-                "qualified": bool(sample.get("qualified")),
-                "negative": bool(sample.get("negative")),
-                "roots": ((sample.get("identity") or {}).get("roots") or []),
-            })
+        if job and job.get("stage") == "skill" and skills:
+            matched_skills = [s for s in skills if s.get("work") == job.get("id")]
+            if matched_skills and any(s.get("status") != "available" for s in matched_skills):
+                issues.append("skill_unavailable")
 
-    # Find genuine independent non-overlapping pairs inside the ledger itself
-    independent_pairs = []
-    for i, a in enumerate(verified_samples):
+        # Verify digests for job.artifact, parent report, and observation snapshot
+        job_obj, j_err = _read_verified_object(obj_root, row.get("input"))
+        if j_err or job_obj is None:
+            issues.append(f"job_artifact_{j_err}")
+        if sample.get("report"):
+            _, r_err = _read_verified_object(obj_root, sample.get("report"))
+            if r_err:
+                issues.append(f"report_{r_err}")
+        obs_obj, o_err = _read_verified_object(obj_root, sample.get("observation"))
+        if o_err or obs_obj is None:
+            issues.append(f"observation_{o_err}")
+
+        # Verify TaskIdentity strictly against original work (never confuse with top-level sample.question)
+        ident = sample.get("identity")
+        if w:
+            issues.extend(_verify_identity_against_work(ident, mandate, w, views, questions_by_id, revisions_by_ver))
+        if job and isinstance(job.get("task"), str) and job["task"].strip():
+            expected_job_q = _proof_hash(_clean_query(job["task"]))
+            if sample.get("question") != expected_job_q:
+                issues.append("sample_job_question_mismatch")
+
+        # Verify UTC seconds vs ms chronology
+        start = int(sample.get("start") or 0) if _is_finite_num(sample.get("start")) else 0
+        end = int(sample.get("end") or 0) if _is_finite_num(sample.get("end")) else 0
+        cutoff = int(sample.get("cutoff") or 0) if _is_finite_num(sample.get("cutoff")) else 0
+        freeze_at = int(row.get("at") or 0) if _is_finite_num(row.get("at")) else 0
+        if not (0 < start < end <= cutoff):
+            issues.append("invalid_sample_chronology")
+        if cutoff * 1000 > freeze_at:
+            issues.append("cutoff_after_freeze")
+        if view_obj and _is_finite_num(view_obj.get("at")) and freeze_at < int(view_obj["at"]):
+            issues.append("freeze_before_view")
+        if isinstance(ident, dict) and _is_finite_num(ident.get("started")) and freeze_at < int(ident["started"]):
+            issues.append("freeze_before_work_start")
+        if job and w and _is_finite_num(job.get("at")) and _is_finite_num(w.get("at")) and int(job["at"]) < int(w["at"]):
+            issues.append("job_started_before_parent")
+        if job and view_obj and _is_finite_num(job.get("finished")) and _is_finite_num(view_obj.get("at")) and int(job["finished"]) > int(view_obj["at"]):
+            issues.append("job_finished_after_view")
+        if w and view_obj and _is_finite_num(w.get("finished")) and _is_finite_num(view_obj.get("at")) and int(view_obj["at"]) > int(w["finished"]):
+            issues.append("view_after_parent_finished")
+        if obs_obj is not None and _is_finite_num(obs_obj.get("as_of")):
+            if int(obs_obj["as_of"]) != cutoff:
+                issues.append("observation_as_of_mismatch")
+            if job and _is_finite_num(job.get("at")) and cutoff * 1000 > int(job["at"]):
+                issues.append("observation_after_job_start")
+
+        # Validate job payload and criterion semantics
+        criterion = sample.get("criterion")
+        fee_bps = slippage_bps = cost_basis = after_fee_slippage = None
+        financial_return_proven = False
+        if job_obj is not None:
+            if job_obj.get("retrospective") is True:
+                issues.append("job_retrospective")
+            if job_obj.get("later_evidence") is not None:
+                issues.append("job_has_later_evidence")
+            if criterion == "study_net_positive_n10_psr095_v1":
+                if not job or job.get("stage") != "research":
+                    issues.append("study_criterion_stage_mismatch")
+                if job_obj.get("independent_validation") is False:
+                    issues.append("study_independent_validation_false")
+                ce = job_obj.get("cost_evidence") if isinstance(job_obj.get("cost_evidence"), dict) else {}
+                fb = job_obj.get("fee_bps_per_side")
+                sb = job_obj.get("slippage_bps_per_side")
+                if not (_is_finite_num(fb) and float(fb) >= 0 and _is_finite_num(sb) and float(sb) >= 0 and ce.get("fee_source") and ce.get("slippage_source")):
+                    issues.append("study_missing_cost_evidence")
+                else:
+                    fee_bps = float(fb)
+                    slippage_bps = float(sb)
+                    cost_basis = f"{ce.get('fee_source')}+{ce.get('slippage_source')}"
+                hold = job_obj.get("holdout") if isinstance(job_obj.get("holdout"), dict) else {}
+                if _is_finite_num(hold.get("after_fee_slippage")):
+                    after_fee_slippage = float(hold["after_fee_slippage"])
+                    financial_return_proven = True
+            elif criterion == "recomputable_output_only_v1":
+                if not job or job.get("stage") not in ("program", "skill"):
+                    issues.append("program_criterion_stage_mismatch")
+                if job_obj.get("status") != "COMPLETED" or job_obj.get("nonfinite_values"):
+                    issues.append("program_incomplete_or_nonfinite")
+                financial_return_proven = False
+            else:
+                issues.append("unknown_criterion")
+
+        if issues:
+            invalid_samples.append({"receipt": rid_short, "issues": issues})
+            continue
+
+        verified_samples.append({
+            "receipt": rid_short,
+            "receipt_id": str(row.get("id") or ""),
+            "freeze_digest": str(row.get("result") or ""),
+            "status": row.get("status"),
+            "freeze_at_ms": freeze_at,
+            "method": sample.get("method"),
+            "version": sample.get("version"),
+            "signature": sample.get("signature"),
+            "criterion": criterion,
+            "input": sample.get("input"),
+            "observation": sample.get("observation"),
+            "view": sample.get("view"),
+            "job": sample.get("job"),
+            "job_question": sample.get("question"),
+            "identity": ident,
+            "start": start,
+            "end": end,
+            "cutoff": cutoff,
+            "stance": sample.get("stance"),
+            "qualified": bool(sample.get("qualified")),
+            "negative": bool(sample.get("negative")),
+            "fee_bps": fee_bps,
+            "slippage_bps": slippage_bps,
+            "cost_basis": cost_basis,
+            "after_fee_slippage": after_fee_slippage,
+            "financial_return_proven": financial_return_proven,
+        })
+
+    # Pair chronologically preserving rejected, negative, and insufficient task-B outcomes
+    ordered = sorted(verified_samples, key=lambda x: (int(x["identity"]["started"]), x["freeze_at_ms"]))
+    independent_pairs: list[dict[str, Any]] = []
+    gate_candidates: list[dict[str, Any]] = []
+    for i, a in enumerate(ordered):
         if a["status"] != "frozen" or a["stance"] != "adopt" or not a["qualified"] or a["negative"]:
             continue
-        for b in verified_samples[i + 1:]:
-            if b["method"] != a["method"] or b["version"] != a["version"] or b["signature"] != a["signature"]:
+        for b in ordered[i + 1:]:
+            if b["view"] == a["view"] or b["job"] == a["job"]:
                 continue
-            if b["criterion"] != a["criterion"] or b["stance"] != "adopt":
+            if b["method"] != a["method"] or b["version"] != a["version"] or b["signature"] != a["signature"] or b["criterion"] != a["criterion"]:
                 continue
-            if b["input"] == a["input"] or b["observation"] == a["observation"] or b["question"] == a["question"]:
+            if b["input"] == a["input"] or b["observation"] == a["observation"]:
                 continue
-            if not (a["end"] <= b["start"] and a["freeze_at_ms"] <= b["start"] * 1000):
+            if not (a["end"] <= b["start"] and a["cutoff"] * 1000 <= a["freeze_at_ms"] <= b["start"] * 1000):
                 continue
-            if set(a["roots"]) & set(b["roots"]):
+            if not _independent_tasks(a["identity"], b["identity"], a["freeze_at_ms"]):
                 continue
             independent_pairs.append({
                 "earlier": a["receipt"],
                 "later": b["receipt"],
                 "method": str(a["method"])[:12],
+                "criterion": a["criterion"],
+                "b_status": b["status"],
+                "b_stance": b["stance"],
                 "both_qualified": bool(a["qualified"] and b["qualified"]),
                 "negative": bool(b["negative"]),
+                "financial_return_proven": bool(a["financial_return_proven"] and b["financial_return_proven"]),
             })
+            # Map directly into 12-dimension gate without fabricating missing costs/metrics
+            gate_candidates.append({
+                "id": f"c05-{a['receipt']}-{b['receipt']}",
+                "source": "c05_frozen_method",
+                "criterion": a["criterion"],
+                "method_id": a["method"],
+                "method_version": a["version"],
+                "freeze_at_ms": a["freeze_at_ms"],
+                "freeze_digest": a["freeze_digest"],
+                "freeze_receipt_id": a["receipt_id"],
+                "b_stance": b["stance"],
+                "b_negative": bool(b["negative"]),
+                "fee_bps": b["fee_bps"],
+                "slippage_bps": b["slippage_bps"],
+                "cost_basis": b["cost_basis"],
+                "evidence_digest_verified": True,
+                "pit_violation_count": 0,
+                "withdrawn": False,
+                "superseded": False,
+                "review_required": False,
+                "task_a": {
+                    "problem_id": a["identity"]["question"],
+                    "identity_question": a["identity"]["question"],
+                    "scope": a["identity"]["scope"],
+                    "work_id": a["identity"]["work"],
+                    "event": a["identity"]["event"],
+                    "origin": a["identity"].get("origin"),
+                    "topic": a["identity"].get("topic"),
+                    "roots": a["identity"]["roots"],
+                    "started_at_ms": int(a["identity"]["started"]),
+                    "is_attention_child": False,
+                    "input_digest": a["input"],
+                    "observation_digest": a["observation"],
+                    "window_start_ms": a["start"] * 1000,
+                    "window_end_ms": a["end"] * 1000,
+                    "cutoff_ms": a["cutoff"] * 1000,
+                },
+                "task_b": {
+                    "problem_id": b["identity"]["question"],
+                    "identity_question": b["identity"]["question"],
+                    "scope": b["identity"]["scope"],
+                    "work_id": b["identity"]["work"],
+                    "event": b["identity"]["event"],
+                    "origin": b["identity"].get("origin"),
+                    "topic": b["identity"].get("topic"),
+                    "roots": b["identity"]["roots"],
+                    "started_at_ms": int(b["identity"]["started"]),
+                    "is_attention_child": False,
+                    "input_digest": b["input"],
+                    "observation_digest": b["observation"],
+                    "window_start_ms": b["start"] * 1000,
+                    "window_end_ms": b["end"] * 1000,
+                    "cutoff_ms": b["cutoff"] * 1000,
+                },
+            })
+
+    # Part B: Audit C06 `冻结独立对照口径` receipts (without reading Codex runtime outputs)
+    comp_rows = [r for r in receipts if r.get("action") == _FROZEN_COMPARISON_ACTION]
+    verified_comps: list[dict[str, Any]] = []
+    invalid_comps: list[dict[str, Any]] = []
+    for row in comp_rows:
+        rid_short = str(row.get("id") or "")[:8]
+        if row.get("status") != "frozen":
+            invalid_comps.append({"receipt": rid_short, "issues": [f"status_{row.get('status') or 'missing'}"]})
+            continue
+        payload, err = _read_verified_object(obj_root, row.get("result"))
+        if err or payload is None or not isinstance(payload.get("freeze"), dict):
+            invalid_comps.append({"receipt": rid_short, "issues": [f"comparison_object_{err or 'missing_freeze'}"]})
+            continue
+        freeze = payload["freeze"]
+        issues = []
+        w = work_by_id.get(row.get("work"))
+        v = views.get(freeze.get("view"))
+        if not w or w.get("state") != "done" or w.get("artifact") != row.get("input") or freeze.get("report") != row.get("input"):
+            issues.append("work_or_report_mismatch")
+        if (
+            not v
+            or v.get("id") != row.get("ref")
+            or v.get("withdrawn")
+            or v.get("scenario")
+            or any(isinstance(c, dict) and c.get("effect") != "same" for c in (v.get("corrections") or []))
+        ):
+            issues.append("view_missing_withdrawn_or_corrected")
+        _, r_err = _read_verified_object(obj_root, row.get("input"))
+        if r_err:
+            issues.append(f"report_{r_err}")
+        task_id = freeze.get("task")
+        if w:
+            issues.extend(_verify_identity_against_work(task_id, mandate, w, views, questions_by_id, revisions_by_ver))
+        f_from = freeze.get("from")
+        f_until = freeze.get("until")
+        f_cut = freeze.get("cutoff")
+        freeze_at = int(row.get("at") or 0) if _is_finite_num(row.get("at")) else 0
+        if not (_is_finite_num(f_from) and _is_finite_num(f_until) and _is_finite_num(f_cut) and float(f_from) < float(f_until)):
+            issues.append("invalid_comparison_window")
+        else:
+            if float(f_cut) * 1000 > freeze_at or freeze_at >= float(f_until) * 1000:
+                issues.append("comparison_freeze_time_invalid")
+        if w and _is_finite_num(w.get("finished")) and freeze_at < int(w["finished"]):
+            issues.append("comparison_freeze_before_finish")
+        if issues:
+            invalid_comps.append({"receipt": rid_short, "issues": issues})
+            continue
+        verified_comps.append({
+            "receipt": rid_short,
+            "receipt_id": str(row.get("id") or ""),
+            "freeze_digest": str(row.get("result") or ""),
+            "freeze_at_ms": freeze_at,
+            "policy": freeze.get("policy"),
+            "group": freeze.get("group"),
+            "input": freeze.get("input"),
+            "view": freeze.get("view"),
+            "report": freeze.get("report"),
+            "required": sorted(freeze.get("required") or []),
+            "from_sec": float(f_from),
+            "until_sec": float(f_until),
+            "cutoff_sec": float(f_cut),
+            "task": task_id,
+            "settled_at_ms": ((v.get("outcome") or {}).get("assessedAt") if v and isinstance(v.get("outcome"), dict) else None),
+        })
+
+    comp_pairs: list[dict[str, Any]] = []
+    waiting_comps: list[dict[str, Any]] = []
+    for b in sorted(verified_comps, key=lambda x: (int(x["task"]["started"]), x["freeze_at_ms"])):
+        match_idx = None
+        for idx, a in enumerate(waiting_comps):
+            if (
+                a["view"] != b["view"]
+                and a["report"] != b["report"]
+                and a["policy"] == b["policy"]
+                and a["group"] == b["group"]
+                and a["required"] == b["required"]
+                and a["input"] != b["input"]
+                and a["until_sec"] <= b["from_sec"]
+                and a["freeze_at_ms"] < int(b["task"]["started"])
+                and _independent_tasks(a["task"], b["task"], a["freeze_at_ms"])
+                and (_is_finite_num(a["settled_at_ms"]) and a["until_sec"] * 1000 <= int(a["settled_at_ms"]) < int(b["task"]["started"]))
+                and (_is_finite_num(b["settled_at_ms"]) and int(b["settled_at_ms"]) >= b["until_sec"] * 1000)
+            ):
+                match_idx = idx
+                break
+        if match_idx is None:
+            waiting_comps.append(b)
+        else:
+            a = waiting_comps.pop(match_idx)
+            comp_pairs.append({"earlier": a["receipt"], "later": b["receipt"], "policy": str(a["policy"])[:12]})
 
     return {
         "frozen_receipts_total": len(frozen_rows),
@@ -896,6 +1622,14 @@ def verify_frozen_methods_from_ledger(
         "invalid_samples": invalid_samples,
         "independent_pairs": independent_pairs,
         "independent_pair_count": len(independent_pairs),
+        "frozen_comparisons": {
+            "receipts_total": len(comp_rows),
+            "verified": len(verified_comps),
+            "invalid": invalid_comps,
+            "paired_count": len(comp_pairs),
+            "pairs": comp_pairs,
+        },
+        "gate_candidates": gate_candidates,
     }
 
 
@@ -991,12 +1725,50 @@ def evaluate_non_overlapping_windows_and_gain(
                 issues.append("FREEZE_DIGEST_INVALID")
         checks["frozen_method"] = "PASS" if method_ok else "MISSING"
 
-        # 2. independent_problem
+        # 2. independent_problem (enforce full C05 TaskIdentity when identity fields are present)
         pa, pb = task_a.get("problem_id"), task_b.get("problem_id")
         ra, rb = task_a.get("root_id"), task_b.get("root_id")
+        has_id_fields = any(
+            k in task_a or k in task_b
+            for k in ("scope", "work_id", "event", "origin", "topic", "roots", "identity_question")
+        )
         if task_b.get("is_attention_child") is True or (pa and pb and pa == pb) or (ra and rb and ra == rb):
             checks["independent_problem"] = "FAIL"
             issues.append("PROBLEM_NOT_INDEPENDENT")
+        elif has_id_fields:
+            a_id = {
+                "scope": task_a.get("scope"),
+                "work": task_a.get("work_id"),
+                "event": task_a.get("event"),
+                "origin": task_a.get("origin"),
+                "topic": task_a.get("topic"),
+                "roots": task_a.get("roots") or ([ra] if ra else []),
+                "question": task_a.get("identity_question") or pa,
+                "started": task_a.get("started_at_ms", task_a.get("window_start_ms")),
+            }
+            b_id = {
+                "scope": task_b.get("scope"),
+                "work": task_b.get("work_id"),
+                "event": task_b.get("event"),
+                "origin": task_b.get("origin"),
+                "topic": task_b.get("topic"),
+                "roots": task_b.get("roots") or ([rb] if rb else []),
+                "question": task_b.get("identity_question") or pb,
+                "started": task_b.get("started_at_ms", task_b.get("window_start_ms")),
+            }
+            if (
+                _is_finite_num(freeze_at)
+                and _is_finite_num(a_id["started"])
+                and _is_finite_num(b_id["started"])
+                and all(a_id.get(k) and b_id.get(k) for k in ("scope", "work", "event", "question", "roots"))
+            ):
+                if _independent_tasks(a_id, b_id, int(freeze_at)):
+                    checks["independent_problem"] = "PASS"
+                else:
+                    checks["independent_problem"] = "FAIL"
+                    issues.append("TASK_IDENTITY_NOT_INDEPENDENT")
+            else:
+                checks["independent_problem"] = "MISSING"
         elif pa and pb and task_b.get("is_attention_child") is False:
             checks["independent_problem"] = "PASS"
         else:
@@ -1045,12 +1817,16 @@ def evaluate_non_overlapping_windows_and_gain(
         else:
             checks["evidence_digest_verified"] = "MISSING"
 
-        # 6. costs_and_slippage
+        # 6. costs_and_slippage (recomputable_output_only_v1 alone never satisfies financial costs)
         costs_ok = all(
             _is_finite_num(pair.get(k)) and float(pair[k]) >= 0
             for k in ("fee_bps", "slippage_bps")
         ) and bool(pair.get("cost_basis"))
-        checks["costs_and_slippage"] = "PASS" if costs_ok else "MISSING"
+        if pair.get("criterion") == "recomputable_output_only_v1" and not costs_ok:
+            checks["costs_and_slippage"] = "MISSING"
+            issues.append("RECOMPUTABLE_OUTPUT_ONLY_NO_FINANCIAL_COSTS")
+        else:
+            checks["costs_and_slippage"] = "PASS" if costs_ok else "MISSING"
 
         # 7. quality_and_risk (never defaulted safe)
         qv, rv = pair.get("quality_verified"), pair.get("risk_verified")
@@ -1099,16 +1875,29 @@ def evaluate_non_overlapping_windows_and_gain(
         else:
             checks["user_intervention"] = "MISSING"
 
-        # 11. not_withdrawn_or_invalidated
+        # 11. not_withdrawn_or_invalidated (also block retrospective / later_evidence / non-independent contamination)
         wd, sup, rr = pair.get("withdrawn"), pair.get("superseded"), pair.get("review_required")
-        if wd is True or sup is True or rr is True:
+        contaminated = (
+            pair.get("retrospective") is True
+            or pair.get("later_evidence") is not None
+            or pair.get("independent_validation") is False
+            or pair.get("view_corrected") is True
+        )
+        if wd is True or sup is True or rr is True or contaminated:
             checks["not_withdrawn_or_invalidated"] = "FAIL"
             negative_or_degraded += 1
-            issues.append("METHOD_WITHDRAWN_OR_INVALIDATED")
+            issues.append("CONTAMINATED_RETROSPECTIVE_OR_INVALIDATED" if contaminated else "METHOD_WITHDRAWN_OR_INVALIDATED")
         elif wd is False and sup is False and rr is False:
             checks["not_withdrawn_or_invalidated"] = "PASS"
         else:
             checks["not_withdrawn_or_invalidated"] = "MISSING"
+
+        if pair.get("b_negative") is True:
+            negative_or_degraded += 1
+            issues.append("NEGATIVE_METHOD_RESULT")
+        b_rejected = pair.get("b_stance") == "reject"
+        if b_rejected:
+            issues.append("METHOD_REJECTED_ON_TASK_B")
 
         # Math gain is ALWAYS tracked separately from L4 acceptance
         l_old, l_new = pair.get("loss_old"), pair.get("loss_new")
@@ -1125,7 +1914,7 @@ def evaluate_non_overlapping_windows_and_gain(
         pair_missing = [k for k, v in checks.items() if v == "MISSING"]
         pair_failed = [k for k, v in checks.items() if v == "FAIL"]
         missing_dims_all.update(pair_missing)
-        if cohort_ok and not pair_missing and not pair_failed and d_val is not None and d_val > 0:
+        if cohort_ok and not pair_missing and not pair_failed and not b_rejected and pair.get('b_negative') is not True and d_val is not None and d_val > 0:
             valid_verified += 1
 
         pair_details.append({
@@ -1194,21 +1983,61 @@ def evaluate_non_overlapping_windows_and_gain(
     }
 
 def _evaluate_scout_gate(scout: dict[str, Any] | None) -> dict[str, Any]:
+    """Require explicit non-empty critical-event samples before Scout can pass (C06 scoutGate)."""
     if not scout:
-        return {"status": "PENDING_OBSERVATION", "passes": None}
+        return {"status": "PENDING_OBSERVATION", "passes": None, "reason": "no_scout_data"}
     s_cost = scout.get("s_cost")
     p_escalate = scout.get("p_escalate")
     c_cost = scout.get("c_cost")
-    missed = int(scout.get("missed_critical_events") or 0)
-    if not (_is_finite_num(s_cost) and _is_finite_num(p_escalate) and _is_finite_num(c_cost)):
-        return {"status": "INSUFFICIENT_DATA", "passes": None}
+    if not (
+        _is_finite_num(s_cost) and float(s_cost) >= 0
+        and _is_finite_num(c_cost) and float(c_cost) > 0
+        and _is_finite_num(p_escalate) and 0.0 <= float(p_escalate) <= 1.0
+    ):
+        return {"status": "INSUFFICIENT_DATA", "passes": None, "reason": "invalid_cost_or_probability"}
+    if "scans" in scout and (not _is_exact_int(scout["scans"]) or scout["scans"] <= 0):
+        return {"status": "PENDING_OBSERVATION", "passes": None, "reason": "no_scout_scans"}
+    critical = scout["critical_events"] if "critical_events" in scout else scout.get("critical")
+    missed = scout["missed_critical_events"] if "missed_critical_events" in scout else scout.get("missed")
+    if (
+        not _is_exact_int(critical) or critical <= 0
+        or not _is_exact_int(missed) or missed < 0 or missed > critical
+    ):
+        return {
+            "status": "PENDING_OBSERVATION",
+            "passes": None,
+            "reason": "insufficient_critical_event_samples",
+            "critical_events": critical,
+            "missed_critical_events": missed,
+        }
     effective = float(s_cost) + float(p_escalate) * float(c_cost)
-    passes = missed == 0 and effective < float(c_cost)
+    if missed > 0:
+        return {
+            "status": "REJECT",
+            "passes": False,
+            "reason": "missed_critical_events",
+            "effective_cost": round(effective, 4),
+            "direct_cost": round(float(c_cost), 4),
+            "critical_events": critical,
+            "missed_critical_events": missed,
+        }
+    if effective >= float(c_cost):
+        return {
+            "status": "REJECT",
+            "passes": False,
+            "reason": "no_net_cost_saving",
+            "effective_cost": round(effective, 4),
+            "direct_cost": round(float(c_cost), 4),
+            "critical_events": critical,
+            "missed_critical_events": missed,
+        }
     return {
-        "status": "PASS" if passes else "REJECT",
-        "passes": passes,
+        "status": "PASS",
+        "passes": True,
+        "reason": "eligible",
         "effective_cost": round(effective, 4),
         "direct_cost": round(float(c_cost), 4),
+        "critical_events": critical,
         "missed_critical_events": missed,
     }
 
@@ -1632,7 +2461,7 @@ def analyze_historical_quality(
 def analyze_100x_optimization(
     mandate: dict[str, Any],
     objects_dir: str | Path,
-    usage_by_receipt: dict[str, dict[str, Any]],
+    usage_by_receipt: dict[str, Any],
     from_ms: int,
     until_ms: int,
 ) -> dict[str, Any]:
@@ -1810,103 +2639,190 @@ def analyze_100x_optimization(
         if w.get("stage") == "delegate" and within(int(w.get("at") or 0))
     )
 
+    # 6. Identify strictly repeated identical-error unchanged-evidence self-corrections
+    usage_idx = _normalize_usage_index(usage_by_receipt)
+    usage_provided = bool(usage_idx)
+    correcting_by_ref: dict[tuple[str, str], dict[str, Any]] = {}
+    new_evidence_times_by_work: dict[str, list[int]] = defaultdict(list)
+    for r in win_receipts:
+        wid = str(r.get("work") or "")
+        at_ms = int(r.get("at") or 0)
+        if r.get("kind") == "event" and r.get("status") == "correcting" and r.get("ref"):
+            correcting_by_ref[(wid, str(r["ref"]))] = r
+        elif r.get("kind") in ("tool", "memory") and r.get("status") in ("returned", "read", "recalled"):
+            new_evidence_times_by_work[wid].append(at_ms)
+
+    seen_corr_err: dict[tuple[str, str, str], int] = {}
+    provably_avoidable_repeat_corr_req = 0
+    provably_avoidable_repeat_corr_tok = 0
+    repeat_corr_details: list[dict[str, Any]] = []
+    for r in sorted(win_receipts, key=lambda x: int(x.get("at") or 0)):
+        if r.get("kind") != "model" or r.get("status") not in ("received", "done"):
+            continue
+        is_corr = str(r.get("action") or "").startswith("负责人自纠") or (
+            bool(r.get("ref")) and r.get("action") != "负责人判断"
+        )
+        if not is_corr:
+            continue
+        wid = str(r.get("work") or "")
+        ev = correcting_by_ref.get((wid, str(r.get("ref") or "")))
+        if ev is None:
+            continue
+        diag = ev.get("diagnosis") if isinstance(ev.get("diagnosis"), dict) else {}
+        code = str(diag.get("code") or "")
+        field = re.sub(r"\[\d+\]", "[]", str(diag.get("field") or ""))
+        if not code or code == "unknown":
+            continue
+        ev_at = int(ev.get("at") or 0)
+        sig = (wid, code, field)
+        prev_at = seen_corr_err.get(sig)
+        samples = usage_idx.get(r["id"]) if usage_provided else [r.get("usage")]
+        tok = 0
+        for s in samples or []:
+            if isinstance(s, dict) and _is_nonneg_int(s.get("input")) and _is_nonneg_int(s.get("output")):
+                tok += int(s["input"]) + int(s["output"])
+        if prev_at is not None:
+            had_new_ev = any(prev_at < t < ev_at for t in new_evidence_times_by_work.get(wid, []))
+            if not had_new_ev:
+                provably_avoidable_repeat_corr_req += 1
+                provably_avoidable_repeat_corr_tok += tok
+                repeat_corr_details.append({
+                    "receipt_prefix": str(r.get("id") or "")[:8],
+                    "work_prefix": wid[:8],
+                    "code": code,
+                    "field": field,
+                    "tokens": tok,
+                })
+        seen_corr_err[sig] = ev_at
+
+    # Compute retained primary productive tokens per original problem (must stay > 0!)
+    retained_by_problem: dict[str, int] = defaultdict(int)
+    for w_entry in acc["by_work"]:
+        retained_by_problem[w_entry["problem_prefix"]] += int(w_entry.get("primary_non_corr_tokens") or 0)
+    preserves_all_original_problems = bool(retained_by_problem) and all(v > 0 for v in retained_by_problem.values())
+
+    def _ratio(saved: int, requests_saved: int | None = None) -> dict[str, Any]:
+        rem = max(0, total_tokens - saved)
+        factor = round(total_tokens / rem, 2) if rem > 0 else None
+        pct = round(saved / total_tokens * 100.0, 2) if total_tokens > 0 else 0.0
+        out = {"avoidable_tokens": saved, "remaining_tokens": rem, "reduction_pct": pct, "multiplier": factor}
+        if requests_saved is not None:
+            out["avoidable_requests"] = requests_saved
+        return out
+
+    s1_tok = corr_tok
+    s1_req = corr_req
+    s2_tok = min(total_tokens, corr_tok + att_non_corr_tok)
+    s2_req = corr_req + att_non_corr_req
+
     items = [
         {
-            "item": "重复故障恢复（因 reference 阻断派生的完整 attention 工作）",
+            "item": "同一工作同一错误在无新增证据下的重复自纠（如 自纠 2/2 · reference）",
+            "category": "相同错误重复自纠",
+            "evidence_tier": "provably_avoidable",
+            "current_count": provably_avoidable_repeat_corr_req,
+            "current_tokens": provably_avoidable_repeat_corr_tok,
+            "avoidable_count": provably_avoidable_repeat_corr_req,
+            "avoidable_tokens": provably_avoidable_repeat_corr_tok,
+            "estimated_gain": (
+                f"{round(provably_avoidable_repeat_corr_tok / total_tokens * 100, 2)}%（零损失有效判断与风控质量）"
+                if total_tokens else "0%"
+            ),
+            "evidence": f"命中 {provably_avoidable_repeat_corr_req} 次同 work+code+field 且中间无新证据的重复自纠：{repeat_corr_details}",
+            "risk": "仅停止无新证据的同错重试；首次引用校验与错误定位必须保留。",
+            "minimal_verification": "在 C01 部署后核对同一 work 内同 code+field 重复自纠次数是否降为 0。",
+        },
+        {
+            "item": "全部协议自纠（含首次 reference / memory_ref / plan）",
+            "category": "相同错误重复自纠",
+            "evidence_tier": "conditional_scenario",
+            "current_count": corr_req,
+            "current_tokens": corr_tok,
+            "avoidable_count": max(0, corr_req - provably_avoidable_repeat_corr_req),
+            "avoidable_tokens": corr_tok,
+            "estimated_gain": f"{round(corr_tok / total_tokens * 100, 2)}%（条件情景 S1，需 C01 实证）" if total_tokens else "0%",
+            "evidence": f"window 内自纠共 {corr_req} 次 / {corr_tok} Token（其中已扣重复无新证据 {provably_avoidable_repeat_corr_tok} Token，与受阻工作重叠 {overlap_tok} Token）。",
+            "risk": "尚未有修复后对照窗口；严禁放松引用校验换取节省。",
+            "minimal_verification": "对比 C01 修复前后同类 scan 工作的自纠触发率。",
+        },
+        {
+            "item": "因 reference 阻断派生的 attention 恢复工作（非自纠部分）",
             "category": "重复故障恢复",
+            "evidence_tier": "conditional_scenario",
             "current_count": att_req,
             "current_tokens": att_tok,
             "avoidable_count": att_non_corr_req,
             "avoidable_tokens": att_non_corr_tok,
-            "estimated_gain": f"{round(att_non_corr_tok / total_tokens * 100, 1)}%（相对总 Token）" if total_tokens else "0%",
-            "evidence": "attention 工作与原阻塞工作共享同一根问题；非自纠增量已在 union 中去重计算，避免重复叠加。",
-            "risk": "若未先消除原工作 reference 阻断而直接关闭 attention，将丢失异常诊断与恢复保障。",
-            "minimal_verification": "对比 C01 修复前后同类 scan 工作的 reference 阻断率与派生 attention 次数。",
+            "estimated_gain": f"{round(att_non_corr_tok / total_tokens * 100, 2)}%（条件情景 S2 增量，保留原问题全部有效判断）" if total_tokens else "0%",
+            "evidence": f"attention 总计 {att_req} 次 / {att_tok} Token；扣除其内部自纠后增量 {att_non_corr_req} 次 / {att_non_corr_tok} Token，保留原问题有效主回合 {dict(sorted(retained_by_problem.items()))}。",
+            "risk": "若原阻断未先消除而直接关闭 attention，将丢失异常诊断与恢复保障。",
+            "minimal_verification": "核验 C01 修复后原工作不再因 reference 阻断且 attention 派生次数归零。",
         },
         {
-            "item": "相同错误重复自纠（reference / memory_ref / plan）",
-            "category": "相同错误重复自纠",
-            "current_count": corr_req,
-            "current_tokens": corr_tok,
-            "avoidable_count": corr_req,
-            "avoidable_tokens": corr_tok,
-            "estimated_gain": f"{round(corr_tok / total_tokens * 100, 1)}%（相对总 Token）" if total_tokens else "0%",
-            "evidence": f"window 内自纠 {corr_req} 次 / {corr_tok} Token，其中与受阻工作重叠 {overlap_req} 次 / {overlap_tok} Token。",
-            "risk": "禁止为了省自纠 Token 而跳过引用真实性校验或放松撤回/时点拦截。",
-            "minimal_verification": "核验 C01 精确引用错误提示下，相同错因自纠次数从 3 次（17be529d 2 次 + 84e0893e 1 次）下降至 ≤1。",
-        },
-        {
-            "item": "未形成有效成果的调用（受阻工作非自纠部分）",
+            "item": "受阻工作非自纠主回合（原问题 #1 有效业务回合，已从可省上限剔除）",
             "category": "未形成有效成果的调用",
-            "current_count": blocked_req,
-            "current_tokens": blocked_tok,
-            "avoidable_count": blocked_non_corr_req,
-            "avoidable_tokens": blocked_non_corr_tok,
-            "estimated_gain": f"{round(blocked_non_corr_tok / total_tokens * 100, 1)}%（扣除自纠重叠后）" if total_tokens else "0%",
-            "evidence": f"受阻工作总计 {blocked_req} 次 / {blocked_tok} Token；扣除与自纠重叠 {overlap_tok} Token 后增量 {blocked_non_corr_tok} Token。",
-            "risk": "合法的 wait/unresolved 属于有效风控判断，绝不可当作无效调用砍掉。",
-            "minimal_verification": "在后续自然窗口核对有效判断数/总工作数比例是否上升。",
+            "evidence_tier": "unproven_estimate",
+            "current_count": blocked_non_corr_req,
+            "current_tokens": blocked_non_corr_tok,
+            "avoidable_count": 0,
+            "avoidable_tokens": 0,
+            "estimated_gain": "0 Token（保留为原问题 #1 有效判断与风控成本，不再计入理论上限）",
+            "evidence": f"受阻工作总计 {blocked_req} 次 / {blocked_tok} Token，扣除自纠重叠 {overlap_tok} Token 后剩余 {blocked_non_corr_tok} Token；若剔除将导致原问题 #1 归零。",
+            "risk": "将有效业务回合当作浪费会破坏判断覆盖率。",
+            "minimal_verification": "仅在出现独立冻结对照组证明更少回合达成同等判断质量后才可评估。",
         },
         {
             "item": "重复行情读取（同 as_of evidence 回查与 fields 边界偏移重查）",
             "category": "重复行情读取",
+            "evidence_tier": "provably_avoidable" if (dup_evidence_products + near_dup_fields + dup_market_sections) > 0 else "no_waste_observed",
             "current_count": len(snaps) + len(evidences) + len(fields_calls),
             "current_tokens": 0,
             "avoidable_count": dup_evidence_products + near_dup_fields + dup_market_sections,
-            "avoidable_tokens": round((dup_evidence_products + near_dup_fields) * 400),
-            "estimated_gain": "降低工具载荷与 1 个额外工具回合（主要影响 latency 与 results 段落体积）",
+            "avoidable_tokens": 0,
+            "estimated_gain": "仅消除工具载荷与额外工具回合（不把字节启发式折算为已证模型 Token）",
             "evidence": (
                 f"same_as_of 重复产品段落={dup_evidence_products}, "
                 f"near_dup_fields={near_dup_fields}, "
                 f"完全未变快照={dup_market_sections}, 数据已更新快照={changed_market_snapshots}（不计重复）。"
             ),
-            "risk": "数据实际已更新（如 book/derivatives/news 变化）时绝不可命中缓存跳过读取。",
-            "minimal_verification": "对照同一 as_of 下 BTCUSDT 是否复用 snapshot 冻结字段而非重拉 188KB evidence。",
+            "risk": "数据实际已更新（如 book/derivatives/news 变化）时绝不可跳过读取。",
+            "minimal_verification": "对照同一 as_of 下 BTCUSDT 是否复用 snapshot 冻结字段而非重拉 evidence。",
         },
         {
             "item": "重复知识召回（attention 全量 recall vs scan 索引）",
             "category": "重复知识召回",
+            "evidence_tier": "unproven_estimate",
             "current_count": len(recall_calls),
-            "current_tokens": sum(sz // 4 for _, sz in eager_recalls),
+            "current_tokens": 0,
             "avoidable_count": len(eager_recalls),
-            "avoidable_tokens": max(0, sum((sz - 300) // 4 for _, sz in eager_recalls)),
-            "estimated_gain": "单次 attention 约减少 1.2k–1.5k 输入 Token（每次按需展开）",
-            "evidence": f"indexed={len(indexed_recalls)} 次（约 280-292B），eager recalled={len(eager_recalls)} 次（{sum(sz for _, sz in eager_recalls)}B）。",
+            "avoidable_tokens": 0,
+            "estimated_gain": f"未证字节估算：eager recalled={sum(sz for _, sz in eager_recalls)}B（不计入已证 Token）",
+            "evidence": f"indexed={len(indexed_recalls)} 次，eager recalled={len(eager_recalls)} 次（{sum(sz for _, sz in eager_recalls)}B）。",
             "risk": "不可漏掉有效反证或已撤回警告。",
-            "minimal_verification": "在 attention 工作改为按需 index+read 后对比 recall 段字节与引用准确率。",
+            "minimal_verification": "改为按需 index+read 后用真实 usage JSONL 对比输入 Token 与引用准确率。",
         },
         {
             "item": "可避免的重复上下文（attention 工具定义与重复新闻载荷）",
             "category": "可避免的重复上下文",
+            "evidence_tier": "provably_avoidable" if dup_news_reads > 0 else "unproven_estimate",
             "current_count": len(att_works) + dup_news_reads,
-            "current_tokens": att_tool_overhead_bytes // 4,
+            "current_tokens": 0,
             "avoidable_count": dup_news_reads,
-            "avoidable_tokens": att_tool_overhead_bytes // 4,
-            "estimated_gain": f"工具段额外开销约 {att_tool_overhead_bytes} B（估计 ~{att_tool_overhead_bytes // 4} Token）",
-            "evidence": f"attention tools={sorted({sz for w in att_works for sz in w['tool_bytes_unique']})}B vs 常规 2468B；完全相同新闻ID重读={dup_news_reads} 次，新新闻更新={changed_news_reads} 次（不计重复）。",
-            "risk": "同一工作内必须保持 tool schema 静态以保住高 Prompt Cache 命中率。",
-            "minimal_verification": "对比后续 attention 工作的 promptBytes.sections.tools 与 cachedInput 命中率。",
-        },
-        {
-            "item": "无新增证据的模型调用（同冻结快照自纠与边界偏移复查）",
-            "category": "无新增证据的模型调用",
-            "current_count": corr_req + near_dup_fields,
-            "current_tokens": corr_tok,
-            "avoidable_count": near_dup_fields,
             "avoidable_tokens": 0,
-            "estimated_gain": "已并入自纠桶统计，不重复计算；另省 1 个 fields 回合延迟",
-            "evidence": f"所有 {corr_req} 次自纠均在同一冻结证据上重试；fields 同快照边界偏移重查={near_dup_fields} 次。",
-            "risk": "若确实补充了新反证或新周期 K 线，不可拦截模型复核。",
-            "minimal_verification": "检查同一 snapshot 且无新错误变更时是否停止空转。",
+            "estimated_gain": f"工具段额外字节={att_tool_overhead_bytes}B（未证估算，不计入已证 Token）",
+            "evidence": f"attention tools={sorted({sz for w in att_works for sz in w['tool_bytes_unique']})}B vs 常规 2468B；完全相同新闻ID重读={dup_news_reads} 次，新新闻更新={changed_news_reads} 次（不计重复）。",
+            "risk": "同一工作内必须保持 tool schema 静态以保住 Prompt Cache 命中率。",
+            "minimal_verification": "对比后续 attention 工作的 promptBytes.sections.tools 与 cachedInput 命中率。",
         },
         {
             "item": "重复资金读取",
             "category": "重复资金读取",
+            "evidence_tier": "no_waste_observed",
             "current_count": len(snaps),
             "current_tokens": 0,
             "avoidable_count": dup_capital_reads,
             "avoidable_tokens": 0,
-            "estimated_gain": "0 Token（本窗资金时间戳全部更新；仅随消除 attention 可间接减少 1 次外部 PAPI 请求约 3.5s）",
+            "estimated_gain": "0 Token（本窗资金观测时间全部更新）",
             "evidence": f"相同观测时间资金重读={dup_capital_reads} 次，已更新={changed_capital_reads} 次（不计重复）。",
             "risk": "资金风控新鲜度上限 120s，严禁在无核验下复用旧资金。",
             "minimal_verification": "核对每次 snapshot 的 balance_observed_at 与 elapsed_ms。",
@@ -1914,6 +2830,7 @@ def analyze_100x_optimization(
         {
             "item": "无有效新增信息的委派",
             "category": "无有效新增信息的委派",
+            "evidence_tier": "no_waste_observed",
             "current_count": native_delegations + delegations,
             "current_tokens": 0,
             "avoidable_count": 0,
@@ -1926,16 +2843,58 @@ def analyze_100x_optimization(
     ]
     items.sort(key=lambda x: (-int(x["avoidable_tokens"]), -int(x["avoidable_count"])))
 
-    conservative = corr_tok  # Eliminating deterministic reference/plan/memory_ref self-corrections only (no overlap double-count)
-    reasonable = min(total_tokens, corr_tok + att_non_corr_tok)  # C01 fixes prevent both corrections + triggered attention recovery
-    theoretical = min(total_tokens, union_waste_tok)  # Also avoids blocked work overhead, keeping only 2 direct judgment works
-
-    # Calculate honest reduction ratios relative to total_tokens (never fake 100x!)
-    def _ratio(saved: int) -> dict[str, Any]:
-        rem = max(0, total_tokens - saved)
-        factor = round(total_tokens / rem, 2) if rem > 0 else None
-        pct = round(saved / total_tokens * 100.0, 2) if total_tokens > 0 else 0.0
-        return {"avoidable_tokens": saved, "remaining_tokens": rem, "reduction_pct": pct, "multiplier": factor}
+    evidence_tiers = {
+        "actually_saved": {
+            "avoidable_requests": 0,
+            "avoidable_tokens": 0,
+            "remaining_tokens": total_tokens,
+            "reduction_pct": 0.0,
+            "multiplier": 1.0 if total_tokens > 0 else None,
+            "reason": "single_baseline_window_no_post_fix_paired_sample",
+        },
+        "provably_avoidable": {
+            **_ratio(provably_avoidable_repeat_corr_tok, provably_avoidable_repeat_corr_req),
+            "repeat_correction_details": repeat_corr_details,
+            "tool_payload_duplicates": {
+                "dup_evidence_same_as_of": dup_evidence_products,
+                "dup_news_reads": dup_news_reads,
+                "near_dup_fields": near_dup_fields,
+                "model_tokens": 0,
+            },
+        },
+        "conditional_scenarios": {
+            "s1_avoid_all_protocol_corrections": {
+                **_ratio(s1_tok, s1_req),
+                "preserves_all_original_problems": preserves_all_original_problems,
+                "retained_by_problem": dict(sorted(retained_by_problem.items())),
+                "condition": "Requires C01 verified on a subsequent independent natural window without weakening reference checks.",
+            },
+            "s2_prevent_block_and_attention_cascade": {
+                **_ratio(s2_tok, s2_req),
+                "preserves_all_original_problems": preserves_all_original_problems,
+                "retained_by_problem": dict(sorted(retained_by_problem.items())),
+                "condition": "Requires C01 preventing reference block so attention cascade does not trigger while keeping productive judgment turns for every original problem.",
+            },
+        },
+        "unproven_estimates": {
+            "retired_invalid_union_ceiling": {
+                "valid": False,
+                "previous_tokens": union_waste_tok,
+                "reason": "Deleting blocked_non_corr_tokens alongside attention_tokens zeroes out original problem #1 productive turns, destroying 1 of 2 valid judgments.",
+            },
+            "context_byte_heuristics": {
+                "valid": False,
+                "att_tool_overhead_bytes": att_tool_overhead_bytes,
+                "eager_recall_bytes": sum(sz for _, sz in eager_recalls),
+                "proven_tokens": 0,
+            },
+            "long_horizon_multi_window_10x_to_100x": {
+                "valid": False,
+                "status": "PENDING_OBSERVATION",
+                "reason": "Requires multi-window quiet-period triage (Scout) and prompt caching evidence, never fabricated on a single 15-request window.",
+            },
+        },
+    }
 
     return {
         "window_utc": acc["window_utc"],
@@ -1947,6 +2906,7 @@ def analyze_100x_optimization(
             "overlap_correction_and_blocked": overlap_tok,
             "attention_tokens_total": att_tok,
             "attention_non_correction_tokens": att_non_corr_tok,
+            "correction_or_attention_union_tokens": s2_tok,
             "deduplicated_union_waste_tokens": union_waste_tok,
             "union_le_total": union_waste_tok <= total_tokens,
         },
@@ -1961,18 +2921,20 @@ def analyze_100x_optimization(
             "dup_evidence_same_as_of": dup_evidence_products,
             "near_dup_fields": near_dup_fields,
         },
+        "evidence_tiers": evidence_tiers,
         "bounds": {
-            "conservative_floor": _ratio(conservative),
-            "reasonable_estimate": _ratio(reasonable),
-            "theoretical_ceiling": _ratio(theoretical),
+            "actually_saved": evidence_tiers["actually_saved"],
+            "provably_avoidable": evidence_tiers["provably_avoidable"],
+            "conditional_s1_protocol_corrections": evidence_tiers["conditional_scenarios"]["s1_avoid_all_protocol_corrections"],
+            "conditional_s2_with_attention_cascade": evidence_tiers["conditional_scenarios"]["s2_prevent_block_and_attention_cascade"],
             "honesty_note": (
-                f"Within this {total_requests}-request baseline, deterministic waste removal yields "
-                f"{_ratio(conservative)['multiplier']}x (conservative {_ratio(conservative)['reduction_pct']}%), "
-                f"{_ratio(reasonable)['multiplier']}x (reasonable {_ratio(reasonable)['reduction_pct']}%), "
-                f"up to {_ratio(theoretical)['multiplier']}x theoretical ceiling ({_ratio(theoretical)['reduction_pct']}%, "
-                f"assuming zero corrections, zero blocked work and zero attention recovery), NOT 100x. "
-                "Achieving 100x requires comparing large repeated-idle workloads across independent periods "
-                "(e.g. zero-LLM triage + prompt caching), never dropping evidence or weakening risk checks."
+                f"Single {total_requests}-request baseline: actually saved = 0 Token; "
+                f"provably avoidable (unchanged-evidence duplicate self-correction only) = {provably_avoidable_repeat_corr_tok} Token "
+                f"({provably_avoidable_repeat_corr_req} req); "
+                f"conditional S1 = {s1_tok} Token ({_ratio(s1_tok)['multiplier']}x); "
+                f"conditional S2 (retaining all original problems) = {s2_tok} Token ({_ratio(s2_tok)['multiplier']}x, "
+                f"remaining {max(0, total_tokens - s2_tok)} Token). "
+                f"Prior {union_waste_tok}-Token ceiling is retired as invalid because it deleted problem #1 productive turns."
             ),
         },
         "optimization_items": items,
@@ -2005,6 +2967,7 @@ def verify_l4_evidence(
     inventory = recompute_historical_inventory(mandate, inv_cutoff)
     integrity = audit_evidence_integrity_and_pit(mandate, objects_dir, from_ms, until_ms)
 
+    frozen_audit = verify_frozen_methods_from_ledger(mandate, objects_dir)
     candidates = None
     scout_spec = None
     if candidate_json:
@@ -2014,6 +2977,8 @@ def verify_l4_evidence(
             scout_spec = payload.get("market_scout")
         elif isinstance(payload, list):
             candidates = payload
+    elif frozen_audit.get("gate_candidates"):
+        candidates = frozen_audit["gate_candidates"]
     method_gain = evaluate_non_overlapping_windows_and_gain(candidates, market_scout=scout_spec, objects_dir=objects_dir)
 
     return {
@@ -2033,7 +2998,7 @@ def verify_l4_evidence(
         "error_recurrence": {"window": recurrence_window, "all_history": recurrence_all},
         "historical_inventory": inventory,
         "integrity_and_pit": integrity,
-        "frozen_methods_audit": verify_frozen_methods_from_ledger(mandate, objects_dir),
+        "frozen_methods_audit": frozen_audit,
         "method_gain_evaluation": method_gain,
         **({"historical_quality_a04": analyze_historical_quality(mandate, objects_dir, inv_cutoff)} if include_a04 else {}),
         **({"optimization_a07": analyze_100x_optimization(mandate, objects_dir, usage_map, from_ms, until_ms)} if include_a07 else {}),
