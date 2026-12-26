@@ -1,5 +1,6 @@
-import { en, type LocaleKey } from "@/locales";
-import { activeLocale, intlLocale, t, tFromServer } from "@/lib/i18n";
+import { enCompare } from "virtual:openmausbot-locale-en-compare";
+import { locales, type LocaleKey } from "@/locales";
+import { activeLocale, hasLocaleKey, intlLocale, t, tFromServer } from "@/lib/i18n";
 import type { Message } from "@/state/store";
 import { formatServerText, isReferenceParam, type ServerTextParams } from "../../shared/server-text";
 
@@ -20,7 +21,7 @@ function wordedParams(params: ServerTextParams | undefined): ServerTextParams | 
   const worded: ServerTextParams = {};
   for (const [name, value] of Object.entries(params)) {
     if (!isReferenceParam(name, value)) worded[name] = value;
-    else if (Object.hasOwn(en, value)) worded[name] = t(value as LocaleKey);
+    else if (typeof value === "string" && hasLocaleKey(value)) worded[name] = t(value);
     else throw new Error(`unknown notice part ${value}`);
   }
   if (typeof params.resetsAt === "number" && typeof params.timeZone === "string") {
@@ -42,7 +43,7 @@ export function noticeText(code: string | undefined, english: string, params?: S
 
 /** Throws when this build lacks the key, a part or a param, so the caller keeps its English. */
 export function noticeWords(code: string, params?: ServerTextParams): string {
-  if (!isNoticeCode(code) || !Object.hasOwn(en, code)) throw new Error(`unknown notice ${code}`);
+  if (!isNoticeCode(code) || !hasLocaleKey(code)) throw new Error(`unknown notice ${code}`);
   const worded = wordedParams(params) ?? {};
   if ([...t(code as LocaleKey).matchAll(/\{(\w+)\}/g)].some(([, name]) => !Object.hasOwn(worded, name!))) throw new Error(`notice ${code} lacks a param`);
   return t(code as LocaleKey, worded);
@@ -55,17 +56,26 @@ export function activityText(tool: NoticeTool, english: string): string {
 
 const LINE_PREFIXES = ["routines.server.", "chat.notice."];
 
+function englishValue(key: string): string | undefined {
+  if (Object.hasOwn(enCompare, key)) return enCompare[key];
+  const base = locales.en;
+  return base && Object.hasOwn(base, key) ? base[key as LocaleKey] : undefined;
+}
+
 function englishParams(params: ServerTextParams | undefined): ServerTextParams {
-  return Object.fromEntries(Object.entries(params ?? {}).map(([name, value]) =>
-    [name, isReferenceParam(name, value) && Object.hasOwn(en, value) ? en[value as LocaleKey] : value]));
+  return Object.fromEntries(Object.entries(params ?? {}).map(([name, value]) => {
+    const english = typeof value === "string" && isReferenceParam(name, value) ? englishValue(value) : undefined;
+    return [name, english ?? value];
+  }));
 }
 
 /** A routine's stored line (`checkTroubleCode`, a run's `outputCode`, `errorCode`, `attentionCode`) in the reader's
  * language. Only `routines.server.*` and `chat.notice.*` keys are taken, and only while the field still reads as that
  * line's English: a later line the server wrote without a code is shown as written. */
 export function routineLineText(code: string | undefined, english: string, params?: ServerTextParams): string {
-  if (!code || !LINE_PREFIXES.some((prefix) => code.startsWith(prefix)) || !Object.hasOwn(en, code) || activeLocale() === "en") return english;
-  if (formatServerText(en[code as LocaleKey], englishParams(params)) !== english) return english;
+  const englishTemplate = code && LINE_PREFIXES.some((prefix) => code.startsWith(prefix)) ? englishValue(code) : undefined;
+  if (!code || !englishTemplate || activeLocale() === "en") return english;
+  if (formatServerText(englishTemplate, englishParams(params)) !== english) return english;
   try {
     return tFromServer(code, english, wordedParams(params));
   } catch {

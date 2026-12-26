@@ -211,18 +211,65 @@ describe("loading a language", () => {
     vi.resetModules();
   });
 
-  it("starts with English alone and shows another language only once its pack is here", async () => {
+  it("loads English lazily and shows another language only once its pack is here", async () => {
     vi.resetModules();
     const page = await import("./i18n");
     const packs = await import("@/locales");
-    expect(Object.keys(packs.locales)).toEqual(["en"]);
+    expect(Object.keys(packs.locales)).toEqual([]);
     expect(page.setLocale("de")).toBe("en");
     expect(await page.loadLocale("de-AT")).toBe("de");
     expect(page.t("engines.local")).toBe("Lokal");
-    expect(Object.keys(packs.locales)).toEqual(["en", "de"]);
+    expect(packs.locales.en).toBeTruthy();
+    expect(packs.locales.de).toBeTruthy();
     expect(await page.loadLocale("pt")).toBe("pt");
     expect(packs.locales["pt-br"]).toBe(packs.locales.pt);
     expect(page.setLocale("de")).toBe("de");
+  });
+
+  it("loads a self-contained zh pack without fetching en and preserves dynamic validation and switching", async () => {
+    vi.resetModules();
+    const loaded: string[] = [];
+    const mergedZh = { "engines.cloud": "云端", "engines.local": "Local" };
+    vi.doMock("virtual:openmausbot-locale-meta", () => ({ selfContainedPacks: ["zh"] }));
+    vi.doMock("@/locales", async (original) => {
+      const real = await original<typeof import("@/locales")>();
+      const store: Record<string, Record<string, string>> = {};
+      return {
+        ...real,
+        locales: store,
+        isSelfContainedPack: (tag: string) => tag === "zh",
+        loadLocalePack: async (tag: string) => {
+          loaded.push(tag);
+          if (tag === "zh") { store.zh = mergedZh; return store.zh; }
+          if (tag === "en") { store.en = { "engines.cloud": "Cloud", "engines.local": "Local" }; return store.en; }
+          if (tag === "de") {
+            store.de = { "engines.cloud": "Cloud-DE" };
+            store.en ??= { "engines.cloud": "Cloud", "engines.local": "Local" };
+            return store.de;
+          }
+          return undefined;
+        },
+      };
+    });
+    const page = await import("./i18n");
+    expect(await page.loadLocale("zh-CN")).toBe("zh");
+    expect(loaded).toEqual(["zh"]);
+    expect(page.t("engines.cloud")).toBe("云端");
+    expect(page.t("engines.local")).toBe("Local");
+    expect(page.hasLocaleKey("engines.cloud")).toBe(true);
+    expect(page.hasLocaleKey("unknown.key")).toBe(false);
+    expect(page.hasLocaleKey("constructor")).toBe(false);
+    expect(page.tFromServer("engines.cloud", "Fallback")).toBe("云端");
+    expect(page.tFromServer("unknown.key", "Fallback")).toBe("Fallback");
+    expect(page.activePackComplete()).toBe(true);
+
+    expect(await page.loadLocale("en")).toBe("en");
+    expect(loaded).toEqual(["zh", "en"]);
+    expect(page.t("engines.cloud")).toBe("Cloud");
+
+    expect(await page.loadLocale("de")).toBe("de");
+    expect(page.t("engines.cloud")).toBe("Cloud-DE");
+    expect(page.t("engines.local")).toBe("Local");
   });
 
   it("shows the language asked for last, whichever pack arrives first", async () => {
@@ -241,7 +288,7 @@ describe("loading a language", () => {
     let offline = true;
     vi.doMock("@/locales", async (original) => {
       const real = await original<typeof import("@/locales")>();
-      return { ...real, loadLocalePack: (tag: string) => offline ? Promise.reject(new Error("offline")) : real.loadLocalePack(tag) };
+      return { ...real, loadLocalePack: (tag: string) => offline && tag === "fr" ? Promise.reject(new Error("offline")) : real.loadLocalePack(tag) };
     });
     const page = await import("./i18n");
     expect(await page.loadLocale("fr")).toBe("en");

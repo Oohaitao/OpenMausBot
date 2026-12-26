@@ -1,10 +1,11 @@
-import en from "./en.json";
+import { selfContainedPacks } from "virtual:openmausbot-locale-meta";
+import type enCatalog from "./en.json";
 
-export { en };
-export type LocaleKey = keyof typeof en;
+export type LocaleKey = keyof typeof enCatalog;
 export type LocalePack = Partial<Record<LocaleKey, string>>;
 
 const packLoaders = {
+  en: () => import("./en.json"),
   de: () => import("./de.json"),
   es: () => import("./es.json"),
   fr: () => import("./fr.json"),
@@ -25,7 +26,7 @@ const packLoaders = {
   fa: () => import("./fa.json"),
 } satisfies Record<string, () => Promise<{ default: LocalePack }>>;
 
-export type PackName = "en" | keyof typeof packLoaders;
+export type PackName = keyof typeof packLoaders;
 
 /** Every language tag the app answers to, and the pack it shows. */
 export const localePacks: Readonly<Record<string, PackName>> = {
@@ -54,13 +55,61 @@ export const localePacks: Readonly<Record<string, PackName>> = {
   fa: "fa",
 };
 
-/** The packs this page has loaded, under every tag that shows them: English, and each one loadLocalePack fetched. */
-export const locales: Record<string, LocalePack> = { en };
+/** The packs this page has loaded, under every tag that shows them.
+ * In Vitest, `src/testing/all-locales.ts` populates lazy getters for every tag including `en`. */
+export const locales: Record<string, LocalePack> = {};
+
+/** Live proxy over `locales.en` so tests that import `{ en }` stay compatible without bundling `en.json` eagerly. */
+export const en: Record<LocaleKey, string> = new Proxy({} as Record<LocaleKey, string>, {
+  get(_target, prop) {
+    const base = locales.en;
+    return base && typeof prop === "string" ? base[prop as LocaleKey] : undefined;
+  },
+  has(_target, prop) {
+    const base = locales.en;
+    return Boolean(base && prop in base);
+  },
+  ownKeys() {
+    return Reflect.ownKeys(locales.en ?? {});
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    const base = locales.en;
+    if (!base) return undefined;
+    const descriptor = Object.getOwnPropertyDescriptor(base, prop);
+    return descriptor ? { ...descriptor, configurable: true } : undefined;
+  },
+});
+
+const completePacks = new Set<string>(selfContainedPacks);
+
+/** True when a pack already contains merged English fallback keys at build time. */
+export function isSelfContainedPack(tagOrName: string): boolean {
+  const name = localePacks[tagOrName] ?? tagOrName;
+  return completePacks.has(name);
+}
 
 export async function loadLocalePack(tag: string): Promise<LocalePack | undefined> {
   const name = localePacks[tag];
-  if (locales[tag] || !name || name === "en") return locales[tag];
-  const pack: LocalePack = (await packLoaders[name]()).default;
+  if (!name) return undefined;
+  const loaded = locales[tag];
+  if (loaded) {
+    if (name !== "en" && !isSelfContainedPack(name) && !locales.en) {
+      locales.en = (await packLoaders.en()).default;
+    }
+    return loaded;
+  }
+  if (name === "en") {
+    const pack: LocalePack = (await packLoaders.en()).default;
+    locales.en = pack;
+    return pack;
+  }
+  const needEnglishFallback = !isSelfContainedPack(name) && !locales.en;
+  const [packModule, enModule] = await Promise.all([
+    packLoaders[name](),
+    needEnglishFallback ? packLoaders.en() : Promise.resolve(undefined),
+  ]);
+  if (enModule) locales.en = enModule.default;
+  const pack: LocalePack = packModule.default;
   for (const [alias, shown] of Object.entries(localePacks)) if (shown === name) locales[alias] ??= pack;
   return pack;
 }

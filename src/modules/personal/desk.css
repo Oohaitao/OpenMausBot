@@ -127,3 +127,10 @@
   .om-desk .om-mast nav a{padding-block:6px}
 }
 @container sheet (max-width:520px){.om-grid,.om-options,.om-split{grid-template-columns:minmax(0,1fr)}}
+
+.om-trade-shell{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;background:var(--color-app)}
+.om-trade-alert-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px clamp(10px,1.1cqw,20px);font-size:12px;background:color-mix(in srgb,var(--color-danger) 10%,var(--color-raised));color:var(--color-ink);border-bottom:1px solid var(--color-hairline)}
+.om-trade-alert-bar a,.om-trade-alert-bar button{color:var(--color-accent-text);font-weight:600;background:transparent;border:0;padding:2px 6px;cursor:pointer;text-decoration:none}
+.om-mast nav a.om-chat-link{gap:6px}
+.om-chat-badge{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:650;line-height:1;background:var(--color-accent);color:var(--color-accent-ink,#fff)}
+.om-chat-badge[data-alert]{background:var(--color-danger);color:#fff}
