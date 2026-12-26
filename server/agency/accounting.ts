@@ -1,7 +1,8 @@
 import type { Mandate, Receipt, Work } from "../../shared/agency.ts";
 import { diagnosisOf } from "./correction.ts";
 
-type UsageSample={
+export type UsageSample={
+  promptBytes?:{sections?:Record<string,number>};
   at:number|string; endedAt?:string; investment?:{receipt:string;work?:string;mandate?:string};
   input:number;output:number;cachedInput?:number|null;usageStatus?:string;costUsd?:number|null;
 };

@@ -20,7 +20,7 @@ type Dependencies = {
 };
 
 // 和宿主执行配置一起落盘，重启后仍可把执行用量追到同一份委托与交付。
-type InvestmentPlan=ExecutionPlan & {investment?:Attribution;notStarted?:boolean};
+type InvestmentPlan=ExecutionPlan & {investment?:Attribution;notStarted?:boolean;failure?:string};
 export function nativeAttribution(plan?:ExecutionPlan) {
   return (plan as InvestmentPlan|undefined)?.investment;
 }
@@ -57,6 +57,17 @@ async function usageOf(dir:string,job:NativeJob,context?:Attribution):Promise<Pi
   return {usage,actualModel,usageStatus:known.length===rows.length && known.every(r=>r.usageStatus!=="partial")?"complete":"partial"};
 }
 
+// Driver errors may contain prompts, URLs or credentials. Only a fixed classification may leave the source thread.
+export function nativeFailure(detail?:string){
+  const reason=detail??"";
+  if(/native tool selection is not supported by this engine/i.test(reason))return "原生任务执行失败：引擎不支持原生工具筛选 (native_scope_unsupported)";
+  if(/tool selection is not supported by this engine/i.test(reason))return "原生任务执行失败：引擎不支持工具筛选 (tool_scope_unsupported)";
+  if(/unauthenticated|permission.denied|unauthorized|forbidden|\b40[13]\b/i.test(reason))return "原生任务执行失败：访问被拒绝 (access_denied)";
+  if(/rate.limit|quota|\b429\b/i.test(reason))return "原生任务执行失败：限流或额度不足 (rate_limited)";
+  if(/timed?\s*out|ETIMEDOUT|\b504\b/i.test(reason))return "原生任务执行失败：服务超时 (timeout)";
+  return "原生任务执行失败，请核对原会话中的原因";
+}
+
 function outcome(deps:Dependencies,job:NativeJob):Pick<NativeOutput,"text"|"error"> {
   const {botId,threadId,taskId}=job;
   if(queuedSteeredMessage(botId,threadId,taskId)){job.status="accepted";return {};}
@@ -75,7 +86,7 @@ function outcome(deps:Dependencies,job:NativeJob):Pick<NativeOutput,"text"|"erro
   if(last?.turnSucceeded===false){
     job.status="failed";
     const detail=last.tool?.name?.replace(/^error:\s*/i,"").trim() || last.text?.trim();
-    return {error:detail?`原生任务执行失败：${detail.slice(0,220)}`:"原生任务执行失败，请核对原会话中的原因"};
+    return {error:nativeFailure(detail)};
   }
   if(path.some(requestNeedsInput)){
     job.status="running";
@@ -128,9 +139,9 @@ export function nativeExecution(deps:Dependencies) {
           cli?"可用 GitHub 或官方文档获取方法。交付可复算脚本 research.py、结果 result.json、来源与局限 sources.md。":"请返回调查结果、出处、发布日期与更正，无法核实时直接说明。",
         ].filter(Boolean).join("\n");
         await deps.send({botId:bot.id,threadId:thread,text,sendId:key,trigger:{kind:"bot",botId:owner.id},personPresent:false});
-      } catch {
+      } catch(error) {
         if(!store.messagesFor(thread).some(m=>m.sendId===key) && !queuedSteeredMessage(bot.id,thread,key)){
-          const failure:InvestmentPlan={...active,notStarted:true};
+          const failure:InvestmentPlan={...active,notStarted:true,failure:nativeFailure(error instanceof Error?error.message:undefined)};
           store.patchTask(bot.id,thread,{nativeExecution:failure});
         }
       }
@@ -139,7 +150,7 @@ export function nativeExecution(deps:Dependencies) {
     const plan=task.nativeExecution as InvestmentPlan|undefined;
     const job:NativeJob={taskId:key,botId:bot.id,threadId:task.threadId,selection:plan?.selection??task.modelSelection??bot.modelSelection,
       engine:plan?.engine,status:"unknown",startedAt:task.createdAt};
-    if(plan?.notStarted)return {job:{...job,status:"failed"},error:"原生任务未成功启动，请核对会话和执行配置"};
+    if(plan?.notStarted)return {job:{...job,status:"failed"},error:plan.failure??"原生任务未成功启动，请核对会话和执行配置"};
     const result=outcome(deps,job);
     const artifacts=job.status==="done" && task.cwd && !repair?collect(task.cwd):[];
     job.outputs=artifacts.map(f=>f.name);

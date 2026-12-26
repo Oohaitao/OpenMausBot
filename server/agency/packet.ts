@@ -191,6 +191,17 @@ export function discoveryEvents(m:Mandate,w:Work,at:number,events:DiscoveryEvent
   }
   return {fresh,news,moves};
 }
+export function discoveryContent(m:Mandate,w:Work,obs:Observation){
+  if(!obs.discovery)return;
+  const {coverage,gaps,events,universe,next_offset,reasons}=obs.discovery;
+  const included=new Set(obs.instruments.filter(i=>i.quote).map(i=>i.product.id));
+  const quotes=obs.discovery.quotes?.filter(q=>!included.has(q.product)).map(({product,ticker,premium})=>({product,ticker,premium}));
+  const {fresh,news,moves}=discoveryEvents(m,w,obs.as_of,events);
+  const fullDiscovery={coverage,gaps,events:fresh,earlierNews:news.length||undefined,earlierMoves:moves.length||undefined,reasons,next_offset,quotes,
+    universe:universe.map(({id,base,market,venue,currency,kind})=>({id,base,market,venue,currency,kind}))};
+  return {fullDiscovery,news,moves};
+}
+
 const FACTOR_ENTRY_KEYS=["factor_name","name","metric","symbol","product","value","unit","period","source","available_at","t"] as const;
 
 function isRecord(v:unknown):v is Fields {
@@ -613,17 +624,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(obs?.collection)shown.collection={source:obs.collection.source,status:obs.collection.status,enabled:obs.collection.enabled,
       symbols:obs.collection.selected_symbols,as_of:obs.collection.as_of,coverage:obs.collection.coverage};
     if(obs?.discovery) {
-      const {coverage,gaps,events,universe,next_offset,reasons}=obs.discovery;
-      const included=new Set(obs.instruments.filter(i=>i.quote).map(i=>i.product.id));
-      const quotes=obs.discovery.quotes?.filter(q=>!included.has(q.product)).map(({product,ticker,premium})=>({product,ticker,premium}));
-      const {fresh,news,moves}=discoveryEvents(m,w,obs.as_of,events);
+      const {fullDiscovery,news,moves}=discoveryContent(m,w,obs)!;
+      const {coverage,gaps,events:fresh,reasons,next_offset,quotes}=fullDiscovery;
       for(const [key,rows] of [["discovery.earlierNews",news],["discovery.earlierMoves",moves]] as const){
         if(!rows.length)continue;
         available.push(key);
         if(w.activeRead?.includes(key))shown[key]=rows;
       }
-      const fullDiscovery={coverage,gaps,events:fresh,earlierNews:news.length||undefined,earlierMoves:moves.length||undefined,reasons,next_offset,quotes,
-        universe:universe.map(({id,base,market,venue,currency,kind})=>({id,base,market,venue,currency,kind}))};
       if(!routine && !w.activeRead?.includes("discovery") && Buffer.byteLength(JSON.stringify(fullDiscovery))>2048){
         if(!available.includes("discovery"))available.push("discovery");
         shown.discovery={coverage,gaps,eventCount:fresh.length,
