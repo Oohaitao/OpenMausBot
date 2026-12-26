@@ -314,5 +314,90 @@ class TestCapitalObservation(unittest.TestCase):
         self.assertEqual(res_full["coverage_status"], "COMPLETE")
 
 
+    def test_a06_contract_alignment_with_codex_capital_recovery(self):
+        conn = MagicMock()
+        now_s = int(time.time())
+        group = _group(markets=("CRYPTO", "US_EQUITY"))
+        base_obs = {
+            "balance_scope": "BINANCE_PORTFOLIO_MARGIN_ACCOUNT",
+            "position_scope": "BINANCE_UM",
+            "account_status": "NORMAL",
+            "balance_observed_at": now_s - 5,
+            "balance_received_at": now_s - 4,
+            "venue_reported_equity": "1000",
+            "venue_reported_available": "850",
+            "venue_reported_margin": "150",
+            "positions": [],
+            "orders": [],
+            "unobserved_markets": ["BINANCE_SPOT", "BINANCE_COIN_M", "BINANCE_CROSS_MARGIN"],
+            "coverage_complete": False,
+            "blockers": ["SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED"],
+        }
+
+        # 1. DECODE on missing timestamp MUST have retryable=False (matches classify_capital_error)
+        with patch.object(facts, "account_limits", return_value=_policy()),              patch.object(facts, "bound_wallet", return_value={}),              patch.object(facts, "observe_binance", return_value={**base_obs, "balance_observed_at": None}):
+            res_missing_ts = facts.capital(conn, 1, group)
+        self.assertEqual(res_missing_ts["status"], "STALE")
+        self.assertEqual(res_missing_ts["freshness"], "MISSING_TIMESTAMP")
+        self.assertEqual(res_missing_ts["read_error"]["category"], "DECODE")
+        self.assertFalse(res_missing_ts["read_error"]["retryable"])
+
+        # 2. Non-monotonic timestamps (observed > received OR received > now) -> STALE / FUTURE_TIMESTAMP
+        for obs_override in (
+            {"balance_observed_at": now_s - 2, "balance_received_at": now_s - 5},
+            {"balance_observed_at": now_s - 2, "balance_received_at": now_s + 20},
+        ):
+            with patch.object(facts, "account_limits", return_value=_policy()),                  patch.object(facts, "bound_wallet", return_value={}),                  patch.object(facts, "observe_binance", return_value={**base_obs, **obs_override}):
+                res_mono = facts.capital(conn, 1, group)
+            self.assertEqual(res_mono["status"], "STALE")
+            self.assertEqual(res_mono["freshness"], "FUTURE_TIMESTAMP")
+            self.assertFalse(res_mono["coverage_complete"])
+
+        # 3. Multi-market unobserved_markets includes US_EQUITY; single-market full coverage is empty
+        with patch.object(facts, "account_limits", return_value=_policy()),              patch.object(facts, "bound_wallet", return_value={}),              patch.object(facts, "observe_binance", return_value=base_obs):
+            res_multi = facts.capital(conn, 1, group)
+        self.assertIn("US_EQUITY", res_multi["unobserved_markets"])
+        self.assertFalse(res_multi["coverage_complete"])
+
+        full_obs = {
+            **base_obs,
+            "unobserved_markets": [],
+            "coverage_complete": True,
+            "blockers": [],
+            "market_coverage": {
+                "binance_spot": {"status": "AVAILABLE"},
+                "binance_coin_m": {"status": "AVAILABLE"},
+                "binance_cross_margin": {"status": "AVAILABLE"},
+            },
+        }
+        with patch.object(facts, "account_limits", return_value=_policy()),              patch.object(facts, "bound_wallet", return_value={}),              patch.object(facts, "observe_binance", return_value=full_obs):
+            res_full = facts.capital(conn, 1, _group(markets=("CRYPTO",)))
+        self.assertEqual(res_full["unobserved_markets"], [])
+        self.assertTrue(res_full["coverage_complete"])
+        self.assertLessEqual(res_full["balance_observed_at"], res_full["balance_received_at"])
+        self.assertLessEqual(res_full["balance_received_at"], res_full["checked_at"])
+
+    def test_a06_multi_stage_total_time_budget_enforced(self):
+        def slow_fail(url):
+            time.sleep(0.03)
+            raise RequestsTimeout("slow endpoint")
+
+        with patch.object(tmc, "_binance_reader", return_value=slow_fail):
+            with self.assertRaises(tmc.CapitalReadError) as ctx:
+                tmc.observe_binance({}, _sleep_fn=lambda _: None, total_budget_sec=0.05)
+        self.assertEqual(ctx.exception.category, "TIMEOUT")
+        self.assertTrue(ctx.exception.budget_exhausted)
+        self.assertLessEqual(ctx.exception.attempts, 2)
+
+        # Normal run exposes budget_ms and budget_exhausted=False
+        now_s = int(time.time())
+        def ok_get(url):
+            return _valid_account(now_s) if url.endswith("/papi/v1/account") else []
+
+        with patch.object(tmc, "_binance_reader", return_value=ok_get):
+            obs = tmc.observe_binance({}, _sleep_fn=lambda _: None, total_budget_sec=10.0)
+        self.assertEqual(obs["read_diagnostics"]["budget_ms"], 10000.0)
+        self.assertFalse(obs["read_diagnostics"]["budget_exhausted"])
+
 if __name__ == "__main__":
     unittest.main()

@@ -247,18 +247,20 @@ def capital(connection, owner, group):
             pool_market_coverage=_pool_market_coverage(pool_markets, None, reason="CAPITAL_READ_FAILED"),
             read_error=read_error,
             read_diagnostics=dict(elapsed_ms=elapsed_ms, attempts=attempts, retries=retries,
-                                  stage=stage, time_unit="UTC_SECONDS"),
+                                  stage=stage, budget_exhausted=bool(getattr(exc, "budget_exhausted", False)),
+                                  time_unit="UTC_SECONDS"),
         )
     now = int(time())
     at = observation.get("balance_observed_at")
+    received = observation.get("balance_received_at")
     age_sec = (now - at) if at is not None else None
     valid_until = (at + CAPITAL_FRESHNESS_MAX_AGE_SEC) if at is not None else None
     read_error = None
     if not at:
         status = "STALE"
         freshness = "MISSING_TIMESTAMP"
-        read_error = dict(category="DECODE", retryable=True, stage="freshness", http_status=None, venue_code=None)
-    elif now - at < 0:
+        read_error = dict(category="DECODE", retryable=False, stage="freshness", http_status=None, venue_code=None)
+    elif now - at < 0 or (received is not None and (at > received or received > now)):
         status = "STALE"
         freshness = "FUTURE_TIMESTAMP"
         read_error = dict(category="STALE", retryable=True, stage="freshness", http_status=None, venue_code=None)
@@ -296,10 +298,15 @@ def capital(connection, owner, group):
     if status == "AVAILABLE":
         _LAST_VALID_CAPITAL[group["id"]] = dict(
             balance_observed_at=at,
-            balance_received_at=observation.get("balance_received_at"),
+            balance_received_at=received,
             checked_at=now,
         )
         last_valid_at = at
+
+    merged_unobserved = list(observation.get("unobserved_markets") or [])
+    for market in uncovered_markets:
+        if market != "CRYPTO" and market not in merged_unobserved:
+            merged_unobserved.append(market)
 
     result = {
         **base,
@@ -312,6 +319,7 @@ def capital(connection, owner, group):
         "coverage_complete": coverage_complete,
         "coverage_status": coverage_status,
         "pool_market_coverage": pool_cov,
+        "unobserved_markets": merged_unobserved,
         "last_valid_at": last_valid_at,
     }
     if read_error is not None:

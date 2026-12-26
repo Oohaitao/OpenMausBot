@@ -26,6 +26,7 @@ from services.trading_venue_positions import (
 
 _DEFAULT_BINANCE_READER = _binance_reader
 _HTTP_ERROR_RE = re.compile(r'^EXCHANGE_HTTP_(\d{3})(?::code=(-?\d+))?')
+CAPITAL_READ_TOTAL_BUDGET_SEC = 18.0
 from services.trading_plans.position_kernel import decimal
 from services.canonical_market.source import instrument_catalog, instrument_id
 from services.canonical_market.equity_market import conversion_at
@@ -315,7 +316,7 @@ class CapitalReadError(ValueError):
     """Sanitized capital read failure carrying classification and retry telemetry."""
 
     def __init__(self, category, *, stage=None, retryable=False, http_status=None,
-                 venue_code=None, attempts=1, elapsed_ms=0.0):
+                 venue_code=None, attempts=1, elapsed_ms=0.0, budget_exhausted=False):
         super().__init__(f'CAPITAL_READ_{category}:{stage or "unknown"}')
         self.category = category
         self.stage = stage
@@ -324,6 +325,7 @@ class CapitalReadError(ValueError):
         self.venue_code = venue_code
         self.attempts = int(attempts)
         self.elapsed_ms = round(float(elapsed_ms), 1)
+        self.budget_exhausted = bool(budget_exhausted)
 
     def to_dict(self):
         return {
@@ -388,12 +390,22 @@ def classify_capital_error(exc, *, stage=None):
 
 
 def _read_with_retry(fn, *, stage, max_attempts=3, delays=(0.25, 0.75),
-                     on_timestamp_drift=None, sleep_fn=sleep):
-    """Execute a read-only exchange call with bounded retries for transient errors."""
+                     on_timestamp_drift=None, sleep_fn=sleep, deadline=None):
+    """Execute a read-only exchange call with bounded retries and a shared deadline."""
     started = monotonic()
     attempts = 0
     last_info = None
     while attempts < max_attempts:
+        if deadline is not None and monotonic() >= deadline:
+            elapsed = round((monotonic() - started) * 1000.0, 1)
+            raise CapitalReadError(
+                'TIMEOUT',
+                stage=stage,
+                retryable=True,
+                attempts=attempts,
+                elapsed_ms=elapsed,
+                budget_exhausted=True,
+            )
         attempts += 1
         try:
             value = fn()
@@ -407,23 +419,40 @@ def _read_with_retry(fn, *, stage, max_attempts=3, delays=(0.25, 0.75),
         except (CapitalReadError, RequestException, InvalidToken, ValueError, KeyError, TypeError, OSError, InvalidOperation) as exc:
             info = classify_capital_error(exc, stage=stage)
             last_info = info
-            if not info['retryable'] or attempts >= max_attempts:
+            budget_out = deadline is not None and monotonic() >= deadline
+            if not info['retryable'] or attempts >= max_attempts or budget_out:
                 elapsed = round((monotonic() - started) * 1000.0, 1)
                 raise CapitalReadError(
-                    info['category'],
+                    'TIMEOUT' if budget_out and info['retryable'] else info['category'],
                     stage=stage,
                     retryable=info['retryable'],
                     http_status=info['http_status'],
                     venue_code=info['venue_code'],
                     attempts=attempts,
                     elapsed_ms=elapsed,
+                    budget_exhausted=budget_out,
                 ) from None
             if info['category'] == 'TIMESTAMP_DRIFT' and on_timestamp_drift is not None:
-                try:
-                    on_timestamp_drift()
-                except (RequestException, ValueError, KeyError, TypeError, OSError):
-                    pass
+                if deadline is None or monotonic() < deadline:
+                    try:
+                        on_timestamp_drift()
+                    except (RequestException, ValueError, KeyError, TypeError, OSError):
+                        pass
             delay = delays[min(attempts - 1, len(delays) - 1)] if delays else 0.0
+            if deadline is not None:
+                remaining = deadline - monotonic()
+                if remaining <= 0 or delay >= remaining:
+                    elapsed = round((monotonic() - started) * 1000.0, 1)
+                    raise CapitalReadError(
+                        'TIMEOUT',
+                        stage=stage,
+                        retryable=True,
+                        http_status=info['http_status'],
+                        venue_code=info['venue_code'],
+                        attempts=attempts,
+                        elapsed_ms=elapsed,
+                        budget_exhausted=True,
+                    ) from None
             if delay > 0:
                 sleep_fn(delay)
     elapsed = round((monotonic() - started) * 1000.0, 1)
@@ -435,10 +464,23 @@ def _read_with_retry(fn, *, stage, max_attempts=3, delays=(0.25, 0.75),
         venue_code=(last_info or {}).get('venue_code'),
         attempts=attempts,
         elapsed_ms=elapsed,
+        budget_exhausted=deadline is not None and monotonic() >= deadline,
     )
 
 
-def _binance_session_reader(wallet, *, timeout=REQUEST_TIMEOUT, recv_window=10000):
+def _clamped_timeout(timeout, deadline):
+    if deadline is None:
+        return timeout
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError('CAPITAL_READ_BUDGET_EXHAUSTED')
+    if isinstance(timeout, tuple):
+        conn_t, read_t = timeout
+        return (min(conn_t, remaining), min(read_t, remaining))
+    return min(float(timeout), remaining)
+
+
+def _binance_session_reader(wallet, *, timeout=REQUEST_TIMEOUT, recv_window=10000, deadline=None):
     """Connection-pooled Binance read-only helper with explicit timestamp resync."""
     cipher = existing_cipher()
     key = cipher.decrypt(wallet['api_key_encrypted'].encode()).decode()
@@ -448,11 +490,13 @@ def _binance_session_reader(wallet, *, timeout=REQUEST_TIMEOUT, recv_window=1000
 
     def sync():
         started = time_ns() // 1_000_000
-        reply = _payload(session.get(BINANCE_TIME_URL, timeout=timeout, allow_redirects=False))
+        eff_timeout = _clamped_timeout(timeout, deadline)
+        reply = _payload(session.get(BINANCE_TIME_URL, timeout=eff_timeout, allow_redirects=False))
         state['offset'] = int(reply['serverTime']) - (started + time_ns() // 1_000_000) // 2
         return state['offset']
 
     def get(url, **parameters):
+        eff_timeout = _clamped_timeout(timeout, deadline)
         query = urlencode({
             **parameters,
             'timestamp': time_ns() // 1_000_000 + state['offset'],
@@ -463,7 +507,7 @@ def _binance_session_reader(wallet, *, timeout=REQUEST_TIMEOUT, recv_window=1000
             url,
             params=query + '&signature=' + signature,
             headers={'X-MBX-APIKEY': key},
-            timeout=timeout,
+            timeout=eff_timeout,
             allow_redirects=False,
         ))
 
@@ -473,11 +517,14 @@ def _binance_session_reader(wallet, *, timeout=REQUEST_TIMEOUT, recv_window=1000
     return get, sync, close
 
 
-def observe_binance(wallet, *, _sleep_fn=sleep):
+def observe_binance(wallet, *, _sleep_fn=sleep, total_budget_sec=CAPITAL_READ_TOTAL_BUDGET_SEC):
     overall_start = monotonic()
+    budget_sec = float(total_budget_sec) if total_budget_sec is not None else None
+    deadline = (overall_start + budget_sec) if budget_sec is not None else None
     stages = {}
     session_close = None
     resync_fn = None
+    budget_exhausted = False
 
     try:
         if _binance_reader is not _DEFAULT_BINANCE_READER:
@@ -486,14 +533,19 @@ def observe_binance(wallet, *, _sleep_fn=sleep):
                 stage='time_sync',
                 max_attempts=3,
                 sleep_fn=_sleep_fn,
+                deadline=deadline,
             )
         else:
-            get, resync_fn, session_close = _binance_session_reader(wallet)
+            try:
+                get, resync_fn, session_close = _binance_session_reader(wallet, deadline=deadline)
+            except TypeError:
+                get, resync_fn, session_close = _binance_session_reader(wallet)
             _, stages['time_sync'] = _read_with_retry(
                 resync_fn,
                 stage='time_sync',
                 max_attempts=3,
                 sleep_fn=_sleep_fn,
+                deadline=deadline,
             )
 
         def fetch_account():
@@ -508,6 +560,7 @@ def observe_binance(wallet, *, _sleep_fn=sleep):
             max_attempts=3,
             on_timestamp_drift=resync_fn,
             sleep_fn=_sleep_fn,
+            deadline=deadline,
         )
         observed = int(time())
         balance = binance_account_summary(account, observed)
@@ -524,6 +577,7 @@ def observe_binance(wallet, *, _sleep_fn=sleep):
             max_attempts=3,
             on_timestamp_drift=resync_fn,
             sleep_fn=_sleep_fn,
+            deadline=deadline,
         )
         pos_observed = int(time())
         positions = []
@@ -552,6 +606,7 @@ def observe_binance(wallet, *, _sleep_fn=sleep):
             max_attempts=3,
             on_timestamp_drift=resync_fn,
             sleep_fn=_sleep_fn,
+            deadline=deadline,
         )
         open_observed = int(time())
         orders = []
@@ -582,6 +637,7 @@ def observe_binance(wallet, *, _sleep_fn=sleep):
                 max_attempts=2,
                 on_timestamp_drift=resync_fn,
                 sleep_fn=_sleep_fn,
+                deadline=deadline,
             )
             parsed_algo = []
             for row in algo_rows:
@@ -599,6 +655,8 @@ def observe_binance(wallet, *, _sleep_fn=sleep):
             algo_observed = int(time())
         except (CapitalReadError, RequestException, ValueError, KeyError, TypeError, OSError) as exc:
             if isinstance(exc, CapitalReadError):
+                if exc.budget_exhausted:
+                    budget_exhausted = True
                 algo_err = exc.to_dict()
                 stages['um_algo_orders'] = {
                     'status': 'UNAVAILABLE',
@@ -661,6 +719,8 @@ def observe_binance(wallet, *, _sleep_fn=sleep):
                 'market_coverage': market_coverage,
                 'read_diagnostics': {
                     'elapsed_ms': round((monotonic() - overall_start) * 1000.0, 1),
+                    'budget_ms': round(budget_sec * 1000.0, 1) if budget_sec is not None else None,
+                    'budget_exhausted': budget_exhausted,
                     'attempts': total_attempts,
                     'retries': total_retries,
                     'stages': stages,
