@@ -8,6 +8,14 @@ export function triggerOf(w:Work) {
   return ["due","risk","reserve","reserve-expired","scan","telegram","intake"].includes(source)?source:"owner";
 }
 
+export const lightTools=new Set(["evidence","fields","memory_search","memory_read","intelligence"]);
+export function routineWork(m:Mandate,w:Work){
+  return !w.once && !w.revisit && !w.scenario && ["scan","condition","bar","price"].includes(triggerOf(w)) &&
+    !m.questions.some(q=>q.event==="plan:"+w.id && !q.disposition) &&
+    !m.topics?.some(t=>t.work===w.id && t.status==="active") &&
+    !m.work.some(c=>c.parent===w.id && c.stage && !lightTools.has(c.stage));
+}
+
 type Outcome="solved"|"progress"|"wait"|"unchanged"|"unresolved"|"other";
 type Sample={outcome?:Outcome;m:Mandate;w:Work;v?:Report;calls:Receipt[];results:number;tokens:number|null};
 function windowOf(rows:Sample[]):EfficiencyWindow{
@@ -230,11 +238,8 @@ export function efficiencyAdvice(m:Mandate,w:Work){
   const repeated=recent.unchanged>0 || recent.scripts>=recent.works && prior.scripts>=prior.works ||
     !!(prior.perResult && recent.perResult && recent.perResult>prior.perResult*2);
   if(!waiting && !repeated)return;
-  let note="同类工作存在重复等待、频繁脚本或单项用量变化。可查原件、反例与直接取数机会，自选方法，保留必要研究与风控。";
-  if(waiting){
-    const trend=prior.inconclusive+recent.inconclusive>0?"持续等待或未决":"都选择等待";
-    note="前后两组同类判断"+trend+"。核对到期反例，区分本人约束、可补查的证据和方法偏差。只比较当时可行的选择与成本，不按事后涨跌评分。";
-  }
+  const note=waiting?"Repeated waits. Compare evidence, constraints and counterexamples at the decision time.":
+    "Check repeated work, scripts and cost per outcome. Preserve risk checks and necessary research.";
   return {current:recent,prior,work:cohort.example.work,note};
 }
 

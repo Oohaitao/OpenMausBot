@@ -52,6 +52,13 @@ describe("GBrain memory agents",()=>{
     }
     expect(work).not.toHaveBeenCalled();
   });
+  it("prevents budget overdrafts and sends only English retrieval terms",async()=>{
+    const f=fixture();
+    expect((await f.call({action:"search",query:"风险"})).status).toBe(400);
+    expect((await f.call({action:"search",query:"risk",budget_tokens:79})).body).toMatchObject({status:"BUDGET_EXHAUSTED"});
+    expect((await f.call({action:"index",query:"risk",budget_tokens:79})).body).toMatchObject({status:"budget"});
+    expect(f.search).not.toHaveBeenCalled();
+  });
   it("passes complete text and stable request identity",async()=>{
     const f=fixture();
     expect((await f.call({action:"search",query:content})).status).toBe(200);

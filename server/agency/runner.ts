@@ -11,7 +11,8 @@ import { cancelActive, current, enqueue, id, latest, question, receipt, topicFoc
 import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
 import { prepareMonitors, preparePlan, stopBranch } from "./planning.ts";
-import { packets } from "./packet.ts";
+import { routineWork, triggerOf } from "./efficiency.ts";
+import { collaboratorsFor,departmentMember,packets,type DepartmentHooks } from "./packet.ts";
 import { createInferenceBreaker, InferenceBreakerError, type InferenceBreaker } from "./inference-breaker.ts";
 import { fingerprint, ready, researchJobs, shortError } from "./research-jobs.ts";
 import { AnswerIssue, checkRefs, queueCorrection } from "./correction.ts";
@@ -20,13 +21,93 @@ import { marketWakes } from "./market-wakes.ts";
 import { signalWindow } from "./outcome.ts";
 import { observationService } from "./observation.ts";
 
-export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repairs,breaker:InferenceBreaker=createInferenceBreaker()) {
+type IdleInput={
+  trigger:string;hasOpenPosition:boolean;hasUnreadNews:boolean;hasDueReview:boolean;
+  currentPrice?:number|null;priorPrice?:number|null;currentOi?:number|null;priorOi?:number|null;
+  currentFunding?:number|null;priorFunding?:number|null;takerBuyRatio?:number|null;
+};
+export interface InvestmentHooks extends DepartmentHooks {
+  shouldSkipIdleScan?:(input:IdleInput)=>{skip:boolean;reason:string;deltas:Record<string,number|null|undefined>};
+  evaluateMonitorGuardrail?:(input:{product:string;intervalSec:number;threshold?:number;existingThresholds:number[];
+    lastConditionWakeAtMs?:number|null;nowMs:number;isRiskOrStopUrgent?:boolean})=>
+    {allowed:boolean;reason?:string;cooldownRemainingSec?:number;maxActivePerProduct:number};
+  // The connector owns lightweight model selection and parsing. It receives no account details.
+  marketScout?:(evidence:Record<string,unknown>)=>Promise<{verdict:"quiet"|"escalate";summaryEn:string;
+    escalationReason?:string;citedRefs:string[];modelTier:"lightweight"}>;
+}
+
+// No hook, missing facts, a due review or an earlier model turn: continue normally.
+// Only a fresh routine scan can be closed without synthesizing a judgment.
+export async function quietScan(m:Mandate,w:Work,obs:Observation,hooks:InvestmentHooks){
+  // observation.scan records its own question before enqueueing the work.
+  // Only this exact synthetic question may be closed by a quiet verdict.
+  const own=w.question && m.questions.find(q=>q.id===w.question && q.event===w.event &&
+    w.event.startsWith("scan:") && q.text===w.task && q.view===w.original && !q.disposition);
+  if(!hooks.shouldSkipIdleScan && !hooks.marketScout || !routineWork(m,w) || triggerOf(w)!=="scan" ||
+    w.wake || w.hit || w.question && !own || w.anchors?.length || w.alsoTriggered?.length ||
+    w.topic || w.probeGap || w.evidenceProducts?.length || w.manualRetry || m.scan?.error ||
+    w.correction || w.expanded || w.recall || m.receipts.some(r=>r.work===w.id && r.kind==="model") ||
+    obs.portfolio.status!=="AVAILABLE" || obs.portfolio.positions?.length!==0 || obs.portfolio.orders?.length!==0 ||
+    obs.discovery?.gaps?.length || obs.discovery?.events.some(e=>e.kind==="news" || e.severity==="HIGH") ||
+    w.scanEvents?.some(e=>e.kind!=="market" || e.severity==="HIGH" || e.revision) ||
+    m.questions.some(q=>q!==own && !q.disposition && (q.view || q.event.startsWith("plan:"))) ||
+    obs.instruments.length!==1)return;
+  const [i]=obs.instruments;
+  const [last,now]=i.data.bars?.slice(-2)??[];
+  const [a,b]=(i.data.derivatives?.slice(-2)??[]) as {source:string;available_at:number;open_interest:number;funding_rate:number}[];
+  if(!now || !last || !a || !b || i.gaps || i.error || i.missing?.length || !a.source || a.source!==b.source ||
+    !now.source || now.source!==last.source || now.close_at-last.close_at!==obs.scope.interval ||
+    now.flow_available_at==null || now.taker_buy_ratio==null ||
+    !(last.close_at<=last.available_at && last.available_at<=obs.as_of &&
+      now.close_at<=now.available_at && now.available_at<=obs.as_of && now.close_at<=now.flow_available_at && now.flow_available_at<=obs.as_of &&
+      a.available_at<b.available_at && b.available_at<=obs.as_of &&
+      obs.as_of-now.close_at<=obs.scope.interval && obs.as_of-b.available_at<=obs.scope.interval))return;
+  const input={trigger:"scan",hasOpenPosition:false,hasUnreadNews:false,hasDueReview:false,
+    currentPrice:now.c,priorPrice:last.c,currentOi:b.open_interest,priorOi:a.open_interest,
+    currentFunding:b.funding_rate,priorFunding:a.funding_rate,takerBuyRatio:now.taker_buy_ratio};
+  if(![now.c,last.c,b.open_interest,a.open_interest,b.funding_rate,a.funding_rate,now.taker_buy_ratio].every(Number.isFinite) ||
+    Math.min(now.c,last.c,a.open_interest,b.open_interest)<=0 || now.taker_buy_ratio<0 || now.taker_buy_ratio>1)return;
+  try{
+    const idle=hooks.shouldSkipIdleScan?.(input);
+    if(idle?.skip)return {kind:"idle",reason:idle.reason,deltas:idle.deltas};
+    const scout=await hooks.marketScout?.({product:i.product,as_of:obs.as_of,interval:obs.scope.interval,
+      refs:["0.bars","0.derivatives"],input,source:{
+        bars:now.source,derivatives:b.source,close_at:now.close_at,available_at:now.available_at,
+        flow_available_at:now.flow_available_at,derivatives_at:b.available_at}});
+    if(scout?.modelTier==="lightweight" && scout.verdict==="quiet" && scout.summaryEn.trim() &&
+       /^[\x20-\x7E\n]+$/.test(scout.summaryEn) && scout.summaryEn.split("\n").length<=3 && scout.citedRefs.length &&
+       scout.citedRefs.every(ref=>["0.bars","0.derivatives"].includes(ref)))return {kind:"scout",...scout};
+  }catch{ /* Optional triage cannot block the main decision. */ }
+}
+
+export function checkMonitors(m:Mandate,w:Work,plan:Judgment,obs:Observation,hooks:InvestmentHooks){
+  const guard=hooks.evaluateMonitorGuardrail;
+  if(!guard)return;
+  const replaced=new Set(plan.monitors.map(r=>r.id));
+  const active=m.work.filter(a=>a.state==="waiting" && !replaced.has(a.id) && a.revision===w.revision &&
+    !a.dependency && !a.dependencies?.length).map(a=>({condition:a.wake,interval:a.wakeScope?.interval}));
+  for(const c of [plan.next,...plan.monitors.filter(r=>!r.cancel).map(r=>r.condition)]){
+    if(!c?.product || !["condition","price"].includes(c.kind))continue;
+    const intervalSec=c.interval??obs.scope.interval;
+    const existing=active.filter(r=>r.condition?.product===c.product && (r.condition?.interval??r.interval)===intervalSec);
+    const last=m.work.findLast(a=>a.hit?.product===c.product && a.wake?.kind==="condition" && a.finished && a.revision===w.revision);
+    const result=guard({product:c.product,intervalSec,threshold:c.price??c.rule?.threshold,
+      existingThresholds:existing.map(r=>r.condition?.price??r.condition?.rule?.threshold).filter((n):n is number=>n!=null),
+      lastConditionWakeAtMs:last?.finished,nowMs:Date.now(),isRiskOrStopUrgent:w.trigger==="risk" ||
+        w.scanEvents?.some(e=>e.kind==="news" && e.severity==="HIGH" && !e.upcoming)});
+    if(!result.allowed)throw new AnswerIssue("plan",result.reason||"Monitor rejected by policy.");
+    active.push({condition:c,interval:intervalSec});
+  }
+}
+
+export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repairs,breaker:InferenceBreaker=createInferenceBreaker(),
+  hooks:InvestmentHooks={}) {
   const startedAt=Date.now();
   breaker.restore(ledger.all().flatMap(m=>m.receipts));
   const active=new Set<string>(),checking=new Set<string>();
   const checkWakes=marketWakes(ledger,host);
   const jobs=researchJobs(ledger,host,memory);
-  const packet=packets(ledger,host,memory,jobs,breaker);
+  const packet=packets(ledger,host,memory,jobs,breaker,hooks);
   const checkLive=liveReceipts(ledger,host,memory);
   const observations=observationService(ledger,host,jobs,memory);
   let timer:NodeJS.Timeout|undefined;
@@ -68,11 +149,19 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         throw new AnswerIssue("reference","只能暂停已登记并可用的当前研究技能");
       return {...entry,item};
     });
+    if(obs && hooks.canMutateInvestmentPortfolio && (action==="propose" || decision.monitors.length ||
+       !["none","scan"].includes(decision.next.kind))){
+      const actor=host.agents().find(a=>a.id===current(m).profile.agent);
+      const member=actor && departmentMember(actor,hooks);
+      if(!member || !hooks.canMutateInvestmentPortfolio(member))
+        throw new AnswerIssue("plan","Only the authorized investment lead can propose targets or change monitors.");
+    }
+    if(obs && !w.once && !w.revisit && !w.scenario)checkMonitors(m,w,decision,obs,hooks);
     const applyPlan=preparePlan(m,w,decision,known,obs);
     const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)),applyPlan.bindings);
     const view:Report={
       id:id(),previous:latest(m)?.id,reviewed:w.original,scenario:w.scenario,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
-      claim:decision.claim,counter:decision.counter,change:decision.change,invalidation:decision.invalidation,
+      thesis:decision.thesis,claim:decision.claim,counter:decision.counter,change:decision.change,invalidation:decision.invalidation,
       uses:decision.uses,action,next:decision.next,learning:decision.learning,finding:decision.finding,notify:decision.notify,assessments:decision.assessments,
     };
     if(obs) {
@@ -137,7 +226,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         // 长期委托的一次追问不接管主线，也不取消原先的唤醒。
         if(w.trigger!=="ask")m.status="paused";
       } else if(newConflict && !w.event.startsWith("risk:")) {
-        const retry=enqueue(m,"risk:"+view.id,"提案未通过，请核对最新资金与行情，重议目标或决定等待。"+reasons.join("、"),
+        const retry=enqueue(m,"risk:"+view.id,"Proposal rejected. Recheck capital and market data, revise or wait. "+reasons.join(", "),
           {original:view.id,override:w.override,context:w.requestScope,replyTo:w.replyTo,trigger:"risk",observationOnly:!formal});
         question(m,retry,retry.task,view.id);
       } else watch?.(view.id,view.at);
@@ -228,7 +317,17 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       const obs=await observations.obtain(m,w);
       if(!ready(m,w))return;
       if(obs && w.evidenceProducts?.length && !m.work.some(a=>a.parent===w.id && a.stage==="evidence")) {
-        return jobs.handoff(m,w,[{kind:"evidence",purpose:"本人指定的关联证据",products:w.evidenceProducts}],{});
+        return jobs.handoff(m,w,[{kind:"evidence",purpose:"Owner-requested related evidence",products:w.evidenceProducts}],{});
+      }
+      if(obs && !w.savedReport && (hooks.shouldSkipIdleScan || hooks.marketScout)){
+        const quiet=await quietScan(m,w,obs,hooks);
+        if(!ready(m,w))return;
+        if(quiet){
+          const question=m.questions.find(q=>q.id===w.question && q.event===w.event);
+          if(question)question.disposition="Routine scan cleared by triage.";
+          receipt(m,w,{kind:"event",action:"常规巡查初筛",status:"quiet",result:ledger.artifact(quiet)});
+          w.state="done";w.finished=Date.now();return;
+        }
       }
       if(!w.savedReport)await packet.ask(m,w,obs);
       if(!ready(m,w))return;
@@ -248,7 +347,15 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         w.state="ready";
       } else if(action.kind==="report"){
         w.savedReport=report;
-        const review=shown.reviewResult as {question?:string;application?:unknown}|undefined;
+        const review=shown.reviewResult as {question?:string;application?:unknown;readBeforeAssessment?:string}|undefined;
+        // Validate after recovering the directory so the existing correction
+        // queue can actually open the original, without another tool round.
+        const required=review?.readBeforeAssessment;
+        if(required){
+          const view=m.questions.find(q=>q.id===required)?.view;
+          if(action.assessments?.some(a=>a.ref===required || a.ref===view))
+            throw new AnswerIssue("reference","Read the original decision before assessing its outcome.",[required]);
+        }
         await finish(m,w,action,obs,known,review?.application?review.question:undefined);
         delete w.savedReport;
       } else if(action.kind==="repair") {
@@ -259,7 +366,15 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         preparePlan(m,w,action,known,obs)();
         receipt(m,w,{kind:"event",action:"计划变更",status:"recorded",ref:fingerprint(action),result:answer});
         w.state="ready";
-      } else jobs.handoff(m,w,action.kind==="parallel"?action.jobs:[action],shown);
+      } else {
+        const requested=action.kind==="parallel"?action.jobs:[action];
+        if(hooks.filterAllowedCollaborators && requested.some(j=>j.kind==="delegate")){
+          const allowed=collaboratorsFor(host,current(m).profile.agent,hooks);
+          if(requested.some(j=>j.kind==="delegate" && !allowed.some(a=>a.id===j.agent)))
+            throw new AnswerIssue("reference","Choose a reachable collaborator.");
+        }
+        jobs.handoff(m,w,requested,shown);
+      }
     } catch(error) {
       if(ready(m,w)) {
         if(error instanceof AnswerIssue && queueCorrection(m,w,error,directory,ledger))return;
@@ -357,7 +472,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     const event="reserve:"+source.id+":"+current(source).version+":"+source.status+":"+JSON.stringify(reserve);
     if (target.work.some(w=>w.event===event)) return;
     cancelActive(target);
-    const w=enqueue(target,event,"家庭现金预留约束变化。核算缺口并重议，不代替用户出售资产。");
+    const w=enqueue(target,event,"Household cash requirements changed. Assess any gap. Do not sell on the owner's behalf.");
     question(target,w,w.task,latest(target)?.id);
     ledger.save(target);
     void pump(target);
@@ -385,13 +500,13 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     }
     if (active.has(m.id))return observations.scan(m,now,true);
     if (p.reserveUntil && p.reserveUntil<=now && !(m.work.some(w=>w.event==="reserve-expired:"+current(m).version))) {
-      const next=enqueue(m,"reserve-expired:"+current(m).version,"现金预留期限结束，请复核剩余约束");
+      const next=enqueue(m,"reserve-expired:"+current(m).version,"Cash reserve expired. Recheck remaining constraints.");
       if (m.domain==="life") {next.state="done";next.finished=now;}
       ledger.save(m);changedReserve(m,p.sharedWith);
     }
     if (p.due && p.due<=now && !m.work.some(w=>w.event==="due:"+current(m).version) && latest(m)?.next.kind!=="none") {
       const planned=m.work.findLast(w=>w.wake && w.state==="waiting" && !w.dependency && !w.dependencies?.length);
-      enqueue(m,"due:"+current(m).version,"承诺已经到期，核对交付情况与缺口",
+      enqueue(m,"due:"+current(m).version,"Commitment due. Check delivery and missing evidence.",
         {original:planned?.original,wakeScope:planned?.wakeScope});
       ledger.save(m);
     }

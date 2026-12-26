@@ -30,6 +30,26 @@ import type {
 } from "../shared/shared-memory.ts";
 import { DURABLE_MEMORY_LAYERS, type DurableMemoryLayer } from "../shared/shared-memory.ts";
 
+// Older records may contain owner-language prose. Return search cues, never a
+// translation or a new thesis. The original remains available by its ledger ref.
+const legacyCues:Array<[RegExp,string]>=[
+  [/资金费率/,"funding"],[/持仓量|未平仓|增仓|减仓/,"open interest"],[/量比|放量|缩量|成交量/,"volume"],
+  [/主动买/,"taker buy"],[/主动卖/,"taker sell"],[/回撤/,"drawdown"],[/突破/,"breakout"],[/假突破/,"false breakout"],
+  [/波动/,"volatility"],[/止损/,"stop"],[/止盈/,"profit taking"],[/证伪|反例/,"counterexample"],[/情报|新闻/,"news"],
+  [/挂单/,"orders"],[/风险|风控/,"risk"],[/持仓/,"exposure"],[/流动性/,"liquidity"],[/复盘/,"review"],
+  [/镜像/,"mirror"],[/漏采|断流/,"collection gap"],[/跨市场/,"cross market"],[/更正|纠正/,"correction"],
+  [/上季度|上个季度/,"last quarter"],[/上周/,"last week"],[/上月|上个月/,"last month"],[/去年/,"last year"],
+  [/改判|改主意/,"revised judgment"],[/今年/,"this year"],[/昨天/,"yesterday"],[/上次/,"last time"],[/原因|为什么/,"reason"],[/协作/,"collaboration"],
+];
+export function englishCue(value:string|undefined,limit=160) {
+  if(!value)return "";
+  const plain=value.replace(/\s+/g," ").trim();
+  if(/^[\x20-\x7e]+$/.test(plain))return plain.slice(0,limit);
+  const terms=[...legacyCues.filter(([re])=>re.test(plain)).map(([,term])=>term),
+    ...plain.match(/[A-Za-z][A-Za-z0-9_./-]*|[-+]?\d+(?:\.\d+)?(?:%|[mhd])?/g)??[]];
+  return [...new Set(terms)].join(" ").slice(0,limit).trim();
+}
+
 const SOURCE = "default" as const;
 const LIMIT = 20;
 // Only trusted host events carry evidence and authority. The public input schema stays strict.
@@ -538,7 +558,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         if (!personalEntity(entity)) throw new Error("invalid_subject");
         const result = record.parse(await requestInternal("POST", "/internal/v1/memories/recall", {
           scope: scopeForEntity(entity, true),
-          ...frozenTime(at), question: query,
+          ...frozenTime(at), question: englishCue(query,440)||"working history",
           entity,
           limit: 20,
           include_meta: true,
@@ -924,7 +944,8 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     async worldIndex(query:string,tokens:number,at=Date.now(),includeSkills=true,timezone="Asia/Singapore"){
       const when=new Date(at).toISOString();
       const result=await this.indexMemories({query,budgetTokens:tokens,timezone,includeSkills,asOf:when,knownAsOf:when});
-      const entries=result.items.filter(r=>r.domain==="shared_knowledge" && r.is_invalidated!==true &&
+      const entries=result.items.filter(r=>r.domain==="shared_knowledge" && !r.is_invalidated && !r.is_withdrawn &&
+        !r.expired_at && !r.superseded_by && r.visibility!=="private" &&
         typeof r.entity_slug==="string" && !restrictedSlug(r.entity_slug) && /^fact:\d+$/.test(String(r.id)) &&
         r.lifecycle_state!=="cold_archived" && Date.parse(String(r.ingested_at))<=at);
       const skills=result.skills.filter(s=>includeSkills && s.status==="active" && s.id==="skill:"+s.name &&
@@ -945,7 +966,8 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         return {level,id,kind:"skill" as const,complete,entry:item,verificationNotice:response.verificationNotice};
       }
       const anchor=record.parse(item.anchor);
-      if(!anchor.entity_slug || restrictedSlug(String(anchor.entity_slug)) || anchor.is_invalidated ||
+      if(!anchor.entity_slug || restrictedSlug(String(anchor.entity_slug)) || anchor.is_invalidated || anchor.superseded_by ||
+          anchor.visibility==="private" || anchor.is_withdrawn || anchor.expired_at ||
           id!=="fact:"+anchor.fact_id || !(Date.parse(String(anchor.ingested_at))<=at) ||
           String(item.provenance??"").startsWith("omb-self/"))throw new Error("gbrain_scope_denied");
       return {level,id,kind:"fact" as const,complete:level==="L2" && typeof item.full_content==="string",
@@ -1372,8 +1394,8 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       }));
       return {
         source: SOURCE,
-        mode: raw.mode === "external_synthesizer" ? "external_synthesizer" : "deterministic_zero_llm",
-        llmCalls: Number(raw.llm_calls ?? 0),
+        mode: raw.mode === "deterministic_zero_llm" ? raw.mode : "external_synthesizer",
+        llmCalls: Number(raw.llm_calls ?? -1),
         sufficientEvidence: raw.sufficient_evidence === true,
         synthesis: String(raw.synthesis ?? ""),
         evolutionTimeline: Array.isArray(raw.evolution_timeline) ? raw.evolution_timeline as SharedMemoryDialecticResult["evolutionTimeline"] : [],

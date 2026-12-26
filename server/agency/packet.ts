@@ -1,21 +1,151 @@
 import {soulSystemPrompt} from "../bot-folder.ts";
-import type { DiscoveryEvent, Mandate, Observation, ResearchTopic, Work } from "../../shared/agency.ts";
-import type { ProfessionalInferenceResult } from "../professional-task.ts";
+import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, ResearchTopic, Work } from "../../shared/agency.ts";
+import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
 import { appliedFeedback, authoredDecision, priorCounterexample, workAttention } from "./continuity.ts";
 import { methodCandidates,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
-import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
+import { efficiencyAdvice, lightTools, recordUsage, routineWork, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
-import { current, receipt, topicFocus, type Ledger } from "./ledger.ts";
+import { current, receipt, type Ledger } from "./ledger.ts";
 import { InferenceBreakerError, isRetryableInferenceError, type InferenceBreaker } from "./inference-breaker.ts";
 import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
-import { briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
+import { question } from "./recall.ts";
+import { englishCue } from "../shared-memory.ts";
+import { jobSchema, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
+
+import type {ReachBot} from "../../shared/department-reach.ts";
+import type {DepartmentReach} from "../../shared/departments.ts";
 
 type Fields=Record<string,unknown>;
+// Integration seam for the department policy. A filter can only narrow
+// reachable host agents, even when a model supplies a raw delegate action.
+export interface DepartmentHooks {
+  // The current agency registry exposes model availability but omits department metadata.
+  departmentBot?:(id:string)=>ReachBot|undefined;
+  departmentReach?:DepartmentReach;
+  filterAllowedCollaborators?:(callerId:string,bots:readonly (ReachBot & {name:string;canDelegate?:boolean})[],
+    reach?:DepartmentReach)=>{id:string;name:string;section?:string;role?:"vp"|"chief"|"specialist"}[];
+  canMutateInvestmentPortfolio?:(bot:Pick<ReachBot,"id"|"section"|"chiefOfStaff">)=>boolean;
+}
+export function departmentMember(agent:AgentChoice,hooks:DepartmentHooks){
+  const bot:ReachBot|undefined=hooks.departmentBot?hooks.departmentBot(agent.id):agent;
+  if(!bot || bot.id!==agent.id || bot.hidden)return;
+  return {...bot,name:agent.name,canDelegate:agent.canDelegate};
+}
+export function collaboratorsFor(host:Host,caller:string,hooks:DepartmentHooks){
+  const agents=host.agents().flatMap(a=>departmentMember(a,hooks)??[]);
+  if(hooks.departmentBot && !agents.some(a=>a.id===caller))return [];
+  const allowed=hooks.filterAllowedCollaborators?.(caller,agents,hooks.departmentReach);
+  return agents.filter(a=>a.id!==caller && a.canDelegate && (!allowed || allowed.some(b=>b.id===a.id)))
+    .map(({id,name})=>({id,name}));
+}
+
+
+type Call=NonNullable<ProfessionalInferenceResult["toolCalls"]>[number];
+type Turn={role:"system"|"user"|"assistant";content:string;tool_calls?:{id:string;type:"function";function:{name:string;arguments:string}}[]}
+  |{role:"tool";tool_call_id:string;content:string};
+type Snapshot=Fields & {
+  identity?:{botId:string;version:string};
+  available:string[];shown:Fields;topics?:ResearchTopic[];triggered?:Work["hit"];pending:{id:string}[];
+  results:Fields[];prior?:{id:string};cited?:{id:string};capabilities?:{repair:boolean}
+};
+
+// Rebuild only what was delivered, including after restart. A tool response is
+// evidence for its own ref, never for other IDs in an index or a failed call.
+export function packetSnapshot(messages:readonly Turn[]):Snapshot {
+  let state:Fields={};
+  let shown:Fields={};
+  const results=new Map<string,Fields>();
+  for(const message of messages){
+    if(message.role==="system" || message.role==="assistant")continue;
+    const payload=JSON.parse(message.content) as Fields;
+    if(message.role==="tool"){
+      if(typeof payload.ref==="string")results.set(payload.ref,payload);
+      continue;
+    }
+    if(payload.delta!==true){state={};shown={};results.clear();}
+    if(Array.isArray(payload.clear))for(const k of payload.clear)delete state[String(k)];
+    const {shown:sent,results:rows,delta,clear,moreAvailable,...rest}=payload;
+    if(Array.isArray(moreAvailable) && Array.isArray(state.available))state.available.push(...moreAvailable);
+    Object.assign(state,rest);
+    if(isRecord(sent))Object.assign(shown,sent);
+    if(Array.isArray(rows))for(const row of rows)if(row?.ref)results.set(row.ref,row);
+  }
+  return {...state,shown,results:[...results.values()]} as Snapshot;
+}
+
+const sameValue=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+
+
+function toolOutput(m:Mandate,w:Work,call:Call,results:Fields[],added:Set<string>){
+  let job;
+  try{job=jobSchema.parse({...JSON.parse(call.arguments),kind:call.name});}
+  catch{return {error:"Invalid tool arguments. Check the schema."};}
+  const child=m.work.find(c=>c.parent===w.id && c.event==="job:"+w.id+":"+fingerprint({job,source:c.snapshot}));
+  if(!child)return {error:"Call was not accepted. See correction."};
+  if(child.stage==="memory_search" || child.stage==="memory_read")
+    return {status:child.state,operation:child.stage,see:"memory and shown",problem:child.problem};
+  const item=results.find(r=>r.ref===child.id);
+  if(!item)return {status:child.state,problem:child.problem};
+  if(added.has(child.id))return {status:"reused",original:child.id};
+  added.add(child.id);
+  return item;
+}
+
+// Keep stable keys in front. Even an appended turn ends with one user delta
+// so observations and the clock never split the reusable prefix.
+function tail(data:Fields){
+  const {identity,domain,timezone,goal,limits,assessmentScope,mode,scope,tradeList,capabilities,
+    observedAt,shown,triggeredBy,now,...rest}=data;
+  return JSON.stringify({identity,domain,timezone,goal,limits,assessmentScope,mode,scope,tradeList,capabilities,
+    ...rest,observedAt,shown,triggeredBy,now});
+}
+
+export function conversation(ledger:Ledger,m:Mandate,w:Work,guide:string,packet:Fields,boundary:string):Turn[]{
+  const start=():Turn[]=>[{role:"system",content:guide},{role:"user",content:tail(packet)}];
+  const prior=m.receipts.findLast(r=>r.work===w.id && r.kind==="model" && r.status==="received" && r.trigger!=="intake");
+  if(!prior?.input || !prior.result || prior.promptBoundary!==boundary)return start();
+  const {messages}=ledger.read<{messages:Turn[]}>(prior.input);
+  if(messages[0]?.content!==guide)return start();
+  const reply=ledger.read<ProfessionalInferenceResult>(prior.result);
+  const previous=packetSnapshot(messages);
+  const ids=new Set<string>(),added=new Set(previous.results.map(r=>String(r.ref)));
+  const calls=reply.toolCalls??[];
+  for(const c of calls){
+    if(!c.id || ids.has(c.id))return start();
+    ids.add(c.id);
+  }
+  const assistant:Turn={role:"assistant",content:reply.text??""};
+  if(calls.length)assistant.tool_calls=calls.map(({id,name,arguments:args})=>({id,type:"function",function:{name,arguments:args}}));
+  const turns:Turn[]=[...messages,assistant];
+  const rows=packet.results as Fields[];
+  for(const call of calls)turns.push({role:"tool",tool_call_id:call.id,
+    content:JSON.stringify(toolOutput(m,w,call,rows,added))});
+  const delta:Fields={delta:true};
+  const clear=Object.keys(previous).filter(k=>k!=="shown" && k!=="results" && packet[k]===undefined);
+  if(clear.length)delta.clear=clear;
+  for(const [key,value] of Object.entries(packet)){
+    if(key==="shown" || key==="results" || value===undefined)continue;
+    if(key==="available" && Array.isArray(value) && previous.available?.every(v=>value.includes(v))){
+      const added=value.filter(v=>!previous.available.includes(v));
+      if(added.length)delta.moreAvailable=added;
+    }else if(key==="now" || key==="observedAt" || !sameValue(value,previous[key]))delta[key]=value;
+  }
+  const extra=rows.filter(r=>!added.has(String(r.ref)));
+  if(extra.length)delta.results=extra;
+  const updates=Object.entries(packet.shown as Fields).filter(([key,v])=>{
+    // Do not overwrite an expanded original with the next lightweight preview.
+    if(w.expanded?.includes(key) && Object.hasOwn(previous.shown,key) && !w.activeRead?.includes(key))return false;
+    return !sameValue(previous.shown[key],v);
+  });
+  if(updates.length)delta.shown=Object.fromEntries(updates);
+  turns.push({role:"user",content:tail(delta)});
+  return turns;
+}
 
 // 只折叠已出判断的同版事件。浮点聚合末位可能抖动，原数值、来源和修订时点仍留在快照。
 function eventKey(e:DiscoveryEvent) {
@@ -59,7 +189,7 @@ function compactStructured(value:unknown,depth:number,limits:{str:number;arrHead
   if(typeof value==="string"){
     if(value.length<=limits.str)return value;
     state.compacted=true;
-    return value.slice(0,limits.str)+"…(共 "+value.length+" 字符，完整原件可通过 read 读取)";
+    return value.slice(0,limits.str)+"...("+value.length+" characters, read full ref)";
   }
   if(Array.isArray(value)){
     if(value.length>0 && value.every(isNamedMetricRow)){
@@ -114,13 +244,78 @@ export function digestResult(value:Fields,maxChars=16_000):Fields {
   return state.compacted?{...compacted,partial:true,availableViaRead:true}:compacted;
 }
 
-export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,breaker?:InferenceBreaker) {
+// Preserve actionable thresholds at a glance, even when many monitors share
+// one product. Read directory.monitors before editing a compound rule.
+function monitorBrief(c:Condition) {
+  if(c.kind==="condition" && c.rule){
+    const {metric,window,operator,threshold}=c.rule;
+    return (metric+"["+window+"] "+operator+" "+threshold+(c.and?.length?" + "+c.and.length+" conditions":"")).slice(0,60);
+  }
+  if(c.kind==="price")return [c.direction,c.price].join(" ");
+  return c.reason.slice(0,60);
+}
+
+// Routine scans keep hard constraints, positions, open orders, trigger proof and
+// the latest observation. Every deferred family has a working read path.
+function scanFacts(obs:Observation,w:Work,shown:Fields,available:string[]){
+  const wanted=new Set(w.activeRead);
+  const defer=(key:string,preview?:unknown)=>{
+    if(!Object.hasOwn(shown,key))return;
+    if(!available.includes(key))available.push(key);
+    if(!wanted.has(key)){
+      if(preview===undefined)delete shown[key];
+      else shown[key]=preview;
+    }
+  };
+  if(obs.collection)defer("collection",{status:obs.collection.status,enabled:obs.collection.enabled,
+    source:obs.collection.source,as_of:obs.collection.as_of});
+  if(obs.discovery && isRecord(shown.discovery)){
+    const d=shown.discovery;
+    defer("discovery",{gaps:d.gaps,next_offset:d.next_offset,
+      eventCount:Array.isArray(d.events)?d.events.length:0,read:"discovery"});
+  }
+  for(const [n,item] of obs.instruments.entries()){
+    const key="product"+n,meta=shown[key];
+    if(isRecord(meta)){
+      const {product,fx,missing,gaps,issues,closed,requested,study_costs,error}=meta;
+      const {venue,symbol,id,kind,market,currency,multiplier}=item.product;
+      const quote=item.quote;
+      const sameProduct=quote && quote.product===id && quote.venue===venue && quote.symbol===symbol && quote.currency===currency;
+      defer(key,{product:product && {id,symbol,venue,market,kind,currency,multiplier},fx,missing,gaps,
+        issues,closed,requested,error,units:item.units,study_costs,
+        quote:sameProduct?{ticker:quote.ticker,premium:quote.premium}:quote});
+    }
+    const focus=shown[n+".focus"];
+    if(isRecord(focus) && Array.isArray(focus.factors)){
+      const factors=focus.factors.map(({factor_name,value,source,unit,period,close_at,available_at})=>
+        ({factor_name,value,source,unit,period,close_at,available_at}));
+      defer(n+".focus",{...focus,factors});
+    }
+    const bars=shown[n+".bars"];
+    if(!obs.scope.required.includes("bars") && isRecord(bars) && Array.isArray(bars.last)){
+      const latest=bars.last.at(-1);
+      if(latest)defer(n+".bars",{count:bars.count,last:[latest]});
+    }
+    for(const group of ["factors","book","news","signals","derivatives"] as const){
+      const name=n+"."+group,rows=shown[name];
+      if(obs.scope.required.includes(group) || !Array.isArray(rows) || JSON.stringify(rows).length<640)continue;
+      if(group==="derivatives")defer(name,{count:rows.length,last:rows.at(-1)});
+      else if(group==="factors"){
+        const selected=rows.filter(r=>["TAKER_BUY_RATIO","VOLUME_SMA_RATIO","OI_CHANGE_PCT","FUNDING_RATE"].includes(r.factor_name));
+        defer(name,selected.length?{count:rows.length,selected}:undefined);
+      }else defer(name);
+    }
+  }
+  if(isRecord(shown["wake.window"]) && JSON.stringify(shown["wake.window"]).length>1400)defer("wake.window");
+}
+
+export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,breaker?:InferenceBreaker,hooks:DepartmentHooks={}) {
   function outputs(m:Mandate,w:Work,available:string[],shown:Fields) {
     const results:Fields[]=[];
     for(const item of m.work) {
       if(item.stage==="memory_search" || item.stage==="memory_read")continue;
       if(item.parent!==w.id || !["done","blocked","unknown"].includes(item.state))continue;
-      const head={ref:item.id,kind:item.stage,task:item.task,status:item.state,problem:item.problem};
+      const head={ref:item.id,kind:item.stage,task:englishCue(item.task,100)||item.stage,status:item.state,problem:item.problem};
       if(!item.artifact){results.push(head);continue;}
       const raw=ledger.read<Fields>(item.artifact);
       available.push(item.id);
@@ -179,9 +374,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       }
       w.correctionVersion=version;
       const available=Math.min(1200,budget.ceiling-budget.used);
-      const {topic}=topicFocus(m,w,obs);
       const self=await host.experiences.read(p.agent,w.experienceRefs?1200:Math.max(0,available),
-        {cutoff:recall.cutoff,query:[w.task,topic?.question,topic?.hypothesis,w.hit?.product,...w.scanEvents?.map(e=>e.title)??[]].filter(Boolean).join(" "),
+        {cutoff:recall.cutoff,query:question(m,w,obs),
           refs:w.experienceRefs,liveCorrections:true,ambient:true}).catch(()=>undefined);
       if(!ready(m,w))throw new Error("委托已变更");
       personalStatus=self?.status??"unavailable";
@@ -219,9 +413,15 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       }
     }
     const context=workContext(m,w,obs,host.settingsError?.());
+    const routine=!!obs && routineWork(m,w);
     const attention=obs && workAttention(m,w,obs);
     if(attention){
-      shown.attention=attention;
+      if(routine){
+        available.push("attention");
+        shown.attention=w.activeRead?.includes("attention")?attention:{
+          observationSince:attention.observationSince,scanGap:attention.scanGap,
+          repeatedWaits:attention.recent?.length,outstanding:attention.outstanding,read:"attention"};
+      }else shown.attention=attention;
       for(const {ref} of attention.failures){
         available.push(ref);
         if(!w.activeRead?.includes(ref))continue;
@@ -248,7 +448,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       if(w.activeRead?.includes(entry.ref))shown[entry.ref]={...entry,as_of:old.as_of,interval:old.scope.interval,
         inputs:row.inputs,sample:digestResult(ledger.read<Fields>(row.artifact!)),historical:true};
     }
-    const methods=obs && !w.revisit && !w.scenario?methodCandidates(m,w.id):[];
+    const methods=obs && !w.revisit && !w.scenario?methodCandidates(m,w.id).map(r=>({...r,
+      question:englishCue(r.question),hint:r.operations.length?"Verify method and units":"Consider fields"})):[];
     for(const entry of methods){
       available.push(entry.ref);
       if(!w.activeRead?.includes(entry.ref))continue;
@@ -258,39 +459,51 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       shown[entry.ref]={question:sample.task,code:sample.inputs?.code,codeHash:original.code_hash,context:sample.context,
         version:original.version,runtime:original.runtime,as_of:input?.as_of,
         units:input?.instruments.map(i=>({product:i.product.id,units:i.units})),
-        sample:digestResult(original),note:"历史样例。核对时点、产品和版本后再适配。"};
+        sample:digestResult(original),note:"Historical example. Check time, product and version before reuse."};
     }
     // A directory is expandable but is never evidence for an individual question.
     const queue=context.backlog??[];
     const monitorIndex="directory.monitors";
     if(context.monitors.length){
       available.push(monitorIndex);
-      if(w.activeRead?.includes(monitorIndex))shown[monitorIndex]=context.monitors.map(item=>({
-        ...item,condition:m.work.find(a=>a.id===item.id)?.wake}));
-      // Only the active topic and actual trigger need full rules on every request.
-      if(context.monitors.length>4)context.monitors=context.monitors.map(item=>{
-        const condition=item.condition;
-        if(!condition || item.gap || item.topic && item.topic===context.focus || item.id===w.id)return item;
-        return {...item,condition:{kind:condition.kind,product:condition.product,reason:undefined}};
+      if(w.activeRead?.includes(monitorIndex))shown[monitorIndex]=context.monitors.map(item=>{
+        const original=m.work.find(a=>a.id===item.id);
+        return {...item,condition:original?.wake,gap:original?.probeGap};
       });
     }
-    const later=queue.slice(6);
+    const pageSize=routine?3:6;
+    const later=queue.slice(pageSize);
     const pages=[] as string[];
     for(let i=0;i<later.length;i+=24){
       const key="directory.backlog."+(1+i/24);
       pages.push(key);
       if(w.activeRead?.includes(key))shown[key]=later.slice(i,i+24);
     }
-    const selected=queue.filter((_q,i)=>i<6 || w.expanded?.includes("directory.backlog."+(1+Math.floor((i-6)/24))));
+    const selected=queue.filter((_q,i)=>i<pageSize || w.expanded?.includes("directory.backlog."+(1+Math.floor((i-pageSize)/24))));
     for(const row of selected)available.push(row.id);
     available.push(...pages);
-    context.backlog=queue.length?queue.slice(0,6):undefined;
-    for(const q of context.pending)if(q.view && !available.includes(q.id))available.push(q.id);
+    context.backlog=queue.length?queue.slice(0,pageSize):undefined;
+    for(const q of context.pending){
+      if(!available.includes(q.id))available.push(q.id);
+      if(w.activeRead?.includes(q.id))shown[q.id]={...q,text:m.questions.find(row=>row.id===q.id)?.text??q.text};
+    }
     for(const q of context.pending)if(q.view && (q.id===context.reviewQuestion || w.activeRead?.includes(q.id))){
       const v=m.views.find(item=>item.id===q.view && !item.withdrawn);
       if(!v)continue;
       const review=q.id===context.reviewQuestion;
-      shown[q.id]={...q,action:v.action,claim:v.claim,counter:v.counter,invalidation:v.invalidation,
+      // A long historic report is not evidence until read by its question ID.
+      // Keep the outcome visible so the agent can decide whether to open it.
+      if(review && routine && !w.activeRead?.includes(q.id) && !w.expanded?.includes(q.id) &&
+        Buffer.byteLength(JSON.stringify([v.claim,v.counter,v.invalidation,v.subjects]))>650){
+        const author=workAuthor(m,v.work);
+        shown.reviewResult={question:q.id,decisionAt:v.at,action:v.action,author:author?.owner,
+          status:v.outcome?.status,assessedAt:v.outcome?.assessedAt,findings:v.outcome?.findings,
+          corrections:v.corrections?.filter(c=>obs && c.at<=obs.as_of).length,signal:v.signalReview?.status,
+          readBeforeAssessment:q.id};
+        continue;
+      }
+      shown[q.id]={...q,text:m.questions.find(row=>row.id===q.id)?.text??q.text,
+        action:v.action,claim:v.claim,counter:v.counter,invalidation:v.invalidation,
         outcome:review?undefined:v.outcome,corrections:v.corrections?.filter(c=>obs && c.at<=obs.as_of).map(c=>ledger.read(c.evidence))};
       if(review)shown.reviewResult={question:q.id,decisionAt:v.at,outcome:v.outcome,signal:v.signalReview,
         author:workAuthor(m,v.work),
@@ -301,8 +514,34 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           return {...s,hypothesis:old?.hypothesis,counter:old?.counter,invalidation:old?.invalidation};
         })};
     }
+    const monitorCount=context.monitors.length;
     const independent=!!obs && !w.revisit && !w.scenario;
-    const collaborators=independent?host.agents().filter(a=>a.id!==p.agent && a.canDelegate).map(({id,name})=>({id,name})):[];
+    const directory=(name:string,items:unknown)=>{
+      const key="directory."+name;
+      available.push(key);
+      if(w.activeRead?.includes(key))shown[key]=items;
+    };
+    if(context.prior && obs){
+      const v=m.views.find(v=>v.id===context.prior?.id && !v.withdrawn);
+      if(v)directory("prior",{claim:v.claim,counter:v.counter,invalidation:v.invalidation,action:v.action,at:v.at,
+        subjects:v.subjects,next:v.next,changes:v.change,review:v.reviewWindow,outcome:v.outcome,
+        risk:v.risk && {status:v.risk.status,conflicts:v.risk.conflicts,missing:v.risk.missing,warnings:v.risk.warnings}});
+    }
+    if(context.topics?.length){
+      const ids=new Set(context.topics.map(t=>t.id));
+      directory("topics",m.topics?.filter(t=>ids.has(t.id)).map(({refs,source,...t})=>t));
+    }
+    if(routine){
+      context.topics=context.topics?.map(t=>t.id===context.focus?t:
+        {...t,question:t.question.slice(0,72),reason:"See directory.topics",
+          hypothesis:undefined,counter:undefined,priority:undefined,condition:undefined,invalidation:undefined});
+      if(methods.length)directory("methods",methods);
+      if(trail?.length)directory("history",trail.filter(t=>available.includes(t.ref)));
+      if(independent)directory("components",componentServices);
+      if(w.trigger!=="ask")context.instruction=englishCue(w.task,120)||"Assess new evidence and decide whether to investigate.";
+      context.pending=context.pending.map(q=>({...q,text:englishCue(q.text,120)||"Read the original question."}));
+    }
+    const collaborators=independent?collaboratorsFor(host,p.agent,hooks):[];
     const cli=independent?host.cli?.(p.agent)??[]:[];
     const skills=obs?jobs.skills(m).filter(({skill:s})=>s.status==="available").map(({skill:s})=>({
       name:s.name,version:s.version,question:s.question,applies:s.params?.applies,inputs:s.inputs,signature:s.signature,format:s.format,
@@ -310,7 +549,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(independent && (recall.status==="unavailable" || recall.status==="degraded"))
       shown.memory={status:recall.status,configured:memory.state()!=="unavailable"};
     if(w.signalHistory?.length)shown.signalHistory={items:w.signalHistory,
-      note:"同规则版本、命中项、产品、方向和所记录的环境。环境未记录时不可推断相同市况。负责人采纳与拒绝按触发统计，joint 为共同评价或未单列。首个完整周期去重，directional 仅计有方向的放量突破，continued 同向、reversed 反向，平收为两者之外的方向样本。仅评价行情。"};
+      note:"Same rule version, product and direction. Joint means combined assessment. Count only the first complete market window, not fills."};
     if(w.scanEvents?.length){
       // 批量新闻保留每条事实、来源、时点与关联标的。原始网址和事件散列按需展开。
       const sources:{index:number;id:string;url?:string;related?:string[]}[]=[];
@@ -344,37 +583,46 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       shown.discovery={coverage,gaps,events:fresh,earlierNews:news.length||undefined,earlierMoves:moves.length||undefined,reasons,next_offset,quotes,
         universe:universe.map(({id,base,market,venue,currency,kind})=>({id,base,market,venue,currency,kind}))};
     }
-    const tools=obs?researchTools.filter(fn=>fn.name.startsWith("memory_")?p.memory && memory.state()!=="unavailable":fn.name==="cli"?cli.length:fn.name==="delegate"?collaborators.length:
-      fn.name==="skill"?skills.length:fn.name==="intelligence"?obs.scope.include.includes("news"):true):undefined;
+    if(routine && obs)scanFacts(obs,w,shown,available);
+    const tools=obs?researchTools.filter(fn=>{
+      if(routine && !lightTools.has(fn.name))return false;
+      if(fn.name.startsWith("memory_"))return p.memory && memory.state()!=="unavailable";
+      if(fn.name==="intelligence")return obs.scope.include.includes("news");
+      if(fn.name==="cli")return !!cli.length;
+      if(fn.name==="delegate")return !!collaborators.length;
+      if(fn.name==="skill")return !!skills.length;
+      return true;
+    }):undefined;
     const correcting=w.correction;
-    const original=correcting && m.receipts.find(r=>r.id===correcting.original && r.work===w.id);
     const lastSearch=recall.calls?.at(-1);
-    // This endpoint is stateless. Keep required facts in the prefix and append the changing turn last.
-    const prior=context.prior;
-    const sameReview=prior && context.pending.find(q=>q.id===context.reviewQuestion && q.view===prior.id && shown[q.id]);
-    const packet={...context,prior:sameReview && prior?{
-      ...prior,claim:undefined,counter:undefined,invalidation:undefined,outcome:undefined,
-      reviewRef:sameReview.id,feedbackRef:"reviewResult"}:prior,remainingQuestions:later.length||undefined,privateCorrection:privateContext && w.trigger==="ask" && !w.once,
+    const monitors=routine && monitorCount>3?context.monitors
+      .toSorted((a,b)=>Number(!!b.gap)-Number(!!a.gap)).slice(0,12)
+      .map(({id,condition:c,interval,gap})=>({id,product:c?.product,interval:c?.interval??interval,
+        brief:c && monitorBrief(c),gap})):context.monitors;
+    const packet={...context,monitors,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
+      remainingQuestions:later.length||undefined,privateCorrection:privateContext && w.trigger==="ask" && !w.once,
       ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
-        researchMode:w.researchMode,capabilities:{collaborators,cli,skills,learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
-      history:trail?.length?trail.filter(entry=>available.includes(entry.ref)):undefined,
-      methods:methods.length?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
+        researchMode:w.researchMode,capabilities:{collaborators:routine?undefined:collaborators,cli:routine?undefined:cli,skills:routine?undefined:skills,
+          learn:independent && p.memory,repair:independent,components:independent && !routine?componentServices:undefined}},
+      history:trail?.length && !routine?trail.filter(entry=>available.includes(entry.ref)):undefined,
+      methods:methods.length && !routine?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
       reportRefs:[...Object.keys(memories),...earlier.map(i=>i.ref)],
-      hints:recall.hints?.filter(h=>!recall.items.some(i=>"fact:"+i.remote===h.ref)).map(({entity,at,...hint})=>hint),
+      hints:recall.hints?.filter(h=>!recall.items.some(i=>"fact:"+i.remote===h.ref)).map(({entity,at,local,...hint})=>hint),
+      timeline:recall.timeline,
       verify:recall.notice,referenceSkill:recall.referenceSkill,
       candidates:recall.candidates?.filter(c=>c.status==="available" || c.status==="too_large"),
       dropped:lastSearch?.dropped,excluded:recall.items.filter(i=>i.invalid).map(i=>({ref:i.ref,reason:i.invalid})),
       lastRead:m.work.filter(a=>a.parent===w.id && a.stage==="memory_read").map(a=>a.artifact?ledger.read(a.artifact):a.problem),
     },
-      correction:correcting && {...correcting,previous:original?.result && JSON.stringify(ledger.read(original.result)).slice(0,1600),
-        instruction:"仅修正上述错误。核对本次实际可见的证据、未决问题和已有成果，不得重复交办。"},
+      correction:correcting && {...correcting,
+        instruction:"Fix this error using available evidence. Do not repeat work."},
       results,available:[...new Set(available)],readPreviously:w.expanded,now:new Date().toISOString()};
-    return {packet,tools,memories,facts:shown};
+    return {packet,tools,memories,facts:shown,collaborators};
   }
   async function ask(m:Mandate,w:Work,obs?:Observation) {
-    const {packet:context,tools,memories,facts}=await assemble(m,w,obs);
+    const {packet:context,tools,memories,facts,collaborators}=await assemble(m,w,obs);
     if(!ready(m,w))throw new Error("委托已更新");
     const p=current(m).profile, agent=host.agents().find(a=>a.id===p.agent);
     if(!agent)throw new Error("请先选择当前可用的负责人");
@@ -411,16 +659,29 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         boundary:"Continue the recorded work. Attribute prior evidence to its author. Recheck capability on this route."}:undefined,
       efficiency:obs?efficiencyAdvice(m,w):undefined};
     const style=p.style??saved?.style??"aggressive";
-    const guide=instructions+(obs?investmentGuide+"\n本人投资风格 · "+styleGuide[style]:lifeGuide)+soulSystemPrompt(identity?.soul??"");
-    const request={model:selection.model,actionStep:true,responseSchema:{},outputReserveTokens:6000,tools,
-      outputTokenParameter:"max_completion_tokens" as const,reasoningEffort:selection.effort??selection.variant,
-      messages:[{role:"system" as const,content:guide},{role:"user" as const,content:JSON.stringify(packet)}]};
+    const guide=instructions+(obs?investmentGuide+"\nStyle: "+styleGuide[style]:lifeGuide)+soulSystemPrompt(identity?.soul??"");
+    // A change in visibility, authority or frozen evidence starts a fresh conversation.
+    // Never replay withdrawn material just to maintain a provider cache hit.
+    const boundary=fingerprint([m.id,w.id,w.revision,w.snapshot,obs?.id,agent.id,selection,identity?.version,
+      w.experienceRefs?.map(ref=>memories[ref]),context.privateCorrection,
+      context.mode,context.goal,context.limits,context.tradeListRevision,context.reserve,
+      w.correctionVersion,w.experienceRefs,w.feedbackRef,w.replyTo??p.delivery,p.memory,
+      w.recall?.items.filter(i=>i.invalid).map(i=>i.ref),w.recall?.referenceSkill?.revision,
+      m.ignoredMemory, m.knowledge.filter(k=>k.withdrawn || k.reviewRequired).map(k=>k.id),
+      m.views.filter(v=>v.withdrawn).map(v=>v.id),collaborators.map(a=>a.id).sort(),m.domain]);
+    const turns=obs?conversation(ledger,m,w,guide,packet,boundary):[
+      {role:"system" as const,content:guide},{role:"user" as const,content:tail(packet)}];
+    // The shared professional schema describes non-interactive tasks. The actionStep
+    // OpenAI transport forwards the complete, typed tool conversation verbatim.
+    const request:ProfessionalInferenceInput={model:selection.model,actionStep:true,responseSchema:{},outputReserveTokens:6000,tools,
+      outputTokenParameter:"max_completion_tokens",reasoningEffort:selection.effort??selection.variant,
+      messages:turns as ProfessionalInferenceInput["messages"]};
     const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value??null));
     const sections={guide:bytes(guide),tools:bytes(tools),facts:bytes(facts),results:bytes(packet.results),
       recall:bytes({items:memories,memory:packet.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
     const r=receipt(m,w,{kind:"model",action:w.correction?"负责人自纠 "+w.correction.attempt+"/2":"负责人判断",
       ref:w.correction?.original,status:"requested",source:"api",trigger:triggerOf(w),sections,
-      model:structuredClone(selection),identityVersion:identity?.version,input:ledger.artifact(request)});
+      model:structuredClone(selection),identityVersion:identity?.version,promptBoundary:boundary,input:ledger.artifact(request)});
     delete w.activeRead;
     delete w.correction;
     ledger.save(m);
@@ -471,12 +732,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
   async function recover(m:Mandate,w:Work) {
     const row=m.receipts.findLast(r=>r.work===w.id && r.kind==="model");
     if(!row?.input || !row.result || row.id!==w.savedReport || row.status!=="received")throw new Error("无法核对原始答复");
-    const request=ledger.read<{messages:{content:string}[]}>(row.input);
-    const packet=JSON.parse(request.messages.at(-1)!.content) as {
-      identity?:{botId:string;version:string};
-      available:string[];shown:Fields;topics?:ResearchTopic[];triggered?:Work["hit"];pending:{id:string}[];results:{ref:string;id?:string}[];
-      prior?:{id:string};cited?:{id:string};capabilities?:{repair:boolean}
-    };
+    const packet=packetSnapshot(ledger.read<{messages:Turn[]}>(row.input).messages);
     if(packet.identity && host.identity){
       const currentIdentity=host.identity(current(m).profile.agent);
       if(packet.identity.botId!==currentIdentity?.botId || packet.identity.version!==currentIdentity.version)
@@ -491,11 +747,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       .filter(ref=>!Object.hasOwn(shown,ref));
     if(earlier.length)for(const prior of m.receipts){
       if(prior.work!==w.id || prior.kind!=="model" || prior.status!=="received" || !prior.input || prior.trigger==="intake")continue;
-      const message=ledger.read<{messages:{content:string}[]}>(prior.input).messages.at(-1)!;
-      const history=JSON.parse(message.content) as {shown?:Fields};
+      if(row.promptBoundary && prior.promptBoundary!==row.promptBoundary)continue;
+      const history=packetSnapshot(ledger.read<{messages:Turn[]}>(prior.input).messages);
       for(const ref of earlier)if(history.shown && Object.hasOwn(history.shown,ref))shown[ref]=history.shown[ref];
     }
-    for(const output of packet.results)shown[output.ref]??=output;
+    for(const output of packet.results)if(typeof output.ref==="string")shown[output.ref]??=output;
     for(const q of packet.pending)shown[q.id]??=q;
     if(packet.prior)shown[packet.prior.id]=packet.prior;
     if(packet.cited)shown[packet.cited.id]=packet.cited;
@@ -519,7 +775,14 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       if(!obs || !priorCounterexample(m,w,obs))delete shown[w.feedbackRef];
     }
     const action=modelAction(ledger.read<ProfessionalInferenceResult>(row.result));
-    if(action.kind==="report" || action.kind==="plan")normalizePlan(m,w,action,shown,packet.topics,packet);
+    if(action.kind==="report" || action.kind==="plan"){
+      // A shortened cue may be displayed but may never replace a topic's wording.
+      const topics=packet.topics?.map(t=>{
+        const original=m.topics?.find(x=>x.id===t.id && x.updated===t.updated);
+        return original?{...t,question:original.question}:t;
+      });
+      normalizePlan(m,w,action,shown,topics,packet);
+    }
     const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.action==="计划变更");
     if(action.kind==="plan") {
       const hash=fingerprint(action);

@@ -1,0 +1,166 @@
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {expect,it,vi} from "vitest";
+import type {Mandate,Observation,Work} from "../../shared/agency.ts";
+import type {ProfessionalInferenceInput} from "../professional-task.ts";
+import {newLedger} from "./ledger.ts";
+import type {Host} from "./host.ts";
+import {knowledgeBase} from "./knowledge.ts";
+import {collaboratorsFor,conversation,departmentMember,packets,packetSnapshot} from "./packet.ts";
+import {fingerprint,researchJobs} from "./research-jobs.ts";
+import {checkMonitors,quietScan} from "./runner.ts";
+import {instructions,investmentGuide,jobSchema,lifeGuide,parseAction,researchTools,styleGuide,workContext} from "./reasoning.ts";
+
+it("keeps the full standing guidance under 4.5 KB and all tool schemas English",()=>{
+  const guide=instructions+investmentGuide+Object.values(styleGuide).join("");
+  expect(Buffer.byteLength(guide)).toBeLessThanOrEqual(4500);
+  expect(guide+lifeGuide+JSON.stringify(researchTools)).toMatch(/^[\x20-\x7E\n]+$/);
+  expect(guide).toContain("Simplified Chinese");
+  expect(researchTools.map(t=>t.name).sort()).toEqual([
+    "cli","delegate","discover","evidence","fields","intelligence","measure","memory_read","memory_search","program","skill","study"]);
+  for(const tool of researchTools){
+    expect(tool.description.trim()).not.toBe("");
+    expect(tool.parameters).not.toHaveProperty("properties.kind");
+  }
+  expect(jobSchema.safeParse({kind:"program",question:"Compute",code:"pass",saveAs:{name:"one",version:"1",applies:"all"}}).success).toBe(false);
+});
+
+it("preserves the exact prefix and ordered tool IDs through restart, and resets on a boundary change",()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-prefix-"));
+  try{
+    const ledger=newLedger(root);
+    const w={id:"work",state:"running",revision:1,event:"scan"} as Work;
+    const m={receipts:[],work:[w]} as unknown as Mandate;
+    const firstData={identity:{botId:"a",version:"one"},domain:"investment",scope:{products:["BTC"]},available:["file"],
+      shown:{price:2},pending:[],results:[],now:"first",observedAt:1,triggeredBy:{cause:"market"}};
+    const first=conversation(ledger,m,w,"guide",firstData,"v1");
+    expect(Object.keys(JSON.parse(first[1].content)).slice(-4)).toEqual(["observedAt","shown","triggeredBy","now"]);
+    const toolCalls=["one","two"].map((id,n)=>({id,name:"fields",arguments:JSON.stringify({
+      product:"BTC",group:"bars",fields:[n?"o":"c"]})}));
+    for(const c of toolCalls){
+      const job=jobSchema.parse({kind:c.name,...JSON.parse(c.arguments)});
+      m.work.push({...w,parent:w.id,id:c.id,stage:"fields",state:"done",snapshot:"frozen",
+        event:"job:work:"+fingerprint({job,source:"frozen"})});
+    }
+    m.receipts.push({kind:"model",id:"r",status:"received",work:w.id,action:"step",at:1,promptBoundary:"v1",
+      input:ledger.artifact({messages:first}),result:ledger.artifact({text:"",toolCalls})});
+    const next={...firstData,now:"second",results:[{ref:"two",value:2},{ref:"one",value:1}],shown:{price:2,volume:3}};
+    const second=conversation(newLedger(root),m,w,"guide",next,"v1");
+    expect(second.slice(0,first.length)).toEqual(first);
+    expect(second.map(t=>t.role)).toEqual(["system","user","assistant","tool","tool","user"]);
+    expect(second[2]).toMatchObject({tool_calls:[{id:"one"},{id:"two"}]});
+    expect(second[3]).toMatchObject({tool_call_id:"one",content:JSON.stringify(next.results[1])});
+    expect(second[4]).toMatchObject({tool_call_id:"two",content:JSON.stringify(next.results[0])});
+    expect(JSON.parse(second.at(-1)!.content)).toEqual({delta:true,now:"second",observedAt:1,shown:{volume:3}});
+    expect(packetSnapshot(second)).toMatchObject({now:"second",shown:{price:2,volume:3},results:[{ref:"one"},{ref:"two"}]});
+    expect(conversation(ledger,m,w,"guide",next,"v2")).toHaveLength(2);
+    expect(conversation(ledger,m,w,"updated soul",next,"v1")).toHaveLength(2);
+    const more=conversation(ledger,m,w,"guide",{...next,available:["one","file","two"]},"v1");
+    expect(JSON.parse(more.at(-1)!.content)).toMatchObject({moreAvailable:["one","two"]});
+    expect(packetSnapshot(more).available).toEqual(["file","one","two"]);
+    expect(packetSnapshot([...first,{role:"user",content:'{"shown":{"fresh":true}}'}]).shown).toEqual({fresh:true});
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+it("keeps ordinary patrols light, preserves owner limits and opens research on an explicit plan",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-routine-"));
+  try{
+    const ledger=newLedger(root),at=Date.now();
+    const scope={pool:"pool",interval:900,include:["bars","news"],products:["BTC"],required:[]};
+    const obs={as_of:Math.floor(at/1000),scope,instruments:[],portfolio:{accounts:[]}} as unknown as Observation;
+    const w={id:"w",event:"scan",trigger:"condition",task:"情报与成交量",at,revision:1,state:"running",snapshot:ledger.artifact(obs)} as Work;
+    const m={domain:"investment",id:"m",owner:1,questions:[],knowledge:[],attachments:[],receipts:[],studies:[],
+      revisions:[{version:1,profile:{agent:"lead",memory:true,goal:"本人目标",constraints:"只观察",market:scope}}],
+      status:"active",work:[w,{...w,id:"watch",state:"waiting",wake:{kind:"condition",product:"BTC",reason:"检查放量".repeat(60)}}],
+      views:[{id:"prior",work:"old",action:"wait",claim:"假突破",thesis:"Check liquidity",invalidation:"Thin tape",
+        risk:{status:"OK",positions:["omit"]},change:"omit",at:at-30,revision:1,uses:[]}] } as unknown as Mandate;
+    const context=workContext(m,w,obs);
+    expect(context.limits).toBe("只观察");
+    expect(context.prior).toEqual({id:"prior",action:"wait",claim:"Check liquidity",invalidation:"Thin tape",risk:{status:"OK"}});
+    expect(context.monitors[0].condition?.reason).toBe("volume");
+    for(let i=0;i<7;i++)m.work.push({...w,id:"armed-"+i,state:"waiting",wake:{
+      kind:"condition",reason:"检查阈值".repeat(60),interval:180,product:"BTC",
+      rule:{metric:"close",threshold:100+i,window:1,operator:"gte"}}});
+    const inputs:ProfessionalInferenceInput[]=[];
+    const host={defaults:()=>undefined,agents:()=>[{id:"lead",model:{model:"m"}},{id:"peer",name:"P",canDelegate:true},
+        {id:"paused",name:"X",canDelegate:false}],identity:()=>({botId:"lead",version:"v1",soul:"Role definition."}),
+      cli:()=>["custom"],infer:async(_bot:string,_m:unknown,input:ProfessionalInferenceInput)=>{
+        inputs.push(input);return {text:"{}"};
+      }} as unknown as Host;
+    const filter=vi.fn(()=>[{id:"paused",name:"X"}]);
+    expect(collaboratorsFor(host,"lead",{filterAllowedCollaborators:filter})).toEqual([]);
+    expect(collaboratorsFor(host,"lead",{})).toEqual([{id:"peer",name:"P"}]);
+    const resolved={departmentBot:(id:string)=>({id,section:"Investing",chiefOfStaff:id==="lead"}),
+      departmentReach:"chiefs" as const,filterAllowedCollaborators:filter};
+    filter.mockReturnValueOnce([{id:"peer",name:"P"},{id:"paused",name:"X"}]);
+    expect(collaboratorsFor(host,"lead",resolved)).toEqual([{id:"peer",name:"P"}]);
+    expect(filter).toHaveBeenLastCalledWith("lead",expect.arrayContaining([
+      expect.objectContaining({id:"lead",section:"Investing",chiefOfStaff:true})]),"chiefs");
+    expect(departmentMember(host.agents()[0],{departmentBot:()=>({id:"somebody-else"})})).toBeUndefined();
+    expect(collaboratorsFor(host,"lead",{...resolved,departmentBot:()=>undefined})).toEqual([]);
+    const client={configured:true,worldIndex:vi.fn(async()=>({items:[],skills:[],budgetUsed:0})),search:vi.fn()};
+    const kb=knowledgeBase(ledger,client as never,host);
+    const packet=packets(ledger,host,kb,researchJobs(ledger,host,kb));
+    await packet.ask(m,w,obs);
+    expect(inputs[0].tools?.map(t=>t.name)).toEqual(["evidence","fields","intelligence","memory_search","memory_read"]);
+    expect(inputs[0].messages[0].content).toContain("Role definition.");
+    const {monitors,available}=JSON.parse(inputs[0].messages[1].content);
+    expect(monitors).toHaveLength(8);
+    expect(monitors.at(-1)).toEqual({id:"armed-6",product:"BTC",interval:180,brief:"close[1] gte 106"});
+    for(const item of monitors)expect(item.brief).toMatch(/^[\x20-\x7E]{1,60}$/);
+    expect(available).toContain("directory.monitors");
+    expect(client.search).not.toHaveBeenCalled();
+    m.questions.push({id:"study",event:"plan:w",text:"Explain this change",at});
+    await packet.ask(m,w,obs);
+    expect(inputs[1].tools?.map(t=>t.name)).toEqual(expect.arrayContaining(["program","measure","study","cli","delegate","discover"]));
+    expect(inputs[1].messages.slice(0,2)).toEqual(inputs[0].messages);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+it("allows triage only for the scan's own prompt with current, complete market data",async()=>{
+  const work={id:"s",revision:1,event:"scan:frozen",trigger:"scan",task:"Check new facts",question:"auto",
+    original:"prior",state:"running",at:1} as Work;
+  const book={questions:[{id:"auto",event:work.event,text:work.task,view:work.original,at:1}],receipts:[],work:[work]} as unknown as Mandate;
+  const obs={as_of:1820,scope:{interval:900},portfolio:{status:"AVAILABLE",positions:[],orders:[]},instruments:[{
+    product:{id:"BTC",market:"CRYPTO"},data:{
+      bars:[{source:"A",close_at:900,available_at:901,c:100},
+        {source:"A",close_at:1800,available_at:1802,flow_available_at:1805,c:100.1,taker_buy_ratio:0.51}],
+      derivatives:[{source:"A",available_at:902,open_interest:10,funding_rate:0.0002},
+        {source:"A",available_at:1803,open_interest:10.01,funding_rate:0.0002}]}}]} as unknown as Observation;
+  const gate=vi.fn(()=>({skip:true,reason:"no material changes",deltas:{priceMovePct:0.1}}));
+  const hooks={shouldSkipIdleScan:gate};
+  expect(await quietScan(book,work,obs,{})).toBeUndefined();
+  expect(await quietScan(book,work,obs,hooks)).toMatchObject({kind:"idle"});
+  expect(gate).toHaveBeenCalledWith(expect.objectContaining({currentPrice:100.1,priorPrice:100,takerBuyRatio:0.51}));
+  for(const changed of [{trigger:"condition" as const},{question:"owner"},{scanEvents:[{kind:"news"}] as Work["scanEvents"]}])
+    expect(await quietScan(book,{...work,...changed},obs,hooks)).toBeUndefined();
+  expect(await quietScan(book,work,{...obs,portfolio:{...obs.portfolio,positions:[{}]}},hooks)).toBeUndefined();
+  expect(await quietScan(book,work,{...obs,as_of:1804},hooks)).toBeUndefined();
+  expect(await quietScan(book,work,{...obs,discovery:{events:[{kind:"news"}]} as Observation["discovery"]},hooks)).toBeUndefined();
+  expect(await quietScan(book,work,{...obs,portfolio:{...obs.portfolio,status:"STALE"}},hooks)).toBeUndefined();
+  const scout=vi.fn(async()=>({verdict:"quiet" as const,modelTier:"lightweight" as const,summaryEn:"No change.",citedRefs:["0.bars"]}));
+  expect(await quietScan(book,work,obs,{marketScout:scout})).toMatchObject({kind:"scout"});
+  expect(scout).toHaveBeenCalledWith(expect.not.objectContaining({portfolio:expect.anything()}));
+  scout.mockResolvedValueOnce({verdict:"quiet",modelTier:"lightweight",summaryEn:"Unknown",citedRefs:["invented"]});
+  expect(await quietScan(book,work,obs,{marketScout:scout})).toBeUndefined();
+  expect(await quietScan(book,work,obs,{marketScout:async()=>{throw Error("offline");}})).toBeUndefined();
+  book.questions.push({id:"due",event:"outcome:prior",view:"prior",text:"Check against evidence",at:1});
+  expect(await quietScan(book,work,obs,hooks)).toBeUndefined();
+  expect(gate).toHaveBeenCalledOnce();
+});
+
+it("checks replacement and new thresholds together before changing any active monitor",()=>{
+  const condition={kind:"price" as const,product:"BTC",price:100,interval:180,reason:"price level"};
+  const work={id:"w",revision:1,trigger:"condition",state:"running"} as Work;
+  const book={work:[work,{...work,id:"prior",state:"waiting",wake:condition}]} as unknown as Mandate;
+  const obs={scope:{interval:900}} as Observation;
+  const action=parseAction(JSON.stringify({kind:"report",claim:"观察",action:"wait",next:{kind:"scan",reason:"continue"},
+    monitors:[{id:"prior",condition:{...condition,price:101}},{condition:{...condition,price:101.1}}]}));
+  if(action.kind!=="report")throw Error("expected a report");
+  const guard=vi.fn((arg:{existingThresholds:number[]})=>({allowed:!arg.existingThresholds.length,maxActivePerProduct:3,reason:"Too close"}));
+  expect(()=>checkMonitors(book,work,action,obs,{})).not.toThrow();
+  expect(()=>checkMonitors(book,work,action,obs,{evaluateMonitorGuardrail:guard})).toThrow("Too close");
+  expect(guard.mock.calls.map(([arg])=>arg.existingThresholds)).toEqual([[],[101]]);
+  expect(book.work[1].wake?.price).toBe(100);
+});

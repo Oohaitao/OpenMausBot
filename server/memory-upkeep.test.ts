@@ -521,13 +521,16 @@ describe("the upkeep loop", () => {
       version="second";
       return "obsolete";
     }}));
-    const loop=upkeep(undefined,{experiences:{review,flush:async()=>{}} as never,
+    const project=vi.fn(async(_bot:string)=>{});
+    const loop=upkeep(undefined,{experiences:{review,project,flush:async()=>{}} as never,
       reviewIdentity:id=>({botId:id,version,soul:"Retest the original claim."}),personalEngine});
     busy=true;
     await loop.tick();
     expect(review).not.toHaveBeenCalled();
     busy=false;
     await loop.tick();
+    expect(project).toHaveBeenCalledOnce();
+    expect(project).toHaveBeenCalledWith(BOT.id);
     expect(review).toHaveBeenCalledTimes(1);
     expect(personalEngine).toHaveBeenCalledWith(BOT.id,"first");
   });

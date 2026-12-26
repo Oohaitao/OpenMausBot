@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -106,20 +107,24 @@ it("shares verified methods, recalls whole facts under one budget and revokes bo
     const ledger=newLedger(root),m=active(),other=active();other.id="b";other.revisions[0].profile.market!.pool="two";
     ledger.save(m);ledger.save(other);
     const facts:{id:string;text:string;visibility:string;anchor:string}[]=[];
-    const shared={configured:true,writable:true,
+    const shared={configured:true,writable:true,worldIndex:async()=>({items:[],skills:[],budgetUsed:0}),
       rememberAnchored:async(input:{fact:string;entity:string})=>{
         const id=String(facts.length+1);
         facts.push({id,text:input.fact,visibility:"world",anchor:input.entity});return {id,status:"inserted"};
       },
       search:async(_q:string,entity:string)=>({items:facts.filter(f=>f.anchor===entity)}),
       forget:vi.fn(async()=>({state:"committed"}))};
+    const v=m.views[0],entity="alpha-adaptive-account-7";
+    v.snapshot=ledger.artifact({scope:{pool:"one"},portfolio:{accounts:[{id:7}]}});
     const host={tool:vi.fn(async(_owner:number,_name:string,data:{action:string})=>data.action==="remember"?
-      {status:"inserted",id:"private"}:{ids:["private"]})};
+      {status:"inserted",id:"12",entity,requestId:"receipt"}:
+      {ids:["12"],entity,accounts:[7],layers:{"12":"MEDIUM_TERM"},
+        proofs:{"12":{source:m.knowledge[0].source,digest:createHash("sha256").update("Account review").digest("hex")}}})};
     const kb=knowledgeBase(ledger,shared as never,host as unknown as Host);
-    const v=m.views[0];
-    await kb.publish(m,v,"Account review");
+    const privateFact=await kb.publish(m,v,"Account review");
+    expect(privateFact.accountReceipt).toEqual({entity,requestId:"receipt"});
     const proof:MemoryEvidence={domain:"shared",layer:"LONG_TERM",work:"1",window:[1,5],sources:["sample1"],
-      method:"check",market:"CRYPTO",interval:900,boundary:"过期后重测"};
+      method:"check",market:"CRYPTO",interval:900,boundary:"Retest after expiry."};
     const a=await kb.publish(m,v,"Method A",undefined,proof);
     const b=await kb.publish(m,v,"Method B",undefined,{...proof,work:"2",sources:["sample2"],window:[5,10]});
     const copy=(e:Partial<MemoryEvidence>)=>({...b,evidence:{...b.evidence,...e}} as Knowledge);
@@ -140,11 +145,11 @@ it("shares verified methods, recalls whole facts under one budget and revokes bo
     expect(a.children).toContain(d.id);
     expect(a.links?.[d.id]).toBe(d.source);
     expect(d.links?.[a.id]).toBe(a.source);
-    const first=await kb.recall(m,"复盘");
+    const first=await kb.recall(m,"review");
     expect(first.items.map(i=>i.layer)).toEqual(["DISTANT_TERM","LONG_TERM","LONG_TERM","MEDIUM_TERM"]);
     expect(first.items.at(-1)?.text).toBe("Account review");
-    expect((await kb.recall(other,"方法")).items.map(x=>x.text)).not.toContain("Account review");
-    expect((await kb.recall(m,"方法")).items.length).toBe(4);
+    expect((await kb.recall(other,"method")).items.map(x=>x.text)).not.toContain("Account review");
+    expect((await kb.recall(m,"method")).items.length).toBe(4);
     await kb.withdraw(m,a,"撤回");
     expect(shared.forget).toHaveBeenCalledTimes(2);
     expect(kb.visibleRef(m,a.id)).toBe(false);
