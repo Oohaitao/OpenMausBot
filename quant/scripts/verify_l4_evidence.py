@@ -178,6 +178,7 @@ def _usage_entries_conflict(old: dict[str, Any], new: dict[str, Any]) -> bool:
         or old.get("output") != new.get("output")
         or old.get("cachedInput") != new.get("cachedInput")
         or old.get("costUsd") != new.get("costUsd")
+        or old.get("costSource") != new.get("costSource")
         or old.get("usageStatus") != new.get("usageStatus")
         or old_out.get("status") != new_out.get("status")
         or old.get("actualModel") != new.get("actualModel")
@@ -426,6 +427,8 @@ def recompute_window_accounting(
 
     provider_elapsed_ms_total = 0
     unknown_elapsed_requests = 0
+    estimated_cost_usd = 0.0
+    estimated_cost_requests = 0
     known_cost_usd = 0.0
     known_cost_requests = 0
     unknown_cost_requests = 0
@@ -637,7 +640,12 @@ def recompute_window_accounting(
             pw_entry["requests"] += 1
             pw_entry["tokens"] += tok
             cost_usd = sample.get("costUsd") if sample else None
-            has_cost = _is_finite_num(cost_usd) and cost_usd >= 0
+            source = sample.get("costSource") if sample else None
+            valid_amount = _is_finite_num(cost_usd) and cost_usd >= 0
+            if valid_amount and source == "estimated":
+                estimated_cost_usd += cost_usd
+                estimated_cost_requests += 1
+            has_cost = valid_amount and source == "reported"
             if has_cost:
                 known_cost_usd += cost_usd
                 known_cost_requests += 1
@@ -934,6 +942,8 @@ def recompute_window_accounting(
             "manual_resumes": manual_resumes,
             "known_usd": round(known_cost_usd, 6) if known_cost_requests > 0 else None,
             "known_cost_requests": known_cost_requests,
+            "estimated_usd": round(estimated_cost_usd, 6) if estimated_cost_requests else None,
+            "estimated_cost_requests": estimated_cost_requests,
             "unknown_cost_requests": unknown_cost_requests,
         },
         "tool_bytes_constancy": tool_bytes_constancy,

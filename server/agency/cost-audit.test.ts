@@ -43,11 +43,19 @@ it("keeps a paired loss separate from the quality, evidence and cost gates",()=>
   expect(pairedLoss(old,candidate("same",20))).toBeUndefined();
 });
 
+it("does not promote a list price to reported cost or merge it with a provider receipt",()=>{
+  const sample={at:12,input:100,output:10,costUsd:0.04,costSource:"estimated" as const,investment:{receipt:"meter"}};
+  expect(indexUsage([sample,{...sample,costSource:"reported"}]).conflicts).toBe(1);
+});
+
 const db=process.env.OMB_L4_AUDIT_DB;
 const from=Date.parse("2026-12-26T15:39:26Z"),until=Date.parse("2026-12-26T17:49:08Z");
 it.runIf(db)("counts all calls exactly once including the blocked origin and overlapping investigation",()=>{
   const source=auditSource(db!);
   const audit=costAudit(source,from,until);
+  const usage=source.usage(from,until).map(row=>({...row,costSource:"estimated" as const,costUsd:0.125}));
+  const spend=requestSpend(joinedRequests(source.mandate,from,until,indexUsage(usage)).rows);
+  expect(spend).toMatchObject({estimatedUsd:1.875,estimatedRequests:15,reportedUsd:null,unknownCost:15,costUsd:null});
   expect(audit.checked).toBe(86);
   expect(audit.chain).toMatchObject({
     all:{requests:15,input:207428,output:7293,tokens:214721,unknownUsage:0,measuredMs:209118,
