@@ -17,7 +17,7 @@ export type DrillExperience = {method:Projection; run:ManualDrill; expiresAt:num
 const frozenTools=researchTools.map(t=>{
   if(t.name==="study")return {...t,description:"Check a hypothesis on frozen bars. Chronological 70/30 split. Omit source. Diagnostic only. Missing costs or funding preclude net profit claims."};
   if(t.name==="fields")return {...t,description:t.description+
-    " Here omit source. UTC seconds, at most 18 columns and 64 rows. Use offset for older pages."};
+    " Omit source. UTC seconds. Up to 18 columns and 64 rows. For the latest N rows use limit N alone. Offset for earlier pages. A contiguous page with one numeric bar field can include orderStats. Rank 1 is highest. Latest counts exclude itself."};
   if(t.name==="evidence")return {...t,description:"Up to 24 latest visible bars at this interval. Use exact product IDs. Only include bars."};
   return t;
 });

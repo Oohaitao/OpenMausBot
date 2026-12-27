@@ -6,7 +6,7 @@ import type { Host } from "./host.ts";
 import { current, id, type Ledger } from "./ledger.ts";
 import { modelAction, type Job, type Judgment } from "./reasoning.ts";
 import {boundReview,checkDrillAssessment} from "./review-evidence.ts";
-import { triggerNews } from "./packet.ts";
+import { compactFields, triggerNews } from "./packet.ts";
 import { proofHash } from "./independence.ts";
 import {parseReflection,reflectionGuide,skippedReflection,withinReflectionBudget} from "./drill-reflection.ts";
 import { drillResearch, type DrillExperience } from "./drill-research.ts";
@@ -191,7 +191,17 @@ export async function runDrill(ctx:Context):Promise<Result>{
       if(child.status==="AVAILABLE" && ["fields","evidence","skill","study"].includes(job.kind))
         child.publicResult=ledger.artifact(response);
       refs.add(ref);
-      const content=JSON.stringify(response);
+      let content=JSON.stringify(response);
+      if(child.publicResult && (job.kind==="fields" || job.kind==="skill") && data.group==="bars"){
+        const view=compactFields(response);
+        if(bytes(view)<=14_000){
+          content=JSON.stringify(view);
+          child.fieldsView={bytes:bytes(view),originalBytes:bytes(response),
+            orderHash:view.orderStats?proofHash(view.orderStats):undefined,
+            queryScope:job.kind==="skill"?"rolling":job.start!=null || job.end!=null || job.availableAfter!=null?
+              "bounded":job.offset || job.name || job.provider || job.venue?"filtered":"rolling"};
+        }
+      }
       messages.push(calls.length?{role:"tool",tool_call_id:calls[index].id,content}:{role:"user",content});
       ledger.save(m);
     }

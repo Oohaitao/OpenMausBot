@@ -1,3 +1,4 @@
+import {fieldOrder} from "./field-order.ts";
 import {soulSystemPrompt} from "../bot-folder.ts";
 import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, Receipt, ResearchTopic, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
@@ -298,7 +299,9 @@ export function compactFields(raw:Fields):Fields{
   const constants=Object.fromEntries(fixed.map(k=>[k,rows[0][k]]));
   const columns=keys.filter(k=>!Object.hasOwn(constants,k));
   const packed={constants,columns,values:rows.map(row=>columns.map(k=>row[k]))};
-  return JSON.stringify(packed).length<JSON.stringify(rows).length?{...raw,rows:packed}:raw;
+  const view=JSON.stringify(packed).length<JSON.stringify(rows).length?{...raw,rows:packed}:raw;
+  const orderStats=fieldOrder(raw);
+  return orderStats?{...view,orderStats}:view;
 }
 
 export function digestResult(value:Fields,maxChars=16_000):Fields {

@@ -16,6 +16,11 @@ from scripts import verify_l4_evidence as vle
 
 class TestFrozenReview(unittest.TestCase):
 
+    def test_ranked_window_excludes_self_and_breaks_no_ties(self):
+        self.assertEqual(vle.order_counts([11, 8, 8, 1], 8), (1, 1, 1))
+        self.assertEqual(vle.order_counts([11, 8, 8, 1], 11), (3, 0, 0))
+        self.assertEqual(vle.order_counts([11, 8, 8, 1], 1), (0, 0, 3))
+
     def test_no_retroactive_lookup_freeze_and_no_post_answer_tools(self):
         self.assertTrue(vle.valid_reflection("retained", True, 10, 30, 40, [("model", 11, 29)], 3))
         self.assertTrue(vle.valid_reflection("skipped", True, 10, None, 40, [("model", 11, 29)], 3))
