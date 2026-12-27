@@ -357,6 +357,13 @@ it("keeps each report on a shared monitor and shows only requested factors visib
   watch("v2","复核主动成交",2702000);
   expect(m.work).toHaveLength(2);
   expect(m.work[1]).toMatchObject({original:"v1",linkedViews:["v2"],question:"q"});
+  m.work.push({...w,id:"second",state:"done",researchQuestion:{text:"Does volume predict range?",source:"report",ref:"v2"}});
+  m.views.push({work:"second",id:"v2",revision:3,at:2702000,next:{kind:"bar",reason:"Review range"}} as never);
+  expect(workContext(m,m.work[1],obs).triggeredBy?.linked).toMatchObject([
+    {decision:"v2",question:"Does volume predict range?",commitment:"Review range"}]);
+  m.views.at(-1)!.withdrawn=2703000;
+  expect(workContext(m,m.work[1],obs).triggeredBy?.linked).toBeUndefined();
+  m.work.pop();
   watch("v3","不同价格",2703000,45100);
   watch("v4","旧窗口未补齐",3601000);
   expect(m.work).toHaveLength(4);

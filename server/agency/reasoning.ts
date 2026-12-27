@@ -164,7 +164,7 @@ export const researchTools = methods.map(schema=>{
     intelligence:"Search feeds locally. Set official for Fed, BLS or ECB originals. Keep query, official and source for paging.",
     study:"Run a reproducible holdout study. source can be an evidence ref.",
     fields:"Frozen columns. Omit source for this snapshot or pick a listed source. Inclusive times, availableAfter for increments. Use name for factor or signal. Latest 20 by default. Bars: close_at,available_at,o,h,l,c,v,q,taker_buy_ratio. News: t,available_at,title,source_domain,source_url.",
-    program:"Run Python with qtmath. Use code or fromMethod with an original ref opened via read. Read dataset.instruments[i].data.bars via dict keys. Return result as JSON object. Declare saveAs.inputs, e.g. bars.c. Set product for single.",
+    program:"Run Python with qtmath. Use code or fromMethod with an original ref opened via read. Use Python dict keys: dataset['instruments'][i]['data']['bars']. Return result as JSON object. Declare saveAs.inputs, e.g. bars.c. Set product for single.",
     delegate:"Assign a listed agent a specific question. Require original sources. Only pass refs in shown or already read. Never copy the available directory.",
     cli:"Use a research CLI for public sources, code or skill repair. Specify deliverables.",
     remember_method:"After success, save a candidate from a visible result ref. Give the reusable method, scope and counterexample. Programs retain their original code. Other methods are guidance.",
@@ -396,6 +396,18 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
     if(!focusId)return true;
     return prior.subjects?.length?prior.subjects.some(t=>t.id===focusId):!source.topic || source.topic===focusId;
   }):[];
+  const linked=w.wake && !w.once && !w.revisit && !w.scenario && obs &&
+    ((w.replyTo??p.delivery)?.chat??1)>0 ? (w.linkedViews??[]).flatMap(id=>{
+      const report=m.views.find(v=>v.id===id && v.revision===w.revision && v.at<=obs.as_of*1000+999 &&
+        !v.withdrawn && !v.scenario && !v.corrections?.some(c=>c.effect!=="same"));
+      const source=report && m.work.find(a=>a.id===report.work && a.state==="done" && !a.once && !a.revisit && !a.scenario &&
+        a.context?.pool===obs.scope.pool && ((a.replyTo??p.delivery)?.chat??1)>0);
+      if(!report || !source)return [];
+      const question=eligible.find(q=>q.view===id);
+      if(question)focus.add(question.id);
+      return [{decision:id,review:question?.id,question:englishCue(source.researchQuestion?.text,180),
+        commitment:englishCue(report.next.reason,140)||report.next.kind}];
+    }):[];
   const due=eligible.find(q=>q.id===w.question) ??
     (topic && eligible.findLast(q=>m.views.find(v=>v.id===q.view)?.subjects?.some(s=>
       s.id===topic.id && s.version===(w.topicVersion??topic.version)))) ?? eligible.at(-1);
@@ -438,7 +450,7 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
     focus:topic?.id, topicCandidates:candidates.length>1?candidates.map(t=>t.id):undefined,question:w.question,
     alsoTriggered:w.alsoTriggered?.map(t=>({...t,reason:englishCue(t.reason,60)||"Concurrent trigger",
       condition:t.condition && {...t.condition,reason:monitorCue(t.condition)}})),targetMarkets:w.targetMarkets,
-    triggeredBy:w.wake && {condition:{...w.wake,reason:monitorCue(w.wake)},topicVersion:w.topicVersion,currentVersion:topic?.version,
+    triggeredBy:w.wake && {linked:linked.length?linked:undefined,condition:{...w.wake,reason:monitorCue(w.wake)},topicVersion:w.topicVersion,currentVersion:topic?.version,
       scope:w.wake.kind==="price"?"price_only":w.wake.kind==="condition"?"listed_rules_only":w.wake.kind,
       units:w.hit?.units,
       interval:w.wakeScope?.interval,cause:w.wakeCause,

@@ -19,6 +19,7 @@ it("keeps the full standing guidance under 4.5 KB and all tool schemas English",
   expect(Buffer.byteLength(guide)).toBeLessThanOrEqual(4500);
   expect(guide+lifeGuide+JSON.stringify(researchTools)).toMatch(/^[\x20-\x7E\n]+$/);
   expect(guide).toContain("Simplified Chinese");
+  expect(researchTools.find(tool=>tool.name==="program")?.description).toContain("dataset['instruments'][i]['data']['bars']");
   expect(guide).not.toMatch(/deliver|wake\.window/);
   expect(lifeGuide).toContain('"action":"deliver"');
   expect(investmentGuide).not.toMatch(/"action":"wait"|unlock research/);
