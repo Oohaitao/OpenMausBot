@@ -437,6 +437,7 @@ export type DrillReceipt = {
   id:string; at:number; endedAt?:number; kind:"model"|"read"|"plan"|"report"|"correction"|"context";
   name:string; status:string; input?:string; result?:string; parent?:string; toolsHash?:string;
   ref?:string; publicResult?:string; citations?:{ref:string;use:string}[];
+  fieldsView?:{bytes:number;originalBytes:number;orderHash?:string;queryScope:"bounded"|"rolling"|"filtered"};
   reflection?:"skipped"|"invalid"|"failed"|"retained"|"budget";
   projection?:{at?:number;version:string;signature:string;source:string;ref:string;start:number;end:number;count:number;queryHash:string};
   lookup?:{mode:"search"|"read"|"applied"|"repeated";version:string};

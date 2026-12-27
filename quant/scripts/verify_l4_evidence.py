@@ -325,6 +325,34 @@ def checked_returns(rows, horizon, method, width, end, stats, ranges=None):
             and math.isclose(stats["raw_mean"], math.fsum(returns)/len(returns), abs_tol=1e-14))
 
 
+def order_counts(values, target):
+    return (sum(v < target for v in values), sum(v == target for v in values)-1, sum(v > target for v in values))
+
+
+def matches_order_hash(result, original, expected):
+    keys = [k for k in result["fields"] if k in
+            ("o", "h", "l", "c", "v", "q", "taker_buy_ratio", "taker_buy_volume", "taker_sell_volume")]
+    if len(keys) != 1 or result.get("group") != "bars" or result.get("aggregate") != "rows":
+        return False
+    column = keys[0]
+    rows = sorted(result["rows"], key=lambda b: b["close_at"], reverse=True)
+    closes = [b["close_at"] for b in rows]
+    if not 2 <= len(rows) <= 64 or not study_window(closes, original["scope"]["interval"]):
+        return False
+    item = next(i for i in original["instruments"] if i["product"]["id"] == result["product"]["id"])
+    source = {b["close_at"]: b for b in item["data"]["bars"]}
+    if any(b[column] != source[b["close_at"]][column] or b["source"] != rows[0]["source"] or
+           b["quote_unit"] != rows[0]["quote_unit"] or b["source"] != source[b["close_at"]]["source"]
+           for b in rows):
+        return False
+    values = [r[column] for r in rows]
+    less, ties, greater = order_counts(values, values[0])
+    by_close = [[r["close_at"], 1+sum(v > r[column] for v in values)] for r in rows]
+    stats = dict(column=column, scope="returned rows", columns=["close_at", "rankDescending"], byClose=by_close,
+                 latest=dict(close_at=closes[0], denominator=len(rows)-1, less=less, equalOthers=ties, greater=greater))
+    return _proof_hash(stats) == expected
+
+
 def valid_reflection(state, enabled, reported, frozen, ended, tail, calls):
     if not enabled or state not in ("skipped", "invalid", "failed", "retained", "budget") or not 1 <= calls <= 6:
         return False
@@ -499,7 +527,7 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
     """Check content digests, actual time boundaries, parent links and referenced reads independently."""
     summary = dict(completed=0, stopped=0, withdrawn=0, verified_reads=0, issues=0,
                    missing_windows=0, volume_windows=[], review_windows=[], checked_studies=0,
-                   projections=0, reflections={}, lookups=dict(search=0, read=0, applied=0, repeated=0))
+                   projections=0, checked_ranks=0, reflections={}, lookups=dict(search=0, read=0, applied=0, repeated=0))
     groups = {d["runId"]: d for d in mandate.get("drills", [])}
     for run in mandate.get("drills", []):
         if not start <= (run.get("endedAt") or run.get("createdAt", 0)) < end:
@@ -604,6 +632,16 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
                     or result.get("available_at", 0) > cutoff):
                 summary["issues"] += 1
                 continue
+            order_hash = (r.get("fieldsView") or {}).get("orderHash")
+            if order_hash:
+                try:
+                    aligned = matches_order_hash(result, original, order_hash)
+                except (KeyError, IndexError, TypeError, ValueError, StopIteration):
+                    aligned = False
+                if aligned:
+                    summary["checked_ranks"] += 1
+                else:
+                    summary["issues"] += 1
             if r["name"] == "study":
                 try:
                     verified = check_drill_study(result, original, cutoff)

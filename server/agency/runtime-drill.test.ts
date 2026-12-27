@@ -241,3 +241,30 @@ it.runIf(db)("shows only the visible history size, never the original size at an
   expect(JSON.stringify(early)).not.toContain("1798355700");
   expect(early).not.toHaveProperty("portfolio");
 });
+
+it.runIf(db)("computes strict counts and tied ranks on the actual returned page, never on the catalog size",async()=>{
+  const {fieldOrder}=await import("./field-order.ts");
+  const {compactFields}=await import("./packet.ts");
+  const s=source(),get=(prefix:string)=>{
+    const read=s.mandate.drills!.flatMap(r=>r.receipts).find(t=>t.publicResult?.startsWith(prefix))!;
+    return s.original<{rows:Record<string,unknown>[];as_of:number;interval:number;fields:string[]}>(read.publicResult!);
+  };
+  const example=get("17d2d948bc"),forty=get("7d5b625860");
+  const observed=fieldOrder(example)!;
+  expect(observed.latest).toMatchObject({less:26,equalOthers:0,greater:5,denominator:31});
+  expect(observed.column).toBe("v");
+  const result=fieldOrder(forty)!;
+  expect(result.byClose.slice(0,3).map(r=>r[1])).toEqual([9,26,30]);
+  expect(result.byClose).toHaveLength(40);
+  expect(fieldOrder({...forty,rows:forty.rows.toReversed()})).toEqual(result);
+  const packed=compactFields(forty);
+  expect(packed.orderStats).toEqual(result);
+  expect(JSON.stringify(packed).length).toBeLessThan(JSON.stringify(forty).length);
+  const tied=example.rows.map(r=>({...r,v:2}));
+  expect(fieldOrder({...example,rows:tied})!.latest).toMatchObject({less:0,equalOthers:31,greater:0});
+  for(const changes of [{as_of:1},{interval:180},{fields:["v","c"]},{group:"news"},{status:"INCOMPLETE"},
+    {rows:example.rows.filter((_,i)=>i!==3)},{rows:[...example.rows,example.rows[1]]},
+    {rows:example.rows.map((r,i)=>i===1?{...r,source:"another"}:r)},
+    {rows:example.rows.map((r,i)=>i===1?{...r,v:NaN}:r)}])
+    expect(fieldOrder({...example,...changes})).toBeUndefined();
+});
