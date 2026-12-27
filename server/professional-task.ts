@@ -205,6 +205,8 @@ export interface ProfessionalInferenceInput {
 }
 
 export interface ProfessionalInferenceResult {
+  /** Provider-reported charge in USD for this request. */
+  costUsd?: number;
   retryAt?:number;
   requestId?: string;
   toolCalls?: { id: string; name: string; arguments: string }[];

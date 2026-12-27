@@ -4,6 +4,7 @@ import type { ModelSelection } from "../../shared/wire.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 
 export type Attribution = {
+  drill?:import("../../shared/agency.ts").DrillAttribution;
   mandate?:string; work?:string; question?:string; event:string; trigger:string; receipt:string; thread?:string;
   parent?:string; source?:"api"|"cli";
   sections?:Record<string,number>;

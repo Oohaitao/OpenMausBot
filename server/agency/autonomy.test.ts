@@ -681,3 +681,18 @@ it("merges only compatible frozen column reads, preserving metadata and individu
   expect(projectFields({...raw,missing:{c:0,v:1}},obs,job)).toBeUndefined();
   expect(projectFields({...raw,snapshot:"future"},obs,job)).toBeUndefined();
 });
+
+it("freezes the read capability per exercise without changing normal research or execution tools",async()=>{
+  const {drillTools,drillCanRead}=await import("./drill-session.ts");
+  const {researchTools}=await import("./reasoning.ts");
+  const original=JSON.stringify(researchTools);
+  const a=drillTools("hide_fields"),b=drillTools("observe");
+  expect(a.some(t=>t.name==="fields")).toBe(false);
+  expect(b.some(t=>t.name==="fields")).toBe(true);
+  expect(drillCanRead(a,"fields")).toBe(false);
+  for(const tool of ["program","delegate","execute","propose","notify","cli","live","repair","nautilus_sim"]){
+    expect(drillCanRead(b,tool)).toBe(false);
+  }
+  expect(JSON.stringify(researchTools)).toBe(original);
+  expect(drillTools("hide_fields")).toEqual(a);
+});

@@ -178,6 +178,7 @@ def _usage_entries_conflict(old: dict[str, Any], new: dict[str, Any]) -> bool:
         or old.get("output") != new.get("output")
         or old.get("cachedInput") != new.get("cachedInput")
         or old.get("costUsd") != new.get("costUsd")
+        or old.get("costSource") != new.get("costSource")
         or old.get("usageStatus") != new.get("usageStatus")
         or old_out.get("status") != new_out.get("status")
         or old.get("actualModel") != new.get("actualModel")
@@ -246,7 +247,75 @@ def _normalize_usage_index(
     return normalized
 
 
-def load_usage_jsonl(paths: Iterable[str | Path]) -> tuple[dict[str, list[dict[str, Any]]], dict[str, int]]:
+def drill_spend(mid, runs, rows, start, end, natural_ids=()):
+    """Reconcile manual usage by host receipt, keeping both failed turns and unbound spend."""
+    total = dict.fromkeys(("requests", "input", "output", "cachedInput", "failed", "unknownUsage",
+                           "unknownCost", "reportedMicros", "estimatedMicros", "duplicates", "conflicts",
+                           "unattributedTokens", "unmatched"), 0)
+    expected, charged, outside = {}, {}, set()
+    natural = set(natural_ids)
+    for run in runs:
+        for r in run.get("receipts", []):
+            if r.get("kind") != "model":
+                continue
+            rid = r["id"]
+            if rid in natural or rid in expected:
+                total["conflicts"] += 1
+            expected[rid] = (run, r)
+
+    for row in rows:
+        d = row.get("drill") or {}
+        if d.get("mandate") != mid and (row.get("investment") or {}).get("mandate") != mid:
+            continue
+        rid, at = d.get("receipt"), _usage_sample_end_ms(row)
+        if at is not None and not start <= at < end:
+            outside.add(rid)
+            continue
+        run, receipt = expected.get(rid, ({}, {}))
+        counts = [row.get("input"), row.get("output"), row.get("cachedInput") or 0]
+        valid = all(type(n) is int and 0 <= n <= 2**53 - 1 for n in counts)
+        if (not rid or row.get("investment") is not None or row.get("turnId") != rid
+                or d.get("origin") != "manual_drill" or not valid or counts[2] > counts[0]
+                or any(run.get(key) != d.get(key) for key in ("mandate", "rootWork", "runId", "revision", "origin"))
+                or at is None or not receipt.get("endedAt") or not receipt["at"] <= at <= receipt["endedAt"]):
+            total["conflicts"] += 1
+            if valid:
+                total["unattributedTokens"] += sum(counts[:2])
+            continue
+        if rid in charged:
+            if charged[rid] == row:
+                total["duplicates"] += 1
+            else:
+                total["conflicts"] += 1
+                total["unattributedTokens"] += sum(counts[:2])
+            continue
+        charged[rid] = row
+        success = (row.get("outcome") or {}).get("status") == "ok"
+        usage = receipt.get("usage") or {}
+        if ((receipt.get("status") == "received") != success or
+                [(usage.get(k) or 0) for k in ("input", "output", "cachedInput")] != counts):
+            total["conflicts"] += 1
+        total["requests"] += 1
+        total["failed"] += int(not success)
+        total["unknownUsage"] += int(not usage or row.get("usageStatus") != "complete")
+        for key, value in zip(("input", "output", "cachedInput"), counts):
+            total[key] += value
+        amount = row.get("costUsd")
+        micros = (math.floor(amount * 1_000_000 + 0.5) if type(amount) in (int, float)
+                  and math.isfinite(amount) and amount >= 0 else None)
+        if micros is not None and row.get("costSource") == "reported":
+            total["reportedMicros"] += micros
+        else:
+            total["unknownCost"] += 1
+            if micros is not None and row.get("costSource") == "estimated":
+                total["estimatedMicros"] += micros
+    total["unmatched"] = sum(1 for rid, (_, r) in expected.items()
+                             if start <= (r.get("endedAt") or r["at"]) < end
+                             and rid not in charged and rid not in outside)
+    return total
+
+
+def load_usage_jsonl(paths: Iterable[str | Path], *, manual: list | None = None) -> tuple[dict[str, list[dict[str, Any]]], dict[str, int]]:
     """Load raw usage JSONL files and index entries by investment.receipt without overwriting."""
     raw_items: list[dict[str, Any]] = []
     file_stats = {"files": 0, "lines": 0, "malformed": 0}
@@ -268,6 +337,12 @@ def load_usage_jsonl(paths: Iterable[str | Path]) -> tuple[dict[str, list[dict[s
                     continue
                 if not isinstance(item, dict):
                     file_stats["malformed"] += 1
+                    continue
+                if "drill" in item:
+                    if not isinstance(item.get("drill"), dict):
+                        file_stats["malformed"] += 1
+                    elif manual is not None:
+                        manual.append(item)
                     continue
                 raw_items.append(item)
     by_receipt, idx_stats = index_usage_samples(raw_items)
@@ -426,6 +501,8 @@ def recompute_window_accounting(
 
     provider_elapsed_ms_total = 0
     unknown_elapsed_requests = 0
+    estimated_cost_usd = 0.0
+    estimated_cost_requests = 0
     known_cost_usd = 0.0
     known_cost_requests = 0
     unknown_cost_requests = 0
@@ -637,7 +714,12 @@ def recompute_window_accounting(
             pw_entry["requests"] += 1
             pw_entry["tokens"] += tok
             cost_usd = sample.get("costUsd") if sample else None
-            has_cost = _is_finite_num(cost_usd) and cost_usd >= 0
+            source = sample.get("costSource") if sample else None
+            valid_amount = _is_finite_num(cost_usd) and cost_usd >= 0
+            if valid_amount and source == "estimated":
+                estimated_cost_usd += cost_usd
+                estimated_cost_requests += 1
+            has_cost = valid_amount and source == "reported"
             if has_cost:
                 known_cost_usd += cost_usd
                 known_cost_requests += 1
@@ -934,6 +1016,8 @@ def recompute_window_accounting(
             "manual_resumes": manual_resumes,
             "known_usd": round(known_cost_usd, 6) if known_cost_requests > 0 else None,
             "known_cost_requests": known_cost_requests,
+            "estimated_usd": round(estimated_cost_usd, 6) if estimated_cost_requests else None,
+            "estimated_cost_requests": estimated_cost_requests,
             "unknown_cost_requests": unknown_cost_requests,
         },
         "tool_bytes_constancy": tool_bytes_constancy,
@@ -4174,7 +4258,10 @@ def verify_l4_evidence(
     inv_cutoff = _parse_iso_ms(baseline_until_utc) if baseline_until_utc else until_ms
 
     mandate = load_mandate_readonly(mandate_db)
-    usage_map, usage_stats = load_usage_jsonl(usage_jsonl)
+    manual_rows: list[dict[str, Any]] = []
+    usage_map, usage_stats = load_usage_jsonl(usage_jsonl, manual=manual_rows)
+    drills = drill_spend(mandate["id"], mandate.get("drills") or [], manual_rows, from_ms, until_ms,
+                         (r["id"] for r in mandate["receipts"]))
     costs: dict[str, dict[str, Any]] = {}
     accounting = recompute_window_accounting(mandate, usage_map, from_ms, until_ms, require_usage=True, trial_costs=costs)
     recurrence_window = recompute_error_recurrence(mandate, from_ms, until_ms)
@@ -4184,7 +4271,8 @@ def verify_l4_evidence(
 
     frozen_audit = verify_frozen_methods_from_ledger(mandate, objects_dir, until_ms=until_ms, from_ms=from_ms)
     sources_complete = (
-        not usage_stats["usage_conflicts"] and not usage_stats["malformed"]
+        not drills["unmatched"] and not drills["conflicts"]
+        and not usage_stats["usage_conflicts"] and not usage_stats["malformed"]
         and all(accounting["counts"][k] == 0 for k in ("invalid_usage_links", "unmatched_usage", "orphan_usage_in_window",
                                                        "incomplete_requests", "ambiguous_usage_links", "unknown_usage"))
         and all(integrity[k] == 0 for k in ("digest_mismatched", "digest_missing", "non_json_objects", "pit_violation_count"))
@@ -4241,6 +4329,7 @@ def verify_l4_evidence(
             "cursors": mandate["_head"]["cursors"],
         },
         "usage_source": usage_stats,
+        "drills": drills,
         "accounting": accounting,
         "error_recurrence": {"window": recurrence_window, "all_history": recurrence_all},
         "historical_inventory": inventory,

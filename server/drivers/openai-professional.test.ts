@@ -26,6 +26,16 @@ describe("direct professional inference", () => {
     expect(payload[input.outputTokenParameter]).toBe(input.outputReserveTokens);
     expect(payload.messages.at(-1)).toEqual(input.messages[0]);
   });
+  it.each([
+    [{cost_usd:0.012},0.012], [{cost:0.04,currency:"USD"},0.04], [{cost_usd:0},0],
+    [{cost:-1,currency:"USD"},undefined], [{cost:0.04},undefined],
+    [{cost_usd:"0.1"},undefined], [{cost_usd:0.4,currency:"EUR"},undefined],
+    [{cost_usd:0.1,cost:2,currency:"USD"},undefined],
+  ])("records only explicit unambiguous provider USD amounts %o",async (amount,expected)=>{
+    vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...reply,usage:{...reply.usage,...amount}})));
+    const out=await openAIProfessionalInference("https://fixture.invalid/v1","fixture",5000)(input);
+    expect(out.costUsd).toBe(expected);
+  });
   it("uses the provider's existing reasoning mapping and refuses unsupported selections", async () => {
     const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json(reply));
     vi.stubGlobal("fetch", fetcher);

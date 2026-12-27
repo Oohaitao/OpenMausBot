@@ -132,8 +132,9 @@ export function investmentRuntime(deps:Runtime) {
       const usage=result.usage;
       deps.bookUsage({botId:agent,botName:bot.name,identityVersion,identityScope:"mandate",actualModel:result.actualModel,threadId:work?.thread??bot.threadId,instanceId:selection.instanceId,
         driverKind:instance.driverKind,model:result.actualModel ?? selection.model,input:usage?.input??0,output:usage?.output??0,
-        cachedInput:usage?.cachedInput,reasoning:usage?.reasoning,costUsd:null,usageStatus:usage?"complete":"unavailable",
-        turnId:work?.receipt,investment:work && {...work,source:"api"},startedAt:new Date(start).toISOString(),endedAt:new Date().toISOString(),
+        cachedInput:usage?.cachedInput,reasoning:usage?.reasoning,costUsd:result.costUsd??null,usageStatus:usage?"complete":"unavailable",
+        turnId:work?.receipt,...(work?.drill?{drill:work.drill}:{investment:work && {...work,source:"api" as const}}),
+        startedAt:new Date(start).toISOString(),endedAt:new Date().toISOString(),
         outcome:result.error?{status:"error",reason:result.error}:{status:"ok"},
         ...(metrics?{promptBytes:{stable:(metrics.guide??0)+(metrics.tools??0),volatile:(metrics.mandate??0)+(metrics.facts??0)+(metrics.results??0),recall:metrics.recall,quantToolResponses:metrics.results,sections:metrics}}:{}),
         trigger:work?.trigger==="owner" || work?.trigger==="ask" || work?.trigger==="intake"?{kind:"owner"}:

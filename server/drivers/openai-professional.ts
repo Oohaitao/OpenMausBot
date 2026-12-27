@@ -17,6 +17,13 @@ export function professionalFailure(error:unknown) {
   return "professional_provider_unknown";
 }
 
+function reportedUsd(usage?: { cost_usd?: unknown; cost?: unknown; currency?: unknown }) {
+  if (!usage || (usage.currency !== undefined && usage.currency !== "USD")) return;
+  const usd = usage.cost_usd === undefined && usage.currency === "USD" ? usage.cost : usage.cost_usd;
+  if (usage.cost !== undefined && usage.currency === "USD" && usage.cost !== usd) return;
+  if (typeof usd === "number" && Number.isFinite(usd) && usd >= 0) return usd;
+}
+
 function retryAt(value:string|null){
   if(!value)return;
   const time=/^\d+$/.test(value)?Date.now()+Number(value)*1000:Date.parse(value);
@@ -69,12 +76,14 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
     const body = payload as {
       id?: string;
       model?: unknown;
-      usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; completion_tokens_details?:{reasoning_tokens?:unknown}; prompt_tokens_details?: { cached_tokens?: unknown } };
+      usage?: { cost_usd?: unknown; cost?: unknown; currency?: unknown; prompt_tokens?: unknown; completion_tokens?: unknown; completion_tokens_details?:{reasoning_tokens?:unknown}; prompt_tokens_details?: { cached_tokens?: unknown } };
       choices?: Array<{ finish_reason?: unknown; message?: { content?: unknown; tool_calls?: { id?:string; type?:string; function?:{ name?:string; arguments?:string } }[]; function_call?: unknown } }>;
     };
     const usage = body?.usage;
     const choice = body?.choices?.[0];
+    const costUsd = reportedUsd(usage);
     const result: ProfessionalInferenceResult = {
+      ...(costUsd !== undefined ? { costUsd } : {}),
       requestId: response.headers.get("x-request-id") ?? body.id,
       text: typeof choice?.message?.content === "string" ? choice.message.content : "",
       actualModel: typeof body?.model === "string" && body.model.trim() ? body.model : undefined,

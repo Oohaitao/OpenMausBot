@@ -27,6 +27,7 @@ export interface UsageRow {
   identityScope?:"private"|"task"|"room"|"professional"|"mandate"|"review";
   actualModel?:string;
   investment?: import("./agency/host.ts").Attribution;
+  drill?: import("../shared/agency.ts").DrillAttribution;
   at: string;
   botId: string;
   botName: string;

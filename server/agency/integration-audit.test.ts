@@ -170,3 +170,15 @@ it("accepts one proof for each method and cost pair, rejecting swapped or missin
   candidates[1].task_b.view_id="alien";
   expect(pairedProofs(input)).toBeUndefined();
 });
+
+it("keeps manual and natural inferences disjoint including children and failed requests",async()=>{
+  const {usageOrigin}=await import("./drill-accounting.ts");
+  const id=crypto.randomUUID(),receipt=crypto.randomUUID(),runId=crypto.randomUUID(),rootWork=crypto.randomUUID();
+  const natural={investment:{mandate:id,work:rootWork,receipt}};
+  const exercise={drill:{origin:"manual_drill" as const,mandate:id,runId,rootWork,receipt,revision:3},turnId:receipt};
+  expect(usageOrigin(id,natural)).toBe("natural");
+  expect(usageOrigin(id,exercise)).toBe("manual");
+  expect(usageOrigin(id,{...exercise,...natural})).toBe("conflict");
+  expect(usageOrigin(id,{...exercise,turnId:runId})).toBe("conflict");
+  expect(usageOrigin(runId,exercise)).toBe("other");
+});

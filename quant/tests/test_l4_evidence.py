@@ -223,6 +223,30 @@ def _make_c05_bundle(
 
 
 class TestVerifyL4Evidence(unittest.TestCase):
+    def test_manual_receipts_are_separate_and_unknown_costs_are_not_zero(self):
+        t = vle._parse_iso_ms("2026-12-01T00:00:00Z")
+        record = dict(id="read", at=t - 500, endedAt=t + 1, kind="model",
+                      status="failed", usage=dict(input=12, output=4, cachedInput=5))
+        d = dict(origin="manual_drill", mandate="owned", rootWork="a", runId="x", revision=3)
+        row = dict(drill=dict(d, receipt="read"), turnId="read", input=12, output=4,
+                   cachedInput=5, outcome=dict(status="error"), usageStatus="complete",
+                   endedAt="2026-12-01T00:00:00Z", costUsd=0.25, costSource="estimated")
+        runs = [dict(d, receipts=[record])]
+        totals = vle.drill_spend("owned", runs, [row, dict(row)], t, t + 200)
+        self.assertEqual(totals["requests"], 1)
+        self.assertEqual(totals["duplicates"], 1)
+        self.assertEqual(totals["unknownCost"], 1)
+        self.assertEqual(totals["reportedMicros"], 0)
+        self.assertEqual(totals["estimatedMicros"], 250000)
+        self.assertEqual(totals["failed"], 1)
+        self.assertEqual(totals["conflicts"], 0)
+        self.assertEqual(vle.drill_spend("owned", runs, [row], t - 1000, t)["requests"], 0)
+        self.assertEqual(vle.drill_spend("owned", runs, [], t, t + 200)["unmatched"], 1)
+        for conflict in [dict(row, investment=dict(mandate="owned", receipt="read")),
+                         dict(row, drill=dict(row["drill"], rootWork="b")), dict(row, turnId="other")]:
+            bad = vle.drill_spend("owned", runs, [conflict], t, t + 200)
+            self.assertEqual((bad["conflicts"], bad["unattributedTokens"]), (1, 16))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.obj_dir = Path(self.tmp.name) / "objects"
@@ -334,7 +358,7 @@ class TestVerifyL4Evidence(unittest.TestCase):
 
         usage_idx, _ = vle.index_usage_samples([
             {"investment": {"mandate": "m-1", "work": "w1", "receipt": "r1"}, "input": 1000, "output": 100, "cachedInput": None, "costUsd": None, "usageStatus": "complete", "startedAt": vle._format_utc(base_ms + 1025), "endedAt": vle._format_utc(base_ms + 2025), "promptBytes": {"sections": {"tools": 2468}}},
-            {"investment": {"mandate": "m-1", "work": "w1", "receipt": "r2"}, "input": 1200, "output": 200, "cachedInput": 900, "costUsd": 0.05, "usageStatus": "complete", "startedAt": vle._format_utc(base_ms + 3020), "endedAt": vle._format_utc(base_ms + 4020), "promptBytes": {"sections": {"tools": 2468}}},
+            {"investment": {"mandate": "m-1", "work": "w1", "receipt": "r2"}, "input": 1200, "output": 200, "cachedInput": 900, "costUsd": 0.05, "costSource": "reported", "usageStatus": "complete", "startedAt": vle._format_utc(base_ms + 3020), "endedAt": vle._format_utc(base_ms + 4020), "promptBytes": {"sections": {"tools": 2468}}},
             {"investment": {"mandate": "m-1", "work": "w2", "receipt": "r3"}, "input": 800, "output": 100, "cachedInput": None, "costUsd": None, "usageStatus": "complete", "startedAt": vle._format_utc(base_ms + 6030), "endedAt": vle._format_utc(base_ms + 7030), "promptBytes": {"sections": {"tools": 6641}}},
             {"investment": {"mandate": "m-1", "work": "w3", "receipt": "r4"}, "input": 500, "output": 50, "cachedInput": None, "costUsd": None, "usageStatus": "complete", "at": base_ms + 7500},
             {"investment": {"mandate": "m-1", "work": "w1", "receipt": "orphan-r"}, "input": 10, "output": 5, "usageStatus": "complete", "at": base_ms + 8000},
@@ -367,6 +391,9 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertEqual(acc["counts"]["unverified_judged_original_problems"], 1)
         self.assertIsNone(acc["ratios"]["tokens_per_effective_problem"])
         self.assertEqual(acc["cost_dimensions"]["known_usd"], 0.05)
+        self.assertEqual(acc["cost_dimensions"]["estimated_cost_requests"], 0)
+        self.assertTrue(vle._usage_entries_conflict({"costUsd":0.1,"costSource":"estimated"},
+                                                   {"costUsd":0.1,"costSource":"reported"}))
         self.assertTrue(acc["tool_bytes_constancy"]["w1"]["constant"])
 
         # Delivery chain helper checks
@@ -879,7 +906,7 @@ class TestVerifyL4Evidence(unittest.TestCase):
                           "at": i * 100, "elapsedMs": 20, **call} for i, call in enumerate(calls, 1)]
         m["receipts"].append({"id": "in", "kind": "input", "work": wid, "at": 720})
         samples = [{"investment": {"receipt": str(i)}, "at": i * 100 + 20, "input": i, "output": 10,
-                    "costUsd": 0.02, "usageStatus": "partial" if i == 6 else "complete"} for i in range(1, 7)]
+                    "costUsd": 0.02, "costSource": "reported", "usageStatus": "partial" if i == 6 else "complete"} for i in range(1, 7)]
         samples[1].pop("costUsd")
         usage, _ = vle.index_usage_samples(samples)
         a = vle.recompute_window_accounting(m, usage, 0, 1000)
@@ -889,6 +916,13 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertEqual(a["counts"]["manual_resumes"], 1)
         self.assertEqual(a["cost_dimensions"]["known_usd"], 0.10)
         self.assertEqual(a["cost_dimensions"]["unknown_cost_requests"], 1)
+        samples[0]["costSource"] = "estimated"
+        samples[3].pop("costSource")
+        mixed, _ = vle.index_usage_samples(samples)
+        dims = vle.recompute_window_accounting(m, mixed, 0, 1000)["cost_dimensions"]
+        self.assertEqual(dims["estimated_usd"], 0.02)
+        self.assertEqual(dims["known_usd"], 0.06)
+        self.assertEqual(dims["unknown_cost_requests"], 3)
         self.assertEqual(a["cost_dimensions"]["provider_elapsed_ms"], 120)
         self.assertEqual(a["breakdown"]["correction_total_tokens"], 11)
         self.assertEqual(a["breakdown"]["failed"]["tokens"], 11)
