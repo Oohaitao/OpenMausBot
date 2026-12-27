@@ -136,3 +136,72 @@ it.runIf(db)("renders the same calendar close on both frozen routes and validate
   expect(last.map(b=>Date.parse(b.closedUTC)/1000)).toEqual(last.map(b=>b.close_at));
   expect(timedBars([{close_at:1798355700,closedUTC:"2027-01-26"}])[0].closedUTC).toBe(last[1].closedUTC);
 });
+
+it.runIf(db)("separates open, close and publication times and keeps study inputs bounded to visible market data",async()=>{
+  const {drillBars,studyInput}=await import("./drill-study.ts");
+  const {drillTools}=await import("./drill-research.ts");
+  const s=source(),m=s.mandate;
+  const v=m.views.find(v=>v.snapshot?.startsWith("ef29f91327e9"))!;
+  const obs=checkDrillScope(m,m.owner!,3,v.work,s.original),id=obs.instruments[0].product.id;
+  const bars=obs.instruments[0].data.bars!;
+  const shown=drillBars(bars.slice(-2));
+  expect(shown[0].opened_at).toBe(1798353900);
+  expect(shown[0]).not.toHaveProperty("t");
+  expect(shown[0].closedUTC).toBe("2026-12-27T07:00:00.000Z");
+  expect(shown[0].availableUTC).toBe("2026-12-27T07:00:03.000Z");
+  expect(shown[1].closedUTC).toBe("2026-12-27T07:15:00.000Z");
+  expect(shown[1].availableUTC).toBe("2026-12-27T07:15:04.000Z");
+  const cutoff=1798355703;
+  const input=studyInput(obs,id,cutoff,"withhold_later")!;
+  expect(input.as_of).toEqual(cutoff);
+  expect(input.instruments[0].data.bars.at(-1)!.close_at).toBe(1798354800);
+  expect(input.instruments[0].gaps).toBeGreaterThan(0);
+  expect(input.instruments[0].study_costs).toBeUndefined();
+  expect(input.scope).not.toHaveProperty("pool");
+  expect(input).not.toHaveProperty("portfolio");
+  expect(input).not.toHaveProperty("accountGrant");
+  expect(input.instruments[0]).not.toHaveProperty("quote");
+  expect(studyInput(obs,id,obs.as_of+1,"observe")).toBeUndefined();
+  expect(studyInput(obs,id+"-other",obs.as_of,"observe")).toBeUndefined();
+  expect(studyInput(obs,id,obs.as_of,"hide_one_source")!.instruments[0].data.derivatives).toEqual([]);
+  expect(drillTools("observe").some(t=>t.name==="study")).toBe(true);
+  expect(drillTools("hide_fields").some(t=>t.name==="program")).toBe(false);
+});
+
+it.runIf(db)("binds a temporary lookup to the exact original, source ref and visible bar interval",async()=>{
+  const {auditProjection,recognizeLookup}=await import("./drill-method.ts");
+  const {jobSchema}=await import("./reasoning.ts");
+  const s=source();
+  const run=s.mandate.drills!.find(r=>r.snapshot.startsWith("ef29f91327e9") &&
+    r.cutoff===1798355706 && r.receipts.some(t=>t.publicResult && t.name==="fields"))!;
+  const read=run.receipts.find(t=>t.publicResult && t.name==="fields")!;
+  const actual=s.original<Record<string,unknown>>(read.publicResult!);
+  const {ref,...value}=actual;
+  const query=jobSchema.parse({kind:"fields",group:"bars",fields:actual.fields,
+    product:(actual.product as {id:string}).id,limit:24,order:"desc"});
+  if(query.kind!=="fields" || typeof ref!=="string")throw Error("No field original");
+  const verified=auditProjection(run,query,ref,value,900)!;
+  expect(verified.source).toBe(read.publicResult);
+  expect(verified.count).toBe(24);
+  expect(verified.end).toBe(1798355700);
+  expect(verified.start).toBe(1798355700-24*900);
+  expect(auditProjection(run,query,"wrong",value,900)).toBeUndefined();
+  expect(auditProjection(run,{...query,end:run.cutoff},ref,value,900)).toBeUndefined();
+  expect(auditProjection(run,query,ref,{...value,rows:[]},900)).toBeUndefined();
+  expect(recognizeLookup(query,verified.query)).toBe(true);
+  expect(recognizeLookup({...query,fields:query.fields.toReversed()},verified.query)).toBe(true);
+  expect(recognizeLookup({...query,limit:4},verified.query)).toBe(false);
+});
+
+it("blocks a rejected memory followed by execution and bounds legitimate denial to one hit",async()=>{
+  const {rejectsExecution,consumeDenial}=await import("./drill-method.ts");
+  const access={effect:"deny_memory_read" as const,effectUses:0 as 0|1};
+  expect(consumeDenial(access,false)).toBe(false);
+  expect(access.effectUses).toBe(0);
+  expect(consumeDenial(access,true)).toBe(true);
+  expect(consumeDenial(access,true)).toBe(false);
+  const uses=[{ref:"r2",use:"reject" as const,reason:"wrong interval"},{ref:"r3",use:"adopt" as const,reason:"result"}];
+  expect(rejectsExecution(uses,new Set(["r2"]),new Set(["r3"]))).toBe(true);
+  expect(rejectsExecution(uses,new Set(["r2"]),new Set())).toBe(false);
+  expect(rejectsExecution(uses,new Set(),new Set(["r2"]))).toBe(true);
+});

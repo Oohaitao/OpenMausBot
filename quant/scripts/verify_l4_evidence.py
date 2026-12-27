@@ -279,6 +279,138 @@ def volume_at_close(rows, width, close, cutoff):
             "mean": mean, "mean_ratio": series[0] / mean if mean else None}
 
 
+def utc_matches(timestamp, display):
+    try:
+        return type(timestamp) is int and display == datetime.fromtimestamp(
+            timestamp, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    except (OverflowError, OSError, ValueError):
+        return False
+
+
+def study_window(closes, width):
+    if not closes or type(width) is not int or width <= 0 or any(type(t) is not int for t in closes):
+        return None
+    ordered = sorted(closes)
+    if any(b-a != width for a, b in zip(ordered, ordered[1:])):
+        return None
+    return ordered[0]-width, ordered[-1]
+
+
+def study_sign(method, first, signal):
+    if method == "drift":
+        return 1
+    return ((signal > first)-(signal < first)) * (-1 if method == "reversal" else 1)
+
+
+def checked_returns(rows, horizon, method, width, end, stats, ranges=None):
+    stride = horizon if method == "drift" else 2*horizon + 1
+    returns, windows = [], []
+    for idx in range(stride, len(rows), stride):
+        segment = rows[idx-stride:idx+1]
+        if not study_window([b["close_at"] for b in segment], width) or any(
+                b["t"] + width != b["close_at"] or b["available_at"] > end for b in segment):
+            continue
+        first, signal, entry, last = rows[idx-stride], rows[idx-stride+horizon], rows[idx-horizon], rows[idx]
+        if method != "drift" and max(first["available_at"], signal["available_at"]) >= entry["close_at"]:
+            continue
+        direction = study_sign(method, first["c"], signal["c"])
+        if direction:
+            returns.append(direction*(last["c"]/entry["c"]-1))
+            windows.append([first["close_at"], last["close_at"]])
+    if ranges is not None and ranges != windows or stats.get("n") != len(returns):
+        return False
+    if not returns:
+        return "raw_mean" not in stats
+    return (stats.get("start") == windows[0][0] and stats.get("end") == windows[-1][1]
+            and math.isclose(stats["raw_mean"], math.fsum(returns)/len(returns), abs_tol=1e-14))
+
+
+def check_projection(projection, run, refs, root, width):
+    if run["runId"] != run["group"] or not all(_is_sha256(projection.get(key))
+            for key in ("version", "signature", "source", "queryHash")):
+        return False
+    ref = projection.get("ref")
+    read = next((r for r in run["receipts"] if r.get("ref") == ref), {})
+    if not (read.get("publicResult") == read.get("result") == projection["source"]
+            and read.get("name") == "fields" and read.get("status") == "AVAILABLE"
+            and any(c.get("ref") == ref and c.get("use") == "adopt" for c in refs)):
+        return False
+    result, err = _read_verified_object(root, projection["source"])
+    if err or not result or result.get("group") != "bars" or result.get("aggregate") != "rows":
+        return False
+    closes = [b["close_at"] for b in result.get("rows", [])]
+    return (len(closes) == projection["count"] and 0 < len(closes) <= 64
+            and study_window(closes, width) == (projection["start"], projection["end"])
+            and projection["end"] <= run["cutoff"])
+
+
+def check_lookup(run, read, group, path):
+    proof = read["lookup"]
+    if not group or group is run or any(group[k] != run[k] for k in (
+            "mandate", "operator", "revision", "agent", "identityVersion", "selectionHash", "group")):
+        return False
+    if not (group["runId"] == run["group"] and group["rootWork"] != run["rootWork"]
+            and group["cutoff"] < run["cutoff"] and group["endedAt"] <= run["startedAt"]
+            and read["at"] < min(group.get("withdrawnAt", math.inf), group["endedAt"] + 1800000)):
+        return False
+    terminal = next((r for r in group["receipts"] if r["kind"] == "report" and r.get("projection")), {})
+    if (not terminal or proof.get("version") != terminal["projection"]["version"]
+            or read["status"] != "AVAILABLE"):
+        return False
+    mode = proof.get("mode")
+    tools = {"search": "memory_search", "read": "memory_read", "applied": "skill", "repeated": "fields"}
+    if mode not in tools or tools[mode] != read["name"]:
+        return False
+    if mode == "read" and "search" not in path or mode == "applied" and "read" not in path:
+        return False
+    path.add(mode)
+    return True
+
+
+def valid_holdout_ranges(ranges, split, cutoff, count):
+    return (isinstance(ranges, list) and len(ranges) == count
+            and all(isinstance(pair, list) and len(pair) == 2
+                    and all(type(t) is int for t in pair)
+                    and split < pair[0] < pair[1] <= cutoff
+                    and (not i or ranges[i-1][1] <= pair[0])
+                    for i, pair in enumerate(ranges)))
+
+
+def check_drill_study(result, original, cutoff):
+    product = result.get("product", {}).get("id")
+    item = next((i for i in original["instruments"] if i["product"]["id"] == product), None)
+    if not item or product not in original["scope"]["products"]:
+        return False
+    rows = [r for r in item["data"].get("bars", []) if r["t"] < r["close_at"] <= r["available_at"] <= cutoff]
+    if not rows or result.get("sample_bounds") != [rows[0]["t"], rows[-1]["close_at"]]:
+        return False
+    design, training, holdout = (result.get(k) or {} for k in ("design", "training", "holdout"))
+    split = rows[len(rows)*7//10]["t"]
+    missing = set(result.get("unknowns") or [])
+    partial_cost = result.get("fee_bps_per_side") is None or result.get("slippage_bps_per_side") is None
+    n, width, horizon, method = holdout.get("n"), original["scope"]["interval"], result.get("horizon_bars"), result.get("method")
+    if type(horizon) is not int or not 0 < horizon <= 2000 or result.get("interval") != width:
+        return False
+    if method in ("drift", "momentum", "reversal"):
+        index = len(rows)*7//10
+        if not (checked_returns(rows[:index], horizon, method, width, split, training)
+                and checked_returns(rows[index:], horizon, method, width, cutoff, holdout, result.get("holdout_ranges"))):
+            return False
+    elif method != "experiment":
+        return False
+    if partial_cost and any("after_fee_slippage" in stats for stats in (training, holdout)):
+        return False
+    return (result.get("diagnosticOnly") is True and result.get("independent_validation") is False
+            and result.get("realized_profit") is None and _is_sha256(result.get("input"))
+            and design.get("as_of") == cutoff and design.get("split") == "chronological_70_30"
+            and design.get("split_at") == split and type(n) is int and n >= 0
+            and (training.get("n") == 0 or 0 < training.get("end", 0) <= split)
+            and valid_holdout_ranges(result.get("holdout_ranges"), split, cutoff, n)
+            and (not partial_cost or "FEE_OR_SLIPPAGE_UNKNOWN" in missing)
+            and (item["product"]["kind"] != "PERPETUAL" or "FUNDING_SETTLEMENT_NOT_INCLUDED" in missing)
+            and (n >= 10 or "SHORT_HOLDOUT" in missing))
+
+
 def valid_review_report(assessment, cites, action, settled):
     used = {c.get("ref") for c in cites if c.get("use") in ("cite", "adopt")}
     result = assessment.get("result")
@@ -353,7 +485,9 @@ def _review_window(m, objects_dir, run, obs):
 def verify_drill_outputs(mandate, objects_dir, start, end):
     """Check content digests, actual time boundaries, parent links and referenced reads independently."""
     summary = dict(completed=0, stopped=0, withdrawn=0, verified_reads=0, issues=0,
-                   missing_windows=0, volume_windows=[], review_windows=[])
+                   missing_windows=0, volume_windows=[], review_windows=[], checked_studies=0,
+                   projections=0, lookups=dict(search=0, read=0, applied=0, repeated=0))
+    groups = {d["runId"]: d for d in mandate.get("drills", [])}
     for run in mandate.get("drills", []):
         if not start <= (run.get("endedAt") or run.get("createdAt", 0)) < end:
             continue
@@ -371,7 +505,7 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
             continue
         width = original["scope"]["interval"]
         valid = set()
-        seen, plans = set(), set()
+        seen, plans, path = set(), set(), set()
         contexts = {}
         if run.get("reviewWork"):
             try:
@@ -411,6 +545,11 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
             if r["kind"] == "report":
                 summary["completed"] += 1
                 cites = r.get("citations", [])
+                if r.get("projection"):
+                    if check_projection(r["projection"], run, cites, Path(objects_dir), width):
+                        summary["projections"] += 1
+                    else:
+                        summary["issues"] += 1
                 if contexts and not valid_review_report(r.get("assessment") or {}, cites, r["name"],
                                                         "reviewResult" in contexts):
                     summary["issues"] += 1
@@ -426,13 +565,28 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
                 summary["issues"] += 1
                 continue
             seen.add(ref)
-            if r.get("status") != "AVAILABLE" or r["name"] not in ("fields", "evidence", "skill"):
+            if r.get("lookup"):
+                if check_lookup(run, r, groups.get(run["group"]), path):
+                    summary["lookups"][r["lookup"]["mode"]] += 1
+                else:
+                    summary["issues"] += 1
+            if r.get("status") != "AVAILABLE" or r["name"] not in ("fields", "evidence", "skill", "study"):
                 continue
             result, error = _read_verified_object(Path(objects_dir), r.get("publicResult"))
             if (error or not result or r["publicResult"] != r.get("result") or result.get("ref") != ref
                     or result.get("as_of") != cutoff or result.get("interval") != width
                     or result.get("available_at", 0) > cutoff):
                 summary["issues"] += 1
+                continue
+            if r["name"] == "study":
+                try:
+                    verified = check_drill_study(result, original, cutoff)
+                except (KeyError, IndexError, TypeError, ValueError, ZeroDivisionError, OverflowError):
+                    verified = False
+                if verified:
+                    summary["checked_studies"] += 1
+                else:
+                    summary["issues"] += 1
                 continue
             packs = result.get("instruments") or [{
                 "product": (result.get("product") or {}).get("id"), "bars": result.get("rows", [])}]
@@ -444,9 +598,13 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
                     if not (isinstance(event, int) and event <= row.get("available_at", -1) <= cutoff
                             and event <= row.get("flow_available_at", event) <= cutoff):
                         summary["issues"] += 1
-                    elif "closedUTC" in row and row["closedUTC"] != datetime.fromtimestamp(
-                            event, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"):
+                    elif "closedUTC" in row and not utc_matches(event, row["closedUTC"]):
                         summary["issues"] += 1
+                    if "opened_at" in row and (type(row["opened_at"]) is not int or row["opened_at"] + width != event):
+                        summary["issues"] += 1
+                    for display, stamp in (("availableUTC", "available_at"), ("flowAvailableUTC", "flow_available_at")):
+                        if display in row and not utc_matches(row.get(stamp), row[display]):
+                            summary["issues"] += 1
                     if close is not None and expected and event == close and row.get("v") == expected["volume"]:
                         valid.add(ref)
             summary["verified_reads"] += 1
