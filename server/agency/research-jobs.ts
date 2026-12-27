@@ -249,10 +249,10 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       const candidate=job.kind==="remember_method"?registerMethod(m,parent,job,shown):undefined;
       const inputs={...job,...(candidate?{candidate}:{}),...(originalCode?{code:originalCode}:{}),...(refs.length?{evidence:Object.fromEntries(refs.map(k=>[k,shown[k]]))}:{})};
       const base="job:"+parent.id+":"+fingerprint({job,source});
-      const lastWrite=job.kind==="nautilus_sim" && ["state","health","fills"].includes(job.request.action) &&
-        m.work.findLast(c=>c.parent===parent.id && c.stage==="nautilus_sim" &&
-          ["order","cancel"].includes(String((c.inputs?.request as SimulationRequest)?.action)));
-      const event=lastWrite?base+":after:"+lastWrite.id:base;
+      // Prices, protection and fills can change outside this work, including on a stop trigger.
+      const turn=job.kind==="nautilus_sim" && ["state","health","fills"].includes(job.request.action) &&
+        m.receipts.findLast(r=>r.work===parent.id && r.kind==="model" && r.status==="received" && r.trigger!=="intake");
+      const event=turn?base+":turn:"+turn.id:base;
       return {stage,task,inputs,event,source};
     });
     const ids=new Set<string>();

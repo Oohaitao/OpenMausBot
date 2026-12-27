@@ -144,8 +144,27 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
     expect(connected.simulationAccess(m,{...w,once:true})).toBe("read");
     expect(connected.simulationAccess(m,{...w,revisit:true})).toBeUndefined();
     expect(connected.simulationAccess({...m,status:"paused"},w)).toBeUndefined();
-    await packet.ask(m,w,obs);
+    const ongoing={...w,trigger:"ask" as const,once:false};
+    await packet.ask(m,ongoing,obs);
     expect(inputs[2].tools?.map(t=>t.name)).toContain("nautilus_sim");
+    const prompt=packetSnapshot(inputs[2].messages);
+    expect(prompt).not.toHaveProperty("mode");
+    expect(prompt).toMatchObject({liveMode:{eligible:false},capabilities:{simulation:{access:"trade"}}});
+    expect(inputs[2].messages[0].content).toContain("Paper authority is independent of liveMode");
+    await packet.ask(m,{...ongoing,once:true},obs);
+    expect(packetSnapshot(inputs[3].messages)).toMatchObject({capabilities:{simulation:{access:"read"}}});
+    const state={kind:"nautilus_sim",request:{action:"state"}} as const;
+    connected.handoff(m,w,[state,state],{});
+    expect(w.dependencies).toHaveLength(1);
+    const first=m.work.find(row=>row.id===w.dependencies![0])!;
+    first.state="done";
+    connected.settle(m,first);
+    expect(w.state).toBe("ready");
+    w.state="running";
+    await packet.ask(m,w,obs);
+    connected.handoff(m,w,[state],{});
+    expect(w.dependencies).toHaveLength(1);
+    expect(w.dependencies![0]).not.toBe(first.id);
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 

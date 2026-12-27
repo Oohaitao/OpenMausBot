@@ -133,9 +133,9 @@ function toolOutput(m:Mandate,w:Work,call:Call,results:Fields[],added:Set<string
 // Keep stable keys in front. Even an appended turn ends with one user delta
 // so observations and the clock never split the reusable prefix.
 function tail(data:Fields){
-  const {identity,domain,timezone,goal,limits,assessmentScope,mode,scope,tradeList,capabilities,
+  const {identity,domain,timezone,goal,limits,assessmentScope,liveMode,scope,tradeList,capabilities,
     observedAt,shown,triggeredBy,now,...rest}=data;
-  return JSON.stringify({identity,domain,timezone,goal,limits,assessmentScope,mode,scope,tradeList,capabilities,
+  return JSON.stringify({identity,domain,timezone,goal,limits,assessmentScope,liveMode,scope,tradeList,capabilities,
     ...rest,observedAt,shown,triggeredBy,now});
 }
 
@@ -712,8 +712,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,
           simulation:simulation && {access:simulation,
-            goal:simulation==="trade"?"Independently improve risk-adjusted paper results and learn from outcomes. No trade quota.":undefined,
-            scope:"Live funds remain separate. Only trade access permits paper orders. Check positions, fills, protection and outcomes. Use unique client_order_id. Never resend uncertain orders."},
+            goal:simulation==="trade"?"Decide whether and when to trade. Learn from paper results. Live proposals never place paper orders.":undefined,
+            scope:"Check paper positions, fills, protection and outcomes. Use unique client_order_id. Reconcile uncertain orders before any further action. Never resend them."},
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
       history:trail?.length?trail.filter(entry=>available.includes(entry.ref)).slice(0,6):undefined,
       methods:methods.length?methods.slice(0,5):undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
@@ -776,7 +776,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       obs?.scope,obs?.accountGrant,obs?.portfolio?.accounts?.map(a=>a.id),context.assessmentScope,
       w.tradeList,w.targetMarkets,w.requestScope,w.observationOnly,w.revisit,w.scenario,
       w.experienceRefs?.map(ref=>memories[ref]),context.privateCorrection,
-      context.mode,context.capabilities?.simulation,context.goal,context.limits,context.tradeListRevision,context.reserve,
+      context.liveMode,context.capabilities?.simulation,context.goal,context.limits,context.tradeListRevision,context.reserve,
       w.correctionVersion,w.experienceRefs,w.feedbackRef,w.replyTo??p.delivery,p.memory,
       w.recall?.items.filter(i=>i.invalid).map(i=>i.ref),w.recall?.referenceSkill?.revision,
       m.ignoredMemory, m.knowledge.filter(k=>k.withdrawn || k.reviewRequired).map(k=>k.id),
@@ -796,7 +796,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value??null));
     const sections={guide:bytes(guide),tools:bytes(tools),facts:bytes(facts),results:bytes(packet.results),
       recall:bytes({items:memories,memory:packet.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
-    const r=receipt(m,w,{kind:"model",action:w.correction?"负责人自纠 "+w.correction.attempt+"/2":"负责人判断",
+    const r=receipt(m,w,{kind:"model",action:w.correction?"负责人自纠 "+w.correction.attempt:"负责人判断",
       ref:w.correction?.original,status:"requested",source:"api",trigger:triggerOf(w),sections,
       model:structuredClone(selection),identityVersion:identity?.version,promptBoundary:boundary,input:ledger.artifact(request)});
     if(Object.keys(originals).length)Object.assign(r,{originals});
