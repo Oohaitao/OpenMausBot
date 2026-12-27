@@ -16,18 +16,6 @@ export const IDLE_FUNDING_DELTA = 0.0001;
 export const IDLE_TAKER_RATIO_MIN = 0.42;
 export const IDLE_TAKER_RATIO_MAX = 0.58;
 
-export const MAX_ACTIVE_MONITORS_PER_PRODUCT = 3;
-export const MIN_MONITOR_THRESHOLD_GAP_PCT = 0.35;
-export const CONDITION_WAKE_COOLDOWN_SEC = 900;
-const SHORT_MONITOR_SECONDS = 180;
-
-export const monitorPolicy = {
-  shortIntervalMaxSec: SHORT_MONITOR_SECONDS,
-  shortIntervalCap: MAX_ACTIVE_MONITORS_PER_PRODUCT,
-  minGapPct: MIN_MONITOR_THRESHOLD_GAP_PCT,
-  cooldownSec: CONDITION_WAKE_COOLDOWN_SEC,
-};
-
 const MAX_SCOUT_EVIDENCE_CHARS = 3600;
 
 export interface IdleScanPrecheckResult {
@@ -115,70 +103,6 @@ export function shouldSkipIdleScan(input: {
   }
 
   return { skip: true, reason: "quiet_market_within_thresholds", deltas };
-}
-
-export interface MonitorGuardrailResult {
-  allowed: boolean;
-  reason?: string;
-  cooldownRemainingSec?: number;
-  maxActivePerProduct: number;
-}
-
-/** Enforces per-product 3m monitor cap (3), min price gap (0.35%), and 900s routine wake cooldown. */
-export function evaluateMonitorGuardrail(input: {
-  product: string;
-  intervalSec: number;
-  threshold?: number;
-  existingThresholds: number[];
-  lastConditionWakeAtMs?: number | null;
-  nowMs: number;
-  isRiskOrStopUrgent?: boolean;
-}): MonitorGuardrailResult {
-  const maxActivePerProduct = MAX_ACTIVE_MONITORS_PER_PRODUCT;
-
-  if (input.isRiskOrStopUrgent === true) {
-    return { allowed: true, reason: "exempt_risk_or_stop_urgent", maxActivePerProduct };
-  }
-
-  if (input.lastConditionWakeAtMs != null && Number.isFinite(input.lastConditionWakeAtMs)) {
-    const elapsedSec = (input.nowMs - input.lastConditionWakeAtMs) / 1000;
-    if (elapsedSec < CONDITION_WAKE_COOLDOWN_SEC) {
-      const remaining = Math.min(
-        CONDITION_WAKE_COOLDOWN_SEC,
-        Math.max(1, Math.ceil(CONDITION_WAKE_COOLDOWN_SEC - Math.max(0, elapsedSec))),
-      );
-      return {
-        allowed: false,
-        reason: "condition_wake_cooldown_active",
-        cooldownRemainingSec: remaining,
-        maxActivePerProduct,
-      };
-    }
-  }
-
-  const active = input.existingThresholds.filter((t) => Number.isFinite(t) && t > 0);
-  if (input.intervalSec <= SHORT_MONITOR_SECONDS && input.existingThresholds.length >= maxActivePerProduct) {
-    return {
-      allowed: false,
-      reason: "max_active_monitors_per_product_reached",
-      maxActivePerProduct,
-    };
-  }
-
-  if (input.threshold != null && Number.isFinite(input.threshold) && input.threshold > 0) {
-    for (const existing of active) {
-      const gapPct = (Math.abs(input.threshold - existing) / existing) * 100;
-      if (gapPct < MIN_MONITOR_THRESHOLD_GAP_PCT) {
-        return {
-          allowed: false,
-          reason: "threshold_gap_below_minimum_0_35_pct",
-          maxActivePerProduct,
-        };
-      }
-    }
-  }
-
-  return { allowed: true, maxActivePerProduct };
 }
 
 export interface MarketScoutDecision {

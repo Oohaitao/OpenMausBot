@@ -18,7 +18,8 @@ export function taskIdentity(m:Mandate,w:Work){
     .filter((id):id is string=>!!id));
   if(!roots.size || !question || question.mergedInto || !w.event || !w.task.trim())return;
   const clean=(s:string)=>s.toLowerCase().replace(/[\s\p{P}]+/gu,"");
-  const query=clean(question.text||w.task);
+  if(w.scanEvents?.length && !w.researchQuestion && question.text===w.task && w.task.startsWith("Identify the material question"))return;
+  const query=clean(w.researchQuestion?.text||question.text||w.task);
   if(!query)return;
   const source=m.views.find(v=>v.id===w.original);
   return {scope:proofHash([m.owner,profile.agent,m.domain,profile.market.pool,w.revision]),work:w.id,

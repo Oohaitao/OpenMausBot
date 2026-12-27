@@ -402,10 +402,12 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
         const existing=compatible && wake.state==="ready"?wake:undefined;
         const task=signals.length?"Assess this signal, its window and counterevidence. Explain adoption or rejection.":
           macro?"Check the intelligence lead's publication time, affected topics and current market impact.":
-          "Evaluate new evidence and investigate material changes. Wait if appropriate.";
+          "Identify the material question raised by the observed changes and decide how to address it.";
         const w=existing??enqueue(m,event,task,{trigger:signals.length?"signal":"scan",original:view.id});
         w.scanEvents=[...w.scanEvents??[],...fresh];
         if(!existing)question(m,w,w.task,w.original);
+        const pending=m.questions.filter(q=>!q.disposition && q.view===view.id && q.event==="plan:"+view.work);
+        if(pending.length)w.anchors=[...new Set([...w.anchors??[],...pending.map(q=>q.id)])];
         if(news.length){
           const affected=new Set(news.flatMap(e=>e.products));
           const keys=new Set(result?.universe?.filter(p=>affected.has(p.id)).map(assetKey));

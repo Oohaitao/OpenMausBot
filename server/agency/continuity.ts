@@ -111,10 +111,10 @@ export function reviewOpportunity(m:Mandate,firstNew:number,now:number){
     const view=m.views.find(v=>v.id===question.view);
     if(!view || view.withdrawn || view.scenario || view.revision!==version || view.outcome?.status!=="MARKET_ONLY" ||
       !view.outcome.evidence || view.reviewWindow?.pool!==profile.market.pool ||
-      now/1000<view.reviewWindow.until || now/1000-view.reviewWindow.until>view.reviewWindow.interval || view.subjects?.length!==1)continue;
+      now/1000<view.reviewWindow.until || now/1000-view.reviewWindow.until>view.reviewWindow.interval || !view.subjects?.length)continue;
     const source=m.work.find(w=>w.id===view.work);
     if(!source || source.once || source.revisit || source.observationOnly || source.trigger==="ask")continue;
-    const subject=view.subjects[0];
+    for(const subject of view.subjects){
     const topic=m.topics?.find(t=>t.id===subject.id && t.version===subject.version);
     if(!topic?.version || !topic.hypothesis || topic.owner!==profile.agent || !["active","waiting"].includes(topic.status) ||
       topic.reviewAt && topic.reviewAt>now)continue;
@@ -127,20 +127,14 @@ export function reviewOpportunity(m:Mandate,firstNew:number,now:number){
         w.topicVersion===topic.version && !w.stage && !w.once && !w.revisit && !w.scenario && !w.observationOnly &&
         w.wake && ["condition","bar","price"].includes(w.wake.kind)))continue;
     }else if(view.next.kind!=="scan" || waiting.length)continue;
-    const regular=new Set(m.work.filter(w=>!w.stage && !w.once && !w.revisit && !w.observationOnly &&
-      w.trigger!=="ask").map(w=>w.id));
-    const recent=m.views.filter(v=>!v.withdrawn && !v.scenario && v.revision===version && v.at<=view.at &&
-      v.subjects?.some(t=>t.id===topic.id && t.version===topic.version) && v.outcome?.status==="MARKET_ONLY" &&
-      v.reviewWindow?.pool===profile.market?.pool && regular.has(v.work)).slice(-2);
-    if(recent.length<2 || !recent.every(v=>v.action==="wait" || v.action==="unresolved") ||
-      recent[0].reviewWindow?.until===recent[1].reviewWindow?.until)continue;
     const event="research-feedback:"+topic.id+":"+topic.version;
     if(m.work.some(w=>w.event===event))continue;
-    const focus=marketWatch?"The original market alert remains active. Assess repeated waits. Set next.kind=scan to keep the existing alert. ":"";
+    const focus=marketWatch?"The original market alert remains active. Review the new outcome without duplicating that alert. ":"";
     const next=enqueue(m,event,focus+"New results are due for this topic. Decide whether to investigate, update or close it. Explain evidence and uncertainties.",{
       trigger:"review",original:view.id,observationOnly:true,topic:topic.id,topicVersion:topic.version,question:question.id});
     receipt(m,next,{kind:"event",action:"新结果可供复审",status:"linked",ref:view.id,result:view.outcome.evidence});
     return next;
+    }
   }
 }
 

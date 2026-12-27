@@ -13,7 +13,7 @@ export function triggerOf(w:Work) {
 export const lightTools=new Set(["evidence","fields","memory_search","memory_read","intelligence"]);
 export function routineWork(m:Mandate,w:Work){
   return !w.once && !w.revisit && !w.scenario && ["scan","condition","bar","price"].includes(triggerOf(w)) &&
-    !m.questions.some(q=>q.event==="plan:"+w.id && !q.disposition) &&
+    !w.researchQuestion && !m.questions.some(q=>q.event==="plan:"+w.id && !q.disposition) &&
     !m.topics?.some(t=>t.work===w.id && t.status==="active") &&
     !m.work.some(c=>c.parent===w.id && c.stage && !lightTools.has(c.stage));
 }

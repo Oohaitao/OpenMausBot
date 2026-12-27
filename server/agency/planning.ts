@@ -23,15 +23,16 @@ export function topicTransition(old:ResearchTopic|undefined,t:ResearchTopic){
   if(old.version!==t.version)return "revised";
 }
 
-export function rememberTopic(m:Mandate,t:ResearchTopic) {
+export function rememberTopic(m:Mandate,t:ResearchTopic,revision?:"progress"|"changed") {
   const list=m.topics??=[];
   const prior=list.findIndex(a=>a.id===t.id);
   const old=list[prior];
-  const changed=old && (old.hypothesis!==t.hypothesis || old.counter!==t.counter || old.invalidation!==t.invalidation ||
-    old.question!==t.question || old.asset!==t.asset);
+  const normalized=(text?:string)=>text?.trim().toLowerCase().replace(/[\s.,!?。！？，]+/gu," ").trim();
+  const changed=old && (old.asset!==t.asset || revision==="changed" || revision!=="progress" &&
+    (normalized(old.hypothesis)!==normalized(t.hypothesis) || normalized(old.invalidation)!==normalized(t.invalidation)));
   t.version=old?(old.version??1)+Number(changed):1;
-  const revision=m.work.find(w=>w.id===t.work)?.revision;
-  t.owner=m.revisions.find(r=>r.version===revision)?.profile.agent??old?.owner;
+  const mandateVersion=m.work.find(w=>w.id===t.work)?.revision;
+  t.owner=m.revisions.find(r=>r.version===mandateVersion)?.profile.agent??old?.owner;
   if(prior<0)list.push(t);
   else list[prior]=t;
   (m.topicHistory??=[]).push({...t});
@@ -80,6 +81,7 @@ export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unk
 export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation,available:readonly string[]=[],memory:readonly string[]=[]) {
   const changes=new Map<string,Question>(), additions:Question[]=[], topics:ResearchTopic[]=[];
   const bindings=new Map<string,string>();
+  const revisions=new Map<string,"progress"|"changed"|undefined>();
   const historical=w.scenario || w.revisit || w.once;
   for(const [index,row] of plan.changes.entries()) {
     const q=m.questions.find(item=>item.id===row.question_id && !item.disposition);
@@ -117,11 +119,12 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
         throw new AnswerIssue("plan","Cite the evidence for stopping or reopening this topic. Keep other topics separate.",
           [],"plan","topics["+index+"].refs");
       const now=Date.now();
-      const {key,reviewAt,...fields}=item;
+      const {key,reviewAt,revision,...fields}=item;
       if(key && (bindings.has(key) || m.topics?.some(t=>t.id===key)))throw new AnswerIssue("plan","Choose a unique key for each new topic.",[],"plan","topics.key");
       if(reviewAt && (reviewAt<=now || ["paused","closed"].includes(item.status)))
         throw new AnswerIssue("plan","Only active work may schedule a future review.",[],"plan","topics.reviewAt");
       const topicId=old?.id??id();
+      revisions.set(topicId,revision);
       if(key)bindings.set(key,topicId);
       if(topics.some(t=>t.id===topicId || t.asset===asset && t.question===item.question))
         throw new AnswerIssue("plan","Combine edits to the same topic.",[],"plan","topics.id");
@@ -139,6 +142,12 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       Object.assign(m.questions.find(x=>x.id===key)!,q);
     }
     for(const q of additions)m.questions.push({...q,view});
+    if(!historical && !w.researchQuestion){
+      const focus=topics.find(t=>t.id===w.topic)??topics.find(t=>t.status==="active")??topics[0];
+      if(plan.kind==="report" && plan.researchQuestion)w.researchQuestion={text:plan.researchQuestion,source:"report",ref:view??w.id};
+      else if(additions.length && plan.kind==="plan")w.researchQuestion={text:additions[0].text,source:"plan",ref:additions[0].id};
+      else if(focus)w.researchQuestion={text:focus.question,source:"topic",ref:focus.id};
+    }
     for(const topic of topics) {
       const previous=m.topics?.find(t=>t.id===topic.id);
       let q=m.questions.find(q=>q.id===topic.questionId && !q.disposition);
@@ -157,7 +166,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(q && topic.status==="closed"){
         q.state="abandoned";q.disposition=topic.reason;q.reason=topic.reason;
       }
-      rememberTopic(m,topic);
+      rememberTopic(m,topic,revisions.get(topic.id));
       const status=topicTransition(previous,topic);
       if(status)receipt(m,w,{kind:"event",action:"研究课题变更",status,ref:topic.id,trigger:String(topic.version),
         result:w.snapshot});
@@ -173,11 +182,15 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(["paused","closed"].includes(topic.status))
         for(const row of m.work)if(row!==w && row.topic===topic.id)stopBranch(m,row,topic.reason);
     }
+    if(plan.kind==="plan" && additions.length){
+      w.anchors=[...new Set([...w.anchors??[],...additions.map(q=>q.id)])];
+      for(const q of additions)receipt(m,w,{kind:"event",action:"Research in this work",status:"linked",ref:q.id});
+    }
     if(changes.size || topics.length || additions.length)
       receipt(m,w,{kind:"event",action:plan.kind==="plan"?plan.reason:"按问题更新进度与关注范围",
         status:"recorded",ref:view});
   };
-  return Object.assign(apply,{bindings});
+  return Object.assign(apply,{bindings,additions});
 }
 
 // 同一课题的触发条件按数值与窗口比较，说明文案留在各自判断。不同问题或未补齐的历史窗口不能合并。
@@ -187,8 +200,10 @@ function sameWatch(prior:Work,topic:string|undefined,question:string|undefined,c
   if(!scope || !["price","condition","bar"].includes(c.kind))return JSON.stringify(prior.wake)===JSON.stringify(c);
   const through=Math.max(prior.checkedThrough??0,(prior.wakeAfter??prior.at)/1000);
   if(Math.floor(through/scope.interval)<Math.floor(at/1000/scope.interval))return false;
-  const key=({kind,product,at,deadline,price,direction,rule,and}:Condition)=>
-    JSON.stringify([kind,product,at,deadline,price,direction,rule,and??[]]);
+  const key=({kind,product,at,deadline,price,direction,rule,and}:Condition)=>{
+    const rules=[...new Set([rule,...and??[]].flatMap(r=>r?[JSON.stringify([r.metric,r.window,r.operator,r.threshold])]:[]))].sort();
+    return JSON.stringify([kind,product,at,deadline,price,direction,rules]);
+  };
   return key(prior.wake)===key(c);
 }
 
@@ -224,6 +239,11 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
   // 现有巡查只在新事实到达时唤醒。这里不额外排队，也不产生等本人补件的工作。
   if(plan.next.kind==="scan"){
     const {reason,at,deadline,price,rule,and,direction,product}=plan.next;
+    const commitment=/\b(?:recheck|review|verify|reassess|revisit|evaluate)\b.{0,40}\bnext (?:[0-9]+[mhd] )?(?:closed? )?(?:bar|candle|close)\b|(?:下[一个根]+|下根).{0,18}(?:收盘|K线).{0,20}(?:复核|复查|再查|重新评估)/i;
+    if(!plan.monitors.some(m=>!m.cancel && ["bar","time"].includes(m.condition?.kind??"")) &&
+      !plan.topics.some(t=>t.reviewAt) && commitment.test([reason,plan.followup,plan.claim].filter(Boolean).join("\n")))
+      throw new AnswerIssue("plan","A next-close review was promised. Schedule a bar or time, or clarify that you only want new events.",
+        [],"monitor_shape","next.kind");
     if(!obs || !reason.trim() || plan.next.interval || at || deadline || price || rule || and?.length || direction || product)
       throw new AnswerIssue("plan","沿用投资巡查时仅填写 kind=scan 和 reason。指定时点或条件请另设监控");
   }else if(plan.next.kind!=="none")watches.push({topic:w.topic,condition:plan.next,scope:scopeFor(plan.next)});

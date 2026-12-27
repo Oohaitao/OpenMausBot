@@ -38,7 +38,7 @@ const recovery={
   protocol:"Correct only the invalid field using the action schema. Preserve the judgment.",
   reference:"Use the supplied directory and access lists. Read originals before citing missing details.",
   planning:"Check open questions and existing results. Change only the affected part.",
-  monitor:"Respect active monitors and cooldown. Retain risk protection.",
+  monitor:"Check the referenced monitor, units and time. Retain risk protection.",
   authorization:"Keep the original authority. Wait for the owner.",
   identity:"Recheck the assigned identity before resuming.",
   evidence:"Revalidate the original evidence and scope before resuming.",

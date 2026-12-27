@@ -39,7 +39,7 @@ const change=z.object({
 const topic=z.object({
   id:code.optional(), asset:code, question:code, reason:code, refs:z.array(code).default([]),
   status:z.enum(["active","waiting","paused","closed"]), condition:code.optional(), priority:code.optional(),
-  hypothesis:code.optional(),counter:code.optional(),key:code.optional(),reviewAt:optionalTime,invalidation:code.optional(),
+  hypothesis:code.optional(),counter:code.optional(),revision:z.enum(["progress","changed"]).optional(),key:code.optional(),reviewAt:optionalTime,invalidation:code.optional(),
 });
 const judgment = z.object({
   kind: z.literal("report"), action: z.enum(["wait","hold","propose","deliver","learn","unresolved"]),
@@ -56,7 +56,7 @@ const judgment = z.object({
   retireSkills:z.array(z.object({name:code,version:code,reason:code,refs:z.array(code).min(1)})).optional(),
   assessments:z.array(z.object({ref:code,result:z.enum(["supported","refuted","inconclusive"]),
     reason:code,lesson:code.optional(),gap:z.enum(["missing_evidence","immature","untestable","other"]).optional(),refs:z.array(code).min(1)})).optional(),
-  disposition: z.string().optional(), followup: z.string().optional(), finding: z.string().optional(),
+  researchQuestion:code.optional(), disposition: z.string().optional(), followup: z.string().optional(), finding: z.string().optional(),
 });
 export type Judgment = z.infer<typeof judgment>;
 export const investmentActions = judgment.shape.action.exclude(["deliver","learn"]);
@@ -405,7 +405,7 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
   return {
     timezone:p.timezone, domain:m.domain, goal:p.goal, limits:p.constraints, assessmentScope:w.assessmentScope??p.assessmentScope??"ACCOUNT",
     mode:mode && {...mode,reason:modeReasons[mode.reason]??"unverified"},
-    due:p.due && new Date(p.due).toISOString(), instruction:w.task, pending, backlog:backlog.length?backlog:undefined,
+    due:p.due && new Date(p.due).toISOString(), instruction:w.task, researchQuestion:w.researchQuestion?.text, pending, backlog:backlog.length?backlog:undefined,
     ...(w.revisit?{review:"Frozen historical review. No new exposure."}:{}),
     ...(w.scenario?{scenario:"Cash floor scenario only. Keep standing authority and preferences unchanged."}:{}),
     reviewQuestion:due?.id,
@@ -450,8 +450,8 @@ export const styleGuide = {
 };
 export const investmentGuide = `
 Final judgment: kind=${reportKind}, action=${actionChoices}. Give thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. notify only on material change. Respect mode, tradeList, scope. Check positions, orders, protection and limits. Unknown is not zero. Proposals require expiresAt and targets:[{product,weight,stop,take_profit?,max_risk,exit}]. Observation may propose but never execute. Use full product IDs and signed equity fractions (0 exits). Give catalyst, net payoff, loss bound and exit. Trail or trim gains.
-Research directly or plan topics. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?}]. Update by id. Investigate repeated uncertainty. Read history and methods. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
-Ongoing waits need next. scan has only kind and reason. Alternatives: bar, price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input or time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio, taker_buy_ratio, oi_change_pct, funding_pct. Operators gt|gte|lt|lte. Other intervals require same-cutoff evidence in seconds. Optional top-level monitors:[{topic,condition,id?}] or [{id,cancel:true}]. Check active monitors and cooldown. deadline is not a hit. reviewBars sets feedback.
+State your specific researchQuestion. Research directly or plan topics. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?,revision?:progress|changed}]. Update by id. Mark changed for a new hypothesis. Read history and methods. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
+Ongoing waits need next. scan has only kind and reason. Alternatives: bar, price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input or time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio, taker_buy_ratio, oi_change_pct, funding_pct. Operators gt|gte|lt|lte. Other intervals require same-cutoff evidence in seconds. Optional top-level monitors:[{topic,condition,id?}] or [{id,cancel:true}]. Schedule promised reviews. deadline is not a hit. reviewBars sets feedback.
 Address trigger.news separately with timing and impact. Adopt or reject signal trigger with window and counterevidence. Verify venue, source, gaps, units, UTC availability. Match close_at exactly. A prior bar cannot replace a missing close. taker_buy_ratio is 0..1. OI cannot identify intent. Read series by constants, columns and values. Deferred counts require read. Use later evidence separately. Stress is not realized cost.
 For memory use an exact memory.reportRefs key, adopt or reject with a reason. Omit background memories. Never cite a nested ID. Distinguish authors. Read reviewResult.readBeforeAssessment first if set. Review original decisions via assessments:[{ref,result:supported|refuted|inconclusive,reason,refs,lesson?}] with independent results. For inconclusive, give gap:missing_evidence|immature|untestable|other. For refutations explain the next test, revision or rejection. Cite the counterexample in topics.refs when it changes a topic. Compare each due close with the original baseline. Assess direction and conditions separately. Separate later events. Market moves are not fills. Own evidence may justify experience:{before,after,boundary,invalidIf,refs,supersedes?}. For explicit owner guidance only when privateCorrection, use ownerCorrection:{quote,lesson,replaces?}. Use finding for bounded lessons.
 For evidenced system faults use {"kind":"repair","problem":"...","impact":"...","scope":"...","interruption":"...","refs":[],"service":"...","check":{"source":"...","field":"..."}}. Exclude quota or missing inputs.`;

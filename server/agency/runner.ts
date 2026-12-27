@@ -33,9 +33,6 @@ type IdleInput={
 };
 export interface InvestmentHooks extends DepartmentHooks {
   shouldSkipIdleScan?:(input:IdleInput)=>{skip:boolean;reason:string;deltas:Record<string,number|null|undefined>};
-  evaluateMonitorGuardrail?:(input:{product:string;intervalSec:number;threshold?:number;existingThresholds:number[];
-    lastConditionWakeAtMs?:number|null;nowMs:number;isRiskOrStopUrgent?:boolean})=>
-    {allowed:boolean;reason?:string;cooldownRemainingSec?:number;maxActivePerProduct:number};
   // The connector owns lightweight model selection and parsing. It receives no account details.
   marketScout?:(evidence:Record<string,unknown>,infer?:Host["infer"])=>Promise<{verdict:"quiet"|"escalate";summaryEn:string;
     escalationReason?:string;citedRefs:string[];modelTier:"lightweight"}>;
@@ -102,28 +99,6 @@ export async function quietScan(m:Mandate,w:Work,obs:Observation,hooks:Investmen
   }catch{record("error","triage_unavailable");}
 }
 
-export function checkMonitors(m:Mandate,w:Work,plan:Judgment,obs:Observation,hooks:InvestmentHooks){
-  const guard=hooks.evaluateMonitorGuardrail;
-  if(!guard)return;
-  const replaced=new Set(plan.monitors.map(r=>r.id));
-  const active=m.work.filter(a=>a.state==="waiting" && !replaced.has(a.id) && a.revision===w.revision &&
-    !a.dependency && !a.dependencies?.length).map(a=>({condition:a.wake,interval:a.wakeScope?.interval}));
-  for(const c of [plan.next,...plan.monitors.filter(r=>!r.cancel).map(r=>r.condition)]){
-    if(!c?.product || !["condition","price"].includes(c.kind))continue;
-    const intervalSec=c.interval??obs.scope.interval;
-    const existing=active.filter(r=>r.condition?.product===c.product && (r.condition?.interval??r.interval)===intervalSec);
-    const last=m.work.findLast(a=>a.hit?.product===c.product && a.wake?.kind==="condition" && a.finished && a.revision===w.revision);
-    const result=guard({product:c.product,intervalSec,threshold:c.price??c.rule?.threshold,
-      existingThresholds:existing.map(r=>r.condition?.price??r.condition?.rule?.threshold).filter((n):n is number=>n!=null),
-      lastConditionWakeAtMs:last?.finished,nowMs:Date.now(),isRiskOrStopUrgent:w.trigger==="risk" ||
-        w.scanEvents?.some(e=>e.kind==="news" && e.severity==="HIGH" && !e.upcoming)});
-    if(!result.allowed)throw new AnswerIssue("plan",result.cooldownRemainingSec?
-      "Cooldown active for "+result.cooldownRemainingSec+"s. Preserve active watches.":result.reason||"Monitor rejected by policy.",
-      [],result.cooldownRemainingSec?"monitor_cooldown":"monitor_policy","monitors");
-    active.push({condition:c,interval:intervalSec});
-  }
-}
-
 export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repairs,breaker:InferenceBreaker=createInferenceBreaker(),
   hooks:InvestmentHooks={}) {
   const startedAt=Date.now();
@@ -171,7 +146,6 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       if(!member || !hooks.canMutateInvestmentPortfolio(member))
         throw new AnswerIssue("plan","Only the authorized investment lead can propose targets or change monitors.",[],"denied","agent");
     }
-    if(obs && !w.once && !w.revisit && !w.scenario)checkMonitors(m,w,decision,obs,hooks);
     const applyPlan=preparePlan(m,w,decision,known,obs,directory,memoryRefs);
     const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)).filter(o=>obs && sameCutoff(obs,o)),applyPlan.bindings);
     const view:Report={
@@ -254,6 +228,23 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
           {original:view.id,override:w.override,context:w.requestScope,replyTo:w.replyTo,trigger:"risk",observationOnly:!formal});
         question(m,retry,retry.task,view.id);
       } else watch?.(view.id,view.at);
+      if(!w.once && m.domain==="investment" && decision.followup){
+        const q=applyPlan.additions.find(q=>q.text===decision.followup);
+        if(q){
+          const next=m.work.find(a=>(a.original===view.id || a.linkedViews?.includes(view.id)) && a.state==="waiting" && a.wake);
+          if(next){
+            next.anchors=[...new Set([...next.anchors??[],q.id])];
+            q.state="waiting";
+            const saved=m.questions.find(item=>item.id===q.id);
+            if(saved)saved.state="waiting";
+            receipt(m,next,{kind:"event",action:"Scheduled follow-up",status:"linked",ref:q.id});
+          }else if(decision.next.kind==="none"){
+            const next=enqueue(m,"followup:"+q.id,q.text,{trigger:"research",question:q.id,original:view.id,
+              observationOnly:w.observationOnly,tradeListRevision:w.tradeListRevision});
+            receipt(m,next,{kind:"event",action:"Research follow-up",status:"linked",ref:q.id});
+          }
+        }
+      }
       const channel=w.replyTo??(w.once && w.trigger==="ask"?undefined:p.delivery);
       const assigned=w.once || w.replyTo || ["ask","revise","resume","owner"].includes(w.trigger??"") ||
         !w.trigger && !w.wake && !!w.question && !w.original;

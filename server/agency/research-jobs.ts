@@ -211,6 +211,11 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
         trigger:item.stage,question:parent.question,topic:parent.topic,tradeListRevision:parent.tradeListRevision});
       ids.add(child.id);
     }
+    const study=readyJobs.find(j=>"question" in j.inputs && j.inputs.question && !["delegate","cli"].includes(j.stage));
+    if(!parent.researchQuestion && study && "question" in study.inputs){
+      const origin=m.work.find(c=>c.event===study.event);
+      if(origin)parent.researchQuestion={text:study.inputs.question,source:"tool",ref:origin.id};
+    }
     parent.dependencies=[...ids];
 
     if(!ids.size)
@@ -289,7 +294,17 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     if(!code)throw new Error("此版本尚无成功样本或已停用，请重新取得可复算方法");
     const inputs=job.kind==="program"?job.saveAs?.inputs:prior?.skill.inputs;
     if(job.kind==="program" && job.saveAs && !inputs)throw new AnswerIssue("format","保存技能必须声明 saveAs.inputs");
-    if(job.product && inputs?.inputMode!=="single")throw new Error("只有声明 single 的技能可单选产品");
+    if(job.product && inputs?.inputMode!=="single"){
+      if(job.kind!=="program" || inputs || !observation.instruments.some(i=>i.product.id===job.product))
+        throw new Error("所选产品与技能输入或原始快照不匹配");
+      const selected=observation.instruments.filter(i=>i.product.id===job.product);
+      if(selected.length!==1)throw new Error("同一快照内产品必须唯一");
+      if(observation.instruments.length>1){
+        const subset={...observation,origin:observation.id,instruments:selected,scope:{...observation.scope,products:[job.product]}};
+        w.sourceSnapshot=w.snapshot;
+        w.snapshot=ledger.artifact({...subset,id:fingerprint(subset)});
+      }
+    }
     if(prior) {
       // 仅未声明依赖的旧版本沿用原始整包格式。
       const compatible=inputs?!!prior.skill.signature:prior.skill.format===JSON.stringify([

@@ -10,7 +10,6 @@ import {
 import {
   LIGHTWEIGHT_SCOUT_MODELS,
   buildMarketScoutPrompt,
-  evaluateMonitorGuardrail,
   parseMarketScoutDecision,
   shouldSkipIdleScan,
   validateScoutModel,
@@ -44,7 +43,6 @@ export function createInvestmentHooks(deps: {
     filterAllowedCollaborators,
     canMutateInvestmentPortfolio,
     shouldSkipIdleScan,
-    evaluateMonitorGuardrail,
     async marketScout(evidence, infer) {
       const availableModels = deps.host.models();
       let pick: { instanceId: string; model: string } | undefined;

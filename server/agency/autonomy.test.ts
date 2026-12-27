@@ -353,6 +353,32 @@ it("keeps each report on a shared monitor and shows only requested factors visib
   expect(m.work).toHaveLength(4);
 });
 
+it("keeps research reminders across indicators, thresholds and urgency, merging only identical conditions",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  const make=(metric:string,threshold:number)=>({kind:"condition",reason:"watch",product:"BTC",rule:{metric,operator:"gt",threshold,window:1}});
+  const conditions=[make("return_pct",0.1),make("volume_ratio",0.1),make("close",45000),make("close",45001),make("close",45000)];
+  const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"观察",next:{kind:"scan",reason:"changes"},
+    monitors:conditions.map(condition=>({condition}))}));
+  if(plan.kind!=="report")throw Error("missing report");
+  prepareMonitors(m,w,plan,obs)("v",2701000);
+  expect(m.work.filter(a=>a.wake)).toHaveLength(4);
+  expect(()=>prepareMonitors(m,w,{...plan,next:{...plan.next,kind:"scan",reason:"Recheck at the next bar close"}},obs)).toThrow("promised");
+});
+
+it("offers the first mature feedback even with multiple active hypotheses",()=>{
+  const m=active(),now=3600000;
+  Object.assign(m.revisions[0].profile,{agent:"manager"});
+  m.work=[{id:"w",event:"scan:e",task:"test",at:1,state:"done",revision:3}];
+  m.topics=[{id:"t",owner:"manager",version:2,status:"waiting",question:"flow?",work:"w",asset:"CRYPTO/BTC",
+    updated:1,refs:[],reason:"evidence",hypothesis:"flow precedes price"}];
+  m.views.push({id:"v",work:"w",at:2,revision:3,action:"wait",next:{kind:"scan",reason:"changes"},
+    subjects:[{id:"old",version:1,work:"x"},{id:"t",version:2,work:"w"}],reviewWindow:{...scope,bars:1,until:3600},
+    outcome:{evidence:"e",status:"MARKET_ONLY",assessedAt:now,baseline:"close",findings:[]},
+    uses:[],claim:"test",change:"",invalidation:"",counter:""});
+  m.questions.push({id:"q",event:"outcome:v",at:now,view:"v",text:"review"});
+  expect(reviewOpportunity(m,0,now)).toMatchObject({question:"q",topic:"t",topicVersion:2,observationOnly:true});
+});
+
 it("resumes the same research subject by version and keeps ambiguous scans unassigned",()=>{
   const m=active(),w=m.work[0],obs=observed();
   const base={id:"t",asset:"CRYPTO/BTC",status:"active" as const,questionId:"q",question:"Will liquidity improve?",

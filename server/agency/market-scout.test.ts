@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  CONDITION_WAKE_COOLDOWN_SEC,
   FORBIDDEN_MODELS,
   LIGHTWEIGHT_SCOUT_MODELS,
-  MAX_ACTIVE_MONITORS_PER_PRODUCT,
   buildMarketScoutPrompt,
-  evaluateMonitorGuardrail,
   parseMarketScoutDecision,
   shouldSkipIdleScan,
   validateScoutModel,
@@ -61,85 +58,6 @@ describe("shouldSkipIdleScan", () => {
     expect(shouldSkipIdleScan({ ...QUIET_SCAN, currentFunding: null }).skip).toBe(false);
     expect(shouldSkipIdleScan({ ...QUIET_SCAN, takerBuyRatio: null }).skip).toBe(false);
     expect(shouldSkipIdleScan({ ...QUIET_SCAN, takerBuyRatio: 1.5 }).skip).toBe(false);
-  });
-});
-
-describe("evaluateMonitorGuardrail", () => {
-  const nowMs = 1_800_000_000_000;
-  const product = "CRYPTO/binance/PERPETUAL/BTCUSDT";
-
-  it("enforces max 3 active 180s monitors per product", () => {
-    const res = evaluateMonitorGuardrail({
-      product,
-      intervalSec: 180,
-      threshold: 50000,
-      existingThresholds: [48722.2, 49011.4, 49312.1],
-      nowMs,
-    });
-    expect(res.allowed).toBe(false);
-    expect(res.reason).toBe("max_active_monitors_per_product_reached");
-    expect(res.maxActivePerProduct).toBe(MAX_ACTIVE_MONITORS_PER_PRODUCT);
-  });
-
-  it("rejects clustered thresholds under 0.35% gap and accepts >= 0.35%", () => {
-    // Real BTCUSDT levels: 49011.4 vs 49047.1 = 0.0728% gap
-    const clustered = evaluateMonitorGuardrail({
-      product,
-      intervalSec: 180,
-      threshold: 49047.1,
-      existingThresholds: [49011.4],
-      nowMs,
-    });
-    expect(clustered.allowed).toBe(false);
-    expect(clustered.reason).toBe("threshold_gap_below_minimum_0_35_pct");
-
-    // 49011.4 vs 49312.1 = 0.6135% gap
-    const spaced = evaluateMonitorGuardrail({
-      product,
-      intervalSec: 180,
-      threshold: 49312.1,
-      existingThresholds: [49011.4],
-      nowMs,
-    });
-    expect(spaced.allowed).toBe(true);
-  });
-
-  it("enforces 900s cooldown on routine condition wakes", () => {
-    const blocked = evaluateMonitorGuardrail({
-      product,
-      intervalSec: 180,
-      threshold: 50000,
-      existingThresholds: [48722.2],
-      lastConditionWakeAtMs: nowMs - 300_000,
-      nowMs,
-    });
-    expect(blocked.allowed).toBe(false);
-    expect(blocked.reason).toBe("condition_wake_cooldown_active");
-    expect(blocked.cooldownRemainingSec).toBe(600);
-
-    const passed = evaluateMonitorGuardrail({
-      product,
-      intervalSec: 180,
-      threshold: 50000,
-      existingThresholds: [48722.2],
-      lastConditionWakeAtMs: nowMs - CONDITION_WAKE_COOLDOWN_SEC * 1000,
-      nowMs,
-    });
-    expect(passed.allowed).toBe(true);
-  });
-
-  it("exempts urgent risk or stop-loss monitors from cap, spacing, and cooldown", () => {
-    const res = evaluateMonitorGuardrail({
-      product,
-      intervalSec: 180,
-      threshold: 49015,
-      existingThresholds: [49011.4, 49047.1, 49113, 49312.1],
-      lastConditionWakeAtMs: nowMs - 5_000,
-      nowMs,
-      isRiskOrStopUrgent: true,
-    });
-    expect(res.allowed).toBe(true);
-    expect(res.reason).toBe("exempt_risk_or_stop_urgent");
   });
 });
 

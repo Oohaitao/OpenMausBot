@@ -15,19 +15,27 @@ export function workAuthor(m:Mandate, work:string) {
 // Cross-turn continuity comes from receipts, not a provider session or the latest conversation.
 export function researchTrail(m:Mandate,w:Work,obs:Observation){
   if(w.once || w.scenario || w.revisit)return;
-  const {topic}=topicFocus(m,w,obs);
-  if(!topic)return;
-  const samePool=new Set(m.revisions.filter(r=>r.profile.market?.pool===obs.scope.pool).map(r=>r.version));
-  const parents=new Set(m.views.filter(v=>!v.withdrawn && !v.scenario && samePool.has(v.revision) &&
-    v.subjects?.some(t=>t.id===topic.id) && v.at<=obs.as_of*1000+999).map(v=>v.work));
-  for(const a of m.work)if(a.topic===topic.id && !a.stage && !a.once && !a.revisit && !a.scenario &&
-    samePool.has(a.revision) && a.state==="done" && !m.views.some(v=>v.work===a.id && v.withdrawn))parents.add(a.id);
-  const rows=m.work.filter(a=>a.parent && parents.has(a.parent) && a.state==="done" && a.artifact &&
-    (a.finished??a.at)<=obs.as_of*1000+999 && ["fields","research","program","skill"].includes(a.stage??""));
-  return rows.slice(-4).map(a=>({ref:"history/"+a.id,source:a.id,stage:a.stage,at:a.finished??a.at,
-    author:workAuthor(m,a.parent!),
-    version:m.views.find(v=>v.work===a.parent)?.subjects?.find(t=>t.id===topic.id)?.version,
-    question:a.task.slice(0,120)}));
+  const {candidates}=topicFocus(m,w,obs);
+  if(!candidates.length)return;
+  const ids=new Set(candidates.map(t=>t.id));
+  const samePool=new Set(m.revisions.filter(r=>r.profile.market?.pool===obs.scope.pool &&
+    r.profile.agent===current(m).profile.agent).map(r=>r.version));
+  const cutoff=obs.as_of*1000+999;
+  const parents=new Map<string,{id:string;version?:number}[]>();
+  for(const view of m.views){
+    if(view.withdrawn || view.scenario || view.at>cutoff || !samePool.has(view.revision))continue;
+    const subjects=view.subjects?.filter(t=>ids.has(t.id)).map(({id,version})=>({id,version}))??[];
+    const parent=m.work.find(a=>a.id===view.work);
+    if(!parent || parent.once || parent.revisit || parent.scenario || parent.state!=="done")continue;
+    if(parent.topic && ids.has(parent.topic) && !subjects.some(s=>s.id===parent.topic))
+      subjects.push({id:parent.topic,version:parent.topicVersion});
+    if(subjects.length)parents.set(view.work,subjects);
+  }
+  return m.work.filter(a=>a.parent && parents.has(a.parent) && a.state==="done" && a.artifact &&
+    (a.finished??a.at)<=cutoff && ["fields","research","program","skill"].includes(a.stage??"") &&
+    availableMethod(m,a)).reverse().map(a=>({ref:"history/"+a.id,source:a.id,stage:a.stage,at:a.finished??a.at,
+      author:workAuthor(m,a.parent!),subjects:parents.get(a.parent!),version:parents.get(a.parent!)?.[0].version,
+      question:a.task.slice(0,120)}));
 }
 
 export function availableMethod(m:Mandate,w:Work){

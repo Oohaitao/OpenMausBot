@@ -340,8 +340,10 @@ export type Work = {
   hit?: MarketHit;
   consultation?: { finding: string; counter: string; unknowns: string };
   snapshot?: string;
+  sourceSnapshot?: string;
   problem?: string;
   question?: string;
+  researchQuestion?: {text:string;source:"plan"|"topic"|"tool"|"report";ref:string};
   finished?: number;
   replyTo?:Topic;
   savedReport?: string;

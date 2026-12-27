@@ -9,10 +9,10 @@ import type {Host} from "./host.ts";
 import {knowledgeBase} from "./knowledge.ts";
 import {collaboratorsFor,compactFields,conversation,departmentMember,packets,packetSnapshot} from "./packet.ts";
 import {fingerprint,researchJobs} from "./research-jobs.ts";
-import {checkMonitors,quietScan} from "./runner.ts";
+import {quietScan} from "./runner.ts";
 import {AnswerIssue,conflictingExample,diagnose} from "./correction.ts";
 import {checkAccess,readDirectory} from "./evidence-access.ts";
-import {instructions,investmentGuide,jobSchema,lifeGuide,modelAction,parseAction,researchTools,styleGuide,workContext} from "./reasoning.ts";
+import {instructions,investmentGuide,jobSchema,lifeGuide,modelAction,researchTools,styleGuide,workContext} from "./reasoning.ts";
 
 it("keeps the full standing guidance under 4.5 KB and all tool schemas English",()=>{
   const guide=instructions+investmentGuide+Object.values(styleGuide).join("");
@@ -182,21 +182,6 @@ it("allows triage only for the scan's own prompt with current, complete market d
   expect(await quietScan(book,work,obs,hooks,trace)).toBeUndefined();
   expect(trace.record).toHaveBeenLastCalledWith({outcome:"bypass",reason:"due_review"});
   expect(gate).toHaveBeenCalledOnce();
-});
-
-it("checks replacement and new thresholds together before changing any active monitor",()=>{
-  const condition={kind:"price" as const,product:"BTC",price:100,interval:180,reason:"price level"};
-  const work={id:"w",revision:1,trigger:"condition",state:"running"} as Work;
-  const book={work:[work,{...work,id:"prior",state:"waiting",wake:condition}]} as unknown as Mandate;
-  const obs={scope:{interval:900}} as Observation;
-  const action=parseAction(JSON.stringify({kind:"report",claim:"观察",action:"wait",next:{kind:"scan",reason:"continue"},
-    monitors:[{id:"prior",condition:{...condition,price:101}},{condition:{...condition,price:101.1}}]}));
-  if(action.kind!=="report")throw Error("expected a report");
-  const guard=vi.fn((arg:{existingThresholds:number[]})=>({allowed:!arg.existingThresholds.length,maxActivePerProduct:3,reason:"Too close"}));
-  expect(()=>checkMonitors(book,work,action,obs,{})).not.toThrow();
-  expect(()=>checkMonitors(book,work,action,obs,{evaluateMonitorGuardrail:guard})).toThrow("Too close");
-  expect(guard.mock.calls.map(([arg])=>arg.existingThresholds)).toEqual([[],[101]]);
-  expect(book.work[1].wake?.price).toBe(100);
 });
 
 it("requires the investment protocol without inferring an action or changing life reports",()=>{

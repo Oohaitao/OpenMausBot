@@ -10,7 +10,6 @@ import { appliedFeedback, authoredDecision, priorCounterexample, workAttention }
 import { availableMethod, methodCandidates,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { evidenceAccess, memoryDirectory, sameCutoff, wakeWindow, type Access } from "./evidence-access.ts";
-import { monitorPolicy } from "./market-scout.ts";
 import { efficiencyAdvice, recordUsage, routineWork, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
@@ -120,7 +119,7 @@ function toolOutput(m:Mandate,w:Work,call:Call,results:Fields[],added:Set<string
   let job;
   try{job=toolJob(call);}
   catch{return {error:"Invalid tool arguments. Check the schema."};}
-  const child=m.work.findLast(c=>c.parent===w.id && c.event.split(":").slice(0,3).join(":")==="job:"+w.id+":"+fingerprint({job,source:c.snapshot}));
+  const child=m.work.findLast(c=>c.parent===w.id && c.event.split(":").slice(0,3).join(":")==="job:"+w.id+":"+fingerprint({job,source:c.sourceSnapshot??c.snapshot}));
   if(!child)return {error:"Call was not accepted. See correction."};
   if(child.stage==="memory_search" || child.stage==="memory_read")
     return {status:child.state,operation:child.stage,see:"memory and shown",problem:child.problem};
@@ -699,23 +698,16 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       .toSorted((a,b)=>Number(!!b.gap)-Number(!!a.gap)).slice(0,12)
       .map(({id,condition:c,interval,gap})=>({id,product:c?.product,interval:c?.interval??interval,
         brief:c && monitorBrief(c),gap})):context.monitors;
-    const cooldown=new Map<string,number>();
-    const now=Date.now();
-    for(const a of m.work){
-      if(a.revision!==w.revision || !a.hit || a.wake?.kind!=="condition" || !a.finished)continue;
-      const until=a.finished+monitorPolicy.cooldownSec*1000;
-      if(until>now)cooldown.set(a.hit.product,Math.max(until,cooldown.get(a.hit.product)??0));
-    }
     const packet={...context,monitors,access,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
       remainingQuestions:later.length||undefined,privateCorrection:privateContext && w.trigger==="ask" && !w.once,
       ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
-        monitorPolicy:independent && !w.once && "evaluateMonitorGuardrail" in hooks?
-          {...monitorPolicy,cooldownUntil:cooldown.size?Object.fromEntries([...cooldown].map(([key,v])=>[key,new Date(v).toISOString()])):undefined}:undefined,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,
-          simulation:simulation && {access:simulation,scope:"Separate authorization for paper trading only. Original observe-only limits apply to live funds. Choose if and when to trade. Check state, fills, protection and outcome. Use unique client_order_id. Never resend uncertain orders."},
+          simulation:simulation && {access:simulation,
+            goal:simulation==="trade"?"Independently improve risk-adjusted paper results and learn from outcomes. No trade quota.":undefined,
+            scope:"Live funds remain separate. Only trade access permits paper orders. Check positions, fills, protection and outcomes. Use unique client_order_id. Never resend uncertain orders."},
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
-      history:trail?.length?trail.filter(entry=>available.includes(entry.ref)):undefined,
+      history:trail?.length?trail.filter(entry=>available.includes(entry.ref)).slice(0,6):undefined,
       methods:methods.length?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
       reportRefs:[...Object.keys(memories),...earlier.map(i=>i.ref)],

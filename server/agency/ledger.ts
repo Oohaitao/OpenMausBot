@@ -43,7 +43,7 @@ export function topicFocus(m:Mandate,w:Work,obs?:Observation) {
   const events=new Set(w.hit?[w.hit.product]:w.scanEvents?.flatMap(e=>e.products));
   const assets=new Set(obs?.instruments.filter(i=>!events.size || events.has(i.product.id)).map(i=>assetKey(i.product)));
   const candidates=w.once || w.revisit || w.scenario?[]:(m.topics??[]).filter(t=>
-    ["active","waiting"].includes(t.status) && (w.topic?t.id===w.topic:assets.has(t.asset)));
+    ["active","waiting"].includes(t.status) && (w.topic?t.id===w.topic:assets.has(t.asset) || !!t.questionId && w.anchors?.includes(t.questionId)));
   return {candidates,topic:candidates.length===1?candidates[0]:undefined};
 }
 // This is a projection of existing receipts. It does not poll the venue or resend anything.
