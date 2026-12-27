@@ -2,7 +2,7 @@
 
 ## [北极星计划 v1.0](../../北极星计划v1.0.md) 施工进度
 
-**2026-12-27 15:41 UTC · 核心自锁修复已推送。** Home-Intel `/agent/OpenMausBot` 与 GitHub `main` 已对齐 `c76034b763a6da38ddae74e81feb367547dbe363`。本批只改核心自主闭环的四个判定阻断。自纠按同一错误的实际进展停止，不同错误不共享固定两次额度。质量比较允许零重复读取并将 `freshCounterexample` 降为观察字段。美元账单缺报继续单列未知，不再否决业务能力或效率判断。server 类型检查、核心定向测试和构建均通过（20 个测试文件，135 通过，38 跳过）。待部署核对完成前不宣称线上已加载此 SHA，真实委托继续只读，模拟账户不强制下单。
+**2026-12-27 15:45 UTC · 核心自锁修复已部署。** Home-Intel `/agent/OpenMausBot` 与 GitHub `main` 已对齐 `363fb1e7b85d7f9a9adac214e0f4c6d306987acc`，运行目录 `.deployed-git-sha` 已核对为代码提交 `c76034b763a6da38ddae74e81feb367547dbe363`。本批只改核心自主闭环的四个判定阻断。自纠按同一错误的实际进展停止，不同错误不共享固定两次额度。质量比较允许零重复读取并将 `freshCounterexample` 降为观察字段。美元账单缺报继续单列未知，不再否决业务能力或效率判断。server 类型检查、核心定向测试和构建均通过（20 个测试文件，135 通过，38 跳过）。服务已恢复，`/api/paused` 为空，v3 委托 active，347 份判断、1,427 项工作、11,021 条回执，实盘风险视图 0。模拟账户不强制下单。
 
 
 **2026-12-27 15:27 UTC · 研究接续和方法目录已部署。** `2c0f9f12` 在完整收盘后自动唤醒，15:16:40 给出证据不足的判断，登记 `a0697a31`，实盘零订单。此时尚无跨工作程序复用。第二批 `79e9a0fd8` 与候选方法入口 `7e854572d` 于 15:26:37 一同发布，服务已恢复。两套类型检查、定向单测 154 通过、38 跳过、构建通过。跳过项不计成功。
@@ -45,14 +45,14 @@
 
 | 项目 | 状态 |
 |---|---|
-| GitHub main（待本批部署核对） | `c76034b763a6da38ddae74e81feb367547dbe363` |
-| 最新运行时代码（OpenMausBot Server） | 待部署核对（构建产物已生成 `c76034b763a6da38ddae74e81feb367547dbe363`） |
+| GitHub main | `363fb1e7b85d7f9a9adac214e0f4c6d306987acc`（文档提交，包含核心修复记录） |
+| 最新运行时代码（OpenMausBot Server） | `c76034b763a6da38ddae74e81feb367547dbe363`（已部署） |
 | OpenMausBot 服务 | active，HTTP 200，`/api/paused` 为空 |
 | Edge | active |
 | Quant API & 4 Workers & Memory Worker | active，运行版本 `932f31a0a` |
 | GBrain (`:30083`) & Embedding | healthy，版本 `0.60.802.0` (`c24e23f0`) |
 | Nautilus Sim (`:30090`, A02) | healthy，**已合入并重建上线 `nautilus_trader@1314c78`**（双流 `public_depth` + `market_stream`，`price_source=mark_price`，`mark_price_fresh=true`、`depth_fresh=true`，19/19 pytest 通过；账本与余额 `9999.92415325 USDT` 完整保留） |
-| 真实委托 | active，revision 3，只读观察（SQLite head 版本 `1642`，累计 `views=335`、`works=1375`、`receipts=10653`） |
+| 真实委托 | active，revision 3，只读观察（累计 `views=347`、`works=1427`、`receipts=11021`，实盘风险视图 0） |
 | 在途正式工作 | 0 |
 | 在途手动演练 | 0 |
 | 实盘订单尝试 | 0 |
@@ -61,7 +61,7 @@
 | 最近一次独立复算（`verify_l4_evidence.py`） | 窗口 `2026-12-27T01:56:07Z`–`2026-12-27 12:48 UTC`：`digests=153/153`、`pit_violations=0`、`verdict=PENDING_OBSERVATION` |
 | SQLite 临时残留 | 0 |
 
-说明：`main` 在 `a90696859` 之后均为文档提交，不包含运行时代码，因此 OpenMausBot Server 部署 SHA 仍为 `a90696859`。
+说明：GitHub 文档头提交与运行目录代码提交分开记录。运行目录 `.deployed-git-sha` 是 `c76034b763a6da38ddae74e81feb367547dbe363`，服务已重启并健康。
 
 ## 三、自然运行巡查记录（2026-12-27 01:56 UTC 至 2026-12-27 12:48 UTC）
 
