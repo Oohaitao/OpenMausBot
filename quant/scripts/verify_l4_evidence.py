@@ -315,6 +315,11 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
                 summary["issues"] += 1
             if r["kind"] == "plan":
                 plans.add(r["id"])
+            if r["kind"] == "context" and run.get("includeNews") and r.get("ref") == "trigger.news":
+                root = next((w for w in mandate["work"] if w["id"] == run["rootWork"]), {})
+                if any(e["kind"] == "news" and e["at"] <= e["available_at"] <= cutoff
+                       for e in root.get("scanEvents", [])):
+                    seen.add(r["ref"])
             if r["kind"] == "report":
                 summary["completed"] += 1
                 cites = r.get("citations", [])

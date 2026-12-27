@@ -124,3 +124,22 @@ it.runIf(db)("keeps the last repair after removing a self-citation but never off
   expect(correctionGate([before,first.prior[0]],after)).toBe("limit");
   expect(correctionGate([after,first.prior[0]],after)).toBe("repeated");
 });
+
+it.runIf(db)("distinguishes the news item identifier from the report ref for an actual rejected citation",async()=>{
+  const {triggerNews}=await import("./packet.ts");
+  const {mandate:m,original}=auditSource(db!);
+  const w=m.work.find(w=>w.snapshot?.startsWith("a332fe8d7203") && !w.stage)!;
+  const events=w.scanEvents!.filter(e=>e.kind==="news");
+  const raw=JSON.stringify(events);
+  const calls=m.receipts.filter(r=>r.work===w.id && r.kind==="model" && r.result);
+  const report=modelAction(original<Parameters<typeof modelAction>[0]>(calls.at(-2)!.result!),"investment");
+  if(report.kind!=="report")throw new Error("Expected historical report");
+  const rejected=report.uses.find(u=>u.ref===events[0].ref)!;
+  expect(rejected.use).toBe("reject");
+  const projected=triggerNews(events);
+  expect(projected.items[0].sourceId).toBe(rejected.ref);
+  expect(projected.items[0].ref).toBe("trigger.news");
+  expect(JSON.stringify(events)).toBe(raw);
+  expect(()=>checkRefs([rejected.ref],new Set(["trigger.news"]))).toThrow();
+  expect(()=>checkRefs([projected.items[0].ref],new Set(["trigger.news"]))).not.toThrow();
+});

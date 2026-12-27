@@ -5,6 +5,7 @@ import { soulSystemPrompt } from "../bot-folder.ts";
 import type { Host } from "./host.ts";
 import { current, id, type Ledger } from "./ledger.ts";
 import { modelAction, type Job, type Judgment } from "./reasoning.ts";
+import { triggerNews } from "./packet.ts";
 import { proofHash } from "./independence.ts";
 import { drillResearch, type DrillExperience } from "./drill-research.ts";
 
@@ -17,7 +18,7 @@ const guide=[
   "Use tool calls for evidence. The evidence tool returns visible OHLCV bars only. Use the exact product id. Calls return local refs.",
   "Keep internal text English. For a necessary intermediate plan, return JSON {kind:'plan',questions:[...],reason:'...'} and continue.",
   "End with one JSON object: {kind:'report',action:'wait|hold|unresolved',claim:'Chinese summary',counter:'...',change:'...',invalidation:'...',uses:[{ref:'r1',use:'adopt|cite|reject',reason:'...'}],next:{kind:'scan',reason:'...'}}.",
-  "Only cite seen refs. Explain missing data and what would reopen a blocked question. Do not include monitors.",
+  "Only cite seen refs. A shown news group has one report ref, trigger.news. Its item IDs identify sources only. Explain missing data and what would reopen a blocked question. Do not include monitors.",
   "If you independently derive a transferable procedure, you may include experience:{before,after,boundary,invalidIf,refs:[...]}. Explain its limitations.",
   "At most six model steps and ten reads. End before the limit.",
 ].join("\n");
@@ -34,7 +35,12 @@ export async function runDrill(ctx:Context):Promise<Result>{
   const {tools,catalog,refs,execute,finish}=drillResearch(run,obs,host,guard,prior);
   const profile=current(m).profile;
   const system=guide+soulSystemPrompt(host.identity?.(run.agent)?.soul??"");
-  const task={goal:profile.goal,constraints:profile.constraints,question,catalog,volumeClose:run.volumeClose,as_of:run.cutoff,interval:obs.scope.interval};
+  const events=run.includeNews?m.work.find(w=>w.id===run.rootWork)?.scanEvents?.filter(e=>
+    e.kind==="news" && e.at<=e.available_at && e.available_at<=run.cutoff &&
+    !e.related?.some(row=>row.available_at>run.cutoff)):[];
+  if(run.includeNews && !events?.length)return {stop:"no_visible_news"};
+  const trigger=events?.length?triggerNews(events).items:undefined;
+  const task={shown:trigger?{"trigger.news":trigger}:undefined,goal:profile.goal,constraints:profile.constraints,question,catalog,volumeClose:run.volumeClose,as_of:run.cutoff,interval:obs.scope.interval};
   const messages:Turn[]=[{role:"system",content:system},{role:"user",content:JSON.stringify(task)}];
   const toolsHash=proofHash(tools);
   let spent=0,reads=0,plans=0,corrections=0;
@@ -48,6 +54,11 @@ export async function runDrill(ctx:Context):Promise<Result>{
     append("correction","protocol",reason,"requested");
     messages.push({role:"user",content:JSON.stringify({error:reason,remaining:"Continue only within the original scope."})});
     return ++corrections<=2;
+  }
+  if(trigger){
+    const context=append("context","trigger.news",trigger,"available");
+    context.ref="trigger.news";
+    refs.add(context.ref);
   }
   if(run.effect==="hide_fields" || run.effect==="hide_one_source" || run.effect==="withhold_later")run.effectUses=1;
   for(let step=1;step<=6;step++){

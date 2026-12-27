@@ -10,7 +10,7 @@ export const drillCommand = z.discriminatedUnion("action", [
     action: z.literal("prepare"), version:revision, rootWork:z.uuid(),
     question:z.string().trim().min(1).max(900),
     effect:z.enum(["observe","hide_fields","hide_one_source","withhold_later","deny_memory_read","fail_first_read"]),
-    volumeClose:z.number().int().positive().optional(),
+    volumeClose:z.number().int().positive().optional(), includeNews:z.literal(true).optional(),
     cutoff:z.number().int().positive().optional(), group:z.uuid().optional(),
   }).strict(),
   z.object({ action:z.literal("run"), ...run }).strict(),
