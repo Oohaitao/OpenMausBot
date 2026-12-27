@@ -3,6 +3,7 @@ import type { Host } from "./host.ts";
 import { current, id, type Ledger } from "./ledger.ts";
 import { checkDrillScope, drillLease, type DrillCommand } from "./runtime-drill.ts";
 import { proofHash } from "./independence.ts";
+import {boundReview} from "./review-evidence.ts";
 import { runDrill } from "./drill-session.ts";
 import type { DrillExperience } from "./drill-research.ts";
 
@@ -56,6 +57,7 @@ export function manualDrills(ledger:Ledger,host:Host,owner:()=>number|undefined)
     const cutoff=cmd.cutoff??obs.as_of;
     if(cutoff>obs.as_of || cmd.effect==="withhold_later" && cutoff===obs.as_of)
       throw new Error("演练截止时间超出原件边界");
+    if(cmd.reviewWork)boundReview(m,cmd.reviewWork,cmd.rootWork,obs,cutoff,ledger.read);
     if(cmd.includeNews && (cmd.effect==="hide_one_source" || !obs.scope.include.includes("news")))
       throw new Error("演练新闻范围不一致");
     if(cmd.volumeClose!==undefined && (obs.instruments.length!==1 || cmd.volumeClose>cutoff ||
@@ -73,7 +75,7 @@ export function manualDrills(ledger:Ledger,host:Host,owner:()=>number|undefined)
       prior.selectionHash!==selectionHash || prior.rootWork===cmd.rootWork || prior.cutoff>=cutoff))
       throw new Error("未找到适用的已完成演练组");
     const run:ManualDrill={origin:"manual_drill",runId,mandate:m.id,operator,revision:cmd.version,
-      rootWork:cmd.rootWork,group,cutoff,includeNews:cmd.includeNews,volumeClose:cmd.volumeClose,effect:cmd.effect,createdAt:now,expiresAt:now+duration,
+      rootWork:cmd.rootWork,group,cutoff,reviewWork:cmd.reviewWork,includeNews:cmd.includeNews,volumeClose:cmd.volumeClose,effect:cmd.effect,createdAt:now,expiresAt:now+duration,
       snapshot:proofHash(obs),questionHash:proofHash(cmd.question),identityVersion,agent,selectionHash,
       state:"prepared",effectUses:0,receipts:[]};
     (m.drills??=[]).push(run);
@@ -114,6 +116,7 @@ export function manualDrills(ledger:Ledger,host:Host,owner:()=>number|undefined)
         if(!lease.current(run,Date.now()) || run.state!=="running" || m.status!=="active" || !mode.restricted ||
           mode.eligible || change.version!==run.revision || (change.profile.until??Infinity)<=Date.now() ||
           agent!==run.agent || identityVersion!==run.identityVersion || selectionHash!==run.selectionHash ||
+          (run.reviewWork && !m.views.some(v=>v.work===run.reviewWork && !v.withdrawn && v.revision===run.revision)) ||
           !m.views.some(v=>v.work===run.rootWork && v.snapshot===run.snapshot && !v.withdrawn) ||
           !m.work.some(w=>w.id===run.rootWork && w.state==="done" && w.snapshot===run.snapshot))
           throw new Error("演练范围已经改变");

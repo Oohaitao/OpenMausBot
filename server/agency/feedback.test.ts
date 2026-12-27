@@ -81,3 +81,36 @@ it.runIf(db)("follows autonomous evidence acquisition, silent delivery, and cloc
   expect(validMarketHit(w,{...w.wakeScope!,interval:900},w.hit!,until)).toBe(false);
   expect(validMarketHit(w,w.wakeScope!,w.hit!,w.hit!.available_at*1000-1)).toBe(false);
 });
+
+it.runIf(db)("anchors a review to the original decision and discloses only settled market data",async()=>{
+  const {boundReview,checkDrillAssessment}=await import("./review-evidence.ts");
+  const s=auditSource(db!),m=s.mandate;
+  const earlier=m.views.find(v=>v.snapshot?.startsWith("c8493de74b42"))!;
+  const next=m.views.find(v=>v.snapshot?.startsWith("0c71309d9722"))!;
+  const obs=s.original<Observation>(next.snapshot!);
+  const at=earlier.outcome!.assessedAt/1000;
+  const reads:string[]=[];
+  const read=<T>(hash:string)=>{reads.push(hash);return s.original<T>(hash);};
+  const review=(cutoff:number)=>boundReview(m,earlier.work,next.work,obs,cutoff,read);
+  const early=review(at-3);
+  expect(early.prior.baseline.c).toBe(49217);
+  expect(early.reviewResult).toBeUndefined();
+  expect(reads).not.toContain(earlier.outcome!.evidence);
+  expect(JSON.stringify(early)).not.toContain("49298.6");
+  const settled=review(at);
+  expect(settled.reviewResult!.closes.map(c=>c.c)).toEqual([49286.1,49298.6]);
+  expect(settled.reviewResult!.closes[1].changeFromBaseline).toBeCloseTo(49298.6/49217-1,12);
+  expect(JSON.stringify(settled)).not.toContain(earlier.reviewWindow!.pool);
+  expect(()=>boundReview(m,next.work,next.work,obs,obs.as_of,read)).toThrow();
+  expect(()=>boundReview(m,earlier.work,next.work,obs,obs.as_of+1,read)).toThrow();
+  expect(()=>boundReview(m,earlier.work,next.work,{...obs,scope:{...obs.scope,interval:180}},at,read)).toThrow();
+  const decision={ref:"prior",result:"refuted" as const,refs:["reviewResult"],reason:"Observed contrary move."};
+  const assessment={action:"wait" as const,assessments:[decision],change:"Revise direction only.",
+    uses:[{ref:"prior",use:"cite" as const,reason:"Claim."},{ref:"reviewResult",use:"adopt" as const,reason:"Evidence."}]};
+  expect(checkDrillAssessment(settled,assessment)).toBeUndefined();
+  expect(checkDrillAssessment(early,assessment)).toBeTruthy();
+  expect(checkDrillAssessment(settled,{...assessment,assessments:[decision,decision]})).toBeTruthy();
+  expect(checkDrillAssessment(settled,{...assessment,change:""})).toBeTruthy();
+  expect(checkDrillAssessment(early,{...assessment,action:"unresolved",uses:[assessment.uses[0]],
+    assessments:[{...decision,result:"inconclusive",refs:["prior"],gap:"immature"}]})).toBeUndefined();
+});

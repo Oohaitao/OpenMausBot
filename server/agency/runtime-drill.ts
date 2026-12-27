@@ -10,13 +10,16 @@ export const drillCommand = z.discriminatedUnion("action", [
     action: z.literal("prepare"), version:revision, rootWork:z.uuid(),
     question:z.string().trim().min(1).max(900),
     effect:z.enum(["observe","hide_fields","hide_one_source","withhold_later","deny_memory_read","fail_first_read"]),
-    volumeClose:z.number().int().positive().optional(), includeNews:z.literal(true).optional(),
+    volumeClose:z.number().int().positive().optional(), includeNews:z.literal(true).optional(),reviewWork:z.uuid().optional(),
     cutoff:z.number().int().positive().optional(), group:z.uuid().optional(),
   }).strict(),
   z.object({ action:z.literal("run"), ...run }).strict(),
   z.object({ action:z.literal("status"), ...run }).strict(),
   z.object({ action:z.literal("withdraw"), ...run }).strict(),
-]).refine(c=>c.action!=="prepare" || (c.effect==="withhold_later")===(c.cutoff!==undefined));
+]).refine(c=>c.action!=="prepare" || (
+  (c.effect==="withhold_later")===(c.cutoff!==undefined) &&
+  (!c.reviewWork || (!c.volumeClose && !c.includeNews && !c.group))
+));
 export type DrillCommand = z.infer<typeof drillCommand>;
 type Scope = Readonly<{
   runId:string; mandate:string; rootWork:string; operator:number; revision:number; expiresAt:number;

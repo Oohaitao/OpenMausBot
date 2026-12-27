@@ -5,6 +5,7 @@ import { soulSystemPrompt } from "../bot-folder.ts";
 import type { Host } from "./host.ts";
 import { current, id, type Ledger } from "./ledger.ts";
 import { modelAction, type Job, type Judgment } from "./reasoning.ts";
+import {boundReview,checkDrillAssessment} from "./review-evidence.ts";
 import { triggerNews } from "./packet.ts";
 import { proofHash } from "./independence.ts";
 import { drillResearch, type DrillExperience } from "./drill-research.ts";
@@ -40,7 +41,9 @@ export async function runDrill(ctx:Context):Promise<Result>{
     !e.related?.some(row=>row.available_at>run.cutoff)):[];
   if(run.includeNews && !events?.length)return {stop:"no_visible_news"};
   const trigger=events?.length?triggerNews(events).items:undefined;
-  const task={shown:trigger?{"trigger.news":trigger}:undefined,goal:profile.goal,constraints:profile.constraints,question,catalog,volumeClose:run.volumeClose,as_of:run.cutoff,interval:obs.scope.interval};
+  const review=run.reviewWork?boundReview(m,run.reviewWork,run.rootWork,obs,run.cutoff,ledger.read):undefined;
+  const instruction=review?"Compare each due close against the original baseline. Separate direction from conditions. Cite prior and, if present, reviewResult in uses. Include exactly one assessments:[{ref:'prior',result:'supported|refuted|inconclusive',reason,refs:[...]}]. For inconclusive add gap:'immature|missing_evidence|untestable|other'. Explain any revision or retirement in change. Missing settlement means unresolved. No account return.":undefined;
+  const task={shown:review??(trigger?{"trigger.news":trigger}:undefined),instruction,goal:profile.goal,constraints:profile.constraints,question,catalog,volumeClose:run.volumeClose,as_of:run.cutoff,interval:obs.scope.interval};
   const messages:Turn[]=[{role:"system",content:system},{role:"user",content:JSON.stringify(task)}];
   const toolsHash=proofHash(tools);
   let spent=0,reads=0,plans=0,corrections=0;
@@ -54,6 +57,14 @@ export async function runDrill(ctx:Context):Promise<Result>{
     append("correction","protocol",reason,"requested");
     messages.push({role:"user",content:JSON.stringify({error:reason,remaining:"Continue only within the original scope."})});
     return ++corrections<=2;
+  }
+  if(review)for(const [ref,value] of Object.entries(review)){
+    if(!value)continue;
+    const context=append("context",ref,value,"available");
+    context.result=ref==="prior"?m.work.find(w=>w.id===run.reviewWork)?.artifact:
+      m.views.find(v=>v.work===run.reviewWork)?.outcome?.evidence;
+    context.ref=ref;
+    refs.add(ref);
   }
   if(trigger){
     const context=append("context","trigger.news",trigger,"available");
@@ -104,11 +115,21 @@ export async function runDrill(ctx:Context):Promise<Result>{
         if(result.error==="contradictory_reuse" || !feedback(result.error))return {stop:result.error};
         continue;
       }
+      if(review){
+        const issue=checkDrillAssessment(review,action);
+        if(issue){
+          if(!feedback(issue))return {stop:issue};
+          continue;
+        }
+      }
       const terminal=append("report",action.action,action,"completed");
+      const a=action.assessments?.[0];
+      if(review && a)terminal.assessment={result:a.result,gap:a.gap,
+        revision:action.change.trim()?proofHash([run.reviewWork,review,action.change,a]):undefined};
       terminal.endedAt=Date.now();
       terminal.result=proofHash(action);
       terminal.citations=action.uses.map(({ref,use})=>({ref,use}));
-      return {report:action,method:result.method};
+      return {report:action,method:review?undefined:result.method};
     }
     if(action.kind==="plan"){
       if(++plans>2 || !action.questions.length || action.changes.length || action.topics.length)return {stop:"plan_scope"};

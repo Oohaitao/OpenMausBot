@@ -106,3 +106,23 @@ it.runIf(db)("never substitutes the previous bar for a named close or crosses a 
   expect(volumeEvidence([...bars,bars.at(-1)!],interval,at,at+6)).toBeUndefined();
   expect(volumeEvidence(bars,180,at,at+6)).toBeUndefined();
 });
+
+it("publishes stable field limits and diagnoses bounded reads without echoing raw queries",async()=>{
+  const {drillTools,fieldRestriction}=await import("./drill-research.ts");
+  const {jobSchema}=await import("./reasoning.ts");
+  const tools=drillTools("observe");
+  expect(tools.find(t=>t.name==="fields")!.description).toContain("source_domain");
+  expect(tools.find(t=>t.name==="evidence")!.description).toContain("24");
+  expect(drillTools("hide_fields").some(t=>t.name==="fields")).toBe(false);
+  expect(drillTools("fail_first_read")).toEqual(tools);
+  const scope={include:["bars"],products:["p"]};
+  const query=jobSchema.parse({kind:"fields",product:"p",group:"bars",fields:["c"]});
+  if(query.kind!=="fields")throw Error("Unexpected query");
+  expect(fieldRestriction(query,scope,100)).toBeUndefined();
+  expect(fieldRestriction({...query,limit:65},scope,100)).toBe("LIMIT_EXCEEDS_64");
+  expect(fieldRestriction({...query,source:"private"},scope,100)).toBe("FROZEN_SOURCE_ONLY");
+  expect(fieldRestriction({...query,group:"news"},scope,100)).toBe("GROUP_UNAVAILABLE");
+  expect(fieldRestriction({...query,end:101},scope,100)).toBe("FUTURE_QUERY");
+  expect(fieldRestriction({...query,availableAfter:101},scope,100)).toBe("FUTURE_QUERY");
+  expect(fieldRestriction({...query,product:"other"},scope,100)).toBe("PRODUCT_UNAVAILABLE");
+});

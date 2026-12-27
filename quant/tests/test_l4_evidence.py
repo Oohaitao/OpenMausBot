@@ -13,6 +13,22 @@ from pathlib import Path
 from scripts import verify_l4_evidence as vle
 
 
+
+class TestFrozenReview(unittest.TestCase):
+    def test_review_claim_requires_due_evidence_and_a_disposition(self):
+        cites = [{"ref": "prior", "use": "cite"}, {"ref": "reviewResult", "use": "adopt"}]
+        assessment = dict(result="refuted", revision="b"*64)
+        self.assertTrue(vle.valid_review_report(assessment, cites, "wait", True))
+        self.assertFalse(vle.valid_review_report(assessment, cites, "wait", False))
+        self.assertFalse(vle.valid_review_report(assessment, cites[:1], "wait", True))
+        self.assertFalse(vle.valid_review_report(dict(result="refuted"), cites, "wait", True))
+        self.assertFalse(vle.valid_review_report(dict(result="supported"), cites, "unresolved", False))
+        pending = dict(result="inconclusive", gap="immature")
+        self.assertTrue(vle.valid_review_report(pending, cites[:1], "unresolved", False))
+        self.assertFalse(vle.valid_review_report(pending, cites, "unresolved", False))
+        self.assertFalse(vle.valid_review_report(pending, cites[:1], "hold", False))
+
+
 def _write_obj(obj_dir: Path, payload: dict) -> str:
     """Write a content-addressed JSON object matching JS JSON.stringify + SHA-256."""
     raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
