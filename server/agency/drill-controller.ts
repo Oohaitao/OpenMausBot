@@ -75,7 +75,7 @@ export function manualDrills(ledger:Ledger,host:Host,owner:()=>number|undefined)
       prior.selectionHash!==selectionHash || prior.rootWork===cmd.rootWork || prior.cutoff>=cutoff))
       throw new Error("未找到适用的已完成演练组");
     const run:ManualDrill={origin:"manual_drill",runId,mandate:m.id,operator,revision:cmd.version,
-      rootWork:cmd.rootWork,group,cutoff,reviewWork:cmd.reviewWork,includeNews:cmd.includeNews,volumeClose:cmd.volumeClose,effect:cmd.effect,createdAt:now,expiresAt:now+duration,
+      rootWork:cmd.rootWork,group,cutoff,reviewWork:cmd.reviewWork,reflect:cmd.reflect,includeNews:cmd.includeNews,volumeClose:cmd.volumeClose,effect:cmd.effect,createdAt:now,expiresAt:now+duration,
       snapshot:proofHash(obs),questionHash:proofHash(cmd.question),identityVersion,agent,selectionHash,
       state:"prepared",effectUses:0,receipts:[]};
     (m.drills??=[]).push(run);

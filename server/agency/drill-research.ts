@@ -65,6 +65,14 @@ export function drillProjection(obs:Observation,cutoff:number,effect:Effect) {
   return {as_of:cutoff,scope:{include,interval,lookback,products},instruments};
 }
 
+export function historyCatalog(snapshot:ReturnType<typeof drillProjection>){
+  return snapshot.instruments.map(i=>{
+    const bars=i.data.bars as {close_at:number}[]|undefined;
+    return {product:i.product.id,base:i.product.base,groups:Object.keys(i.data).filter(k=>i.data[k].length),
+      history:{rows:bars?.length??0,firstClose:bars?.[0]?.close_at,lastClose:bars?.at(-1)?.close_at}};
+  });
+}
+
 export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"tool">,guard:()=>void,
     prior:()=>DrillExperience|undefined){
   const tools=drillTools(run.effect);
@@ -77,8 +85,7 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
     for(const i of snapshot.instruments)i.data.bars=basis?
       (i.data.bars??[]).filter(b=>(b as {close_at:number}).close_at<=target):[];
   }
-  const catalog=snapshot.instruments.map(i=>({product:i.product.id,base:i.product.base,
-    groups:Object.keys(i.data).filter(k=>i.data[k].length)}));
+  const catalog=historyCatalog(snapshot);
   const refs=new Set<string>(),readable=new Set<string>();
   const adopted=new Map<string,{query:Fields;result:Columns}>();
   const applied=new Set<string>(),memory=new Set<string>();
@@ -135,14 +142,15 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
       return {...result};
     }
     if(job.kind==="evidence"){
-      if((job.interval??obs.scope.interval)!==obs.scope.interval)return {status:"INTERVAL_UNAVAILABLE"};
+      if((job.interval??obs.scope.interval)!==obs.scope.interval)return {status:"INTERVAL_UNAVAILABLE",availableInterval:obs.scope.interval,retryable:false};
       if(job.products.length>3 || job.products.some(p=>!snapshot.scope.products.includes(p)))
         return {status:"PRODUCT_UNAVAILABLE"};
       if(job.factorHistory || (job.include??[]).some(g=>g!=="bars" || !snapshot.scope.include.includes(g)))
         return {status:"BARS_ONLY",hint:"This restriction is local to evidence. Check catalog for available groups."};
       const n=Math.min(24,job.lookback??8);
       const instruments=snapshot.instruments.filter(i=>job.products.includes(i.product.id)).map(i=>({
-        product:i.product.id,units:i.units,
+        product:i.product.id,units:i.units,visibleCount:i.data.bars?.length??0,
+        truncated:(i.data.bars?.length??0)>n,
         bars:(job.include??["bars"]).includes("bars") && i.data.bars?
           drillBars(i.data.bars.slice(-n) as {close_at:number;available_at:number}[]):undefined,
       }));
@@ -188,6 +196,17 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
     }
     return {status:"UNAVAILABLE"};
   }
+  function projection(ref:string){
+    const value=adopted.get(ref);
+    return value && auditProjection(run,value.query,ref,value.result,obs.scope.interval);
+  }
+  function candidates(report:Judgment){
+    if(!run.reflect || report.experience || report.action==="unresolved")return [];
+    return report.uses.flatMap(u=>{
+      const lookup=u.use==="adopt"?projection(u.ref):undefined;
+      return lookup?[{ref:lookup.ref,query:lookup.query}]:[];
+    });
+  }
   function finish(report:Judgment){
     if(!["wait","hold","unresolved"].includes(report.action) || report.targets.length ||
       report.monitors.length || report.notify || report.changes.length || report.topics.length ||
@@ -201,8 +220,7 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
     if(!lesson || !lesson.invalidIf || lesson.refs.some(ref=>!refs.has(ref)))return {};
     const chosen=report.uses.find(u=>u.use==="adopt" && lesson.refs.includes(u.ref) && adopted.has(u.ref));
     if(!chosen)return {};
-    const {query:job,result}=adopted.get(chosen.ref)!;
-    const audit=auditProjection(run,job,chosen.ref,result,obs.scope.interval);
+    const audit=projection(chosen.ref);
     if(!audit)return {};
     const {product,...evidence}=audit;
     const key=signature(obs,product);
@@ -211,5 +229,5 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
     const method={name,signature:key,...evidence,rationale:lesson.after,boundary:lesson.boundary,invalidIf:lesson.invalidIf};
     return {method:{...method,version:proofHash(method)}};
   }
-  return {tools,catalog,refs,execute,finish};
+  return {tools,catalog,refs,execute,finish,candidates};
 }

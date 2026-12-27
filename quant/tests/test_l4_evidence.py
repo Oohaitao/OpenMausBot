@@ -16,6 +16,15 @@ from scripts import verify_l4_evidence as vle
 
 class TestFrozenReview(unittest.TestCase):
 
+    def test_no_retroactive_lookup_freeze_and_no_post_answer_tools(self):
+        self.assertTrue(vle.valid_reflection("retained", True, 10, 30, 40, [("model", 11, 29)], 3))
+        self.assertTrue(vle.valid_reflection("skipped", True, 10, None, 40, [("model", 11, 29)], 3))
+        self.assertFalse(vle.valid_reflection("retained", False, 10, 30, 40, [("model", 11, 29)], 3))
+        self.assertFalse(vle.valid_reflection("retained", True, 10, 25, 40, [("model", 11, 29)], 3))
+        self.assertFalse(vle.valid_reflection("retained", True, 10, 30, 40, [("read", 11, 29)], 3))
+        self.assertFalse(vle.valid_reflection("retained", True, 10, 30, 40, [("model", 11, 29)], 7))
+        self.assertFalse(vle.valid_reflection("retained", True, 10, 30, 40, [], 3))
+
     def test_independent_bar_range_requires_real_spacing_and_valid_dates(self):
         self.assertEqual(vle.study_window([90, 60, 30], 30), (0, 90))
         self.assertIsNone(vle.study_window([30, 90], 30))

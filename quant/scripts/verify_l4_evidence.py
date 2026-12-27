@@ -325,6 +325,19 @@ def checked_returns(rows, horizon, method, width, end, stats, ranges=None):
             and math.isclose(stats["raw_mean"], math.fsum(returns)/len(returns), abs_tol=1e-14))
 
 
+def valid_reflection(state, enabled, reported, frozen, ended, tail, calls):
+    if not enabled or state not in ("skipped", "invalid", "failed", "retained", "budget") or not 1 <= calls <= 6:
+        return False
+    if state == "budget":
+        return not tail and frozen is None
+    if len(tail) != 1 or tail[0][0] != "model" or calls < 2:
+        return False
+    _, begin, finish = tail[0]
+    if not all(type(t) is int for t in (reported, begin, finish, ended)) or not reported <= begin <= finish <= ended:
+        return False
+    return type(frozen) is int and finish <= frozen <= ended if state == "retained" else frozen is None
+
+
 def check_projection(projection, run, refs, root, width):
     if run["runId"] != run["group"] or not all(_is_sha256(projection.get(key))
             for key in ("version", "signature", "source", "queryHash")):
@@ -486,7 +499,7 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
     """Check content digests, actual time boundaries, parent links and referenced reads independently."""
     summary = dict(completed=0, stopped=0, withdrawn=0, verified_reads=0, issues=0,
                    missing_windows=0, volume_windows=[], review_windows=[], checked_studies=0,
-                   projections=0, lookups=dict(search=0, read=0, applied=0, repeated=0))
+                   projections=0, reflections={}, lookups=dict(search=0, read=0, applied=0, repeated=0))
     groups = {d["runId"]: d for d in mandate.get("drills", [])}
     for run in mandate.get("drills", []):
         if not start <= (run.get("endedAt") or run.get("createdAt", 0)) < end:
@@ -545,6 +558,19 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
             if r["kind"] == "report":
                 summary["completed"] += 1
                 cites = r.get("citations", [])
+                if r.get("reflection"):
+                    state = r["reflection"]
+                    tail = run["receipts"][run["receipts"].index(r)+1:]
+                    bounds = [(q.get("kind"), q.get("at"), q.get("endedAt")) for q in tail]
+                    enabled = (run.get("reflect") is True and run["runId"] == run["group"]
+                               and run["effect"] == "observe" and not run.get("reviewWork")
+                               and not run.get("includeNews") and run.get("volumeClose") is None)
+                    count = sum(t.get("kind") == "model" for t in run["receipts"])
+                    if valid_reflection(state, enabled, r["endedAt"], r.get("projection", {}).get("at"),
+                                        run["endedAt"], bounds, count):
+                        summary["reflections"][state] = summary["reflections"].get(state, 0) + 1
+                    else:
+                        summary["issues"] += 1
                 if r.get("projection"):
                     if check_projection(r["projection"], run, cites, Path(objects_dir), width):
                         summary["projections"] += 1
