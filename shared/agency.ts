@@ -437,7 +437,8 @@ export type DrillReceipt = {
   id:string; at:number; endedAt?:number; kind:"model"|"read"|"plan"|"report"|"correction"|"context";
   name:string; status:string; input?:string; result?:string; parent?:string; toolsHash?:string;
   ref?:string; publicResult?:string; citations?:{ref:string;use:string}[];
-  projection?:{version:string;signature:string;source:string;ref:string;start:number;end:number;count:number;queryHash:string};
+  reflection?:"skipped"|"invalid"|"failed"|"retained"|"budget";
+  projection?:{at?:number;version:string;signature:string;source:string;ref:string;start:number;end:number;count:number;queryHash:string};
   lookup?:{mode:"search"|"read"|"applied"|"repeated";version:string};
   assessment?:{result:"supported"|"refuted"|"inconclusive";gap?:string;revision?:string};
   usage?:{input:number;output:number;cachedInput?:number;reasoning?:number};
@@ -445,7 +446,7 @@ export type DrillReceipt = {
 export type ManualDrill = {
   origin:"manual_drill"; runId:string; mandate:string; operator:number; revision:number; rootWork:string;
   effect:"observe"|"hide_fields"|"hide_one_source"|"withhold_later"|"deny_memory_read"|"fail_first_read";
-  reviewWork?:string;
+  reviewWork?:string; reflect?:boolean;
   group:string; cutoff:number; volumeClose?:number; includeNews?:boolean; createdAt:number; expiresAt:number; startedAt?:number; endedAt?:number; withdrawnAt?:number;
   snapshot:string; questionHash:string; identityVersion:string; agent:string; selectionHash:string;
   state:"prepared"|"running"|"completed"|"stopped"|"withdrawn"; stop?:string; effectUses:0|1; receipts:DrillReceipt[];

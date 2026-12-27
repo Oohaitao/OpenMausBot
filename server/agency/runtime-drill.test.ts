@@ -205,3 +205,39 @@ it("blocks a rejected memory followed by execution and bounds legitimate denial 
   expect(rejectsExecution(uses,new Set(["r2"]),new Set())).toBe(false);
   expect(rejectsExecution(uses,new Set(),new Set(["r2"]))).toBe(true);
 });
+
+it("allows one optional review of a finished answer only in a standalone control",async()=>{
+  const {parseReflection,withinReflectionBudget}=await import("./drill-reflection.ts");
+  const input={action:"prepare",version:3,rootWork:crypto.randomUUID(),effect:"observe",question:"Assess volume.",reflect:true};
+  expect(drillCommand.safeParse(input).success).toBe(true);
+  for(const extra of [{reviewWork:crypto.randomUUID()},{group:crypto.randomUUID()},{volumeClose:100},
+      {includeNews:true},{effect:"hide_fields"},{reflect:"always"}])
+    expect(drillCommand.safeParse({...input,...extra}).success).toBe(false);
+  expect(withinReflectionBudget(5,20_000,22_000)).toBe(true);
+  expect(withinReflectionBudget(6,20_000,22_000)).toBe(false);
+  expect(withinReflectionBudget(3,48_000,22_000)).toBe(false);
+  expect(withinReflectionBudget(4,20_000,49_000)).toBe(false);
+  const transfer={decision:"retain",before:"Need a scale comparison",after:"Use a fixed prior window.",
+    boundary:"Comparable bars only",invalidIf:"A required interval is missing.",refs:["r1"]};
+  expect(parseReflection(JSON.stringify(transfer),["r1"])?.after).toEqual(transfer.after);
+  for(const extra of [{decision:"skip"},{extra:"text"},{refs:["r2"]},{refs:[]},{refs:["r1","r1"]},
+    {invalidIf:""},{after:"BTCUSDT at 2026-12-23T13:30:00Z"},{after:"x".repeat(580)}]){
+    expect(parseReflection(JSON.stringify({...transfer,...extra}),["r1"])).toBeUndefined();
+  }
+  expect(parseReflection('{"decision":"skip"}',["r1"])).toBeUndefined();
+  expect(parseReflection("garbled",["r1"])).toBeUndefined();
+});
+
+it.runIf(db)("shows only the visible history size, never the original size at an earlier cutoff",async()=>{
+  const {drillProjection,historyCatalog}=await import("./drill-research.ts");
+  const s=source(),m=s.mandate;
+  const v=m.views.find(v=>v.snapshot?.startsWith("ef29f91327e9"))!;
+  const obs=checkDrillScope(m,m.owner!,3,v.work,s.original);
+  const early=historyCatalog(drillProjection(obs,1798353005,"withhold_later"))[0];
+  const late=historyCatalog(drillProjection(obs,1798355706,"withhold_later"))[0];
+  expect(early.history).toEqual({rows:117,firstClose:obs.instruments[0].data.bars![0].close_at,lastClose:1798353000});
+  expect(late.history.rows).toBe(120);
+  expect(late.history.lastClose).toBe(1798355700);
+  expect(JSON.stringify(early)).not.toContain("1798355700");
+  expect(early).not.toHaveProperty("portfolio");
+});
