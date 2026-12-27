@@ -223,6 +223,21 @@ def _make_c05_bundle(
 
 
 class TestVerifyL4Evidence(unittest.TestCase):
+    def test_volume_at_a_named_close_never_uses_an_older_roll_or_a_missing_slot(self):
+        bars = [dict(t=i * 900, close_at=(i + 1) * 900, available_at=(i + 1) * 900 + 6,
+                     source="binance", quote_unit="USDT", v=i + 1) for i in range(21)]
+        close = 21 * 900
+        self.assertIsNone(vle.volume_at_close(bars, 900, close, close + 2))
+        measured = vle.volume_at_close(bars, 900, close, close + 6)
+        self.assertAlmostEqual(measured["ratio"], 21 / 20)
+        self.assertAlmostEqual(measured["mean_ratio"], 2)
+        self.assertIsNone(vle.volume_at_close(bars[:-2]+bars[-1:], 900, close, close+6))
+        self.assertIsNone(vle.volume_at_close(bars+bars[-1:], 900, close, close+6))
+        self.assertIsNone(vle.volume_at_close(bars[1:], 900, close, close+6)["mean_ratio"])
+        for changes in ({"source": "other"}, {"quote_unit":"USD"}, {"v":0}, {"v":float("nan")}):
+            broken = [*bars[:-2], {**bars[-2], **changes}, bars[-1]]
+            self.assertIsNone(vle.volume_at_close(broken, 900, close, close+6))
+
     def test_manual_receipts_are_separate_and_unknown_costs_are_not_zero(self):
         t = vle._parse_iso_ms("2026-12-01T00:00:00Z")
         record = dict(id="read", at=t - 500, endedAt=t + 1, kind="model",

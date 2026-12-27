@@ -3,7 +3,7 @@ import type { Host } from "./host.ts";
 import type { Job, Judgment } from "./reasoning.ts";
 import { researchTools } from "./reasoning.ts";
 import { proofHash } from "./independence.ts";
-import { visibleBars } from "./runtime-drill.ts";
+import { visibleBars, volumeEvidence } from "./bar-evidence.ts";
 
 type Fields = Extract<Job,{kind:"fields"}>;
 type Effect=ManualDrill["effect"];
@@ -50,6 +50,14 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
     prior:()=>DrillExperience|undefined){
   const tools=drillTools(run.effect);
   const snapshot=drillProjection(obs,run.cutoff,run.effect);
+  const target=run.volumeClose;
+  const basis=target===undefined?undefined:volumeEvidence(obs.instruments[0].data.bars??[],
+    obs.scope.interval,target,run.cutoff);
+  const volumes=new Set<string>();
+  if(target!==undefined){
+    for(const i of snapshot.instruments)i.data.bars=basis?
+      (i.data.bars??[]).filter(b=>(b as {close_at:number}).close_at<=target):[];
+  }
   const catalog=snapshot.instruments.map(i=>({product:i.product.id,base:i.product.base,
     groups:Object.keys(i.data).filter(k=>i.data[k].length)}));
   const refs=new Set<string>(),readable=new Set<string>();
@@ -80,8 +88,14 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
       run.effectUses=1;
       return {status:"READ_UNAVAILABLE",retryable:true};
     }
+    if(target!==undefined && !basis && (job.kind==="fields" || job.kind==="evidence" || job.kind==="skill"))
+      return {status:"EXACT_WINDOW_UNAVAILABLE",close_at:target,as_of:run.cutoff};
     if(job.kind==="fields"){
       const result=await fields(job);
+      if(basis && job.group==="bars" && job.fields.includes("v") && result.rows?.some(r=>{
+        const bar=r as {close_at:number;v:number};
+        return bar.close_at===target && bar.v===basis.volume;
+      }))volumes.add(ref);
       if(result.status==="AVAILABLE" && bytesWithinLimit(result))adopted.set(ref,{query:job,result:proofHash(result)});
       return {...result};
     }
@@ -95,6 +109,7 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
         bars:(job.include??["bars"]).includes("bars")?i.data.bars?.slice(-n):undefined,
       }));
       if(!instruments.some(i=>i.bars?.length))return {status:"NO_VISIBLE_ROWS"};
+      if(basis && instruments.some(i=>i.bars?.some(b=>(b as {close_at:number}).close_at===target)))volumes.add(ref);
       return {status:"AVAILABLE",scope:"visible bars only",as_of:run.cutoff,interval:obs.scope.interval,instruments};
     }
     const method=available();
@@ -127,6 +142,8 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
       report.monitors.length || report.notify || report.changes.length || report.topics.length ||
       !report.uses.length || report.uses.some(u=>!refs.has(u.ref) || !u.reason.trim()) ||
       !report.next.reason.trim() || !report.invalidation.trim())return {error:"unsupported_report"};
+    if(target!==undefined && (basis?!report.uses.some(u=>u.use!=="reject" && volumes.has(u.ref)):
+      report.action!=="unresolved"))return {error:"exact_window_required"};
     for(const [ref,name] of applied){
       if(report.uses.some(u=>(u.ref===ref || u.ref===name) && u.use==="reject"))return {error:"contradictory_reuse"};
     }

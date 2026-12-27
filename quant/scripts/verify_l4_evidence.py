@@ -247,6 +247,115 @@ def _normalize_usage_index(
     return normalized
 
 
+def volume_at_close(rows, width, close, cutoff):
+    """Compare adjacent complete bars strictly within one product and one availability cutoff."""
+    if not all(type(value) is int and value > 0 for value in (width, close, cutoff)) or close > cutoff:
+        return None
+    groups: dict[int, list[dict]] = {}
+    for row in rows:
+        end, start, seen = row.get("close_at"), row.get("t"), row.get("available_at")
+        if (any(type(x) is not int for x in (end, start, seen))
+                or not start < end <= seen <= cutoff or not close - 20 * width <= end <= close):
+            continue
+        groups.setdefault(end, []).append(row)
+    series = []
+    source = None
+    for i in range(21):
+        values = groups.get(close - width * i, [])
+        if len(values) != 1:
+            break
+        bar = values[0]
+        unit = (bar.get("source"), bar.get("quote_unit"))
+        vol = bar.get("v")
+        if (not all(unit) or source and source != unit or bar["close_at"] - bar["t"] != width
+                or type(vol) not in (int, float) or vol < 0 or not math.isfinite(vol)):
+            break
+        series.append(vol)
+        source = unit
+    if len(series) < 2 or series[1] <= 0 or not math.isfinite(series[0] / series[1]):
+        return None
+    mean = math.fsum(series[1:]) / 20 if len(series) == 21 else None
+    return {"volume": series[0], "previous": series[1], "ratio": series[0] / series[1],
+            "mean": mean, "mean_ratio": series[0] / mean if mean else None}
+
+
+def verify_drill_outputs(mandate, objects_dir, start, end):
+    """Check content digests, actual time boundaries, parent links and referenced reads independently."""
+    summary = dict(completed=0, stopped=0, withdrawn=0, verified_reads=0, issues=0,
+                   missing_windows=0, volume_windows=[])
+    for run in mandate.get("drills", []):
+        if not start <= (run.get("endedAt") or run.get("createdAt", 0)) < end:
+            continue
+        if run.get("withdrawnAt") and run["withdrawnAt"] < end:
+            summary["withdrawn"] += 1
+        if not run.get("startedAt"):
+            continue
+        view = next((v for v in mandate["views"] if v["work"] == run["rootWork"]), None)
+        original, error = _read_verified_object(Path(objects_dir), run.get("snapshot"))
+        cutoff = run["cutoff"]
+        if (error or not view or view["snapshot"] != run.get("snapshot") or view["revision"] != run["revision"]
+                or not original or original.get("as_of", 0) < cutoff or run["operator"] != mandate.get("owner")
+                or run["mandate"] != mandate["id"] or run.get("origin") != "manual_drill"):
+            summary["issues"] += 1
+            continue
+        width = original["scope"]["interval"]
+        valid = set()
+        seen, plans = set(), set()
+        close = run.get("volumeClose")
+        observed = False
+        if close is not None:
+            item = original["instruments"][0]
+            expected = volume_at_close(item["data"].get("bars", []), width, close, cutoff)
+            if not expected:
+                summary["missing_windows"] += 1
+            else:
+                summary["volume_windows"].append(dict(close=close, **expected))
+        for r in run["receipts"]:
+            if r.get("parent") and r["parent"] not in plans:
+                summary["issues"] += 1
+            if r["kind"] == "plan":
+                plans.add(r["id"])
+            if r["kind"] == "report":
+                summary["completed"] += 1
+                cites = r.get("citations", [])
+                if (not cites or any(u.get("ref") not in seen for u in cites)
+                        or close is not None and ((not expected and r["name"] != "unresolved")
+                            or expected and not any(u["ref"] in valid and u["use"] != "reject" for u in cites))):
+                    summary["issues"] += 1
+                observed = True
+            if r["kind"] != "read":
+                continue
+            ref = r.get("ref")
+            if not ref or ref in seen:
+                summary["issues"] += 1
+                continue
+            seen.add(ref)
+            if r.get("status") != "AVAILABLE" or r["name"] not in ("fields", "evidence", "skill"):
+                continue
+            result, error = _read_verified_object(Path(objects_dir), r.get("publicResult"))
+            if (error or not result or r["publicResult"] != r.get("result") or result.get("ref") != ref
+                    or result.get("as_of") != cutoff or result.get("interval") != width
+                    or result.get("available_at", 0) > cutoff):
+                summary["issues"] += 1
+                continue
+            packs = result.get("instruments") or [{
+                "product": (result.get("product") or {}).get("id"), "bars": result.get("rows", [])}]
+            for pack in packs:
+                if pack.get("product") not in original["scope"]["products"]:
+                    summary["issues"] += 1
+                for row in pack.get("bars", []):
+                    event = row.get("close_at", row.get("t", row.get("timestamp")))
+                    if not (isinstance(event, int) and event <= row.get("available_at", -1) <= cutoff
+                            and event <= row.get("flow_available_at", event) <= cutoff):
+                        summary["issues"] += 1
+                    if close is not None and expected and event == close and row.get("v") == expected["volume"]:
+                        valid.add(ref)
+            summary["verified_reads"] += 1
+        if not observed:
+            summary["stopped"] += 1
+    return summary
+
+
 def drill_spend(mid, runs, rows, start, end, natural_ids=()):
     """Reconcile manual usage by host receipt, keeping both failed turns and unbound spend."""
     total = dict.fromkeys(("requests", "input", "output", "cachedInput", "failed", "unknownUsage",
@@ -4259,6 +4368,7 @@ def verify_l4_evidence(
 
     mandate = load_mandate_readonly(mandate_db)
     manual_rows: list[dict[str, Any]] = []
+    drill_evidence = verify_drill_outputs(mandate, objects_dir, from_ms, until_ms)
     usage_map, usage_stats = load_usage_jsonl(usage_jsonl, manual=manual_rows)
     drills = drill_spend(mandate["id"], mandate.get("drills") or [], manual_rows, from_ms, until_ms,
                          (r["id"] for r in mandate["receipts"]))
@@ -4271,7 +4381,7 @@ def verify_l4_evidence(
 
     frozen_audit = verify_frozen_methods_from_ledger(mandate, objects_dir, until_ms=until_ms, from_ms=from_ms)
     sources_complete = (
-        not drills["unmatched"] and not drills["conflicts"]
+        not drills["unmatched"] and not drills["conflicts"] and not drill_evidence["issues"]
         and not usage_stats["usage_conflicts"] and not usage_stats["malformed"]
         and all(accounting["counts"][k] == 0 for k in ("invalid_usage_links", "unmatched_usage", "orphan_usage_in_window",
                                                        "incomplete_requests", "ambiguous_usage_links", "unknown_usage"))
@@ -4330,6 +4440,7 @@ def verify_l4_evidence(
         },
         "usage_source": usage_stats,
         "drills": drills,
+        "drill_evidence": drill_evidence,
         "accounting": accounting,
         "error_recurrence": {"window": recurrence_window, "all_history": recurrence_all},
         "historical_inventory": inventory,
