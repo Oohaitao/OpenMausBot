@@ -1,0 +1,1198 @@
+"""Pure-function unit tests for the independent read-only L4 evidence verifier.
+
+Never creates fake SQLite mandate databases or skips tests to fake passes.
+Real-ledger read-only verification is executed explicitly via CLI against the
+production mandate path.
+"""
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts import verify_l4_evidence as vle
+
+
+def _write_obj(obj_dir: Path, payload: dict) -> str:
+    """Write a content-addressed JSON object matching JS JSON.stringify + SHA-256."""
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    (obj_dir / digest).write_bytes(raw)
+    return digest
+
+
+def _make_identity(mandate: dict, w: dict, q_text: str, *, origin=None, topic=None, roots_override=None, scope_override=None) -> dict:
+    rev = next(r for r in mandate["revisions"] if r["version"] == w["revision"])
+    profile = rev["profile"]
+    scope = scope_override if scope_override is not None else vle._proof_hash(
+        [mandate["owner"], profile["agent"], mandate["domain"], profile["market"]["pool"], w["revision"]]
+    )
+    if roots_override is not None:
+        roots = roots_override
+    else:
+        raw_roots = {x for x in [w.get("question"), w.get("topic"), *(w.get("anchors") or [])] if x}
+        roots = sorted(vle._proof_hash([mandate["id"], r]) for r in raw_roots)
+    ident = {
+        "scope": scope,
+        "work": w["id"],
+        "roots": roots,
+        "question": vle._proof_hash(vle._clean_query(q_text)),
+        "event": vle._proof_hash(w["event"]),
+        "started": w["at"],
+        "mandate": mandate["id"],
+    }
+    if origin is not None:
+        ident["origin"] = origin
+    if topic is not None:
+        ident["topic"] = topic
+    return ident
+
+
+def _make_c05_bundle(
+    obj_dir: Path,
+    mandate: dict,
+    *,
+    tag: str,
+    start_sec: int,
+    end_sec: int,
+    cutoff_sec: int,
+    work_at_ms: int,
+    freeze_at_ms: int,
+    parent_q_id: str,
+    parent_q_text: str,
+    job_task: str,
+    criterion: str = "study_net_positive_n10_psr095_v1",
+    stage: str = "research",
+    stance: str = "adopt",
+    qualified: bool = True,
+    negative: bool = False,
+    status: str = "frozen",
+    method_hash: str = "meth-hash-1",
+    version: str = "1",
+    signature: str = "sig-1",
+    topic: str | None = None,
+    origin_work: str | None = None,
+    origin_view: str | None = None,
+    scope_override: str | None = None,
+    roots_override: list[str] | None = None,
+    view_corrections: list[dict] | None = None,
+    dataset_key: str | None = None,
+    tamper_job_artifact: bool = False,
+):
+    w_id = f"w-{tag}"
+    j_id = f"j-{tag}"
+    v_id = f"v-{tag}"
+    ds_key = dataset_key or f"ds-{tag}"
+    obs_hash = _write_obj(obj_dir, {
+        "id": f"obs-{tag}",
+        "as_of": cutoff_sec,
+        "scope": {"pool": "p1", "interval": 900, "products": ["BTCUSDT"], "required": ["bars"]},
+        "instruments": [{"product": {"id": "BTCUSDT"}, "data": {"bars": [{"t": start_sec, "close_at": end_sec, "available_at": end_sec}]}}],
+    })
+    if stage == "research":
+        job_payload = {
+            "product": {"id": "BTCUSDT"},
+            "interval": 900,
+            "horizon_bars": 4,
+            "method": method_hash,
+            "method_version": version,
+            "input": ds_key,
+            "work": j_id,
+            "parent": w_id,
+            "fee_bps_per_side": 5.0,
+            "slippage_bps_per_side": 2.0,
+            "cost_evidence": {"as_of": cutoff_sec, "fee_source": "binance_um", "slippage_source": "book_est"},
+            "holdout": {"n": 12, "psr": 0.97, "after_fee_slippage": -0.01 if negative else 0.02},
+            "sample_bounds": [start_sec, end_sec],
+            "holdout_ranges": [[start_sec, end_sec]],
+            "unknowns": ["FUNDING_SETTLEMENT_NOT_INCLUDED"],
+            "at": work_at_ms + 1000,
+        }
+    else:
+        job_payload = {
+            "version": f"program/{version}",
+            "code_hash": method_hash,
+            "dataset_hash": ds_key,
+            "result_hash": f"res-{tag}",
+            "status": "COMPLETED",
+            "runtime": {"py": "3.12"},
+            "input": f"obs-{tag}",
+            "as_of": cutoff_sec,
+            "result": {"ok": 1},
+            "nonfinite_values": 0,
+            "independent_validation": False,
+        }
+    job_hash = _write_obj(obj_dir, job_payload)
+    if tamper_job_artifact:
+        (obj_dir / job_hash).write_text('{"tampered":true}', encoding="utf-8")
+
+    uses = [{"ref": j_id, "use": stance, "reason": "Verified evidence"}]
+    view_obj = {
+        "id": v_id,
+        "work": w_id,
+        "at": work_at_ms + 5000,
+        "revision": 3,
+        "action": "wait",
+        "snapshot": obs_hash,
+        "uses": uses,
+        "counter": "Price may reverse sharply",
+        "invalidation": "Close below support",
+    }
+    if view_corrections:
+        view_obj["corrections"] = view_corrections
+    rep_hash = _write_obj(obj_dir, view_obj)
+
+    w_obj = {
+        "id": w_id,
+        "revision": 3,
+        "state": "done",
+        "trigger": "scan",
+        "event": f"scan:{tag}",
+        "task": parent_q_text,
+        "question": parent_q_id,
+        "at": work_at_ms,
+        "finished": work_at_ms + 6000,
+        "artifact": rep_hash,
+        "snapshot": obs_hash,
+    }
+    if topic:
+        w_obj["topic"] = topic
+    if origin_view:
+        w_obj["original"] = origin_view
+    j_obj = {
+        "id": j_id,
+        "parent": w_id,
+        "revision": 3,
+        "stage": stage,
+        "state": "done",
+        "task": job_task,
+        "at": work_at_ms + 500,
+        "finished": work_at_ms + 4000,
+        "artifact": job_hash,
+        "snapshot": obs_hash,
+    }
+    q_obj = {"id": parent_q_id, "text": parent_q_text}
+    ident = _make_identity(
+        mandate, w_obj, parent_q_text,
+        origin=origin_work, topic=topic,
+        roots_override=roots_override, scope_override=scope_override,
+    )
+    sample = {
+        "rule": "same_method_distinct_input_v1",
+        "method": method_hash,
+        "version": version,
+        "signature": signature,
+        "criterion": criterion,
+        "input": ds_key,
+        "result": job_hash,
+        "start": start_sec,
+        "end": end_sec,
+        "cutoff": cutoff_sec,
+        "qualified": qualified,
+        "negative": negative,
+        "stance": stance,
+        "work": w_id,
+        "job": j_id,
+        "question": vle._proof_hash(vle._clean_query(job_task)),
+        "view": v_id,
+        "report": rep_hash,
+        "observation": obs_hash,
+        "artifact": job_hash,
+        "counter": vle._proof_hash(view_obj["counter"]),
+        "invalidation": vle._proof_hash(view_obj["invalidation"]),
+        "reason": vle._proof_hash("Verified evidence"),
+        "identity": ident,
+    }
+    sample_hash = _write_obj(obj_dir, sample)
+    receipt_obj = {
+        "id": f"fm-{tag}",
+        "work": w_id,
+        "kind": "event",
+        "action": "冻结研究方法",
+        "status": status,
+        "ref": j_id,
+        "input": job_hash,
+        "result": sample_hash,
+        "at": freeze_at_ms,
+    }
+    mandate["questions"].append(q_obj)
+    mandate["work"].extend([w_obj, j_obj])
+    mandate["views"].append(view_obj)
+    mandate["receipts"].append(receipt_obj)
+    return {"work": w_obj, "job": j_obj, "view": view_obj, "receipt": receipt_obj, "sample": sample}
+
+
+class TestVerifyL4Evidence(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.obj_dir = Path(self.tmp.name) / "objects"
+        self.obj_dir.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _base_mandate(self, mid: str = "m-1", base_ms: int = 1_798_300_000_000) -> dict:
+        return {
+            "id": mid,
+            "owner": 1,
+            "domain": "investment",
+            "updated": base_ms + 90_000,
+            "revisions": [{
+                "version": 3,
+                "at": base_ms,
+                "profile": {"agent": "inv-lead", "market": {"pool": "p1"}},
+            }],
+            "questions": [],
+            "work": [],
+            "receipts": [],
+            "views": [],
+            "knowledge": [],
+            "studies": [],
+        }
+
+    def test_latest_receipt_sql_and_usage_no_overwrite(self):
+        self.assertIn("WHERE version <= ?", vle._LATEST_RECEIPT_SQL)
+
+        samples = [
+            # Exact turn duplicate with conflicting input -> first wins, conflict recorded
+            {"instanceId": "i1", "turnId": "t1", "investment": {"mandate": "m-1", "work": "w1", "receipt": "r1"}, "input": 100, "output": 10, "at": 1000},
+            {"instanceId": "i1", "turnId": "t1", "investment": {"mandate": "m-1", "work": "w1", "receipt": "r1"}, "input": 999, "output": 99, "at": 1000},
+            # Distinct second turn sharing the same receipt -> both retained!
+            {"instanceId": "i1", "turnId": "t2", "investment": {"mandate": "m-1", "work": "w1", "receipt": "r1"}, "input": 200, "output": 20, "at": 2000},
+            # Missing receipt inside investment -> conflict
+            {"investment": {"mandate": "m-1", "work": "w1"}, "input": 10, "output": 1, "at": 3000},
+        ]
+        idx, stats = vle.index_usage_samples(samples)
+        self.assertEqual(len(idx["r1"]), 2)
+        self.assertEqual(idx["r1"][0]["input"], 100)  # never overwritten by 999
+        self.assertEqual(idx["r1"][1]["input"], 200)
+        self.assertEqual(stats["exact_turn_duplicates"], 1)
+        self.assertEqual(stats["multi_turn_receipt_links"], 1)
+        self.assertEqual(stats["usage_conflicts"], 2)
+
+    def test_accounting_dedupe_lineage_delivery_and_contamination(self):
+        base_ms = 1_798_300_000_000
+        good_snap = _write_obj(
+            self.obj_dir,
+            {
+                "as_of": 1000,
+                "instruments": [{
+                    "data": {"bars": [{"close_at": 900, "available_at": 950}]},
+                    "fx": {"observed_at": 980},
+                    "study_costs": {"as_of": 990, "feeBps": 5, "slippageBps": 2, "realized": False},
+                }],
+            },
+        )
+        bad_hash = "a" * 64
+        (self.obj_dir / bad_hash).write_text("tampered", encoding="utf-8")
+        pit_bad = _write_obj(
+            self.obj_dir,
+            {"as_of": 1000, "instruments": [{"data": {"bars": [{"close_at": 900, "available_at": 1050}]}}]},
+        )
+        contam_obj = _write_obj(
+            self.obj_dir,
+            {"retrospective": True, "later_evidence": {"id": "later-1"}, "independent_validation": False},
+        )
+
+        mandate = self._base_mandate(base_ms=base_ms)
+        mandate["work"] = [
+            {"id": "w1", "revision": 3, "state": "blocked", "trigger": "scan", "question": "q1"},
+            {"id": "w2", "revision": 3, "state": "done", "trigger": "attention", "event": "attention:3:q1", "finished": base_ms + 150_000},
+            {"id": "w3", "revision": 3, "state": "running", "trigger": "scan", "question": "q3"},
+        ]
+        mandate["receipts"] = [
+            {"id": "r1", "work": "w1", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 1000, "elapsedMs": 1025, "request": "req-1", "input": good_snap},
+            {"id": "r1-dup", "work": "w1", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 1500, "elapsedMs": 500, "request": "req-1"},
+            {"id": "r2", "work": "w1", "kind": "model", "source": "api", "action": "负责人自纠 1/2", "ref": "r1", "status": "received", "at": base_ms + 3000, "elapsedMs": 1020, "request": "req-2", "input": bad_hash},
+            {"id": "eb1", "work": "w1", "kind": "event", "status": "blocked", "action": "判断未通过校验", "at": base_ms + 4000, "diagnosis": {"code": "reference"}, "input": pit_bad},
+            {"id": "ec1", "work": "w1", "kind": "event", "status": "correcting", "action": "自纠 1/2 · reference", "at": base_ms + 2500, "diagnosis": {"code": "reference"}},
+            {"id": "ea1", "work": "w2", "kind": "event", "status": "attention", "action": "原问题停滞", "ref": "eb1", "at": base_ms + 5000},
+            {"id": "r3", "work": "w2", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 6000, "elapsedMs": 1030, "request": "req-3", "result": contam_obj},
+            {"id": "r4", "work": "w3", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 7000, "elapsedMs": 500, "request": "req-4"},
+            # Valid delivery chain vs duplicate delivery
+            {"id": "msg-1p", "work": "w2", "kind": "message", "action": "Telegram", "ref": "v1", "status": "pending", "channel": "tg", "message": "hello", "at": base_ms + 9100},
+            {"id": "msg-1s", "work": "w2", "kind": "message", "action": "Telegram", "ref": "v1", "status": "sent", "channel": "tg", "message": "hello", "at": base_ms + 9200},
+            {"id": "msg-2a", "work": "w3", "kind": "message", "action": "Telegram", "ref": "v3", "status": "sent", "channel": "tg", "message": "x", "at": base_ms + 9300},
+            {"id": "msg-2b", "work": "w3", "kind": "message", "action": "Telegram", "ref": "v3", "status": "sent", "channel": "tg", "message": "x", "at": base_ms + 9400},
+            # Memory evaluations
+            {"id": "hm1", "work": "w1", "kind": "memory", "action": "核对原假设", "status": "inconclusive", "at": base_ms + 7000},
+            {"id": "hm2", "work": "w2", "kind": "memory", "action": "核对原假设", "status": "refuted", "at": base_ms + 8000},
+        ]
+        mandate["views"] = [
+            {
+                "id": "v1", "work": "w2", "at": base_ms + 9000, "action": "wait",
+                "uses": [{"ref": "k1"}, {"ref": "k-rev"}],
+                "corrections": [{"effect": "changed", "at": 1001}],
+                "outcome": {"status": "MARKET_ONLY", "findings": [{"state": "MARKET_ONLY", "actualFill": None}]},
+            },
+            {"id": "v-wd", "work": "w2", "at": base_ms + 9500, "action": "wait", "withdrawn": True, "uses": []},
+        ]
+        mandate["knowledge"] = [
+            {"id": "k1", "at": base_ms, "state": "committed", "evidence": {"layer": "MEDIUM_TERM", "work": "w1"}},
+            {"id": "k-rev", "at": base_ms, "state": "committed", "reviewRequired": "proof-x", "evidence": {"layer": "MEDIUM_TERM", "work": "w1"}},
+        ]
+
+        usage_idx, _ = vle.index_usage_samples([
+            {"investment": {"mandate": "m-1", "work": "w1", "receipt": "r1"}, "input": 1000, "output": 100, "cachedInput": None, "costUsd": None, "usageStatus": "complete", "startedAt": vle._format_utc(base_ms + 1025), "endedAt": vle._format_utc(base_ms + 2025), "promptBytes": {"sections": {"tools": 2468}}},
+            {"investment": {"mandate": "m-1", "work": "w1", "receipt": "r2"}, "input": 1200, "output": 200, "cachedInput": 900, "costUsd": 0.05, "usageStatus": "complete", "startedAt": vle._format_utc(base_ms + 3020), "endedAt": vle._format_utc(base_ms + 4020), "promptBytes": {"sections": {"tools": 2468}}},
+            {"investment": {"mandate": "m-1", "work": "w2", "receipt": "r3"}, "input": 800, "output": 100, "cachedInput": None, "costUsd": None, "usageStatus": "complete", "startedAt": vle._format_utc(base_ms + 6030), "endedAt": vle._format_utc(base_ms + 7030), "promptBytes": {"sections": {"tools": 6641}}},
+            {"investment": {"mandate": "m-1", "work": "w3", "receipt": "r4"}, "input": 500, "output": 50, "cachedInput": None, "costUsd": None, "usageStatus": "complete", "at": base_ms + 7500},
+            {"investment": {"mandate": "m-1", "work": "w1", "receipt": "orphan-r"}, "input": 10, "output": 5, "usageStatus": "complete", "at": base_ms + 8000},
+        ])
+
+        acc = vle.recompute_window_accounting(mandate, usage_idx, base_ms, base_ms + 100_000)
+        self.assertEqual(acc["total"]["requests"], 4)
+        self.assertEqual(acc["total"]["tokens"], 1100 + 1400 + 900 + 550)
+        self.assertEqual(acc["cost_dimensions"]["receipt_elapsed_ms"], 1025 + 1020 + 1030 + 500)
+        self.assertEqual(acc["cost_dimensions"]["provider_elapsed_ms"], 1000 + 1000 + 1000 + 500)
+        self.assertEqual(acc["cost_dimensions"]["elapsed_delta_ms"], 75)
+        self.assertEqual(acc["counts"]["duplicate_request_keys"], 1)
+        self.assertEqual(acc["counts"]["orphan_usage_in_window"], 1)
+        self.assertEqual(acc["counts"]["cross_window_works"], ["w2"])  # w2.finished >= until_ms
+        self.assertEqual(acc["counts"]["unfinished_works"], ["w3"])
+        self.assertEqual(acc["counts"]["delivery_audit"], {"sent": 1, "silent": 0, "unconfirmed": 0, "duplicate": 1})
+        self.assertEqual(acc["breakdown"]["correction_total_tokens"], 1400)
+        self.assertEqual(acc["breakdown"]["blocked_work"]["tokens"], 2500)
+        self.assertEqual(acc["breakdown"]["overlap_correction_and_blocked"]["tokens"], 1400)
+        self.assertEqual(acc["breakdown"]["attention"]["tokens"], 900)
+        self.assertEqual(acc["ratios"]["subsequent_total_requests"], 1)
+        self.assertEqual(acc["ratios"]["subsequent_reported_requests"], 1)
+        self.assertEqual(acc["ratios"]["subsequent_missing_cache_requests"], 0)
+        self.assertEqual(acc["ratios"]["subsequent_cache_hits"], 1)
+        self.assertEqual(acc["ratios"]["subsequent_cached_input"], 900)
+        self.assertEqual(acc["ratios"]["subsequent_reported_input"], 1200)
+        self.assertEqual(acc["ratios"]["subsequent_all_input"], 1200)
+        self.assertEqual(acc["counts"]["judged_original_problems"], 1)
+        self.assertEqual(acc["counts"]["verified_effective_original_problems"], 0)  # w2 crosses window & lacks assessedAt
+        self.assertEqual(acc["counts"]["unverified_judged_original_problems"], 1)
+        self.assertIsNone(acc["ratios"]["tokens_per_effective_problem"])
+        self.assertEqual(acc["cost_dimensions"]["known_usd"], 0.05)
+        self.assertTrue(acc["tool_bytes_constancy"]["w1"]["constant"])
+
+        # Delivery chain helper checks
+        self.assertEqual(vle._delivery_status([]), "none")
+        self.assertEqual(
+            vle._delivery_status([
+                {"kind": "message", "status": "sent", "work": "w", "ref": "v", "action": "tg", "channel": "c", "message": "m", "at": 1},
+                {"kind": "message", "status": "sending", "work": "w", "ref": "v", "action": "tg", "channel": "c", "message": "m", "at": 2},
+            ]),
+            "unconfirmed",
+        )
+
+        rec = vle.recompute_error_recurrence(mandate, base_ms, base_ms + 100_000)
+        self.assertEqual(rec["by_code"]["reference"]["events"], 2)
+        self.assertEqual(rec["by_code"]["reference"]["repeat_events"], 1)
+
+        inv = vle.recompute_historical_inventory(mandate, base_ms + 100_000)
+        self.assertEqual(inv["evaluations_by_status"], {"inconclusive": 1, "refuted": 1})
+        self.assertEqual(inv["knowledge_cross_work_cited_committed"], 2)
+
+        pit = vle.audit_evidence_integrity_and_pit(mandate, self.obj_dir, base_ms, base_ms + 100_000)
+        self.assertEqual(pit["digest_valid"], 3)
+        self.assertEqual(pit["digest_mismatched"], 1)
+        self.assertEqual(pit["pit_violation_count"], 1)
+        self.assertEqual(pit["pit_violations"][0]["check"], "bar_available_after_as_of")
+        c = pit["contamination"]
+        self.assertEqual(c["withdrawn_views_in_window"], 1)
+        self.assertEqual(c["views_with_changed_corrections"], 1)
+        self.assertEqual(c["retrospective_objects"], 1)
+        self.assertEqual(c["later_evidence_objects"], 1)
+        self.assertEqual(c["non_independent_validation_objects"], 1)
+        self.assertEqual(c["withdrawn_or_review_required_knowledge_cited"], 1)
+
+    def _make_bound_ledger(self, *, until_ms: int | None = None):
+        """Build 4 independent C05 research samples -> 2 disjoint ledger-verified pairs."""
+        m = self._base_mandate("m-bound")
+        _make_c05_bundle(self.obj_dir, m, tag="p1a", start_sec=1000, end_sec=2000, cutoff_sec=2000, work_at_ms=2_000_000, freeze_at_ms=2_010_000, parent_q_id="q1a", parent_q_text="Regime alpha one", job_task="Job 1a")
+        _make_c05_bundle(self.obj_dir, m, tag="p1b", start_sec=3000, end_sec=4000, cutoff_sec=4000, work_at_ms=4_000_000, freeze_at_ms=4_010_000, parent_q_id="q1b", parent_q_text="Regime beta two", job_task="Job 1b")
+        _make_c05_bundle(self.obj_dir, m, tag="p2a", start_sec=5000, end_sec=6000, cutoff_sec=6000, work_at_ms=6_000_000, freeze_at_ms=6_010_000, parent_q_id="q2a", parent_q_text="Regime gamma three", job_task="Job 2a")
+        _make_c05_bundle(self.obj_dir, m, tag="p2b", start_sec=7000, end_sec=8000, cutoff_sec=8000, work_at_ms=8_000_000, freeze_at_ms=8_010_000, parent_q_id="q2b", parent_q_text="Regime delta four", job_task="Job 2b")
+        audit = vle.verify_frozen_methods_from_ledger(m, self.obj_dir, until_ms=until_ms)
+        supp = {
+            "quality_verified": True, "risk_verified": True, "quality_degraded": False, "risk_degraded": False,
+            "full_cost_verified": True, "unknown_usage_a": 0, "unknown_usage_b": 0,
+            "error_recurrence_old": 0.2, "error_recurrence_new": 0.1,
+            "manual_resumes_old": 1, "manual_resumes_new": 0,
+            "loss_old": 100.0, "loss_new": 70.0,
+        }
+        pairs = [{**lp, **supp} for lp in audit["gate_candidates"]]
+        return m, audit, pairs
+
+    def _full_verified_pair(self, pair_id, base_task, offset_ms=0, **overrides):
+        freeze_digest = _write_obj(self.obj_dir, {"pair": pair_id, "method": "m1"})
+        pair = {
+            "id": pair_id, "method_id": "m1", "method_version": "v1",
+            "freeze_at_ms": 2000 + offset_ms, "freeze_digest": freeze_digest, "freeze_receipt_id": f"fr-{pair_id}",
+            "later_receipt_id": f"lr-{pair_id}", "fee_bps": 5.0, "slippage_bps": 2.0, "cost_basis": "binance_um",
+            "evidence_digest_verified": True, "pit_violation_count": 0,
+            "quality_verified": True, "risk_verified": True, "quality_degraded": False, "risk_degraded": False,
+            "full_cost_verified": True, "unknown_usage_a": 0, "unknown_usage_b": 0,
+            "error_recurrence_old": 0.2, "error_recurrence_new": 0.1,
+            "manual_resumes_old": 1, "manual_resumes_new": 0,
+            "withdrawn": False, "superseded": False, "review_required": False,
+            "loss_old": 100.0, "loss_new": 70.0,
+            "task_a": {**base_task, "problem_id": f"pa-{pair_id}", "root_id": f"ra-{pair_id}", "input_digest": f"ia-{pair_id}", "observation_digest": f"oa-{pair_id}", "is_attention_child": False, "window_start_ms": offset_ms, "window_end_ms": 1000 + offset_ms, "cutoff_ms": 1000 + offset_ms},
+            "task_b": {**base_task, "problem_id": f"pb-{pair_id}", "root_id": f"rb-{pair_id}", "input_digest": f"ib-{pair_id}", "observation_digest": f"ob-{pair_id}", "is_attention_child": False, "window_start_ms": 2000 + offset_ms, "window_end_ms": 3000 + offset_ms, "started_at_ms": 2500 + offset_ms},
+        }
+        pair.update(overrides)
+        return pair
+
+    def test_a05_strict_12_dimension_l4_gate_and_math_separation(self):
+        self.assertEqual(vle.evaluate_non_overlapping_windows_and_gain()["verdict"], "PENDING_OBSERVATION")
+        self.assertEqual(vle.evaluate_non_overlapping_windows_and_gain()["market_scout_gate"]["status"], "NOT_APPLICABLE")
+
+        base_task = {
+            "owner": 1, "agent": "chief", "policy": "obs", "pool": "p1", "trigger": "scan",
+            "once": False, "observation_only": True, "research_mode": "std",
+            "interval": 900, "lookback": 48, "fee_bps": 5, "slippage_bps": 2,
+            "products": ["BTCUSDT"], "include": ["bars"], "required": ["bars"],
+            "model_signature": "gpt-6.3-astra:high",
+        }
+
+        # 1. Bare {loss_old, loss_new} & forged full-True external JSON CANNOT pass without ledger binding
+        p_ext1 = self._full_verified_pair("ext1", base_task, 0)
+        p_ext2 = self._full_verified_pair("ext2", base_task, 10_000)
+        ext_only = vle.evaluate_non_overlapping_windows_and_gain([p_ext1, p_ext2])
+        self.assertTrue(ext_only["math_gain"]["positive"])
+        self.assertFalse(ext_only["l4_accepted"])
+        self.assertEqual(ext_only["verdict"], "PENDING_OBSERVATION")
+        self.assertEqual(ext_only["reason"], "unbound_external_math_reference_only")
+        forged = vle.evaluate_non_overlapping_windows_and_gain([p_ext1, p_ext2], ledger_audit={"gate_candidates": []})
+        self.assertFalse(forged["l4_accepted"])
+        self.assertEqual(forged["unbound_pairs"], 2)
+        self.assertEqual(forged["valid_verified_pairs"], 0)
+
+        # 2. Empty cohort {} -> REJECT_INCOMPARABLE
+        empty_coh = vle.evaluate_non_overlapping_windows_and_gain([{"id": "e1", "task_a": {}, "task_b": {}, "loss_old": 10, "loss_new": 5}])
+        self.assertEqual(empty_coh["verdict"], "REJECT_INCOMPARABLE")
+
+        # 3. Real ledger-bound non-Scout L4 pass (2 disjoint pairs; Scout is NOT_APPLICABLE)
+        _m, audit, pairs = self._make_bound_ledger()
+        self.assertEqual(len(pairs), 2)
+        single = vle.evaluate_non_overlapping_windows_and_gain([pairs[0]], ledger_audit=audit, objects_dir=self.obj_dir)
+        self.assertEqual(single["verdict"], "PENDING_OBSERVATION")
+        self.assertEqual(single["valid_verified_pairs"], 1)
+        self.assertEqual(single["reason"], "insufficient_sample_size")
+
+        good = vle.evaluate_non_overlapping_windows_and_gain(pairs, ledger_audit=audit, objects_dir=self.obj_dir)
+        self.assertEqual(good["verdict"], "VALIDATED_POSITIVE_GAIN")
+        self.assertTrue(good["l4_accepted"])
+        self.assertEqual(good["market_scout_gate"]["status"], "NOT_APPLICABLE")
+        self.assertIsNone(good["scout_expansion_allowed"])
+
+        # 4. Duplicate pair CANNOT inflate valid_verified_pairs from 1 to 2
+        dup = vle.evaluate_non_overlapping_windows_and_gain([pairs[0], pairs[0]], ledger_audit=audit, objects_dir=self.obj_dir)
+        self.assertEqual(dup["valid_verified_pairs"], 1)
+        self.assertEqual(dup["duplicate_or_reused_pairs"], 1)
+        self.assertFalse(dup["l4_accepted"])
+
+        # 5. Equal freeze_at == b.started_at_ms MUST fail strict `<`
+        eq_audit = {"gate_candidates": [{
+            **audit["gate_candidates"][0],
+            "freeze_at_ms": 4_000_000,
+            "task_b": {**audit["gate_candidates"][0]["task_b"], "window_start_ms": 4_000_000, "started_at_ms": 4_000_000},
+        }]}
+        eq_res = vle.evaluate_non_overlapping_windows_and_gain([{**pairs[0], "freeze_at_ms": 4_000_000}], ledger_audit=eq_audit, objects_dir=self.obj_dir)
+        self.assertFalse(eq_res["l4_accepted"])
+        self.assertEqual(eq_res["pairs"][0]["checks"]["non_overlapping_window"], "FAIL")
+
+        # 6. Regression, expiry, withdrawal, contamination -> REJECT_NEGATIVE_GAIN
+        for bad_override in (
+            {"error_recurrence_new": 0.5},
+            {"manual_resumes_new": 2},
+            {"withdrawn": True},
+            {"expired": True},
+            {"expires_at_ms": 3_000_000},
+            {"retrospective": True},
+            {"later_evidence": {"id": "x"}},
+            {"independent_validation": False},
+            {"view_corrected": True},
+            {"quality_degraded": True},
+            {"loss_old": 70.0, "loss_new": 95.0},
+        ):
+            res = vle.evaluate_non_overlapping_windows_and_gain([{**pairs[0], **bad_override}], ledger_audit=audit, objects_dir=self.obj_dir)
+            self.assertEqual(res["verdict"], "REJECT_NEGATIVE_GAIN", msg=str(bad_override))
+            self.assertFalse(res["l4_accepted"])
+
+        # 7. Scout expansion separation: blocks ONLY when Scout is involved
+        scout_pending = vle.evaluate_non_overlapping_windows_and_gain(pairs, ledger_audit=audit, scout_expansion=True, objects_dir=self.obj_dir)
+        self.assertEqual(scout_pending["verdict"], "PENDING_OBSERVATION")
+        self.assertEqual(scout_pending["market_scout_gate"]["status"], "PENDING_OBSERVATION")
+        self.assertFalse(scout_pending["scout_expansion_allowed"])
+
+        scout_miss = vle.evaluate_non_overlapping_windows_and_gain(
+            pairs, ledger_audit=audit, objects_dir=self.obj_dir,
+            market_scout={"s_cost": 10, "p_escalate": 0.2, "c_cost": 100, "scans": 5, "critical_events": 3, "missed_critical_events": 1},
+        )
+        self.assertFalse(scout_miss["l4_accepted"])
+        self.assertEqual(scout_miss["market_scout_gate"]["status"], "REJECT")
+
+        scout_ok = vle.evaluate_non_overlapping_windows_and_gain(
+            pairs, ledger_audit=audit, objects_dir=self.obj_dir,
+            market_scout={"s_cost": 10, "p_escalate": 0.2, "c_cost": 100, "scans": 5, "critical_events": 3, "missed_critical_events": 0},
+        )
+        self.assertEqual(scout_ok["verdict"], "VALIDATED_POSITIVE_GAIN")
+        self.assertTrue(scout_ok["scout_expansion_allowed"])
+
+    def test_until_ms_and_disjoint_pairing_and_mandate_expiry(self):
+        # 1. until_ms blocks future freeze receipts from polluting historical windows
+        m, _audit, _pairs = self._make_bound_ledger()
+        cut_audit = vle.verify_frozen_methods_from_ledger(m, self.obj_dir, until_ms=5_000_000)
+        self.assertEqual(cut_audit["frozen_receipts_total"], 2)  # p2a/p2b excluded!
+        self.assertEqual(cut_audit["independent_pair_count"], 1)
+
+        # 2. 3 samples (s1, s2, s3) yield ONLY 1 disjoint pair without replacement (NOT 3!)
+        m3 = self._base_mandate("m-three")
+        for tag, s_sec, w_ms, q_txt in (
+            ("s1", 1000, 2_000_000, "Three sample one"),
+            ("s2", 3000, 4_000_000, "Three sample two"),
+            ("s3", 5000, 6_000_000, "Three sample three"),
+        ):
+            _make_c05_bundle(self.obj_dir, m3, tag=tag, start_sec=s_sec, end_sec=s_sec + 1000, cutoff_sec=s_sec + 1000, work_at_ms=w_ms, freeze_at_ms=w_ms + 10_000, parent_q_id=f"q-{tag}", parent_q_text=q_txt, job_task=f"Job {tag}")
+        self.assertEqual(vle.verify_frozen_methods_from_ledger(m3, self.obj_dir)["independent_pair_count"], 1)
+
+        # 3. Expired mandate revision (profile.until <= freeze_at) is rejected
+        m_exp = self._base_mandate("m-exp")
+        m_exp["revisions"][0]["profile"]["until"] = 2_005_000
+        _make_c05_bundle(self.obj_dir, m_exp, tag="e1", start_sec=1000, end_sec=2000, cutoff_sec=2000, work_at_ms=2_000_000, freeze_at_ms=2_010_000, parent_q_id="qe1", parent_q_text="Expired mandate q", job_task="Expired job")
+        exp_audit = vle.verify_frozen_methods_from_ledger(m_exp, self.obj_dir)
+        self.assertEqual(exp_audit["verified_samples"], 0)
+        self.assertIn("mandate_revision_expired", exp_audit["invalid_samples"][0]["issues"])
+
+    def test_market_scout_empty_sample_guard(self):
+        # Empty / omitted critical_events or missed_critical_events or scans=0 MUST stay PENDING_OBSERVATION
+        for spec in (
+            None,
+            {"s_cost": 10, "p_escalate": 0.1, "c_cost": 100},
+            {"s_cost": 10, "p_escalate": 0.1, "c_cost": 100, "critical_events": 0, "missed_critical_events": 0},
+            {"s_cost": 10, "p_escalate": 0.1, "c_cost": 100, "critical_events": 2},
+            {"s_cost": 10, "p_escalate": 0.1, "c_cost": 100, "scans": 0, "critical_events": 2, "missed_critical_events": 0},
+        ):
+            out = vle._evaluate_scout_gate(spec, required=True)
+            self.assertEqual(out["status"], "PENDING_OBSERVATION", msg=str(spec))
+            self.assertIsNone(out["passes"], msg=str(spec))
+
+        passed = vle._evaluate_scout_gate({"s_cost": 10, "p_escalate": 0.2, "c_cost": 100, "scans": 5, "critical_events": 3, "missed_critical_events": 0})
+        self.assertEqual(passed["status"], "PASS")
+        self.assertTrue(passed["passes"])
+
+        missed = vle._evaluate_scout_gate({"s_cost": 10, "p_escalate": 0.2, "c_cost": 100, "scans": 5, "critical_events": 3, "missed_critical_events": 1})
+        self.assertEqual(missed["status"], "REJECT")
+        self.assertFalse(missed["passes"])
+
+    def test_c05_frozen_method_real_format_and_identity_checks(self):
+        # 1. Valid independent study_net_positive_n10_psr095_v1 pair
+        m = self._base_mandate("m-c05")
+        _make_c05_bundle(
+            self.obj_dir, m, tag="a",
+            start_sec=1000, end_sec=2000, cutoff_sec=2000,
+            work_at_ms=2_000_000, freeze_at_ms=2_010_000,
+            parent_q_id="q-a", parent_q_text="Evaluate BTC breakout regime",
+            job_task="Run research job A",
+        )
+        _make_c05_bundle(
+            self.obj_dir, m, tag="b",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=4_010_000,
+            parent_q_id="q-b", parent_q_text="Assess ETH funding divergence",
+            job_task="Run research job B",
+        )
+        audit = vle.verify_frozen_methods_from_ledger(m, self.obj_dir)
+        self.assertEqual(audit["verified_samples"], 2)
+        self.assertEqual(audit["invalid_samples"], [])
+        self.assertEqual(audit["independent_pair_count"], 1)
+        self.assertTrue(audit["independent_pairs"][0]["financial_return_proven"])
+
+        # 2. Same identity.question with DIFFERENT top-level sample.question MUST NOT pair
+        m_same_q = self._base_mandate("m-sameq")
+        _make_c05_bundle(
+            self.obj_dir, m_same_q, tag="a",
+            start_sec=1000, end_sec=2000, cutoff_sec=2000,
+            work_at_ms=2_000_000, freeze_at_ms=2_010_000,
+            parent_q_id="q-1", parent_q_text="Same underlying question!",
+            job_task="Different child job text 1",
+        )
+        _make_c05_bundle(
+            self.obj_dir, m_same_q, tag="b",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=4_010_000,
+            parent_q_id="q-2", parent_q_text="Same underlying question?",
+            job_task="Different child job text 2",
+        )
+        self.assertEqual(vle.verify_frozen_methods_from_ledger(m_same_q, self.obj_dir)["independent_pair_count"], 0)
+
+        # 3. Rejections: scope mismatch, origin == a.work, overlapping roots, b.started <= freeze_at,
+        # cutoff*1000 > freeze_at, view correction, tampered job artifact
+        m_bad = self._base_mandate("m-bad")
+        bundle_a = _make_c05_bundle(
+            self.obj_dir, m_bad, tag="a",
+            start_sec=1000, end_sec=2000, cutoff_sec=2000,
+            work_at_ms=2_000_000, freeze_at_ms=2_500_000,
+            parent_q_id="qa", parent_q_text="Question alpha",
+            job_task="Job alpha",
+        )
+        # origin == a.work (not independent)
+        _make_c05_bundle(
+            self.obj_dir, m_bad, tag="orig",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=4_010_000,
+            parent_q_id="qo", parent_q_text="Question origin",
+            job_task="Job origin", origin_work=bundle_a["work"]["id"], origin_view=bundle_a["view"]["id"],
+        )
+        # b.started <= freeze_at (2_400_000 <= 2_500_000) even though sample itself is valid
+        _make_c05_bundle(
+            self.obj_dir, m_bad, tag="early",
+            start_sec=2100, end_sec=2200, cutoff_sec=2300,
+            work_at_ms=2_400_000, freeze_at_ms=2_410_000,
+            parent_q_id="qe", parent_q_text="Question early",
+            job_task="Job early",
+        )
+        # scope mismatch -> invalid sample
+        _make_c05_bundle(
+            self.obj_dir, m_bad, tag="scope",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=4_010_000,
+            parent_q_id="qs", parent_q_text="Question scope",
+            job_task="Job scope", scope_override="wrong-scope",
+        )
+        # overlapping/tampered roots -> invalid sample
+        _make_c05_bundle(
+            self.obj_dir, m_bad, tag="roots",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=4_010_000,
+            parent_q_id="qr", parent_q_text="Question roots",
+            job_task="Job roots", roots_override=["bad-root"],
+        )
+        # cutoff*1000 > freeze_at -> invalid sample
+        _make_c05_bundle(
+            self.obj_dir, m_bad, tag="cut",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=3_900_000,
+            parent_q_id="qc", parent_q_text="Question cutoff",
+            job_task="Job cutoff",
+        )
+        # view correction with effect != "same" -> invalid sample
+        _make_c05_bundle(
+            self.obj_dir, m_bad, tag="corr",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=4_010_000,
+            parent_q_id="qcor", parent_q_text="Question corr",
+            job_task="Job corr", view_corrections=[{"effect": "changed", "at": 4001}],
+        )
+        # tampered job artifact -> invalid sample
+        _make_c05_bundle(
+            self.obj_dir, m_bad, tag="tamp",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=4_010_000,
+            parent_q_id="qt", parent_q_text="Question tamper",
+            job_task="Job tamper", tamper_job_artifact=True,
+        )
+        bad_audit = vle.verify_frozen_methods_from_ledger(m_bad, self.obj_dir)
+        # Neither `orig` nor `early` may pair with `a`!
+        pairs_with_a = [pr for pr in bad_audit["independent_pairs"] if pr["earlier"] == "fm-a"]
+        self.assertEqual(pairs_with_a, [])
+        self.assertEqual(len(bad_audit["invalid_samples"]), 5)
+
+        # 4. recomputable_output_only_v1 pair MUST stay PENDING_OBSERVATION in 12-dim gate
+        m_prog = self._base_mandate("m-prog")
+        _make_c05_bundle(
+            self.obj_dir, m_prog, tag="pa",
+            start_sec=1000, end_sec=2000, cutoff_sec=2000,
+            work_at_ms=2_000_000, freeze_at_ms=2_010_000,
+            parent_q_id="qpa", parent_q_text="Program question A",
+            job_task="Program job A", stage="program", criterion="recomputable_output_only_v1",
+        )
+        _make_c05_bundle(
+            self.obj_dir, m_prog, tag="pb",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=4_010_000,
+            parent_q_id="qpb", parent_q_text="Program question B",
+            job_task="Program job B", stage="program", criterion="recomputable_output_only_v1",
+        )
+        prog_audit = vle.verify_frozen_methods_from_ledger(m_prog, self.obj_dir)
+        self.assertEqual(prog_audit["independent_pair_count"], 1)
+        self.assertFalse(prog_audit["independent_pairs"][0]["financial_return_proven"])
+        gate_prog = vle.evaluate_non_overlapping_windows_and_gain(prog_audit["gate_candidates"], objects_dir=self.obj_dir)
+        self.assertEqual(gate_prog["verdict"], "PENDING_OBSERVATION")
+        self.assertFalse(gate_prog["l4_accepted"])
+
+        # 5. Negative task-B and rejected task-B are preserved & never falsely pass
+        m_neg = self._base_mandate("m-neg")
+        _make_c05_bundle(
+            self.obj_dir, m_neg, tag="na",
+            start_sec=1000, end_sec=2000, cutoff_sec=2000,
+            work_at_ms=2_000_000, freeze_at_ms=2_010_000,
+            parent_q_id="qna", parent_q_text="Neg question A", job_task="Neg job A",
+        )
+        _make_c05_bundle(
+            self.obj_dir, m_neg, tag="nb",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=4_010_000,
+            parent_q_id="qnb", parent_q_text="Neg question B", job_task="Neg job B",
+            negative=True, qualified=False, status="negative",
+        )
+        neg_audit = vle.verify_frozen_methods_from_ledger(m_neg, self.obj_dir)
+        self.assertEqual(neg_audit["independent_pair_count"], 1)
+        self.assertTrue(neg_audit["independent_pairs"][0]["negative"])
+        gate_neg = vle.evaluate_non_overlapping_windows_and_gain(neg_audit["gate_candidates"], objects_dir=self.obj_dir)
+        self.assertEqual(gate_neg["verdict"], "REJECT_NEGATIVE_GAIN")
+        self.assertFalse(gate_neg["l4_accepted"])
+
+        m_rej = self._base_mandate("m-rej")
+        _make_c05_bundle(
+            self.obj_dir, m_rej, tag="ra",
+            start_sec=1000, end_sec=2000, cutoff_sec=2000,
+            work_at_ms=2_000_000, freeze_at_ms=2_010_000,
+            parent_q_id="qra", parent_q_text="Rej question A", job_task="Rej job A",
+        )
+        _make_c05_bundle(
+            self.obj_dir, m_rej, tag="rb",
+            start_sec=3000, end_sec=4000, cutoff_sec=4000,
+            work_at_ms=4_000_000, freeze_at_ms=4_010_000,
+            parent_q_id="qrb", parent_q_text="Rej question B", job_task="Rej job B",
+            stance="reject", status="rejected",
+        )
+        rej_audit = vle.verify_frozen_methods_from_ledger(m_rej, self.obj_dir)
+        self.assertEqual(rej_audit["independent_pair_count"], 1)
+        self.assertEqual(rej_audit["independent_pairs"][0]["b_stance"], "reject")
+        gate_rej = vle.evaluate_non_overlapping_windows_and_gain(rej_audit["gate_candidates"], objects_dir=self.obj_dir)
+        self.assertFalse(gate_rej["l4_accepted"])
+
+    def test_c06_frozen_comparison_real_format_and_rejections(self):
+        m = self._base_mandate("m-c06")
+        for tag, rid, f_from, f_until, cut, w_at, f_at, settled_ms, q_txt in (
+            ("c1", "samepref-1111", 1000, 2000, 1500, 1_500_000, 1_600_000, 2_100_000, "Compare window one"),
+            ("c2", "samepref-2222", 3000, 4000, 3500, 3_500_000, 3_600_000, 4_100_000, "Compare window two"),
+        ):
+            wid, vid, qid = f"cw-{tag}", f"cv-{tag}", f"cq-{tag}"
+            snap = _write_obj(self.obj_dir, {"as_of": cut, "instruments": [{"data": {"bars": [{"close_at": cut - 60, "available_at": cut - 10}]}}]})
+            rep = _write_obj(self.obj_dir, {"id": vid, "work": wid})
+            w = {"id": wid, "revision": 3, "state": "done", "event": f"scan:{tag}", "question": qid, "task": q_txt, "at": w_at, "finished": w_at + 50_000, "artifact": rep, "snapshot": snap}
+            v = {"id": vid, "work": wid, "at": w_at + 40_000, "snapshot": snap, "outcome": {"assessedAt": settled_ms}}
+            ident = _make_identity(m, w, q_txt)
+            freeze = {"policy": "pol-1-full-policy-id", "task": ident, "group": "grp-1", "input": f"inp-{tag}", "view": vid, "report": rep, "from": f_from, "until": f_until, "cutoff": cut, "required": ["bars"]}
+            res_h = _write_obj(self.obj_dir, {"criteria": {"version": "cost-v1"}, "freeze": freeze})
+            m["questions"].append({"id": qid, "text": q_txt})
+            m["work"].append(w)
+            m["views"].append(v)
+            m["receipts"].append({"id": rid, "work": wid, "kind": "event", "action": "冻结独立对照口径", "status": "frozen", "ref": vid, "input": rep, "result": res_h, "at": f_at})
+
+        # Add withdrawn view comparison -> must be rejected
+        m["views"].append({"id": "cv-bad", "work": "cw-bad", "withdrawn": True, "at": 5_000_000})
+        m["receipts"].append({"id": "cr-bad", "work": "cw-bad", "kind": "event", "action": "冻结独立对照口径", "status": "unverified", "ref": "cv-bad", "at": 5_000_000})
+
+        audit = vle.verify_frozen_methods_from_ledger(m, self.obj_dir)
+        fc = audit["frozen_comparisons"]
+        self.assertEqual(fc["receipts_total"], 3)
+        self.assertEqual(fc["verified"], 2)
+        self.assertEqual(len(fc["invalid"]), 1)
+        self.assertEqual(fc["paired_count"], 1)
+        # Full receipt IDs & policy preserved (zero 8-char prefix collision!)
+        pr = fc["pairs"][0]
+        self.assertEqual(pr["earlier_receipt_id"], "samepref-1111")
+        self.assertEqual(pr["later_receipt_id"], "samepref-2222")
+        self.assertEqual(pr["policy"], "pol-1-full-policy-id")
+        self.assertEqual(pr["pit_violation_count"], 0)
+        cand = next(x for x in audit["gate_candidates"] if x["source"] == "c06_frozen_comparison")
+        self.assertEqual(cand["id"], "c06-samepref-1111-samepref-2222")
+        self.assertEqual(cand["pit_violation_count"], 0)
+
+        # Missing snapshot -> pit_violation_count MUST stay None (never hardcoded 0!) -> MISSING in gate
+        m_nosnap = self._base_mandate("m-c06-nosnap")
+        for tag, rid, f_from, f_until, cut, w_at, f_at, settled_ms, q_txt in (
+            ("n1", "ns-1111", 1000, 2000, 1500, 1_500_000, 1_600_000, 2_100_000, "No snap one"),
+            ("n2", "ns-2222", 3000, 4000, 3500, 3_500_000, 3_600_000, 4_100_000, "No snap two"),
+        ):
+            wid, vid, qid = f"nw-{tag}", f"nv-{tag}", f"nq-{tag}"
+            rep = _write_obj(self.obj_dir, {"id": vid, "work": wid})
+            w = {"id": wid, "revision": 3, "state": "done", "event": f"scan:{tag}", "question": qid, "task": q_txt, "at": w_at, "finished": w_at + 50_000, "artifact": rep}
+            v = {"id": vid, "work": wid, "at": w_at + 40_000, "outcome": {"assessedAt": settled_ms}}
+            ident = _make_identity(m_nosnap, w, q_txt)
+            freeze = {"policy": "pol-ns", "task": ident, "group": "grp-1", "input": f"inp-{tag}", "view": vid, "report": rep, "from": f_from, "until": f_until, "cutoff": cut, "required": ["bars"]}
+            res_h = _write_obj(self.obj_dir, {"criteria": {"version": "cost-v1"}, "freeze": freeze})
+            m_nosnap["questions"].append({"id": qid, "text": q_txt})
+            m_nosnap["work"].append(w)
+            m_nosnap["views"].append(v)
+            m_nosnap["receipts"].append({"id": rid, "work": wid, "kind": "event", "action": "冻结独立对照口径", "status": "frozen", "ref": vid, "input": rep, "result": res_h, "at": f_at})
+        ns_audit = vle.verify_frozen_methods_from_ledger(m_nosnap, self.obj_dir)
+        self.assertIsNone(ns_audit["gate_candidates"][0]["pit_violation_count"])
+        ns_gate = vle.evaluate_non_overlapping_windows_and_gain(ns_audit["gate_candidates"], ledger_audit=ns_audit, objects_dir=self.obj_dir)
+        self.assertEqual(ns_gate["pairs"][0]["checks"]["evidence_digest_verified"], "MISSING")
+        self.assertFalse(ns_gate["l4_accepted"])
+
+        # PiT-violating C06 snapshot -> rejected!
+        m_pit = self._base_mandate("m-c06-pit")
+        bad_snap = _write_obj(self.obj_dir, {"as_of": 1500, "instruments": [{"data": {"bars": [{"close_at": 1440, "available_at": 1600}]}}]})
+        rep = _write_obj(self.obj_dir, {"id": "pv-1", "work": "pw-1"})
+        w = {"id": "pw-1", "revision": 3, "state": "done", "event": "scan:p1", "question": "pq-1", "task": "Bad PiT", "at": 1_500_000, "finished": 1_550_000, "artifact": rep, "snapshot": bad_snap}
+        v = {"id": "pv-1", "work": "pw-1", "at": 1_540_000, "snapshot": bad_snap, "outcome": {"assessedAt": 2_100_000}}
+        ident = _make_identity(m_pit, w, "Bad PiT")
+        res_h = _write_obj(self.obj_dir, {"criteria": {"version": "cost-v1"}, "freeze": {"policy": "pol-p", "task": ident, "group": "grp-1", "input": "inp-p", "view": "pv-1", "report": rep, "from": 1000, "until": 2000, "cutoff": 1500, "required": ["bars"]}})
+        m_pit["questions"].append({"id": "pq-1", "text": "Bad PiT"})
+        m_pit["work"].append(w)
+        m_pit["views"].append(v)
+        m_pit["receipts"].append({"id": "pr-1", "work": "pw-1", "kind": "event", "action": "冻结独立对照口径", "status": "frozen", "ref": "pv-1", "input": rep, "result": res_h, "at": 1_600_000})
+        pit_audit = vle.verify_frozen_methods_from_ledger(m_pit, self.obj_dir)
+        self.assertIn("observation_pit_violation", pit_audit["frozen_comparisons"]["invalid"][0]["issues"])
+
+    def test_c07_cache_missing_subsequent_and_verified_effective_problems(self):
+        base_ms = 1_798_300_000_000
+        until_ms = base_ms + 100_000
+        mandate = self._base_mandate("m-c07", base_ms=base_ms)
+        mandate["work"] = [
+            {"id": "w-ok", "revision": 3, "state": "done", "trigger": "scan", "question": "q-ok", "finished": base_ms + 5000},
+            {"id": "w-unver", "revision": 3, "state": "done", "trigger": "scan", "question": "q-unver", "finished": base_ms + 6000},
+        ]
+        mandate["receipts"] = [
+            {"id": "m1", "work": "w-ok", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 1000, "elapsedMs": 100},
+            {"id": "m2", "work": "w-ok", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 2000, "elapsedMs": 100},
+            {"id": "m3", "work": "w-ok", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 3000, "elapsedMs": 100},
+            {"id": "s1", "work": "w-ok", "kind": "event", "status": "silent", "ref": "v-ok", "at": base_ms + 5100},
+            {"id": "m4", "work": "w-unver", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 4000, "elapsedMs": 100},
+        ]
+        mandate["views"] = [
+            # Proven effective: done + silent + settled before until_ms
+            {"id": "v-ok", "work": "w-ok", "at": base_ms + 4900, "action": "wait", "reviewWindow": {"until": (base_ms + 10_000) // 1000}, "outcome": {"status": "MARKET_ONLY", "assessedAt": base_ms + 11_000, "findings": [{"state": "MARKET_ONLY"}]}},
+            # Unverified: no delivery/silent, no settled outcome
+            {"id": "v-unver", "work": "w-unver", "at": base_ms + 5900, "action": "wait"},
+        ]
+        usage, _ = vle.index_usage_samples([
+            {"investment": {"mandate": "m-c07", "work": "w-ok", "receipt": "m1"}, "input": 1000, "output": 0, "cachedInput": None, "usageStatus": "complete", "at": base_ms + 1200},
+            {"investment": {"mandate": "m-c07", "work": "w-ok", "receipt": "m2"}, "input": 2000, "output": 0, "cachedInput": 1000, "usageStatus": "complete", "at": base_ms + 2200},
+            {"investment": {"mandate": "m-c07", "work": "w-ok", "receipt": "m3"}, "input": 3000, "output": 0, "cachedInput": None, "usageStatus": "complete", "at": base_ms + 3200},
+            {"investment": {"mandate": "m-c07", "work": "w-unver", "receipt": "m4"}, "input": 1000, "output": 0, "cachedInput": None, "usageStatus": "complete", "at": base_ms + 4200},
+        ])
+        acc = vle.recompute_window_accounting(mandate, usage, base_ms, until_ms)
+        r = acc["ratios"]
+        # Subsequent requests: m2 (reported, hit) + m3 (missing!) -> total=2, reported=1, missing=1, hits=1
+        self.assertEqual(r["subsequent_total_requests"], 2)
+        self.assertEqual(r["subsequent_reported_requests"], 1)
+        self.assertEqual(r["subsequent_missing_cache_requests"], 1)
+        self.assertEqual(r["subsequent_cache_hits"], 1)
+        self.assertEqual(r["subsequent_reported_input"], 2000)
+        self.assertEqual(r["subsequent_all_input"], 5000)
+        self.assertEqual(r["subsequent_cache_ratio"], 0.5)
+        self.assertEqual(r["subsequent_cache_coverage_ratio"], 0.5)
+        # Compat keys
+        self.assertEqual(r["subsequent_cache_requests"], 1)
+        self.assertEqual(r["subsequent_input_total"], 2000)
+        # Problem denominators
+        c = acc["counts"]
+        self.assertEqual(c["judged_original_problems"], 2)
+        self.assertEqual(c["delivered_or_silent_original_problems"], 1)
+        self.assertEqual(c["settled_original_problems"], 1)
+        self.assertEqual(c["verified_effective_original_problems"], 1)
+        self.assertEqual(c["unverified_judged_original_problems"], 1)
+        self.assertIsNone(r["tokens_per_effective_problem"])
+        self.assertEqual(r["tokens_per_judged_problem"], 3500)
+
+    def test_a04_quality_analysis_no_misattribution_or_time_travel(self):
+        base_ms = 1_798_300_000_000
+        cutoff_ms = base_ms + 60_000
+        snap_old = _write_obj(self.obj_dir, {"as_of": 1000, "instruments": []})
+        snap_new = _write_obj(self.obj_dir, {"as_of": 1200, "instruments": []})
+        tampered_hash = "b" * 64
+        (self.obj_dir / tampered_hash).write_text('{"tampered":1}', encoding="utf-8")
+
+        mandate = self._base_mandate("m-a04", base_ms=base_ms)
+        mandate["work"] = [
+            {"id": "w1", "revision": 3, "state": "done", "at": base_ms},
+            # w2 has an arbitrary child evidence job on a NEW snapshot (NOT duplicate investigation!)
+            {"id": "w2", "revision": 3, "state": "done", "at": base_ms + 4000},
+            {"id": "w2-child", "parent": "w2", "stage": "evidence", "revision": 3, "state": "done", "at": base_ms + 4100, "snapshot": snap_new},
+            # w3 has a child evidence job duplicating the EXACT SAME snapshot as k1's origin view (provable duplicate!)
+            {"id": "w3", "revision": 3, "state": "done", "at": base_ms + 7000},
+            {"id": "w3-child", "parent": "w3", "stage": "evidence", "revision": 3, "state": "done", "at": base_ms + 7100, "snapshot": snap_old},
+            # w4 follows up via feedbackRef and revises topic with explicit fb_ref in topicHistory.refs
+            {"id": "w4", "revision": 3, "state": "done", "at": base_ms + 10_000, "feedbackRef": "work/w2/view/v2/v3/v1"},
+            # w5 cites k_sup_later (superseded AFTER v5.at -> must NOT leak backward!)
+            {"id": "w5", "revision": 3, "state": "done", "at": base_ms + 12_000},
+            # w6 cites k_sup_prior (already superseded BEFORE v6.at -> MUST be 错误复用 / 正确拒用!)
+            {"id": "w6", "revision": 3, "state": "done", "at": base_ms + 25_000},
+            # w7 is supported with unrelated global study (must NOT become 有效复用!)
+            {"id": "w7", "revision": 3, "state": "done", "at": base_ms + 30_000},
+            # w8 refutes v2 and explicitly implicates k_imp -> MUST be 错误复用!
+            {"id": "w8", "revision": 3, "state": "done", "at": base_ms + 35_000},
+        ]
+        mandate["views"] = [
+            {
+                "id": "v1", "work": "w1", "at": base_ms, "revision": 3, "action": "wait",
+                "snapshot": snap_old, "subjects": [{"id": "t1", "owner": 1}],
+                "claim": "Wait for breakout", "invalidation": "Close below 49000",
+                "next": {"kind": "scan", "reason": "Keep watching"},
+                "outcome": {"status": "MARKET_ONLY", "assessedAt": base_ms + 2000, "findings": [{"state": "MARKET_ONLY", "observations": 1, "marketChange": 0.001}]},
+                "uses": [],
+            },
+            {
+                "id": "v2", "work": "w2", "at": base_ms + 5000, "revision": 3, "action": "wait",
+                "subjects": [{"id": "t1", "owner": 1}],
+                "claim": "Revised", "invalidation": "Close above 50000",
+                "next": {"kind": "condition", "rule": {"metric": "close"}},
+                "assessments": [{"ref": "v1", "reason": "无实际成交且窗口短，仅有一个观察"}],
+                "uses": [
+                    {"ref": "k1", "use": "adopt", "reason": "Reuse"},
+                    {"ref": "k2", "use": "reject", "reason": "Uncorroborated reject"},
+                    {"ref": "k-imp", "use": "adopt", "reason": "Later implicated"},
+                ],
+            },
+            {
+                "id": "v3", "work": "w3", "at": base_ms + 8000, "revision": 3, "action": "wait",
+                "uses": [{"ref": "k1", "use": "adopt", "reason": "Re-fetched same snap"}],
+            },
+            {
+                "id": "v4", "work": "w4", "at": base_ms + 11_000, "revision": 3, "action": "wait",
+                "change": "Tightened hypothesis",
+                "uses": [{"ref": "work/w2/view/v2/v3/v1", "use": "adopt", "reason": "Applied lesson"}],
+            },
+            {
+                "id": "v5", "work": "w5", "at": base_ms + 13_000, "revision": 3, "action": "wait",
+                "uses": [{"ref": "k-later", "use": "adopt", "reason": "Before supersede"}],
+            },
+            {
+                "id": "v6", "work": "w6", "at": base_ms + 26_000, "revision": 3, "action": "wait",
+                "uses": [
+                    {"ref": "k-later", "use": "adopt", "reason": "After supersede"},
+                    {"ref": "k-prior", "use": "reject", "reason": "Corroborated reject"},
+                ],
+            },
+            {
+                "id": "v7", "work": "w7", "at": base_ms + 31_000, "revision": 3, "action": "wait",
+                "uses": [{"ref": "k1", "use": "adopt", "reason": "Global study exists"}],
+            },
+            {
+                "id": "v8", "work": "w8", "at": base_ms + 36_000, "revision": 3, "action": "wait",
+                "assessments": [{"ref": "v2", "refs": ["k-imp"], "reason": "k-imp failed"}],
+                "uses": [],
+            },
+            # Post-cutoff view MUST NOT leak into cutoff_ms analysis
+            {
+                "id": "v-post", "work": "w1", "at": cutoff_ms + 5000, "revision": 3, "action": "wait",
+                "uses": [{"ref": "k1", "use": "adopt", "reason": "Post-cutoff"}],
+            },
+        ]
+        mandate["receipts"] = [
+            {"id": "hm-inc", "work": "w2", "kind": "memory", "action": "核对原假设", "status": "inconclusive", "ref": "v1", "result": tampered_hash, "at": base_ms + 5000},
+            {"id": "hm-ref-v1", "work": "w2", "kind": "memory", "action": "核对原假设", "status": "refuted", "ref": "v1", "at": base_ms + 5000},
+            {"id": "hm-sup-v7", "work": "w7", "kind": "memory", "action": "核对原假设", "status": "supported", "ref": "v7", "at": base_ms + 32_000},
+            {"id": "hm-ref-v2", "work": "w8", "kind": "memory", "action": "核对原假设", "status": "refuted", "ref": "v2", "at": base_ms + 36_000},
+            # Post-cutoff refutation must NOT leak
+            {"id": "hm-ref-post", "work": "w1", "kind": "memory", "action": "核对原假设", "status": "refuted", "ref": "v7", "at": cutoff_ms + 6000},
+        ]
+        mandate["topicHistory"] = [
+            {"id": "t1", "owner": 1, "work": "w1", "version": 1, "updated": base_ms + 100, "hypothesis": "old", "reason": "init", "refs": []},
+            {"id": "t1", "owner": 1, "work": "w4", "version": 2, "updated": base_ms + 11_000, "hypothesis": "new", "reason": "revised", "refs": ["work/w2/view/v2/v3/v1"]},
+        ]
+        mandate["knowledge"] = [
+            {"id": "k1", "at": base_ms, "state": "committed", "view": "v1", "evidence": {"domain": "account", "work": "w1"}},
+            {"id": "k2", "at": base_ms, "state": "committed", "view": "v0", "evidence": {"domain": "shared", "work": "w1"}},
+            {"id": "k-imp", "at": base_ms, "state": "committed", "view": "v1", "evidence": {"domain": "account", "work": "w1"}},
+            # Same-work knowledge created in w2 referencing v1 -> refuted LESSON NOTE, NOT auto-修订方法!
+            {"id": "k-note", "at": base_ms + 5100, "state": "committed", "view": "v2", "evidence": {"domain": "account", "work": "w2", "method": "refuted:v1", "sources": ["v1"]}},
+            # Superseded at base_ms + 20_000 (AFTER v5 at +13_000, BEFORE v6 at +26_000)
+            {"id": "k-later", "at": base_ms, "state": "superseded", "supersededBy": "k-repl", "view": "v1", "evidence": {"domain": "account", "work": "w1"}},
+            {"id": "k-repl", "at": base_ms + 20_000, "state": "committed", "view": "v1", "evidence": {"domain": "account", "work": "w1"}},
+            # Already superseded at base_ms + 1000 (BEFORE v6 at +26_000)
+            {"id": "k-prior", "at": base_ms, "state": "superseded", "supersededAt": base_ms + 1000, "view": "v1", "evidence": {"domain": "account", "work": "w1"}},
+        ]
+        # Global study exists, but MUST NOT turn unrelated citations into 有效复用!
+        mandate["studies"] = [{"id": "s-global", "at": base_ms}]
+
+        qa = vle.analyze_historical_quality(mandate, self.obj_dir, cutoff_ms)
+        # Digest check verified tampered object in A04
+        self.assertEqual(qa["object_integrity"]["mismatched"], 1)
+        # No hardcoded note_on_42_vs_43 or 133/2468B leaks
+        self.assertNotIn("note_on_42_vs_43", qa["citation_analysis"])
+        self.assertNotIn("recommended_fixes_for_codex", qa)
+        self.assertNotIn("133", json.dumps(qa["observed_gaps"], ensure_ascii=False))
+
+        # Task 1: inconclusive separates provable structural facts vs text inferences
+        inc = qa["inconclusive_analysis"]
+        self.assertEqual(inc["primary_sum"], 1)
+        self.assertIn("评估机制问题", inc["evidence_separation"]["text_inferred_counts"])
+        self.assertIn("缺少时间周期", inc["evidence_separation"]["provable_structural_counts"])
+
+        # Task 2: refuted evaluations (v1 has direct follow-up topic revision WITH fb_ref -> 修订方法;
+        # v2 has NO knowledge/revision -> 无法证明; neither leaks post-cutoff hm-ref-post)
+        ref = qa["refuted_analysis"]
+        self.assertEqual(ref["total"], 2)
+        self.assertEqual(ref["observable_facts"]["same_work_refuted_note_knowledge"], 1)
+        t_v1 = next(t for t in ref["traces"] if t["orig_view"] == "v1")
+        t_v2 = next(t for t in ref["traces"] if t["orig_view"] == "v2")
+        self.assertEqual(t_v1["direct_refuted_note"], 1)
+        self.assertTrue(t_v1["followup_direct_ref"])
+        self.assertIn("修订方法", t_v1["labels"])
+        self.assertNotIn("修订方法", t_v2["labels"])
+        self.assertIn("无法证明", t_v2["labels"])
+
+        # Task 3: strict citation labels (NO false 重复调查/错误复用/正确拒用/有效复用, NO time travel!)
+        cite = qa["citation_analysis"]
+        ec = cite["edge_label_counts"]
+        obs = cite["observable_facts"]
+        self.assertEqual(cite["total_edges"], 8)  # v-post excluded!
+        self.assertEqual(ec["有效复用"], 0)  # global study ignored!
+        self.assertEqual(ec["重复调查"], 1)  # ONLY v3->k1 (same snapshot), NOT v2->k1 (new snapshot)!
+        self.assertEqual(ec["正确拒用"], 1)  # ONLY v6->k-prior (already superseded), NOT v2->k2 (uncorroborated)!
+        self.assertEqual(ec["错误复用"], 2)  # v6->k-later (after supersede) + v2->k-imp (directly implicated)!
+        self.assertEqual(ec["无法判断"], 4)  # v2->k1, v2->k2, v5->k-later (before supersede!), v7->k1
+        self.assertEqual(obs["explicit_reject_edges"], 2)
+        self.assertEqual(obs["edges_in_works_with_child_jobs"], 4)
+        self.assertEqual(obs["edges_with_direct_child_overlap"], 1)
+        self.assertEqual(obs["edges_with_direct_refutation_link"], 1)
+        self.assertEqual(obs["edges_citing_already_invalidated_k"], 2)
+        self.assertEqual(cite["pit_future_edges"], 0)
+
+    def test_a04_same_work_knowledge_alone_never_labels_method_revised(self):
+        base_ms = 1_798_300_000_000
+        mandate = self._base_mandate("m-a04-note", base_ms=base_ms)
+        mandate["work"] = [
+            {"id": "w1", "revision": 3, "state": "done", "at": base_ms},
+            {"id": "w2", "revision": 3, "state": "done", "at": base_ms + 4000},
+        ]
+        mandate["views"] = [
+            {"id": "v1", "work": "w1", "at": base_ms, "revision": 3, "action": "wait", "uses": []},
+            {"id": "v2", "work": "w2", "at": base_ms + 5000, "revision": 3, "action": "wait", "uses": []},
+        ]
+        mandate["receipts"] = [
+            {"id": "hm-ref", "work": "w2", "kind": "memory", "action": "核对原假设", "status": "refuted", "ref": "v1", "at": base_ms + 5000},
+        ]
+        mandate["knowledge"] = [
+            {"id": "k-note", "at": base_ms + 5100, "state": "committed", "view": "v2", "evidence": {"domain": "account", "work": "w2", "method": "refuted:v1", "sources": ["v1"]}},
+        ]
+        qa = vle.analyze_historical_quality(mandate, self.obj_dir, base_ms + 60_000)
+        ref = qa["refuted_analysis"]
+        self.assertEqual(ref["observable_facts"]["same_work_refuted_note_knowledge"], 1)
+        self.assertEqual(ref["outcome_counts"]["修订方法"], 0)
+        self.assertEqual(ref["outcome_counts"]["无法证明"], 1)
+
+    def test_a07_four_tier_evidence_separation_and_data_change_guard(self):
+        base_ms = 1_798_300_000_000
+        s1 = _write_obj(self.obj_dir, {
+            "as_of": 1000,
+            "portfolio": {"balance_observed_at": 999, "venue_reported_equity": "100", "blockers": []},
+            "instruments": [{"product": {"id": "BTC"}, "data": {"bars": [{"c": 1}], "book": [{"b": 1}], "derivatives": [], "news": [{"id": 1}], "factors": [], "signals": []}}],
+        })
+        s2 = _write_obj(self.obj_dir, {
+            "as_of": 1200,
+            "portfolio": {"balance_observed_at": 1199, "venue_reported_equity": "101", "blockers": []},
+            "instruments": [{"product": {"id": "BTC"}, "data": {"bars": [{"c": 1}], "book": [{"b": 2}], "derivatives": [], "news": [{"id": 1}], "factors": [], "signals": []}}],
+        })
+        ev_dup = _write_obj(self.obj_dir, {
+            "as_of": 1000,
+            "instruments": [{"product": {"id": "BTC"}, "data": {"bars": [{"c": 1}]}}],
+        })
+        mandate = self._base_mandate("m-a07", base_ms=base_ms)
+        mandate["work"] = [
+            {"id": "w1", "revision": 3, "state": "blocked", "trigger": "scan", "question": "q1"},
+            {"id": "w2", "revision": 3, "state": "done", "trigger": "attention", "event": "attention:3:q1"},
+            {"id": "w3", "revision": 3, "state": "done", "trigger": "scan", "question": "q2"},
+        ]
+        mandate["receipts"] = [
+            {"id": "ts1", "work": "w1", "kind": "tool", "action": "snapshot", "status": "returned", "result": s1, "at": base_ms + 100},
+            {"id": "ts2", "work": "w2", "kind": "tool", "action": "snapshot", "status": "returned", "result": s2, "at": base_ms + 200},
+            {"id": "ev1", "work": "w1", "kind": "tool", "action": "evidence", "status": "returned", "result": ev_dup, "at": base_ms + 300},
+            {"id": "m1", "work": "w1", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 400, "elapsedMs": 100},
+            {"id": "ec1", "work": "w1", "kind": "event", "status": "correcting", "action": "自纠 1/2 · reference", "ref": "m1", "diagnosis": {"code": "reference", "field": "refs"}, "at": base_ms + 550},
+            {"id": "m2", "work": "w1", "kind": "model", "source": "api", "action": "负责人自纠 1/2", "ref": "m1", "status": "received", "at": base_ms + 600, "elapsedMs": 100},
+            {"id": "ec2", "work": "w1", "kind": "event", "status": "correcting", "action": "自纠 2/2 · reference", "ref": "m2", "diagnosis": {"code": "reference", "field": "refs"}, "at": base_ms + 750},
+            {"id": "m2b", "work": "w1", "kind": "model", "source": "api", "action": "负责人自纠 2/2", "ref": "m2", "status": "received", "at": base_ms + 800, "elapsedMs": 100},
+            {"id": "eb1", "work": "w1", "kind": "event", "status": "blocked", "action": "判断未通过校验", "ref": "m2b", "at": base_ms + 900},
+            {"id": "ea1", "work": "w2", "kind": "event", "status": "attention", "action": "原问题停滞", "ref": "eb1", "at": base_ms + 950},
+            {"id": "m3", "work": "w2", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 1000, "elapsedMs": 100},
+            {"id": "m4", "work": "w3", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 1200, "elapsedMs": 100},
+        ]
+        usage, _ = vle.index_usage_samples([
+            {"investment": {"mandate": "m-a07", "work": "w1", "receipt": "m1"}, "input": 1000, "output": 0, "usageStatus": "complete", "at": base_ms + 500},
+            {"investment": {"mandate": "m-a07", "work": "w1", "receipt": "m2"}, "input": 2000, "output": 0, "usageStatus": "complete", "at": base_ms + 700},
+            {"investment": {"mandate": "m-a07", "work": "w1", "receipt": "m2b"}, "input": 2500, "output": 0, "usageStatus": "complete", "at": base_ms + 850},
+            {"investment": {"mandate": "m-a07", "work": "w2", "receipt": "m3"}, "input": 3000, "output": 0, "usageStatus": "complete", "at": base_ms + 1100},
+            {"investment": {"mandate": "m-a07", "work": "w3", "receipt": "m4"}, "input": 1500, "output": 0, "usageStatus": "complete", "at": base_ms + 1300},
+        ])
+        res = vle.analyze_100x_optimization(mandate, self.obj_dir, usage, base_ms, base_ms + 10_000)
+        self.assertEqual(res["data_change_guards"]["changed_market_snapshots_not_dup"], 1)
+        self.assertEqual(res["data_change_guards"]["dup_market_snapshots"], 0)
+        self.assertEqual(res["data_change_guards"]["dup_capital_reads"], 0)
+        self.assertEqual(res["data_change_guards"]["dup_evidence_same_as_of"], 1)
+        self.assertEqual(res["data_change_guards"]["dup_news_reads"], 1)
+        self.assertTrue(res["overlap_audit"]["union_le_total"])
+        self.assertEqual(res["overlap_audit"]["overlap_correction_and_blocked"], 4500)
+
+        tiers = res["evidence_tiers"]
+        self.assertEqual(tiers["actually_saved"]["avoidable_tokens"], 0)
+        # Coarse reference/refs retries cannot be proven avoidable ex-ante -> 0!
+        self.assertEqual(tiers["provably_avoidable"]["avoidable_tokens"], 0)
+        self.assertEqual(tiers["provably_avoidable"]["avoidable_requests"], 0)
+        self.assertTrue(tiers["provably_avoidable"]["coarse_reference_refs_insufficient_for_ex_ante_proof"])
+        hf = tiers["candidate_savings"]["hindsight_failed_corrections"]
+        self.assertEqual(hf["avoidable_tokens"], 4500)
+        self.assertEqual(hf["coarse_repeat_subset_tokens"], 2500)
+        s1_t = tiers["conditional_scenarios"]["s1_avoid_all_protocol_corrections"]
+        s2_t = tiers["conditional_scenarios"]["s2_prevent_block_and_attention_cascade"]
+        self.assertEqual(s1_t["avoidable_tokens"], 4500)
+        self.assertEqual(s2_t["avoidable_tokens"], 7500)
+        self.assertTrue(s1_t["preserves_all_original_problems"])
+        self.assertTrue(s2_t["preserves_all_original_problems"])
+        self.assertEqual(s2_t["remaining_tokens"], 2500)  # retains w1(1000) + w3(1500)
+        self.assertFalse(tiers["unproven_estimates"]["retired_invalid_union_ceiling"]["valid"])
+
+    def test_a07_counterexamples_coarse_ref_hindsight_and_successful_recovery(self):
+        base_ms = 1_798_305_700_000
+        # W1 counterexample: unknown_ref -> memory_stance -> memory_stance (blocked)
+        r_unknown = _write_obj(self.obj_dir, {"reason": "Use only shown evidence or read the original from available."})
+        r_stance = _write_obj(self.obj_dir, {"reason": "Use the supplied directory and access lists. Read originals before citing missing details."})
+
+        m_w1 = self._base_mandate("m-a07-w1", base_ms=base_ms)
+        m_w1["work"] = [{"id": "w1", "revision": 3, "state": "blocked", "trigger": "scan", "question": "q1"}]
+        m_w1["receipts"] = [
+            {"id": "m1", "work": "w1", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 100},
+            {"id": "e1", "work": "w1", "kind": "event", "status": "correcting", "action": "自纠 1/2 · reference", "ref": "m1", "result": r_unknown, "diagnosis": {"code": "reference", "field": "refs"}, "at": base_ms + 200},
+            {"id": "m2", "work": "w1", "kind": "model", "source": "api", "action": "负责人自纠 1/2", "ref": "m1", "status": "received", "at": base_ms + 250},
+            {"id": "e2", "work": "w1", "kind": "event", "status": "correcting", "action": "自纠 2/2 · reference", "ref": "m2", "result": r_stance, "diagnosis": {"code": "reference", "field": "refs"}, "at": base_ms + 300},
+            {"id": "m3", "work": "w1", "kind": "model", "source": "api", "action": "负责人自纠 2/2", "ref": "m2", "status": "received", "at": base_ms + 350},
+            {"id": "eb", "work": "w1", "kind": "event", "status": "blocked", "action": "判断未通过校验 · reference · refs", "ref": "m3", "at": base_ms + 400},
+        ]
+        u_w1, _ = vle.index_usage_samples([
+            {"investment": {"mandate": "m-a07-w1", "work": "w1", "receipt": "m1"}, "input": 16867, "output": 0, "usageStatus": "complete", "at": base_ms + 150},
+            {"investment": {"mandate": "m-a07-w1", "work": "w1", "receipt": "m2"}, "input": 18231, "output": 0, "usageStatus": "complete", "at": base_ms + 280},
+            {"investment": {"mandate": "m-a07-w1", "work": "w1", "receipt": "m3"}, "input": 19379, "output": 0, "usageStatus": "complete", "at": base_ms + 380},
+        ])
+        res_w1 = vle.analyze_100x_optimization(m_w1, self.obj_dir, u_w1, base_ms, base_ms + 10_000)
+        self.assertEqual(res_w1["evidence_tiers"]["actually_saved"]["avoidable_tokens"], 0)
+        self.assertEqual(res_w1["evidence_tiers"]["provably_avoidable"]["avoidable_tokens"], 0)
+        self.assertEqual(res_w1["evidence_tiers"]["candidate_savings"]["hindsight_failed_corrections"]["coarse_repeat_subset_tokens"], 19379)
+        m3_audit = [d for d in res_w1["self_correction_outcome_audit"]["details"] if d["receipt_prefix"] == "m3"][0]
+        self.assertTrue(m3_audit["coarse_label_insufficient"])
+        self.assertFalse(m3_audit["same_reason_as_prev"])
+        self.assertEqual(m3_audit["outcome"], "hindsight_failed")
+        self.assertFalse(m3_audit["ex_ante_provable"])
+
+        # W2 counterexample: two identical memory_stance failures, then 自纠 2/2 (17060) SUCCEEDS
+        m_w2 = self._base_mandate("m-a07-w2", base_ms=base_ms)
+        m_w2["work"] = [{"id": "w2", "revision": 3, "state": "done", "trigger": "scan", "question": "q2"}]
+        m_w2["views"] = [{"id": "v_ok", "withdrawn": False}]
+        m_w2["receipts"] = [
+            {"id": "d1", "work": "w2", "kind": "model", "source": "api", "action": "负责人判断", "status": "received", "at": base_ms + 100},
+            {"id": "c1", "work": "w2", "kind": "event", "status": "correcting", "action": "自纠 1/2 · reference", "ref": "d1", "result": r_stance, "diagnosis": {"code": "reference", "field": "refs"}, "at": base_ms + 200},
+            {"id": "d2", "work": "w2", "kind": "model", "source": "api", "action": "负责人自纠 1/2", "ref": "d1", "status": "received", "at": base_ms + 250},
+            {"id": "c2", "work": "w2", "kind": "event", "status": "correcting", "action": "自纠 2/2 · reference", "ref": "d2", "result": r_stance, "diagnosis": {"code": "reference", "field": "refs"}, "at": base_ms + 300},
+            {"id": "d3", "work": "w2", "kind": "model", "source": "api", "action": "负责人自纠 2/2", "ref": "d2", "status": "received", "at": base_ms + 350},
+            {"id": "ok", "work": "w2", "kind": "event", "status": "recorded", "action": "保存判断", "ref": "v_ok", "at": base_ms + 400},
+        ]
+        u_w2, _ = vle.index_usage_samples([
+            {"investment": {"mandate": "m-a07-w2", "work": "w2", "receipt": "d1"}, "input": 14564, "output": 0, "usageStatus": "complete", "at": base_ms + 150},
+            {"investment": {"mandate": "m-a07-w2", "work": "w2", "receipt": "d2"}, "input": 16068, "output": 0, "usageStatus": "complete", "at": base_ms + 280},
+            {"investment": {"mandate": "m-a07-w2", "work": "w2", "receipt": "d3"}, "input": 17060, "output": 0, "usageStatus": "complete", "at": base_ms + 380},
+        ])
+        res_w2 = vle.analyze_100x_optimization(m_w2, self.obj_dir, u_w2, base_ms, base_ms + 10_000)
+        self.assertEqual(res_w2["evidence_tiers"]["actually_saved"]["avoidable_tokens"], 0)
+        self.assertEqual(res_w2["evidence_tiers"]["provably_avoidable"]["avoidable_tokens"], 0)
+        self.assertEqual(res_w2["self_correction_outcome_audit"]["successful_recovery"]["tokens"], 17060)
+        self.assertEqual(res_w2["self_correction_outcome_audit"]["successful_recovery"]["requests"], 1)
+        hf_w2 = res_w2["evidence_tiers"]["candidate_savings"]["hindsight_failed_corrections"]
+        self.assertEqual(hf_w2["avoidable_tokens"], 16068)
+        self.assertEqual(hf_w2["avoidable_requests"], 1)
+        s1_w2 = res_w2["evidence_tiers"]["candidate_savings"]["s1_avoid_all_protocol_corrections"]
+        self.assertEqual(s1_w2["includes_successful_recovery_tokens"], 17060)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { accounting } from "./accounting.ts";
 import { auditSource } from "./audit-source.ts";
 import { costAudit } from "./cost-audit.ts";
+import { lossVerdict } from "./gain-audit.ts";
 import { indexUsage, joinedRequests, requestSpend } from "./request-accounting.ts";
 import { comparisonEvidence, frozenComparison, lossVersion, pairedLoss, scoutGate, type QualityCost } from "./quality-comparison.ts";
 
@@ -23,10 +24,19 @@ it("keeps a paired loss separate from the quality, evidence and cost gates",()=>
     settledAt:(start+11)*1000,quality:true,freshCounterexample:true});
   const old={...candidate("old",10),tokens:750,tools:3,duplicates:1};
   const next=candidate("new",30);
-  expect(pairedLoss(old,next)).toMatchObject({D:250,tools:1,duplicates:1,expand:true});
+  const delta=pairedLoss(old,next)!;
+  expect(delta).toMatchObject({D:250,tools:1,duplicates:1,expand:true});
+  expect(lossVerdict(delta)).toBe("eligible");
+  for(const missing of [{usd:null},{timeMs:null},{D:null},{expand:false},{usd:NaN}])
+    expect(lossVerdict({...delta,...missing})).toBe("PENDING_OBSERVATION");
+  for(const regression of [{D:0},{D:-1},{quality:false},{duplicates:0},{manual:-1},{failures:-1}])
+    expect(lossVerdict({...delta,...regression})).toBe("REJECT_NEGATIVE_GAIN");
   for(const change of [{tokens:800},{tokens:null},{quality:false},{manual:1},{duplicates:1},{failures:1},
-    {memoryCalls:3},{recurrences:1},{usd:null},{usd:0.2},{elapsedMs:null},{tools:4},{freshCounterexample:false}])
-    expect(pairedLoss(old,{...next,...change})?.expand).toBe(false);
+    {memoryCalls:3},{recurrences:1},{usd:null},{usd:0.2},{elapsedMs:null},{tools:4},{freshCounterexample:false}]){
+    const result=pairedLoss(old,{...next,...change})!;
+    expect(result.expand).toBe(false);
+    expect(lossVerdict(result)).not.toBe("eligible");
+  }
   for(const change of [{from:19},{input:"old"},{policy:"late"},{required:[]},{group:"cheaper"},
     {task:{...next.freeze.task,origin:"old"}},{task:{...next.freeze.task,question:"old"}}])
     expect(pairedLoss(old,{...next,freeze:{...next.freeze,...change}})).toBeUndefined();
@@ -73,6 +83,19 @@ it.runIf(db)("preserves a crossing chain, an immature market result and a zero-r
   expect(after.chain.all).toMatchObject({requests:14,unknownUsage:0});
   expect(after.integrity.unmatched).toBe(0);
   expect(()=>source.usageWindow(until,from)).toThrow("Invalid UTC window");
+});
+
+it.runIf(db)("does not count three decisions for one problem as independent or settle before its last outcome",()=>{
+  const source=auditSource(db!);
+  const start=Date.parse("2026-12-26T09:00:00Z"),edge=Date.parse("2026-12-26T10:50:01Z");
+  const before=costAudit(source,start,edge),after=costAudit(source,start,edge+1);
+  expect(before.summary).toMatchObject({judgments:5,judged:3,waiting:2,pending:1,effective:2,perResult:null});
+  expect(after.summary).toMatchObject({judgments:5,judged:3,waiting:3,pending:0,effective:3,perResult:null});
+  expect(before.results.find(r=>r.judgments===3)).toMatchObject({verified:3,outcome:"pending",observed:false});
+  expect(after.results.find(r=>r.judgments===3)).toMatchObject({verified:3,outcome:"verified_wait",observed:true});
+  const partial=costAudit(source,Date.parse("2026-12-26T10:25:00Z"),Date.parse("2026-12-26T10:45:00Z"));
+  expect(partial.summary).toMatchObject({judgments:3,judged:1,problems:2,crosses:1,effective:0,perResult:null});
+  expect(partial.results.some(r=>r.stats.toolReceipts===1 && r.spend.requests===0)).toBe(true);
 });
 
 it.runIf(db)("detects conflicting usage and misplaced links without discarding separate invocation IDs",()=>{

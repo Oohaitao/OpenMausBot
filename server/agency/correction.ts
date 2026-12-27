@@ -19,6 +19,7 @@ export type FailureStage="prepare"|"infer"|"parse"|"reference"|"plan"|"monitor"|
 
 export class AnswerIssue extends Error {
   repeated?:boolean;
+  reviewProgress?:{basis:string;selfCited:boolean};
   readonly kind:IssueKind;
   readonly refs:string[];
   readonly code:Code;
@@ -95,6 +96,20 @@ export function correctionKey(issue:AnswerIssue,work:Work,row:Receipt,available:
   return createHash("sha256").update(JSON.stringify([issue.code,path,issue.message,[...issue.refs].sort(),evidence])).digest("hex");
 }
 
+type CorrectionTrace={correctionKey?:string;reviewProgress?:AnswerIssue["reviewProgress"]};
+export function correctionTrace(issue:AnswerIssue,work:Work,row:Receipt,available:string[]){
+  return {correctionKey:correctionKey(issue,work,row,available),reviewProgress:issue.reviewProgress};
+}
+
+export function correctionGate(prior:readonly CorrectionTrace[],attempt:CorrectionTrace){
+  const match=prior.find(p=>p.correctionKey===attempt.correctionKey);
+  if(match){
+    const before=match.reviewProgress,after=attempt.reviewProgress;
+    if(!before?.selfCited || after?.selfCited!==false || before.basis!==after.basis)return "repeated";
+  }
+  return prior.length>=2?"limit":"allow";
+}
+
 export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:string[],ledger:Ledger,stage:FailureStage="parse"){
   const row=m.receipts.findLast(r=>r.work===work.id && r.kind==="model" && r.trigger!=="intake");
   if(!row?.result || !row.input || row.status!=="received" || work.stage || m.domain!=="investment" ||
@@ -104,12 +119,12 @@ export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:
   if(prior.some(r=>r.ref===row.id))return false;
   const diagnosis=diagnose(issue,stage,row.id);
   if(["authorization","identity","evidence","external","risk","upstream"].includes(diagnosis.category))return false;
-  const signature=correctionKey(issue,work,row,available);
-  if(prior.some(r=>(r as Receipt & {correctionKey?:string}).correctionKey===signature)){
-    issue.repeated=true;
+  const trace=correctionTrace(issue,work,row,available);
+  const gate=correctionGate(prior as (Receipt & CorrectionTrace)[],trace);
+  if(gate!=="allow"){
+    if(gate==="repeated")issue.repeated=true;
     return false;
   }
-  if(prior.length>=2)return false;
   const mayRead=issue.code==="unread_original" || issue.code==="review_original";
   const read=mayRead?[...new Set(issue.refs.filter(key=>available.includes(key)))]:[];
   if(read.length){
@@ -121,7 +136,7 @@ export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:
   work.correction=feedback;
   const event=receipt(m,work,{kind:"event",action:"自纠 "+feedback.attempt+"/2 · "+diagnosis.code,
     status:"correcting",ref:row.id,input:row.result,result:ledger.artifact(feedback)});
-  Object.assign(event,{diagnosis,correctionKey:signature});
+  Object.assign(event,{diagnosis,...trace});
   delete work.savedReport;
   work.state="ready";
   return true;

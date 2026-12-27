@@ -61,7 +61,8 @@ export function feedbackAudit(source:AuditSource,until:number){
   const followups=new Map<string,Report[]>();
   const intact=(v:Report)=>{
     const w=work.get(v.work);
-    if(!w?.artifact || w.revision!==v.revision || w.state!=="done" || v.withdrawn || v.scenario)return false;
+    if(!w?.artifact || w.revision!==v.revision || w.state!=="done" || !w.finished || w.finished>=until ||
+      w.finished<v.at || v.withdrawn || v.scenario)return false;
     const saved=source.original<Report>(w.artifact);
     return saved.id===v.id && saved.work===v.work && saved.at===v.at && saved.snapshot===v.snapshot &&
       JSON.stringify(saved.assessments)===JSON.stringify(v.assessments) && JSON.stringify(saved.uses)===JSON.stringify(v.uses);
@@ -100,24 +101,31 @@ export function cursorProgress(prior:ReturnType<typeof cursorSample>,m:Mandate){
     advanced,latestThroughSec:now.through.size?Math.max(...now.through.values()):undefined};
 }
 
-export function researchContinuation(source:AuditSource,until:number){
+export function researchContinuation(source:AuditSource,until:number,from=-Infinity){
   const m=source.mandate;
   const valid=(w:Work)=>!w.once && !w.revisit && !w.scenario && !w.stage && !w.manualRetry &&
     (["signal","scan","review"].includes(w.trigger??"") || !w.trigger && !!w.wake && w.wake.kind!=="input") &&
     w.state==="done";
   const decisions=m.views.filter(v=>v.at<until && !v.withdrawn && !v.scenario);
   const rows=new Map(m.work.map(w=>[w.id,w]));
-  return decisions.flatMap(v=>{
+  return decisions.filter(v=>v.at>=from).flatMap(v=>{
     const w=rows.get(v.work);
     if(!w || !valid(w) || !w.original || !v.snapshot || v.next.kind==="none")return [];
     const prior=decisions.find(p=>p.id===w.original && p.at<v.at && p.revision===v.revision);
     if(!prior || !prior.subjects?.some(t=>v.subjects?.some(s=>s.id===t.id && s.owner===t.owner)) ||
       !rows.has(prior.work) || !valid(rows.get(prior.work)!))return [];
-    if(!w.artifact || !prior.snapshot)return [];
+    const previous=rows.get(prior.work)!;
+    if(!w.artifact || !prior.snapshot || !previous.artifact || !w.finished || w.finished>=until ||
+      !previous.finished || previous.finished>w.at || previous.revision!==prior.revision || w.revision!==v.revision)return [];
+    const before=source.original<Report>(previous.artifact);
+    if(before.id!==prior.id || before.work!==prior.work || before.at!==prior.at || before.snapshot!==prior.snapshot ||
+      JSON.stringify(before.subjects)!==JSON.stringify(prior.subjects))return [];
     const saved=source.original<Report>(w.artifact);
     const obs=source.original<Observation>(v.snapshot);
     const earlier=source.original<Observation>(prior.snapshot);
-    if(saved.id!==v.id || saved.snapshot!==v.snapshot || JSON.stringify(saved.uses)!==JSON.stringify(v.uses) ||
+    if(saved.id!==v.id || saved.work!==v.work || saved.at!==v.at || saved.snapshot!==v.snapshot ||
+      JSON.stringify(saved.uses)!==JSON.stringify(v.uses) || JSON.stringify(saved.next)!==JSON.stringify(v.next) ||
+      JSON.stringify(saved.subjects)!==JSON.stringify(v.subjects) ||
       earlier.scope.pool!==obs.scope.pool || earlier.as_of>=obs.as_of || obs.as_of*1000>v.at)return [];
     const collected=v.uses.flatMap(u=>{
       const child=rows.get(u.ref);

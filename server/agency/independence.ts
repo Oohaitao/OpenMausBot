@@ -32,3 +32,11 @@ export function independentTasks(a:TaskIdentity,b:TaskIdentity,frozen:number){
     a.question!==b.question && (!a.topic || a.topic!==b.topic) && !a.roots.some(id=>b.roots.includes(id)) &&
     a.started<=frozen && frozen<b.started;
 }
+
+type Trial={identity:TaskIdentity;input:string;start:number;end:number;at:number};
+export function disjointTrials(trials:Trial[]){
+  const ordered=trials.toSorted((a,b)=>a.identity.started-b.identity.started);
+  return ordered.length>0 && ordered.every((b,i)=>b.start<b.end && b.input && b.identity.roots.length &&
+    b.identity.started<=b.at && ordered.slice(0,i).every(a=>a.input!==b.input && a.end<=b.start &&
+      independentTasks(a.identity,b.identity,a.at)));
+}

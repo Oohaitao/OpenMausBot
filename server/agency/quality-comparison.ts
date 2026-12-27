@@ -61,14 +61,15 @@ export function recordComparison(ledger:Ledger,m:Mandate,w:Work,v:Report,obs:Obs
 }
 
 export function frozenComparison(m:Mandate,w:Work,v:Report,obs:Observation,read:Ledger["read"]){
-  const saved=m.receipts.find(r=>r.work===w.id && r.action===label && r.ref===v.id && r.status==="frozen");
-  if(!saved?.result || !saved.input || saved.input!==w.artifact || saved.at<(w.finished??Infinity))return;
+  const rows=m.receipts.filter(r=>r.work===w.id && r.kind==="event" && r.action===label);
+  const saved=rows.length===1?rows[0]:undefined;
+  if(!saved?.result || saved.ref!==v.id || saved.status!=="frozen" || !saved.input || saved.input!==w.artifact || saved.at<(w.finished??Infinity))return;
   const models=m.receipts.filter(r=>r.work===w.id && r.kind==="model" && r.trigger!=="intake" && r.at<=saved.at);
   const proof=read<{criteria:typeof criteria;freeze:FrozenComparison}>(saved.result);
   if(proofHash(read(saved.input))!==saved.input)return;
   const expected=comparisonEvidence(m,w,v,obs,models);
   if(!expected || saved.at>=expected.until*1000 || proofHash(proof)!==saved.result || proofHash({criteria,freeze:expected})!==saved.result)return;
-  return {...expected,at:saved.at};
+  return {...expected,at:saved.at,digest:saved.result};
 }
 
 export type QualityCost={freeze:FrozenComparison & {at:number};tokens:number|null;usd:number|null;

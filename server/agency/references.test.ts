@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import type { Receipt, Work } from "../../shared/agency.ts";
 import { auditSource } from "./audit-source.ts";
-import { AnswerIssue, checkRefs, correctionKey, diagnose } from "./correction.ts";
+import { AnswerIssue, checkRefs, correctionGate, correctionKey, correctionTrace, diagnose } from "./correction.ts";
+import { originalAnswer, verifiedDecision } from "./cost-proof.ts";
 import { checkAccess } from "./evidence-access.ts";
 import { packetSnapshot } from "./packet.ts";
 import { modelAction } from "./reasoning.ts";
@@ -74,4 +75,52 @@ it.runIf(db)("reclassifies frozen reports and preserves both accepted judgments 
   expect(keys).toHaveLength(2);
   expect(keys[0]===keys[1]).toBe(true);
   expect(accepted).toEqual([8,3]);
+});
+
+it.runIf(db)("keeps the last repair after removing a self-citation but never offers a third correction",()=>{
+  const source=auditSource(db!),m=source.mandate;
+  function replay(start:string,end:string){
+    const prior:ReturnType<typeof correctionTrace>[]=[];
+    const steps=[];
+    for(const row of m.receipts){
+      if(row.kind!=="model" || row.status!=="received" || !row.input || !row.result ||
+        row.at<Date.parse(start) || row.at>=Date.parse(end))continue;
+      const work=m.work.find(w=>w.id===row.work)!;
+      const packet=packetSnapshot(source.original<{messages:Parameters<typeof packetSnapshot>[0]}>(row.input).messages);
+      try{
+        const report=originalAnswer(source,work,row);
+        if(!report)continue;
+        const view=m.views.find(v=>v.work===row.work)!;
+        expect(verifiedDecision(source,work,view,m.receipts,Date.parse("2026-12-26T19:38:52Z"))?.outcome)
+          .toBe("verified_wait");
+        expect(view.risk?.orders_sent).toBe(0);
+        expect(report.uses).toHaveLength(8);
+        const usage=source.usage(Date.parse(start),Date.parse(end)).find(u=>u.investment?.receipt===row.id)!;
+        expect(usage.input+usage.output).toBe(17060);
+        steps.push("accepted");
+      }catch(error){
+        if(!(error instanceof AnswerIssue))throw error;
+        const trace=correctionTrace(error,work,row,packet.available);
+        steps.push(error.code+"/"+correctionGate(prior,trace));
+        expect(correctionGate([trace],trace)).toBe("repeated");
+        prior.push(trace);
+      }
+    }
+    return {steps,prior};
+  }
+  const first=replay("2026-12-26T17:22:06Z","2026-12-26T17:24:00Z");
+  expect(first.steps).toEqual(["unknown_ref/allow","memory_stance/allow","memory_stance/limit"]);
+  expect(first.prior[1].reviewProgress?.selfCited).toBe(true);
+  expect(first.prior[2].reviewProgress?.selfCited).toBe(false);
+  const second=replay("2026-12-26T18:22:34Z","2026-12-26T18:24:06Z");
+  expect(second.prior[0].correctionKey===second.prior[1].correctionKey).toBe(true);
+  expect(second.steps).toEqual(["memory_stance/allow","memory_stance/allow","accepted"]);
+  const [before,after]=second.prior;
+  expect(before.reviewProgress?.selfCited).toBe(true);
+  expect(after.reviewProgress?.selfCited).toBe(false);
+  expect(correctionGate([after],before)).toBe("repeated");
+  expect(correctionGate([{correctionKey:before.correctionKey}],after)).toBe("repeated");
+  expect(correctionGate([before],{...after,reviewProgress:{basis:"different",selfCited:false}})).toBe("repeated");
+  expect(correctionGate([before,first.prior[0]],after)).toBe("limit");
+  expect(correctionGate([after,first.prior[0]],after)).toBe("repeated");
 });

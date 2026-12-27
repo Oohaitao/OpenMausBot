@@ -1,5 +1,6 @@
 import type { Observation, Receipt, Work } from "../../shared/agency.ts";
 import type { AuditSource } from "./audit-source.ts";
+import { autonomous, disjointTrials, proofHash } from "./independence.ts";
 import { AnswerIssue, diagnosisOf } from "./correction.ts";
 import { deliveryStatus, originalAnswer, verifiedDecision } from "./cost-proof.ts";
 import { chainSpend, indexUsage, joinedRequests, lineage, requestSpend, type RequestRow } from "./request-accounting.ts";
@@ -55,14 +56,22 @@ function activity(source:AuditSource,rows:Receipt[],calls:RequestRow[],missing:S
     repeated:status.filter(s=>s==="duplicate").length};
 }
 
-function pairChronologically(candidates:QualityCost[]){
-  const waiting:QualityCost[]=[],pairs=[];
+type FrozenCost=QualityCost & {freeze:{digest:string}};
+function pairChronologically(candidates:FrozenCost[]){
+  const waiting:FrozenCost[]=[],pairs=[];
   for(const b of candidates.toSorted((x,y)=>x.freeze.task.started-y.freeze.task.started)){
     const index=waiting.findIndex(a=>pairedLoss(a,b)!=null);
     if(index<0)waiting.push(b);
-    else pairs.push(pairedLoss(waiting.splice(index,1)[0],b)!);
+    else {
+      const a=waiting.splice(index,1)[0];
+      pairs.push({...pairedLoss(a,b)!,first:a.freeze.report,second:b.freeze.report,
+        tasks:proofHash([a.freeze.task.work,a.freeze.view,b.freeze.task.work,b.freeze.view]),
+        firstFreeze:a.freeze.digest,secondFreeze:b.freeze.digest});
+    }
   }
-  return {policy:lossVersion,candidates:candidates.length,unpaired:waiting.length,pairs};
+  const independent=new Set(candidates.map(c=>c.freeze.group)).size===1 &&
+    disjointTrials(candidates.map(({freeze:f})=>({identity:f.task,input:f.input,start:f.from,end:f.until,at:f.at})));
+  return {policy:lossVersion,candidates:candidates.length,unpaired:waiting.length,independent,pairs};
 }
 
 function groupBy<T,K>(list:T[],key:(item:T)=>K){
@@ -77,9 +86,9 @@ function groupBy<T,K>(list:T[],key:(item:T)=>K){
 }
 
 type Problem={calls:RequestRow[];receipts:Receipt[];all:Receipt[];members:Work[]};
-type Result={group?:string;works:number;judgments:number;verified:number;silent:number;citations:number[];
+type Result={problem:string;group?:string;works:number;judgments:number;verified:number;observed:boolean;silent:number;citations:number[];
   outcome:string;unfinished:boolean;crosses:boolean;spanMs:number|null;spend:ReturnType<typeof requestSpend>;
-  stats:ReturnType<typeof activity>};
+  stats:ReturnType<typeof activity>;blockedTokens:number;};
 
 export function costAudit(source:AuditSource,from:number,until:number){
   const m=source.mandate,{issue,work}=lineage(m);
@@ -88,6 +97,7 @@ export function costAudit(source:AuditSource,from:number,until:number){
   const integrity={...links,usageDuplicates:index.duplicates,conflicts:index.conflicts,invalidUsage:usage.invalid,
     missingMonths:usage.missingMonths,missingOriginals:0,unverified:0};
   const window=(t:number)=>t>=from && t<until;
+  const views=m.views.filter(v=>window(v.at) && !v.withdrawn && !v.scenario && !work.get(v.work)?.revisit);
   const calls=groupBy(rows,r=>r.issue);
   const billedIds=new Set(rows.map(c=>c.r.id));
   const problems=new Map<string,Problem>();
@@ -111,13 +121,14 @@ export function costAudit(source:AuditSource,from:number,until:number){
     }
   }
   integrity.missingOriginals=missing.size;
-  const samples:QualityCost[]=[],results:Result[]=[];
-  for(const {calls,receipts,all,members} of problems.values()){
+  const samples:FrozenCost[]=[],results:Result[]=[];
+  for(const [problem,{calls,receipts,all,members}] of problems){
     if(!calls.length && !receipts.some(r=>measured(r) && r.kind!=="memory"))continue;
     const spend=requestSpend(calls);
+    const blockedTokens=requestSpend(calls.filter(c=>c.owner.state==="blocked")).tokens;
     const owners=members.filter(w=>!w.parent && all.some(r=>r.work===w.id && measured(r)));
     const tasks=new Set(owners.map(w=>w.id));
-    const judgments=m.views.filter(v=>tasks.has(v.work) && window(v.at));
+    const judgments=views.filter(v=>tasks.has(v.work));
     const other=all.filter(r=>measured(r) && !billed(r));
     const starts=[...calls.map(c=>c.start),...other.map(started)];
     const ends=[...calls.map(c=>c.end),...other.map(completed)];
@@ -141,7 +152,8 @@ export function costAudit(source:AuditSource,from:number,until:number){
       return [];
     });
     const success=checks.find(c=>c.outcome==="solved")??checks.find(c=>c.outcome==="verified_wait");
-    const outcome=invalid || checks.length!==judgments.length?"unresolved":success?.outcome??checks[0]?.outcome??"unresolved";
+    const unresolved=invalid || checks.length!==judgments.length || checks.some(c=>c.outcome==="unresolved");
+    const outcome=unresolved?"unresolved":checks.some(c=>c.outcome==="pending")?"pending":success?.outcome??"unresolved";
     const origin=calls[0]?.origin;
     let group:string|undefined;
     if(origin?.snapshot){
@@ -154,15 +166,18 @@ export function costAudit(source:AuditSource,from:number,until:number){
       const {w,v,observation,settledAt,freshCounterexample}=success;
       try{
         const freeze=frozenComparison(m,w,v,observation,source.original);
-        if(freeze && settledAt)samples.push({freeze,settledAt,freshCounterexample,tokens:spend.unknownUsage?null:spend.tokens,
+        if(freeze && freeze.at>=from && freeze.at<until && settledAt)samples.push({freeze,settledAt,freshCounterexample,tokens:spend.unknownUsage?null:spend.tokens,
           usd:spend.costUsd,elapsedMs:spanMs,tools:stats.invocations,memoryCalls:stats.memoryCalls,
           failures:calls.filter(r=>!r.ok).length+stats.toolFailures,manual:stats.manual,duplicates:stats.duplicateReads,
           recurrences:stats.recurrences,quality:!stats.unclassified && !stats.unknownToolTime && !spend.unknownTime &&
             !stats.blocks && !v.corrections?.some(c=>c.at*1000<until && c.effect!=="same")});
       }catch{integrity.unverified++;}
     }
-    results.push({group,works:owners.length,judgments:judgments.length,verified:checks.length,silent:checks.filter(c=>c.silent).length,
-      citations:checks.map(c=>c.citations),outcome,unfinished,crosses,spanMs,spend,stats});
+    const observed=(outcome==="verified_wait" || outcome==="solved") && !!origin && autonomous(origin) &&
+      !stats.manual && checks.every(({v})=>v.risk?.modeState?.restricted===true &&
+        v.risk.modeState.eligible===false && !v.corrections?.some(c=>c.effect!=="same" && c.at*1000<until));
+    results.push({problem:proofHash(problem),group,works:owners.length,judgments:judgments.length,verified:checks.length,observed,silent:checks.filter(c=>c.silent).length,
+      citations:checks.map(c=>c.citations),outcome,unfinished,crosses,spanMs,spend,stats,blockedTokens});
   }
   const complete=!integrity.invalid && !integrity.ambiguous && !integrity.orphans && !integrity.conflicts &&
     !integrity.invalidUsage && !integrity.missingMonths.length && !integrity.missingOriginals && !integrity.unverified &&
@@ -171,14 +186,18 @@ export function costAudit(source:AuditSource,from:number,until:number){
     const total=set.reduce((s,r)=>s+r.spend.tokens,0);
     const count=(key:string)=>set.filter(r=>r.outcome===key).length;
     const solved=count("solved"),waiting=count("verified_wait"),effective=solved+waiting;
+    const judgments=set.reduce((n,r)=>n+r.judgments,0),judged=set.filter(r=>r.judgments>0).length;
     const unknown=set.reduce((s,r)=>s+r.spend.unknownUsage,0);
     const incomplete=set.filter(r=>r.unfinished).length;
     const crosses=set.filter(r=>r.crosses).length;
-    return {problems:set.length,solved,waiting,effective,unresolved:count("unresolved"),pending:count("pending"),
+    return {problems:set.length,judgments,judged,solved,waiting,effective,unresolved:count("unresolved"),pending:count("pending"),
       unfinished:incomplete,crosses,total,unknown,
       perResult:complete && !unknown && !crosses && !incomplete && effective?total/effective:null};
   }
   const strata=[...groupBy(results,r=>r.group)].map(([group,set])=>({group,...summary(set)}));
-  return {from,until,integrity,checked:checked.size,chain:chainSpend(rows),results,strata,summary:summary(results),
+  return {from,until,integrity,complete,checked:checked.size,chain:chainSpend(rows),results,strata,
+    summary:{...summary(results),judgments:views.length},
     comparison:pairChronologically(complete?samples:[])};
 }
+
+export type CostAuditReport=ReturnType<typeof costAudit>;
