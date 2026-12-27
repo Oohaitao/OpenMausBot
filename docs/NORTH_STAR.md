@@ -1,6 +1,6 @@
 # OpenMausBot 终极目标与融合架构北极星
 
-[当前双线实施计划 · Codex 70% / agy 30%](OPENMAUSBOT_L4_PARALLEL_PLAN.md)
+[当前双线实施计划 · Codex 70% / agy 30%](OPENMAUSBOT_L4_PARALLEL_PLAN.md) · [后续开发与运行环境手动演练 · 19 道验收题](superpowers/plans/2026-12-27-openmausbot-north-star-runtime.md)
 
 > 本文件融合原架构定稿（完整历史原件留存于 Git 提交 `971beadf1^`）与当前已上线生产架构，作为按需查阅的总北极星，不强制每次开发会话通读。
 
