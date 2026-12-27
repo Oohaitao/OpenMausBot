@@ -1,3 +1,5 @@
+import { manualDrills } from "./drill-controller.ts";
+import { consumeDrillPermit, drillCommand } from "./runtime-drill.ts";
 import {reviewWork,businessOrigin,reflectBusiness} from "./work-review.ts";
 import {jsonPayload} from "../memory-capture.ts";
 import {isEnglishMemory} from "../memory-language.ts";
@@ -116,6 +118,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     return lastKnown;
   }
   const host: Host={...api, defaults,settingsError:()=>settingsProblem};
+  const drills=manualDrills(ledger,host,owner);
   const knowledge=knowledgeBase(ledger,client,host);
   host.checkMemory=knowledge.checkMemory;
   const repair=createRepairs(ledger,host,(m:Mandate):void=>{void runtime.pump(m);},owner);
@@ -693,6 +696,17 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(kind==="mandates" && !key && method==="POST")return json(res,201,await create(await readBody(req)));
       const m=list().find(row=>row.id===key);
       if(kind!=="mandates" || !m)return json(res,404,{error:"未找到该委托"});
+      if(sub==="drills" && method==="POST" && !ref){
+        const operator=accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
+        if(!operator || operator!==owner() || operator!==m.owner || auth.kind!=="loopback" ||
+          auth.trust==="service" || auth.companionDevice || !auth.scopes.includes("admin") ||
+          req.headers.origin || req.headers["x-forwarded-for"] || req.headers.forwarded)
+          return json(res,403,{error:"仅限本人本机手动演练"});
+        const body=await readBody(req,8192);
+        const cmd=drillCommand.parse(body);
+        if(!consumeDrillPermit(m.id,body))return json(res,403,{error:"缺少本次操作的有效确认"});
+        return json(res,200,await drills(m,operator,cmd));
+      }
       if(!sub && method==="GET")return json(res,200,m);
       if(sub==="brief" && method==="GET")return json(res,200,ledger.summary(m));
       if(sub==="action" && method==="POST")return json(res,200,await change(m,await readBody(req,2_000_000)));

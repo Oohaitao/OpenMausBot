@@ -56,3 +56,23 @@ it("binds local authorization to the exact command and rejects multiple effects"
   expect(drillPermitHash(id,{...body,effect:"hide_fields"})).not.toBe(hash);
   expect(drillPermitHash(crypto.randomUUID(),body)).not.toBe(hash);
 });
+
+it.runIf(db)("keeps the account, future metadata and later sources out of every read projection",async()=>{
+  const {drillProjection}=await import("./drill-research.ts");
+  const s=source(),m=s.mandate;
+  const view=m.views.find(v=>v.snapshot?.startsWith("0c71309d9722"))!;
+  const obs=checkDrillScope(m,m.owner!,3,view.work,s.original);
+  const early=Date.parse("2026-12-27T02:15:02Z")/1000;
+  const frozen=drillProjection(obs,early,"withhold_later");
+  expect(frozen).not.toHaveProperty("portfolio");
+  expect(frozen.scope).not.toHaveProperty("pool");
+  expect(frozen.instruments[0].product).not.toHaveProperty("received_at");
+  for(const rows of Object.values(frozen.instruments[0].data)){
+    expect(rows.every(r=>(r as {available_at:number}).available_at<=early)).toBe(true);
+  }
+  expect(()=>drillProjection(obs,obs.as_of+1,"withhold_later")).toThrow();
+  const reduced=drillProjection(obs,obs.as_of,"hide_one_source");
+  expect(Object.keys(reduced.instruments[0].data)).toEqual(["bars"]);
+  expect(obs.instruments[0].data.news?.length).toBeGreaterThan(0);
+  expect(obs.instruments[0].data.bars?.at(-1)?.close_at).toBeGreaterThan(early-3);
+});

@@ -436,6 +436,7 @@ export type Delivery = { view: string; state: string; id: string; at: number; ch
 export type DrillReceipt = {
   id:string; at:number; endedAt?:number; kind:"model"|"read"|"plan"|"report"|"correction";
   name:string; status:string; input?:string; result?:string; parent?:string; toolsHash?:string;
+  ref?:string; publicResult?:string; citations?:{ref:string;use:string}[];
   usage?:{input:number;output:number;cachedInput?:number;reasoning?:number};
 };
 export type ManualDrill = {
