@@ -541,9 +541,12 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       if(w.activeRead?.includes(entry.ref))shown[entry.ref]={...entry,as_of:old.as_of,interval:old.scope.interval,
         inputs:row.inputs,sample:digestResult(ledger.read<Fields>(row.artifact!)),historical:true};
     }
-    const methods=obs && !w.revisit && !w.scenario?methodCandidates(m,w.id).map(r=>({...r,
-      question:englishCue(r.question),hint:r.operations.length?"Verify method and units":"Consider fields"})):[];
-    for(const entry of methods){
+    const methods=obs && p.memory && !w.revisit && !w.scenario?methodCandidates(m,w.id,obs.as_of*1000+999).map(r=>({...r,
+      question:englishCue(r.question),hint:"Read ref before using fromMethod."})):[];
+    for(const [index,entry] of methods.entries()){
+      const page=Math.floor(index/12);
+      const key=page?"directory.methods."+(page+1):"directory.methods";
+      if(index>=5 && !w.expanded?.includes(key) && !w.activeRead?.includes(key) && !w.expanded?.includes(entry.ref))continue;
       available.push(entry.ref);
       if(!w.activeRead?.includes(entry.ref))continue;
       const sample=m.work.find(row=>row.id===entry.ref)!;
@@ -634,13 +637,17 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       if(w.trigger!=="ask")context.instruction=englishCue(w.task,120)||"Assess new evidence and decide whether to investigate.";
       context.pending=context.pending.map(q=>({...q,text:englishCue(q.text,120)||"Read the original question."}));
     }
-    if(methods.length)directory("methods",methods);
-    if(trail?.length)directory("history",trail.filter(t=>available.includes(t.ref)));
+    function directoryPages(name:string,items:unknown[]){
+      for(let i=0;i<items.length;i+=12)directory(name+(i?"."+String(i/12+1):""),items.slice(i,i+12));
+    }
+    directoryPages("methods",methods);
+    if(trail?.length)directoryPages("history",trail.filter(t=>available.includes(t.ref)));
     if(independent)directory("components",componentServices);
     const collaborators=independent?collaboratorsFor(host,p.agent,hooks):[];
     const cli=independent?host.cli?.(p.agent)??[]:[];
     const skills=obs?jobs.skills(m).filter(({skill:s})=>s.status==="available").map(({skill:s})=>({
-      name:s.name,version:s.version,question:s.question,applies:s.params?.applies,inputs:s.inputs,signature:s.signature,format:s.format,
+      name:s.name,version:s.version,question:s.question,applies:s.params?.applies,invalidIf:s.params?.invalidIf,
+      method:s.params?.method,source:s.work,origin:s.params?.origin,executable:!!s.code,inputs:s.inputs,signature:s.signature,format:s.format,
     })):[];
     if(independent && (recall.status==="unavailable" || recall.status==="degraded"))
       shown.memory={status:recall.status,configured:memory.state()!=="unavailable"};
@@ -689,7 +696,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       if(fn.name==="intelligence")return obs.scope.include.includes("news");
       if(fn.name==="cli")return !!cli.length;
       if(fn.name==="delegate")return !!collaborators.length;
-      if(fn.name==="skill")return !!skills.length;
+      if(fn.name==="remember_method")return independent && !w.once && p.memory;
+      if(fn.name==="skill")return independent && p.memory;
       return true;
     }):undefined;
     const correcting=w.correction;
@@ -708,7 +716,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
             scope:"Live funds remain separate. Only trade access permits paper orders. Check positions, fills, protection and outcomes. Use unique client_order_id. Never resend uncertain orders."},
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
       history:trail?.length?trail.filter(entry=>available.includes(entry.ref)).slice(0,6):undefined,
-      methods:methods.length?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
+      methods:methods.length?methods.slice(0,5):undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
       reportRefs:[...Object.keys(memories),...earlier.map(i=>i.ref)],
       hints:directoryMemory.hints?.map(({entity,at,local,...hint})=>hint),

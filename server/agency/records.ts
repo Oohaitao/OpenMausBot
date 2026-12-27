@@ -38,7 +38,14 @@ export function researchTrail(m:Mandate,w:Work,obs:Observation){
       question:a.task.slice(0,120)}));
 }
 
-export function availableMethod(m:Mandate,w:Work){
+export function availableMethod(m:Mandate,w:Work,seen=new Set<string>()):boolean {
+  if(seen.has(w.id) || m.skills?.some(s=>s.work===w.id && s.status!=="available" &&
+    !m.skills?.some(other=>other.work===w.id && other.status==="available")))return false;
+  seen.add(w.id);
+  if(w.inputs?.fromMethod){
+    const ancestor=m.work.find(a=>a.id===w.inputs?.fromMethod);
+    if(!ancestor || !availableMethod(m,ancestor,seen))return false;
+  }
   if(!w.parent)return w.stage==="program" && w.state==="done" && !!w.artifact &&
     !m.knowledge.some(k=>k.evidence?.sources.includes(w.id) && (k.withdrawn || k.reviewRequired));
   const report=m.views.find(v=>v.work===w.parent);
@@ -48,28 +55,44 @@ export function availableMethod(m:Mandate,w:Work){
 }
 
 // Heuristic discovery only. Similar input fields never authorize reusing a calculation.
-export function methodCandidates(m:Mandate,currentWork:string) {
-  const groups=new Map<string,{work:string;examples:Set<string>;count:number;task:string;fields:string[];operations:string[]}>();
+export function methodCandidates(m:Mandate,currentWork:string,until=Infinity) {
   const active=m.work.find(w=>w.id===currentWork);
-  const allowed=new Set(m.work.filter(w=>!w.stage && !w.revisit && !w.scenario && !w.once && w.state==="done" &&
-    (!active || (w.finished??w.at)<active.at) && !w.observationOnly && w.trigger!=="attention" &&
-    m.revisions.find(r=>r.version===w.revision)?.profile.market?.pool===current(m).profile.market?.pool &&
-    m.views.some(v=>v.work===w.id && !v.withdrawn)).map(w=>w.id));
+  const profile=current(m).profile;
+  const before=Math.min(active?.at??Infinity,until);
+  const eligible=new Map(m.work.filter(w=>!w.stage && !w.revisit && !w.scenario && !w.once && w.state==="done" &&
+    (w.finished??w.at)<before && w.id!==currentWork && m.revisions.some(r=>r.version===w.revision &&
+      r.profile.agent===profile.agent && r.profile.market?.pool===profile.market?.pool)).map(w=>[w.id,w]));
+  const terms=(s:string)=>new Set(s.toLowerCase().match(/[a-z][a-z_]{2,}/g)?.filter(w=>!["the","and","for","with","this","from","that","use"].includes(w)));
+  const previous=m.views.find(v=>v.id===active?.original && !v.withdrawn);
+  const words=terms([active?.researchQuestion?.text,active?.task,active?.wake?.rule?.metric,
+    previous?.thesis,previous?.counter,previous?.next?.reason,...active?.scanEvents?.map(e=>e.metric)??[],
+    ...m.topics?.filter(t=>t.id===active?.topic || t.work===currentWork).map(t=>t.question)??[]].join(" "));
+  const groups=new Map<string,{sample:Work;examples:Set<string>;count:number;score:number;recovery:boolean}>();
   for(const w of m.work){
-    if(w.stage!=="program" || w.state!=="done" || !w.parent || !allowed.has(w.parent) || w.parent===currentWork || !w.artifact ||
-       typeof w.inputs?.code!=="string" || w.inputs.saveAs || w.revisit || w.scenario || !availableMethod(m,w))continue;
-    const code=w.inputs.code;
-    const fields=[...new Set(code.match(/\b(?:factors|derivatives|signals|book|bars|funding_rate|open_interest|mark_price|factor_name|volume|close_at|closedUTC)\b/g))].sort();
-    const operations=[...new Set(code.match(/\b(?:mean|median|std|stdev|sum|pct_change|corr|quantile|percentile|slope|qtmath|min|max)\b|[*/%]/g))].sort();
-    if(!fields.length)continue;
-    const key=JSON.stringify([fields,operations]);
-    const group=groups.get(key)??{work:w.id,examples:new Set<string>(),count:0,task:w.task,fields,operations};
-    group.count++;group.examples.add(w.parent);group.work=w.id;group.task=w.task;
-    groups.set(key,group);
+    const parent=w.parent && eligible.get(w.parent);
+    if(!parent || w.stage!=="program" || !w.artifact || w.state!=="done" || typeof w.inputs?.code!=="string" ||
+      m.receipts.some(r=>r.work===w.id && r.action.includes("非有限结果")) ||
+      !availableMethod(m,w))continue;
+    const view=m.views.find(v=>v.work===parent.id);
+    const adopted=view?.uses.some(u=>u.ref===w.id && u.use==="adopt");
+    const overlap=[...terms(w.task)].filter(term=>words.has(term)).length;
+    const score=overlap*3+Number(!!adopted)*2+Number(!!previous && previous.work===parent.id)*2;
+    const group=groups.get(w.inputs.code)??{sample:w,examples:new Set<string>(),count:0,score,recovery:false};
+    group.count++;group.examples.add(parent.id);
+    if(score>=group.score){
+      group.sample=w;group.score=score;
+      group.recovery=parent.trigger==="attention" || !!parent.observationOnly;
+    }
+    groups.set(w.inputs.code,group);
   }
-  return [...groups.values()].filter(g=>g.examples.size>1).sort((a,b)=>b.count-a.count).slice(0,3)
-    .map(({work,examples,count,fields,operations,task})=>({ref:work,fields,operations,count,works:examples.size,
-      question:task.slice(0,140),hint:operations.length?"Verify method and units":"Consider fields"}));
+  return [...groups.values()].sort((a,b)=>b.score-a.score || b.sample.at-a.sample.at)
+    .map(({sample,examples,count,recovery})=>{
+      const code=String(sample.inputs?.code);
+      const fields=[...new Set(code.match(/\b(?:factors|derivatives|signals|book|bars|funding_rate|open_interest|mark_price|factor_name|volume|close_at|closedUTC)\b/g))];
+      const operations=[...new Set(code.match(/\b(?:mean|median|std|stdev|sum|pct_change|corr|quantile|percentile|slope|qtmath|min|max)\b/g))];
+      return {ref:sample.id,fields,operations,count,works:examples.size,question:sample.task.slice(0,140),
+        origin:recovery?"recovery":"research",hint:"Candidate. Read source, check units and applicability."};
+    });
 }
 
 const query=z.object({

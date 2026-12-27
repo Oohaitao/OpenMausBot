@@ -36,7 +36,7 @@ export function question(m:Mandate,w:Work,obs?:Observation) {
   const symbols=obs?.instruments.slice(0,8).map(i=>i.product.symbol)??[];
   const triggers=w.scanEvents?.filter(e=>!obs || e.available_at<=obs.as_of).slice(0,3)
     .flatMap(e=>[e.kind,e.symbol,e.metric,englishCue(e.title,48)])??[];
-  const terms=[...symbols,w.hit?.product,triggerOf(w),topic?.question,topic?.hypothesis,counter,...triggers]
+  const terms=[w.researchQuestion?.text,...symbols,w.hit?.product,triggerOf(w),topic?.question,topic?.hypothesis,counter,...triggers]
     .map(s=>englishCue(s,84)).filter(Boolean);
   return [...new Set(terms)].join(" ").slice(0,440).trim() || "market evidence";
 }
@@ -470,6 +470,13 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
         call.status=w.recall.status="unverified";call.charged=call.reserved;
       }
       await verify(m,w);
+      if(obs && !w.scenario && !w.revisit && w.researchQuestion && enabled(m)){
+        const query=question(m,w,obs);
+        if(!w.recall.calls?.some(c=>c.query===englishCue(query,440))){
+          const call=await search(m,w.recall,query,w,false,obs);
+          if(call.status!=="reused")receipt(m,w,{kind:"memory",action:"Research recall",status:call.status,result:ledger.artifact(call)});
+        }
+      }
     }
     return w.recall;
   }

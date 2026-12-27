@@ -96,8 +96,10 @@ const intelligence=z.object({kind:z.literal("intelligence"),query:code,official:
   source:code.optional()});
 const memorySearch=z.object({kind:z.literal("memory_search"),query:code,complex:z.boolean().optional()});
 const memoryRead=z.object({kind:z.literal("memory_read"),ref:code,next:z.boolean().optional()});
+const remember=z.strictObject({kind:z.literal("remember_method"),ref:code,name:code,version:code,
+  applies:code,invalidIf:code,method:code});
 const nautilus=z.strictObject({kind:z.literal("nautilus_sim"),request:simRequestSchema});
-const methods=[evidence,discover,fields,study,delegate,cli,skill,measure,program,intelligence,memorySearch,memoryRead,nautilus] as const;
+const methods=[evidence,discover,fields,study,delegate,cli,skill,measure,program,intelligence,memorySearch,memoryRead,nautilus,remember] as const;
 export const jobSchema=z.discriminatedUnion("kind",methods);
 export type Job = z.infer<typeof jobSchema>;
 const actions=z.discriminatedUnion("kind",[
@@ -153,10 +155,11 @@ export const researchTools = methods.map(schema=>{
     intelligence:"Search feeds locally. Set official for Fed, BLS or ECB originals. Keep query, official and source for paging.",
     study:"Run a reproducible holdout study. source can be an evidence ref.",
     fields:"Frozen columns. Omit source for this snapshot or pick a listed source. Inclusive times, availableAfter for increments. Use name for factor or signal. Latest 20 by default. Bars: close_at,available_at,o,h,l,c,v,q,taker_buy_ratio. News: t,available_at,title,source_domain,source_url.",
-    program:"Run Python with qtmath. Use code or a read fromMethod. Read dataset.instruments[i].data.bars via dict keys. Return result as JSON object. Declare saveAs.inputs, e.g. bars.c. Set product for single.",
+    program:"Run Python with qtmath. Use code or fromMethod with an original ref opened via read. Read dataset.instruments[i].data.bars via dict keys. Return result as JSON object. Declare saveAs.inputs, e.g. bars.c. Set product for single.",
     delegate:"Assign a listed agent a specific question. Require original sources. Only pass refs in shown or already read. Never copy the available directory.",
     cli:"Use a research CLI for public sources, code or skill repair. Specify deliverables.",
-    skill:"Run a registered version. Specify product for a single-input skill in a basket.",
+    remember_method:"After success, save a candidate from a visible result ref. Give the reusable method, scope and counterexample. Programs retain their original code. Other methods are guidance.",
+    skill:"Run an executable registered version. Specify product for a single-input skill in a basket.",
     memory_search:"Find methods or counterexamples in English. Set complex only for cross-period synthesis.",
     memory_read:"Only listed memory refs. Use next with the last original window. Hints are not evidence.",
     measure:"Estimate portfolio effects to compare targets. Optional.",
@@ -450,7 +453,7 @@ export const styleGuide = {
 };
 export const investmentGuide = `
 Final judgment: kind=${reportKind}, action=${actionChoices}. Give thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. notify only on material change. Respect mode, tradeList, scope. Check positions, orders, protection and limits. Unknown is not zero. Proposals require expiresAt and targets:[{product,weight,stop,take_profit?,max_risk,exit}]. Observation may propose but never execute. Use full product IDs and signed equity fractions (0 exits). Give catalyst, net payoff, loss bound and exit. Trail or trim gains.
-State your specific researchQuestion. Research directly or plan topics. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?,revision?:progress|changed}]. Update by id. Mark changed for a new hypothesis. Read history and methods. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
+State your specific researchQuestion. Research directly or plan topics. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?,revision?:progress|changed}]. Update by id. Mark changed for a new hypothesis. Check methods, history or directory pages. Reuse, adapt or reject based on fit. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
 Ongoing waits need next. scan has only kind and reason. Alternatives: bar, price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input or time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio, taker_buy_ratio, oi_change_pct, funding_pct. Operators gt|gte|lt|lte. Other intervals require same-cutoff evidence in seconds. Optional top-level monitors:[{topic,condition,id?}] or [{id,cancel:true}]. Schedule promised reviews. deadline is not a hit. reviewBars sets feedback.
 Address trigger.news separately with timing and impact. Adopt or reject signal trigger with window and counterevidence. Verify venue, source, gaps, units, UTC availability. Match close_at exactly. A prior bar cannot replace a missing close. taker_buy_ratio is 0..1. OI cannot identify intent. Read series by constants, columns and values. Deferred counts require read. Use later evidence separately. Stress is not realized cost.
 For memory use an exact memory.reportRefs key, adopt or reject with a reason. Omit background memories. Never cite a nested ID. Distinguish authors. Read reviewResult.readBeforeAssessment first if set. Review original decisions via assessments:[{ref,result:supported|refuted|inconclusive,reason,refs,lesson?}] with independent results. For inconclusive, give gap:missing_evidence|immature|untestable|other. For refutations explain the next test, revision or rejection. Cite the counterexample in topics.refs when it changes a topic. Compare each due close with the original baseline. Assess direction and conditions separately. Separate later events. Market moves are not fills. Own evidence may justify experience:{before,after,boundary,invalidIf,refs,supersedes?}. For explicit owner guidance only when privateCorrection, use ownerCorrection:{quote,lesson,replaces?}. Use finding for bounded lessons.
