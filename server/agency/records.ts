@@ -86,17 +86,25 @@ export function paperReviews(m:Mandate,w:Work,obs:Observation){
     !v.withdrawn && !v.scenario && v.action!=="unresolved" && !v.corrections?.some(c=>c.effect!=="same") &&
     !m.knowledge.some(k=>k.view===v.id && (k.withdrawn || k.reviewRequired)));
   const visible=new Set<string>();
-  return reports.flatMap(v=>{
-    const jobs=receipts.get(v.work);
-    if(!jobs?.length || v.uses.some(u=>u.ref.startsWith("paper/") && u.use!=="reject" && !visible.has(u.ref)))return [];
-    const lessons=v.assessments?.filter(a=>a.lesson && a.refs.length && originals.has(questions.get(a.ref)??a.ref));
+  const reviews=reports.flatMap(v=>{
+    const jobs=receipts.get(v.work)??[];
+    const cited=v.uses.filter(u=>u.ref.startsWith("paper/"));
+    if(!jobs.length && !cited.length || cited.some(u=>!visible.has(u.ref)))return [];
+    const assessments=v.assessments?.filter(a=>a.refs.length && originals.has(questions.get(a.ref)??a.ref))??[];
+    const lessons=assessments.filter(a=>a.lesson);
     const actions=jobs.map(j=>(j.inputs?.request as {action?:string}|undefined)?.action??"unknown");
-    if(!lessons?.length && !v.finding && !actions.some(action=>["order","cancel","backtest"].includes(action)))return [];
+    if(!lessons?.length && !v.finding && !assessments.some(a=>a.result==="refuted") &&
+      !actions.some(action=>["order","cancel","backtest"].includes(action)))return [];
     const ref="paper/"+v.id;
     visible.add(ref);
     for(const job of jobs)visible.add(ref+"/"+job.id);
-    return [{ref,report:v,jobs,actions,lessons}];
-  }).reverse();
+    return [{ref,report:v,jobs,actions,lessons,assessments}];
+  });
+  const counterexamples=new Map<string,string>();
+  for(const row of reviews)for(const assessment of row.assessments){
+    if(assessment.result==="refuted")counterexamples.set(questions.get(assessment.ref)??assessment.ref,row.ref);
+  }
+  return reviews.reverse().map(row=>({...row,refutedBy:counterexamples.get(row.report.id)}));
 }
 
 // Heuristic discovery only. Similar input fields never authorize reusing a calculation.

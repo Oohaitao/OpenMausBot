@@ -701,18 +701,19 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const directoryMemory=memoryDirectory(w,ref=>memory.visibleRef(m,ref,w));
     const simulation=obs?jobs.simulationAccess(m,w):undefined;
     const reviews=simulation && obs?paperReviews(m,w,obs):[];
-    const reviewIndex=reviews.map(({ref,report,actions,lessons})=>({ref,at:report.at,actions:[...new Set(actions)],
+    const reviewIndex=reviews.map(({ref,report,actions,lessons,refutedBy})=>({ref,at:report.at,refutedBy,actions:[...new Set(actions)],
       cue:englishCue(lessons?.[0]?.lesson??report.finding??report.thesis,96)}));
     directoryPages("paper",reviewIndex);
-    for(const [i,{ref,report,jobs:originals,lessons}] of reviews.entries()){
+    const counters=new Set(reviews.filter(r=>w.expanded?.includes(r.ref)).map(r=>r.refutedBy));
+    for(const [i,{ref,report,jobs:originals,assessments,refutedBy}] of reviews.entries()){
       const page=Math.floor(i/12);
       const key=page?"directory.paper."+(page+1):"directory.paper";
-      if(i>=3 && !w.expanded?.includes(key) && !w.expanded?.includes(ref))continue;
+      if(i>=3 && !w.expanded?.includes(key) && !w.expanded?.includes(ref) && !counters.has(ref))continue;
       available.push(ref);
       if(!w.expanded?.includes(ref))continue;
       const evidence=originals.map(job=>({ref:ref+"/"+job.id,action:(job.inputs?.request as Fields)?.action,at:job.finished}));
       shown[ref]={domain:paperDomain,historical:true,at:report.at,decision:report.id,thesis:report.thesis,
-        invalidation:report.invalidation,finding:report.finding,assessments:lessons,receipts:evidence};
+        invalidation:report.invalidation,finding:report.finding,assessments,refutedBy,receipts:evidence};
       for(const [index,entry] of evidence.entries()){
         available.push(entry.ref);
         if(!w.expanded.includes(entry.ref))continue;
@@ -748,7 +749,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           simulation:simulation && {access:simulation,
             goal:simulation==="trade"?"Decide whether and when to trade. Learn from paper results. Live proposals never place paper orders.":undefined,
             reviews:reviewIndex.length?reviewIndex.slice(0,3):undefined,
-            scope:"Read paper review refs for lessons and receipt refs for originals. Distinguish market moves, backtests and actual paper fills. Record material use or rejection in uses. Check paper positions, fills, protection and outcomes. Use unique client_order_id. Reconcile uncertain orders before any further action. Never resend them."},
+            scope:"Read paper review refs for lessons, refutedBy for contrary evidence and receipt refs for originals. Distinguish market moves, backtests and actual paper fills. Record material use or rejection in uses. Check paper positions, fills, protection and outcomes. Use unique client_order_id. Reconcile uncertain orders before any further action. Never resend them."},
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
       history:history.length?history:undefined,
       methods:methods.length?methods.slice(0,5):undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
