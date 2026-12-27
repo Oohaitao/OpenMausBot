@@ -57,7 +57,9 @@ export type Profile = {
 };
 export type Change = { version: number; at: number; reason: string; profile: Profile };
 export type EvidenceUse = { ref: string; use: "adopt" | "reject" | "cite"; reason: string };
-export type Holding = { product: string; weight: number; stop: number | null; take_profit?: number | null; max_risk: number | null; exit: string };
+/** Signed target position, either an equity fraction or an exact native decimal quantity. */
+export type Holding = { product: string; stop: number | null; take_profit?: number | null; max_risk: number | null; exit: string } &
+  ({weight:number;quantity?:never} | {quantity:string;weight?:never});
 export type MarketRule = {
   metric: "return_pct" | "range_pct" | "volume_ratio" | "taker_buy_ratio" | "distance_sma_pct" | "volatility_pct" | "close" | "funding_pct" | "oi_change_pct";
   window: number;
@@ -85,7 +87,7 @@ export const riskLabels = {
   OBSERVATION_WITHIN_LIMITS:"观察测算通过",
 } as const;
 export type LivePool = {pool:string; accounts:number[]; enabled:boolean; supported:boolean; revision:number; updated:number; reason?:string;
-  risk:Record<string,number>; day:string; count:number; used:string};
+  risk:Record<string,number>; market_leverage_caps?:Record<string,number>; day:string; count:number; used:string};
 export const executionReasons:Record<string,string>={
   SINGLE_NOTIONAL_LIMIT:"超过单笔名义金额上限",DAILY_NOTIONAL_LIMIT:"超过今日剩余名义额度",DAILY_ORDER_LIMIT:"超过今日剩余下单笔数",
   VENUE_LEVERAGE_LIMIT:"交易所当前杠杆高于授权上限或未核实",VENUE_LOT_OR_NOTIONAL_LIMIT:"数量或名义金额不符合交易所最小下单要求",
@@ -99,6 +101,7 @@ export const executionReasons:Record<string,string>={
   PRIOR_ORDER_UNCONFIRMED:"上一笔订单或保护单还未核实",DISPATCH_UNKNOWN:"派单结果未知，已请求暂停",
   PAUSE_UNCONFIRMED:"暂停结果未知，请立即核对交易所",INTERRUPTED_RECONCILIATION:"派单期间服务中断，正在按原订单号核对",
   ORDERS_CHANGED:"在途订单或保护已变化",CAPITAL_CHANGED:"实际资金或保证金已变化",FX_CHANGED:"汇率已变化",
+  ORDER_TERMS_CHANGED:"合约杠杆或下单规格发生变化，需按新条件重新判断",
   PREMISE_CHANGED:"关键行情或研究依据已变化",TRADE_LIST_CHANGED:"交易名单已变化",REFRESH_UNAVAILABLE:"最新事实未能核实",
   GRANT_CHANGED:"实盘状态已变化",RISK_OR_BINDING_CHANGED:"风控或资金绑定已变化",POSITION_CHANGED:"实际持仓已变化",
   VENUE_CHECK_UNAVAILABLE:"交易所核验未完成",IOC_NOT_FULLY_FILLED:"限价单未全部成交，剩余部分已停止",
@@ -111,6 +114,7 @@ export type Execution = {status:"OBSERVATION"|"REJECTED"|"EXECUTED"|"PARTIAL"|"T
 export type Risk = {
   modeState?:InvestmentMode; accountGrant?:AccountGrant;
   risk_parameters?:Record<string,number>;
+  market_leverage_caps?:Record<string,number>;
   authorization?:{revision:number; updated:number};
   status: keyof typeof riskLabels;
   warnings?: string[];
@@ -496,6 +500,7 @@ export type Observation = {
   discovery?: Discovery | null;
   portfolio: { status: string; accounts: {id: number}[]; blockers: string[]; positions?: unknown[]; orders?: unknown[] } & Record<string, unknown>;
   instruments: {product: Product; quote?:PublicQuote;
+    trading_terms?:{step_size?:string;min_qty?:string;min_notional?:string;tick_size?:string;filters_at?:number;venue_leverage?:number;leverage_at?:number};
     study_costs?:{feeBps:number;slippageBps:number;fee_source:string;slippage_source:string;as_of:number;realized:false};
     recent_factors?: {factor_name:string;unit:string;period:string;source:string;value:number;close_at:number;available_at:number}[];
     backfill?:{source:string;venue:string;symbol:string;interval:number;start:number;end_exclusive:number;

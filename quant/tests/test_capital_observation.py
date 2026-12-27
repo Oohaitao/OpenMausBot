@@ -129,6 +129,33 @@ class TestCapitalObservation(unittest.TestCase):
         self.assertEqual(obs["market_coverage"]["binance_um_algo_orders"]["status"], "AVAILABLE")
         self.assertEqual(obs["market_coverage"]["binance_spot"]["status"], "UNCOVERED")
 
+    def test_requested_symbol_leverage_is_read_only_and_optional(self):
+        def read(url, **params):
+            if url.endswith("/v1/account"):
+                return _valid_account()
+            if url.endswith("/um/symbolConfig"):
+                self.assertEqual(params, {"symbol": "BTCUSDT"})
+                return [dict(symbol="BTCUSDT", leverage="5"), dict(symbol="OTHER", leverage="10")]
+            return []
+
+        with patch.object(tmc, "_binance_reader", return_value=read):
+            sample = tmc.observe_binance({}, leverage_symbols={"BTCUSDT"})
+            self.assertEqual(list(sample["um_leverage"]), ["BTCUSDT"])
+            self.assertEqual(sample["um_leverage"]["BTCUSDT"]["venue_leverage"], 5)
+            self.assertFalse(sample["coverage_complete"])
+            self.assertNotIn("um_leverage", tmc.observe_binance({}))
+
+        def unavailable(url, **params):
+            if url.endswith("/um/symbolConfig"):
+                raise RequestsTimeout("hidden")
+            return read(url, **params)
+
+        with patch.object(tmc, "_binance_reader", return_value=unavailable):
+            sample = tmc.observe_binance({}, leverage_symbols={"BTCUSDT"})
+            self.assertEqual(sample["um_leverage"], {})
+            self.assertEqual(sample["account_status"], "NORMAL")
+            self.assertNotIn("hidden", str(sample))
+
     def test_timestamp_drift_invokes_resync_before_retry(self):
         resyncs = []
         attempts = {"account": 0}

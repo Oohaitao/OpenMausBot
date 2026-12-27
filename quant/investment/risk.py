@@ -1,13 +1,24 @@
 """Feasibility only. This module has no order writer."""
 from decimal import Decimal as D
 from time import time
+from typing import Annotated
+
+from pydantic import Field
 
 from services.trading_plans.portfolio_risk import available_entry_margin, check_limits
 from services.trading_risk_policy import RiskLimits, runtime_policy
 from services.trading_plans.position_kernel import decimal
 
 
+class PortfolioLimits(RiskLimits):
+    market_leverage_caps: dict[str, Annotated[int, Field(strict=True, ge=1, le=100)]] = Field(default_factory=dict)
+
+    def leverage_for(self, product):
+        return self.market_leverage_caps.get(product.get("market"), self.max_leverage)
+
+
 _CONFLICTS = {
+    "VENUE_LEVERAGE_LIMIT", "VENUE_LOT_OR_NOTIONAL_LIMIT", "POSITION_PORTION_TOLERANCE",
     "CASH_RESERVE_DEFICIT", "CASH_RESERVE_CONFLICT", "CASH_AFTER_COSTS", "ENTRY_MARGIN_LIMIT",
     "ACCOUNT_GROSS_EXPOSURE_LIMIT", "ACCOUNT_MARGIN_LIMIT", "ACCOUNT_STOP_RISK_LIMIT",
     "ACCOUNT_SYMBOL_CONCENTRATION_LIMIT", "AI_OR_ACCOUNT_LOSS_LIMIT", "STOP_DIRECTION_OR_DISTANCE_INVALID",
@@ -89,7 +100,7 @@ def assess(snapshot, request):
     now = int(time())
     account = snapshot["portfolio"]
     scope = snapshot["scope"]
-    limits = RiskLimits.model_validate(account["limits"])
+    limits = PortfolioLimits.model_validate(account["limits"])
     policy = runtime_policy(limits, limits.max_leverage)
     blockers = list(account.get("blockers", []))
     required = set(scope.get("required", []))
@@ -142,7 +153,8 @@ def assess(snapshot, request):
         cash_shortfall_usd=str(max(D(0), -cash)) if capital_known and equity>0 else None,
         available_net_of_margin=True, adjustments=[], orders_sent=0, orders_authorized=False,
         execution="NO_SUBMISSION", actual_fill=None, realized_pnl=None, blockers=blockers,
-        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/6", risk_parameters=limits.model_dump(),
+        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/6", risk_parameters=limits.model_dump(exclude={"market_leverage_caps"}),
+        market_leverage_caps=limits.market_leverage_caps,
         assessment_scope="BINANCE_UM" if local else "ACCOUNT",
         valid_until=None, expires_at=request.expires_at)
     deadlines = [balance_at + 120] if capital_known else []
@@ -249,15 +261,27 @@ def assess(snapshot, request):
             blockers.append("PRODUCT_TERMS_UNCONFIRMED")
             continue
         unit = multiplier*rate
-        notional = equity * D(str(target.weight))
-        size = notional / (price*unit)
+        quantity = getattr(target, "quantity", None)
+        if quantity is not None:
+            size = D(quantity)
+            notional = size * price * unit
+            result.update(target_quantity=quantity, weight=float(notional/equity))
+        else:
+            notional = equity * D(str(target.weight))
+            size = notional / (price*unit)
         if scope.get("target_products") is not None and target.product not in scope["target_products"]:
             # A removed asset may still be reduced or closed, never enlarged or reversed.
             if size * held < 0 or abs(size) > abs(held):
                 blockers.append("TARGET_OUTSIDE_OWNER_LIST")
         if size == 0:
             result.update(holding_cost_usd="0", holding_cost_basis="NO_TARGET_EXPOSURE")
-        proposed_margin = abs(notional)/policy.leverage_cap
+        cap = limits.leverage_for(product)
+        terms = item.get("trading_terms") or {}
+        observed = terms.get("venue_leverage")
+        leverage = min(cap, observed) if isinstance(observed, int) and observed > 0 else cap
+        proposed_margin = abs(notional)/leverage
+        result.update(market_leverage_cap=cap, venue_leverage=observed,
+                      margin_basis="VENUE" if observed == leverage else "CAP_ESTIMATE")
         result.update(price=str(price), quote=product["currency"], estimate_quantity=str(size),
                       notional_usd=str(notional), estimated_margin_usd=str(proposed_margin),
                       stress_down_20_usd=str(-notional*D(".2")), stress_up_20_usd=str(notional*D(".2")))
@@ -268,7 +292,15 @@ def assess(snapshot, request):
         turnover = abs(delta * price * unit)
         # Never credit a future margin release. On a reversal, reserve the whole new leg.
         added = abs(size) if size * held < 0 else max(D(0), abs(size) - abs(held))
-        incremental = added * price * unit / policy.leverage_cap
+        if added and observed is not None and not 0 < observed <= cap:
+            blockers.append("VENUE_LEVERAGE_LIMIT")
+        if quantity is not None and terms.get("step_size"):
+            for leg in (abs(held), abs(size)) if held*size < 0 else (abs(delta),):
+                if leg and leg % D(terms["step_size"]):
+                    blockers.append("POSITION_PORTION_TOLERANCE")
+                if leg and leg < D(terms["min_qty"]):
+                    blockers.append("VENUE_LOT_OR_NOTIONAL_LIMIT")
+        incremental = added * price * unit / leverage
         if turnover and cost_rate is None:
             blockers.append("COSTS_INCOMPLETE")
         cost = D(0) if not turnover else turnover * cost_rate if cost_rate is not None else None

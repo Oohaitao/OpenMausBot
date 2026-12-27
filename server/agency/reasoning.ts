@@ -27,10 +27,14 @@ const condition = z.object({
   at: optionalTime, deadline: optionalTime, rule:rule.optional(), and:z.array(rule).optional(), price: z.number().positive().optional(),
   direction: z.enum(["above","below"]).optional(), product: z.string().optional(),
 }).strict();
-const target = z.object({
-  product: z.string(), weight: z.number(), stop: z.number().positive().nullish().default(null),
+const positionTarget = {
+  product: z.string(), stop: z.number().positive().nullish().default(null),
   take_profit:z.number().positive().nullish(), max_risk: z.number().min(0).max(1).nullish().default(null), exit: z.string(),
-});
+};
+const target = z.union([
+  z.strictObject({...positionTarget, weight:z.number()}),
+  z.strictObject({...positionTarget, quantity:z.string().regex(/^-?(?:0|[1-9][0-9]{0,11})(?:[.][0-9]{1,12})?$/)}),
+]);
 const use = z.object({ ref:z.string(), use:z.enum(["adopt","reject","cite"]), reason:z.string() });
 const change=z.object({
   question_id:code, state:z.enum(["answered","investigating","waiting","abandoned","merged"]),
@@ -175,7 +179,7 @@ export const researchTools = methods.map(schema=>{
     skill:"Run an executable registered version. Specify product for a single-input skill in a basket.",
     memory_search:"Find methods or counterexamples in English. Set complex only for cross-period synthesis.",
     memory_read:"Only listed memory refs. Use next with the last original window. Hints are not evidence.",
-    measure:"Estimate portfolio effects to compare targets. Optional.",
+    measure:"Read-only portfolio check before proposing. ACCOUNT targets request current cross-market exposure. A partial initial snapshot is not a refusal. Inspect gaps, fees, stops and limits. No order.",
   }[name];
   const json=z.toJSONSchema(schema,{io:"input",unrepresentable:"any",target:"draft-7"});
   delete json.$schema;
@@ -232,7 +236,15 @@ export function factsForAgent(o: Observation) {
       price_kind, reduce_only, close_position, observed_at} = item as Record<string,unknown>;
     return {venue_symbol,side,position_side,quantity,order_type,price,trigger_price,price_kind,reduce_only,close_position,observed_at};
   });
-  if(o.portfolio)refs.capital = { ...balance, accountCount:accounts.length, outstanding:pending?.length, pending, observed:o.as_of };
+  if(o.portfolio){
+    const limits=balance.limits as {max_leverage:number;margin_total:number;market_leverage_caps?:Record<string,number>}|undefined;
+    if(limits?.market_leverage_caps){
+      const {max_leverage,...other}=limits;
+      balance.limits={...other,max_gross_exposure_ratio:limits.margin_total*max_leverage,
+        max_symbol_exposure_ratio:limits.margin_total*max_leverage};
+    }
+    refs.capital = { ...balance, accountCount:accounts.length, outstanding:pending?.length, pending, observed:o.as_of };
+  }
   for (const [index, item] of o.instruments.entries()) {
     const {product, data, recent_factors: _window, ...meta} = item;
     const bars=visibleBars(data.bars??[],o.as_of);
@@ -481,10 +493,10 @@ export const styleGuide = {
   aggressive:"Favor small probes on clear catalysts, favorable net odds and defined stops. Add on strength. No ritual waits for one more bar. State measurable reasons to pass.",
 };
 export const investmentGuide = `
-Final judgment: kind=${reportKind}, action=${actionChoices}. Give thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. notify only on material change. Respect liveMode, tradeList and scope. Live observation forbids live execution. Proposals need expiresAt and targets:[{product,weight,stop,take_profit?,max_risk,exit}] using full product IDs and signed equity fractions (0 exits). Check positions, orders, protection and limits. Unknown is not zero. Give catalyst, net payoff, loss bound and exit.
+Final judgment: kind=${reportKind}, action=${actionChoices}. Give thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. notify only on material change. Respect liveMode, tradeList and scope. Live observation forbids live execution. Propose: expiresAt, targets:[{product,quantity OR weight,stop,take_profit?,max_risk,exit}]. Full ID, signed final size (0 exits). Exact quantity string per trading_terms.step_size or equity weight. Check orders, stops, market caps. measure checks exposure. Give catalyst, net payoff, loss bound, exit.
 Paper authority is independent of liveMode. Orders via nautilus_sim require capabilities.simulation.access=trade.
-State your specific researchQuestion. Research directly or plan topics. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?,revision?:progress|changed}]. Update by id. Mark changed for a new hypothesis. Check methods and history. Reuse, adapt or reject. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
-Use bar for a specific close. Prefer conditions or scan for passive waits. Cancel stale monitors by id. input waits for the owner.
+State researchQuestion. Research or plan topics. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?,revision?:progress|changed}]. Update by id. Mark changed for a new hypothesis. Check methods and history. Reuse, adapt or reject. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
+bar tracks a close. Prefer conditions or scan over idle timers. Cancel stale monitors by id. input awaits owner.
 Ongoing waits need next. scan has only kind and reason. Alternatives: bar, price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input or time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio, taker_buy_ratio, oi_change_pct, funding_pct. Operators gt|gte|lt|lte. Other intervals require same-cutoff evidence in seconds. Report monitors:[{topic?,condition,id?}] or [{id,cancel:true}]. Omit id for new monitors. volume_ratio window N uses the previous N bars as baseline. Schedule reviews. Deadlines are not hits. Root reviewBars sets feedback.
 Address trigger.news separately with timing and impact. For signals use ref="trigger", adopt or reject with window and counterevidence. Verify venue, source, gaps, units, UTC availability. Match close_at exactly. A prior bar cannot replace a missing close. taker_buy_ratio is 0..1. OI cannot identify intent. Read series by constants, columns and values. Deferred counts require read. Use later evidence separately. Stress is not realized cost.
 Memory: adopt/reject exact memory.reportRefs with reasons. Omit ambient memories and nested IDs. Distinguish authors. Read reviewResult.readBeforeAssessment first if set. Review original decisions via assessments:[{ref,result:supported|refuted|inconclusive,reason,refs,lesson?}] with independent results. For inconclusive, give gap:missing_evidence|immature|untestable|other. For refutations explain the next test, revision or rejection. Cite the counterexample in topics.refs when it changes a topic. Compare each due close with the original baseline. Assess direction and conditions separately. Separate later events. Market moves are not fills. Own evidence may justify experience:{before,after,boundary,invalidIf,refs,supersedes?}. For explicit owner guidance only when privateCorrection, use ownerCorrection:{quote,lesson,replaces?}. Use finding for bounded lessons.

@@ -108,6 +108,35 @@ it("offers one read-only investigation while a real market condition remains arm
   expect(reviewOpportunity(m,1,now)).toBeUndefined();
 });
 
+it("keeps native targets exact and separates each market cap from the shared budget",()=>{
+  const obs=observed();
+  const caps={CRYPTO:10,US_EQUITY:1};
+  obs.portfolio.limits={max_leverage:1,margin_total:0.3,market_leverage_caps:caps,position_portion_tolerance:0};
+  obs.instruments[0].trading_terms={venue_leverage:5,step_size:"0.001",min_qty:"0.001",min_notional:"50"};
+  const shown=factsForAgent(obs);
+  expect(shown.capital).toMatchObject({limits:{market_leverage_caps:caps,max_gross_exposure_ratio:0.3,
+    max_symbol_exposure_ratio:0.3,position_portion_tolerance:0}});
+  expect(shown.capital).not.toHaveProperty("limits.max_leverage");
+  expect(shown.product0).toMatchObject({trading_terms:obs.instruments[0].trading_terms});
+  expect(obs.portfolio.limits).toHaveProperty("max_leverage",1);
+  const fresh=structuredClone(obs);
+  fresh.instruments[0].trading_terms!.leverage_at=3010;
+  expect(changedPremise(obs,fresh,["BTC"])).toBeUndefined();
+  fresh.instruments[0].trading_terms!.venue_leverage=11;
+  expect(changedPremise(obs,fresh,["BTC"])).toBe("ORDER_TERMS_CHANGED");
+  fresh.portfolio.limits={...obs.portfolio.limits as object,market_leverage_caps:{...caps,CRYPTO:3}};
+  expect(changedPremise(obs,fresh,["BTC"])).toBe("RISK_OR_BINDING_CHANGED");
+  const parse=(size:object,kind="report")=>parseAction(JSON.stringify({kind,action:"propose",claim:"test",
+    next:{kind:"scan",reason:"review"},targets:[{product:"BTC",exit:"stop",...size}]}),"investment");
+  for(const kind of ["report","measure"]){
+    for(const quantity of ["0","0.001","-0.003"])
+      expect(parse({quantity},kind)).toMatchObject({targets:[{quantity}]});
+    expect(parse({weight:0.1},kind)).toMatchObject({targets:[{weight:0.1}]});
+    for(const size of [{},{weight:0,quantity:"1"},{quantity:0.1},{quantity:"1e8"},{quantity:"NaN"}])
+      expect(()=>parse(size,kind)).toThrow();
+  }
+});
+
 it("shows the experiment's actual directional horizon and fee coverage before research",()=>{
   const obs=observed();
   const bars=obs.instruments[0].data.bars!;

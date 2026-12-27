@@ -269,15 +269,30 @@ def _um_pnl_by_currency(positions):
 
 def binance_other_exposure(wallet, usdt_usd):
     """Read only before a risk increase. Spot is not spendable UM margin."""
-    get = _binance_reader(wallet, synchronize=True)
+    deadline = monotonic() + CAPITAL_READ_TOTAL_BUDGET_SEC
+    read, sync, close = _binance_session_reader(wallet, deadline=deadline, recv_window=5000)
+    try:
+        _read_with_retry(sync, stage='cross_time', max_attempts=2, deadline=deadline)
+
+        def get(url, **params):
+            result, _ = _read_with_retry(lambda: read(url, **params), stage='cross_market',
+                                         max_attempts=2, on_timestamp_drift=sync, deadline=deadline)
+            return result
+
+        return _other_exposure(get, usdt_usd, deadline)
+    finally:
+        close()
+
+
+def _other_exposure(get, usdt_usd, deadline):
     papi = BINANCE_PORTFOLIO_URL + '/papi/v1/'
     if any(decimal(row['positionAmt']) for row in get(papi+'cm/positionRisk')):
         raise ValueError('COIN_M_PROTECTION_UNCONFIRMED')
     try:
         conditional = get(papi+'cm/algo/openAlgoOrders')
-    except ValueError as exc:
+    except CapitalReadError as exc:
         # Some portfolio accounts still expose only the legacy COIN-M endpoint.
-        if not str(exc).startswith('EXCHANGE_HTTP_405:code=-4084 '):
+        if (exc.http_status, exc.venue_code) != (405, -4084):
             raise
         conditional = get(papi+'cm/conditional/openOrders')
     if isinstance(conditional, dict):
@@ -310,7 +325,8 @@ def binance_other_exposure(wallet, usdt_usd):
     for asset, amount in quantities.items():
         symbol = asset+'USDT'
         ticker = _payload(requests.get(BINANCE_SPOT_URL+'/api/v3/ticker/24hr',
-            params={'symbol': symbol, 'type': 'MINI'}, timeout=REQUEST_TIMEOUT, allow_redirects=False))
+            params={'symbol': symbol, 'type': 'MINI'}, timeout=_clamped_timeout(REQUEST_TIMEOUT, deadline),
+            allow_redirects=False))
         price = decimal(ticker['lastPrice'])
         if ticker['symbol'] != symbol or price <= 0 or not -2 <= time()-int(ticker['closeTime'])/1000 <= 120:
             raise ValueError('SPOT_VALUATION_UNAVAILABLE')
@@ -549,7 +565,7 @@ def _binance_session_reader(wallet, *, timeout=REQUEST_TIMEOUT, recv_window=1000
     return get, sync, close
 
 
-def observe_binance(wallet, *, _sleep_fn=sleep, total_budget_sec=CAPITAL_READ_TOTAL_BUDGET_SEC):
+def observe_binance(wallet, *, _sleep_fn=sleep, total_budget_sec=CAPITAL_READ_TOTAL_BUDGET_SEC, leverage_symbols=()):
     overall_start = monotonic()
     budget_sec = float(total_budget_sec) if total_budget_sec is not None else None
     deadline = (overall_start + budget_sec) if budget_sec is not None else None
@@ -720,6 +736,21 @@ def observe_binance(wallet, *, _sleep_fn=sleep, total_budget_sec=CAPITAL_READ_TO
                 }
             errors.append('BINANCE_UM_ALGO_ORDERS_UNAVAILABLE')
 
+        leverage = {}
+        if leverage_symbols:
+            params = {'symbol': next(iter(leverage_symbols))} if len(leverage_symbols) == 1 else {}
+            try:
+                rows, stages['um_leverage'] = _read_with_retry(
+                    lambda: get(BINANCE_PORTFOLIO_URL + '/papi/v1/um/symbolConfig', **params),
+                    stage='um_leverage', max_attempts=1, deadline=deadline)
+                if not isinstance(rows, list):
+                    raise ValueError('BINANCE_SYMBOL_CONFIG_INVALID')
+                stamp = int(time())
+                leverage = {row['symbol']: {'venue_leverage': int(row['leverage']), 'leverage_at': stamp}
+                            for row in rows if row['symbol'] in leverage_symbols and int(row['leverage']) > 0}
+            except (CapitalReadError, KeyError, TypeError, ValueError, OverflowError):
+                stages['um_leverage'] = {'status': 'UNAVAILABLE', 'attempts': 1, 'retries': 0}
+
         total_attempts = sum(int(s.get('attempts', 0)) for s in stages.values())
         total_retries = sum(int(s.get('retries', 0)) for s in stages.values())
         unobserved_markets = ['BINANCE_SPOT', 'BINANCE_COIN_M', 'BINANCE_CROSS_MARGIN']
@@ -757,7 +788,7 @@ def observe_binance(wallet, *, _sleep_fn=sleep, total_budget_sec=CAPITAL_READ_TO
         # UM is not the complete portfolio: do not count omitted spot holdings,
         # COIN-M positions, or cash/margin commitments as zero.
         return {'balance_scope': 'BINANCE_PORTFOLIO_MARGIN_ACCOUNT',
-                **balance,
+                **balance, **({'um_leverage': leverage} if leverage_symbols else {}),
                 'positions': positions, 'orders': orders, 'position_scope': 'BINANCE_UM',
                 'um_unrealized_pnl_by_currency': _um_pnl_by_currency(positions),
                 'coverage_complete': False,

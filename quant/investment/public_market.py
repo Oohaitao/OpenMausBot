@@ -1,6 +1,7 @@
 """Binance USD-M public snapshots. No credentials, orders or historical backfills."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from math import isfinite
 from threading import Lock
 from time import time
@@ -15,6 +16,33 @@ TTL = 60
 # Retain a few prior batches for paging and same-cutoff evidence. A miss is never fetched retroactively.
 _history = {name: deque(maxlen=32) for name in FEEDS}
 _lock = Lock()
+
+
+@lru_cache(maxsize=1)
+def _exchange_filters(hour):
+    from services.trading_engines.binance_trading_client import BinanceTradingClient
+    client = BinancePublic()
+    try:
+        rows = client._get("/fapi/v1/exchangeInfo")["symbols"]
+    finally:
+        client.session.close()
+    observed, terms = int(time()), {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("quoteAsset") != "USDT" or row.get("status") != "TRADING":
+            continue
+        try:
+            filters = BinanceTradingClient.precision_from_symbol(row)
+            terms[row["symbol"]] = dict({k: str(v) for k, v in filters.items()}, filters_at=observed)
+        except (KeyError, ValueError, TypeError, ArithmeticError):
+            continue
+    return terms
+
+
+def contract_filters():
+    try:
+        return _exchange_filters(int(time()) // 3600)
+    except (RequestException, OSError, KeyError, ValueError, TypeError):
+        return {}
 
 
 def _observation(name, row, received):

@@ -364,7 +364,7 @@ function scanFacts(obs:Observation,w:Work,shown:Fields,available:string[]){
       const quote=item.quote;
       const sameProduct=quote && quote.product===id && quote.venue===venue && quote.symbol===symbol && quote.currency===currency;
       defer(key,{product:product && {id,symbol,venue,market,kind,currency,multiplier},fx,missing,gaps,
-        issues,closed,requested,error,units:item.units,study_costs,
+        issues,closed,requested,error,units:item.units,study_costs,trading_terms:item.trading_terms,
         quote:sameProduct?{ticker:quote.ticker,premium:quote.premium}:quote});
     }
     const focus=shown[n+".focus"];

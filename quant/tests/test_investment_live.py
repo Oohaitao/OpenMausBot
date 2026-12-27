@@ -163,16 +163,95 @@ class LiveExecution(unittest.TestCase):
                 return dict(balances=[dict(asset="BTC", free=".1", locked=".2")])
             return []
 
-        with patch.object(cap, "_binance_reader") as reader, patch.object(cap.requests, "get") as quote:
-            reader.return_value.side_effect = read
+        reader, close = MagicMock(side_effect=read), MagicMock()
+        with (patch.object(cap, "_binance_session_reader", return_value=(reader, lambda: 0, close)),
+              patch.object(cap.requests, "get") as quote):
             quote.return_value.status_code = 200
             tick = dict(symbol="BTCUSDT", closeTime=int(time.time()*1000), lastPrice="100")
             quote.return_value.json.return_value = tick
             self.assertEqual(cap.binance_other_exposure({}, D(".99")), {"BTCUSDT": D("29.7")})
-            self.assertTrue(any(c.args[0].endswith("/cm/conditional/openOrders") for c in reader.return_value.call_args_list))
+            self.assertTrue(any(c.args[0].endswith("/cm/conditional/openOrders") for c in reader.call_args_list))
+            close.assert_called_once()
             tick["closeTime"] -= 180000
             with self.assertRaisesRegex(ValueError, "SPOT_VALUATION_UNAVAILABLE"):
                 cap.binance_other_exposure({}, D(1))
+            self.assertEqual(close.call_count, 2)
+
+    def mixed_market(self):
+        from investment.facts import account_limits
+        from investment.api import Target
+        group = dict(venue="binance", accounts=[
+            dict(id=1, market="US_EQUITY", leverage=1),
+            dict(id=2, market="CRYPTO", leverage=10),
+            dict(id=3, market="CRYPTO", leverage=20)])
+        with patch("investment.facts.configured_limits", side_effect=[
+                RiskLimits(max_leverage=1, stop_min=.0045),
+                RiskLimits(max_leverage=10, position_portion_tolerance=.1),
+                RiskLimits(max_leverage=20)]):
+            policy = account_limits(None, group)
+        self.account["limits"] = policy
+        ex.account_limits.return_value = policy
+        self.assertEqual(policy["market_leverage_caps"], {"CRYPTO": 10, "US_EQUITY": 1})
+        self.assertEqual(policy["max_leverage"], 1)
+        self.assertEqual(policy["position_portion_tolerance"], 0)
+        self.assertEqual(policy["stop_min"], .0045)
+        ex.venue_terms.return_value = (5, D(".0004"))
+        self.req.snapshot["instruments"][0]["trading_terms"] = dict(
+            venue_leverage=5, step_size=".001", min_qty=".001")
+        self.req.targets = [Target(product="BTCUSDT", quantity="1.001", stop=96, max_risk=.02, exit="stop")]
+        self.enable()
+
+    def test_market_cap_does_not_multiply_the_shared_gross_budget(self):
+        self.mixed_market()
+        self.req.targets[0].quantity = "3.1"
+        self.assertEqual(self.run_order()["reason"], "ACCOUNT_GROSS_EXPOSURE_LIMIT")
+        self.req.targets[0].quantity = "1.001"
+        self.account["venue_reported_margin"] = "290"
+        self.assertEqual(self.run_order()["reason"], "ENTRY_MARGIN_LIMIT")
+        self.assertFalse(self.venue.sent)
+        self.account["venue_reported_margin"] = "10"
+        row = ex.assess(self.req.snapshot, self.req)["adjustments"][0]
+        self.assertEqual(row["market_leverage_cap"], 10)
+        self.assertEqual(D(row["estimated_margin_usd"]), D("20.02"))
+        self.assertEqual(D(row["estimate_quantity"]), D("1.001"))
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        self.assertEqual(D(self.venue.sent[0]["quantity"]), D("1.001"))
+        self.assertEqual(D(self.venue.protection[0]["quantity"]), D("1.001"))
+
+    def test_market_and_lot_constraints_survive_at_the_venue_boundary(self):
+        self.mixed_market()
+        terms = self.req.snapshot["instruments"][0].pop("trading_terms")
+        self.req.targets[0].quantity = "1.0011"
+        self.assertEqual(self.run_order()["reason"], "POSITION_PORTION_TOLERANCE")
+        self.req.targets[0].quantity = "1.001"
+        self.req.targets[0].stop = None
+        self.assertEqual(self.run_order()["reason"], "LOSS_BOUND_OR_EXIT_MISSING")
+        self.req.targets[0].stop = 96
+        ex.venue_terms.return_value = (11, D(".0004"))
+        self.assertEqual(self.run_order()["reason"], "VENUE_LEVERAGE_LIMIT")
+        self.req.snapshot["instruments"][0]["trading_terms"] = terms
+        ex.venue_terms.return_value = (6, D(".0004"))
+        self.assertEqual(self.run_order()["reason"], "ORDER_TERMS_CHANGED")
+        ex.venue_terms.return_value = (5, D(".0004"))
+        self.req.snapshot["instruments"][0]["product"] = dict(ex.products.return_value["BTCUSDT"], market="US_EQUITY")
+        self.assertEqual(self.run_order()["reason"], "INSTRUMENT_CHANGED")
+        ex.products.return_value["BTCUSDT"]["market"] = "US_EQUITY"
+        self.assertEqual(self.run_order()["reason"], "VENUE_LEVERAGE_LIMIT")
+        self.assertFalse(self.venue.sent)
+
+    def test_exact_target_is_exclusive_and_may_reduce_above_the_market_cap(self):
+        from investment.api import Target
+        self.mixed_market()
+        for size in ({}, {"quantity": "1", "weight": 0}, {"quantity": "1e20"}, {"quantity": 1.001},
+                     {"quantity": "NaN"}, {"quantity": "0.0000000000001"}, {"weight": True}):
+            with self.assertRaises(ValueError):
+                Target(product="BTCUSDT", exit="stop", **size)
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="-1.001", position_side="BOTH", mark_price=100)]
+        self.req.targets[0] = Target(product="BTCUSDT", quantity="0", exit="exit")
+        ex.venue_terms.return_value = (11, D(".0004"))
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        self.assertTrue(self.venue.sent[0]["reduceOnly"])
+        self.assertEqual(self.venue.sent[0]["side"], "BUY")
 
     def test_legacy_limits_are_history_only(self):
         from investment.facts import account_limits

@@ -9,11 +9,11 @@ from database.connection import read_engine
 from services.trading_engines.binance_trading_client import BinanceTradingClient
 from services.trading_plans.portfolio_risk import check_limits
 from services.trading_market_capital import binance_other_exposure
-from services.trading_risk_policy import RiskLimits, runtime_policy
+from services.trading_risk_policy import runtime_policy
 from .authorization import binding, client_for
 from .facts import _group, account_limits, capital, products
 from .live_ledger import Journal, business_day, client_id, database
-from .risk import assess, executable_contract, protected_stop, remaining_positions
+from .risk import PortfolioLimits, assess, executable_contract, protected_stop, remaining_positions
 
 # Single Home API process. The transaction also rejects an in-flight intent after a restart.
 _locks = {}
@@ -49,7 +49,7 @@ def venue_terms(client, symbol):
 def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=None):
     """Validate the whole basket before reserving the first leg. Never scale to a risk limit."""
     account = snapshot["portfolio"]
-    limits = RiskLimits.model_validate(account["limits"])
+    limits = PortfolioLimits.model_validate(account["limits"])
     policy = runtime_policy(limits, limits.max_leverage)
     equity = dec(account["venue_reported_equity"])
     margin = dec(account["venue_reported_margin"])
@@ -84,14 +84,19 @@ def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=N
         usdt_usd = max(usdt_usd or rate, rate)
         require(mark > 0 and abs(mark-price) <= price*deviation, "ENTRY_DEVIATION_LIMIT")
         precision = client._get_precision(symbol)
-        if original_equity is not None and original_equity != equity and target:
+        exact = row.get("target_quantity") is not None
+        if exact:
+            require(target == dec(row["target_quantity"]), "ORDER_TERMS_CHANGED")
+        if not exact and original_equity is not None and original_equity != equity and target:
             # A mark-to-market tick is harmless only when it leaves the side and venue lot unchanged.
             original = original_equity * dec(row["weight"]) / (price * rate)
             step = dec(precision["step_size"])
             require((original-previous) * (target-previous) > 0 and
                     (original-previous) // step == (target-previous) // step, "CAPITAL_CHANGED")
         leverage, fee = venue_terms(client, symbol)
-        require(leverage > 0 and (not added or leverage <= policy.leverage_cap), "VENUE_LEVERAGE_LIMIT")
+        require(leverage > 0 and (not added or leverage <= limits.leverage_for(product)), "VENUE_LEVERAGE_LIMIT")
+        if added and row.get("venue_leverage") is not None:
+            require(leverage == row["venue_leverage"], "ORDER_TERMS_CHANGED")
         require(fee >= 0, "FEE_UNAVAILABLE")
         fee = max(fee, dec(snapshot["scope"].get("feeBps") or 0)/10000)
         upper, lower = price*(1+deviation), price*(1-deviation)
@@ -133,7 +138,7 @@ def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=N
             except ValueError as exc:
                 raise Refused("VENUE_LOT_OR_NOTIONAL_LIMIT") from exc
             actual = dec(native["quantity"])
-            require(abs(quantity-actual) <= quantity*dec(limits.position_portion_tolerance),
+            require(abs(quantity-actual) <= quantity*(D(0) if exact else dec(limits.position_portion_tolerance)),
                     "POSITION_PORTION_TOLERANCE")
             require(not closing or target*previous > 0 or quantity == actual, "CANNOT_CLOSE_EXACTLY")
             amount = quantity*unit

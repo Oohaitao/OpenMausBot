@@ -24,7 +24,7 @@ from services.trading_risk_policy import configured_limits
 from .research import DERIVATIVE_METRICS, observe_conditions, rule_bars, with_metrics
 from .discovery import (scan, eligible_products, exposure_products, latest_news, macro_rows, macro_events,
                         pool_rows, pool_events, research_directory)
-from .public_market import public_market, frozen_quote
+from .public_market import public_market, frozen_quote, contract_filters
 
 
 def pools(connection, owner):
@@ -121,7 +121,18 @@ def account_limits(connection, group):
     limits = [configured_limits(connection, a["id"], group["venue"], a["leverage"]).model_dump()
               for a in accounts]
     minimums = {"stop_min", "take_profit_min"}
-    return {key: (max if key in minimums else min)(item[key] for item in limits) for key in limits[0]}
+    pooled = {key: (max if key in minimums else min)(item[key] for item in limits) for key in limits[0]}
+    # Keep the original multiplier for shared gross and concentration budgets.
+    caps = {}
+    for account, policy in zip(accounts, limits):
+        market = account.get("market")
+        if not market:
+            return pooled
+        cap = policy["max_leverage"]
+        caps[market] = min(caps.get(market, cap), cap)
+    if len(caps) > 1:
+        pooled["market_leverage_caps"] = caps
+    return pooled
 
 
 def bound_wallet(connection, owner, group):
@@ -194,7 +205,7 @@ def _pool_market_coverage(pool_markets, observation, *, reason=None):
     return coverage
 
 
-def capital(connection, owner, group):
+def capital(connection, owner, group, *, leverage_symbols=()):
     started = monotonic()
     checked_at = int(time())
     pool_markets = list(group.get("markets") or [])
@@ -222,7 +233,8 @@ def capital(connection, owner, group):
             read_diagnostics=dict(elapsed_ms=elapsed_ms, attempts=0, retries=0, time_unit="UTC_SECONDS"),
         )
     try:
-        observation = observe_binance(bound_wallet(connection, owner, group))
+        wallet = bound_wallet(connection, owner, group)
+        observation = observe_binance(wallet, leverage_symbols=leverage_symbols) if leverage_symbols else observe_binance(wallet)
     except (CapitalReadError, RequestException, InvalidToken, ValueError, KeyError, TypeError, OSError) as exc:
         elapsed_ms = round((monotonic() - started) * 1000.0, 1)
         if isinstance(exc, CapitalReadError):
@@ -795,8 +807,15 @@ def snapshot(owner, settings, *, market_only=False, grant_reader=None):
         if market_only:
             eligible = {k: p for k, p in catalog_items.items() if p["market"] in group["markets"]}
         keys = list(dict.fromkeys(settings.products))
-        portfolio = None if market_only else capital(conn, owner, group)
         grant = grant_reader(conn, owner, group) if grant_reader and not market_only else None
+        symbols = set()
+        if grant and grant["enabled"] and grant["supported"] and group["venue"] == "binance":
+            targets = settings.target_products if settings.target_products is not None else keys or eligible
+            symbols = {eligible[k]["symbol"] for k in targets if k in eligible
+                       and eligible[k]["kind"] == "PERPETUAL" and eligible[k]["settlement"] == "USDT"}
+        portfolio = None if market_only else capital(conn, owner, group, leverage_symbols=symbols)
+        leverage = portfolio.pop("um_leverage", {}) if portfolio else {}
+        filters = contract_filters() if symbols else {}
         exposures = {}
         if keys and portfolio:
             exposures, gaps = exposure_products(catalog_items, group, portfolio)
@@ -823,7 +842,11 @@ def snapshot(owner, settings, *, market_only=False, grant_reader=None):
             at = max(at, max(c["as_of"] for c in costs.values()))
         items = [_instrument(conn, catalog_items[key], settings, at, quote=public[0].get(key)) for key in keys]
         for item in items:
-            if item["product"]["id"] in costs:
+            product = item["product"]
+            symbol = product["symbol"]
+            if symbol in symbols and product["venue"] == "binance" and product["kind"] == "PERPETUAL":
+                item["trading_terms"] = {**filters.get(symbol, {}), **leverage.get(symbol, {})}
+            if product["id"] in costs:
                 item["study_costs"] = costs[item["product"]["id"]]
         if (discovery is None or settings.products) and "news" in settings.include:
             try:

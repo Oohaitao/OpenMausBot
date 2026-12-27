@@ -191,13 +191,20 @@ class Program(BaseModel):
     code: str = Field(min_length=1, max_length=30000)
 
 
-class Target(BaseModel):
+class Target(BaseModel, extra="forbid"):
     product: str
-    weight: float
+    weight: float | None = Field(default=None, allow_inf_nan=False, strict=True)
+    quantity: str | None = Field(default=None, pattern=r"^-?(?:0|[1-9][0-9]{0,11})(?:[.][0-9]{1,12})?$")
     stop: float | None = Field(default=None, gt=0)
     take_profit: float | None = Field(default=None, gt=0)
     max_risk: float | None = Field(default=None, ge=0, le=1)
     exit: str
+
+    @model_validator(mode="after")
+    def one_size(self):
+        if (self.weight is None) == (self.quantity is None):
+            raise ValueError("EXACTLY_ONE_OF_WEIGHT_OR_QUANTITY")
+        return self
 
 
 class Assessment(BaseModel):

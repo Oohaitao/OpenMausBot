@@ -75,8 +75,10 @@ def controls(owner, request):
                         with j.locked():
                             if j.grant()["revision"] == grant["revision"]:
                                 j.pause("资金绑定已变更，请核对后重新开启")
+                    risk = account_limits(conn, g)
+                    caps = risk.pop("market_leverage_caps", {})
                     items.append(dict(**j.public(), supported=supported, accounts=[a["id"] for a in g["accounts"]],
-                                      risk=account_limits(conn, g)))
+                                      risk=risk, market_leverage_caps=caps))
                 return dict(items=items)
             group = _group(conn, owner, request.pool)
             if request.action == "audit":

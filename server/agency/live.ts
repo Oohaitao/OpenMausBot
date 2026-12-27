@@ -38,6 +38,8 @@ export function changedPremise(old:Observation, fresh:Observation, ids:string[])
   for(const id of ids){
     const before=old.instruments.find(i=>i.product.id===id), after=fresh.instruments.find(i=>i.product.id===id);
     if(!before || !after || JSON.stringify(before.product)!==JSON.stringify(after.product))return "INSTRUMENT_CHANGED";
+    for(const key of ["step_size","min_qty","min_notional","tick_size","venue_leverage"] as const)
+      if(before.trading_terms?.[key]!==after.trading_terms?.[key])return "ORDER_TERMS_CHANGED";
     const fx=(x:Observation["instruments"][number])=>(x.fx as {quote_to_usd?:number}|null)?.quote_to_usd;
     if(!fx(before) || fx(before)!==fx(after))return "FX_CHANGED";
     const last=before.data.bars?.at(-1);
