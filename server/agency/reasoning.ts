@@ -406,8 +406,12 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
       const question=eligible.find(q=>q.view===id);
       if(question)focus.add(question.id);
       return [{decision:id,review:question?.id,question:englishCue(source.researchQuestion?.text,180),
-        commitment:englishCue(report.next.reason,140)||report.next.kind}];
+        commitment:report.next.reason||report.next.kind}];
     }):[];
+  const scheduled=w.wake && obs && original && original.revision===w.revision && !original.scenario &&
+    original.at<=obs.as_of*1000+999 &&
+    !w.once && !w.revisit && !w.scenario && w.wake.reason===original.next?.reason &&
+    w.wake.kind===original.next.kind && !original.corrections?.some(c=>c.effect!=="same");
   const due=eligible.find(q=>q.id===w.question) ??
     (topic && eligible.findLast(q=>m.views.find(v=>v.id===q.view)?.subjects?.some(s=>
       s.id===topic.id && s.version===(w.topicVersion??topic.version)))) ?? eligible.at(-1);
@@ -450,7 +454,7 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
     focus:topic?.id, topicCandidates:candidates.length>1?candidates.map(t=>t.id):undefined,question:w.question,
     alsoTriggered:w.alsoTriggered?.map(t=>({...t,reason:englishCue(t.reason,60)||"Concurrent trigger",
       condition:t.condition && {...t.condition,reason:monitorCue(t.condition)}})),targetMarkets:w.targetMarkets,
-    triggeredBy:w.wake && {linked:linked.length?linked:undefined,condition:{...w.wake,reason:monitorCue(w.wake)},topicVersion:w.topicVersion,currentVersion:topic?.version,
+    triggeredBy:w.wake && {linked:linked.length?linked:undefined,condition:scheduled?w.wake:{...w.wake,reason:monitorCue(w.wake)},topicVersion:w.topicVersion,currentVersion:topic?.version,
       scope:w.wake.kind==="price"?"price_only":w.wake.kind==="condition"?"listed_rules_only":w.wake.kind,
       units:w.hit?.units,
       interval:w.wakeScope?.interval,cause:w.wakeCause,

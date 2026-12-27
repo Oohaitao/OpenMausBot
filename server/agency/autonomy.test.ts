@@ -373,7 +373,13 @@ it("keeps each report on a shared monitor and shows only requested factors visib
   m.views.push({work:"second",id:"v2",revision:3,at:2702000,next:{kind:"bar",reason:"Review range"}} as never);
   expect(workContext(m,m.work[1],obs).triggeredBy?.linked).toMatchObject([
     {decision:"v2",question:"Does volume predict range?",commitment:"Review range"}]);
+  const exact="收盘核验 49,953.3、49,605.1 和 2,029.1966 BTC，核对主动买卖方向。";
+  m.views.at(-1)!.next.reason=exact;
+  const next={...m.work[1],original:"v2",wake:m.views.at(-1)!.next,task:exact};
+  expect(workContext(m,next,obs).triggeredBy?.condition.reason).toBe(exact);
+  expect(workContext(m,m.work[1],obs).triggeredBy?.linked?.[0].commitment).toBe(exact);
   m.views.at(-1)!.withdrawn=2703000;
+  expect(workContext(m,next,obs).triggeredBy?.condition.reason).not.toBe(exact);
   expect(workContext(m,m.work[1],obs).triggeredBy?.linked).toBeUndefined();
   m.work.pop();
   watch("v3","不同价格",2703000,45100);

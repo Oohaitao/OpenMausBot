@@ -649,7 +649,9 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       context.topics=context.topics?.map(t=>t.id===context.focus?t:
         {...t,question:t.question.slice(0,72),reason:"See directory.topics",
           hypothesis:undefined,counter:undefined,priority:undefined,condition:undefined,invalidation:undefined});
-      if(w.trigger!=="ask")context.instruction=englishCue(w.task,120)||"Assess new evidence and decide whether to investigate.";
+      if(w.trigger!=="ask")context.instruction=w.wake && w.task===w.wake.reason && context.triggeredBy?.condition.reason===w.task ?
+        "Reassess the previous plan quoted in triggeredBy.condition.reason using current evidence.":
+        englishCue(w.task,120)||"Assess new evidence and decide whether to investigate.";
       context.pending=context.pending.map(q=>({...q,text:englishCue(q.text,120)||"Read the original question."}));
     }
     function directoryPages(name:string,items:unknown[]){
