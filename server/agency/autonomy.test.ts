@@ -301,6 +301,14 @@ it("resolves only shown evidence and visible topic progress without granting acc
   normalizePlan(m,w,cited,{original:{}},m.topics,{cited:{id:"original"}});
   expect(cited.uses[0].ref).toBe("original");
   expect(cited.topics[0].refs).toEqual(["original"]);
+  const child={...w,parent:w.id,id:"field-id",stage:"fields" as const,state:"done" as const};
+  const alias=progress("waiting","R1");
+  const visible={ref:child.id,citeAs:"R1",kind:child.stage};
+  normalizePlan({...m,work:[w,child]},w,alias,{[child.id]:visible},m.topics);
+  expect(alias.uses[0].ref).toBe(child.id);
+  const unrelated=progress("waiting","R1");
+  normalizePlan(m,w,unrelated,{[child.id]:visible},m.topics);
+  expect(unrelated.uses[0].ref).toBe("R1");
   const review=progress("waiting");
   const prior={id:"prior-view",claim:"Momentum faded"} as Mandate["views"][number];
   const q={id:"outcome:"+prior.id,view:prior.id};

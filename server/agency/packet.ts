@@ -394,10 +394,13 @@ function scanFacts(obs:Observation,w:Work,shown:Fields,available:string[]){
 export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,breaker?:InferenceBreaker,hooks:DepartmentHooks={}) {
   function outputs(m:Mandate,w:Work,available:string[],shown:Fields,sources:string[],later:string[],base?:Observation) {
     const results:Fields[]=[];
+    let sequence=0;
     for(const item of m.work) {
       if(item.stage==="memory_search" || item.stage==="memory_read")continue;
-      if(item.parent!==w.id || !["done","blocked","unknown"].includes(item.state))continue;
-      const head={ref:item.id,kind:item.stage,task:englishCue(item.task,100)||item.stage,status:item.state,problem:item.problem};
+      if(item.parent!==w.id)continue;
+      const citeAs="R"+(++sequence);
+      if(!["done","blocked","unknown"].includes(item.state))continue;
+      const head={ref:item.id,citeAs,kind:item.stage,task:englishCue(item.task,100)||item.stage,status:item.state,problem:item.problem};
       if(!item.artifact){results.push(head);continue;}
       const raw=ledger.read<Fields>(item.artifact);
       available.push(item.id);
@@ -760,6 +763,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
             reviews:reviewIndex.length?reviewIndex.slice(0,3):undefined,
             scope:"Read paper review refs for lessons, refutedBy for contrary evidence and receipt refs for originals. Distinguish market moves, backtests and actual paper fills. Record material use or rejection in uses. Check paper positions, fills, protection and outcomes. Use unique client_order_id. Reconcile uncertain orders before any further action. Never resend them."},
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
+      ...(obs && !w.once && !w.revisit && !w.scenario && (w.wake || context.monitors.length) && {
+        scheduling:"Existing monitors stay active until triggered or cancelled. A bar or timer costs a full decision even without a signal. Recheck repeated waits against missed opportunities, costs and alternatives. Keep actionable events, concrete commitments and protection. Never trade for a quota."}),
       history:history.length?history:undefined,
       methods:methods.length?methods.slice(0,5):undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,

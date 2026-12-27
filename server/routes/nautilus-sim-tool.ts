@@ -11,7 +11,7 @@ const symbolSchema = z.string().trim().min(1).max(64).optional();
 
 export const simRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("health") }),
-  z.strictObject({ action: z.literal("state") }),
+  z.strictObject({ action: z.literal("state"), symbol: symbolSchema }),
   z.strictObject({
     action: z.literal("fills"),
     limit: z.number().int().min(1).max(500).optional(),
@@ -188,7 +188,11 @@ export async function requestNautilusSim(deps: Simulator, request: unknown, reco
   }
   const statePath = "/sim/sandbox/state", fillsPath = "/sim/sandbox/fills";
   if (data.action === "health") return send("/health");
-  if (data.action === "state") return send(statePath);
+  if (data.action === "state") {
+    const state = await send(statePath);
+    return state.status === 200 && data.symbol && state.body.symbol !== data.symbol
+      ? failure(409, "sim_state_symbol_mismatch") : state;
+  }
   if (data.action === "fills") {
     const qs = new URLSearchParams();
     if (data.limit) qs.set("limit", String(data.limit));

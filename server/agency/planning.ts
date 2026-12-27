@@ -43,6 +43,14 @@ export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unk
     headers?:{prior?:{id:string};cited?:{id:string}}) {
   const ref=(key:string)=>{
     if(Object.hasOwn(shown,key))return key;
+    if(/^R[1-9]\d*$/.test(key)){
+      const matches=m.work.filter(job=>{
+        if(job.parent!==w.id || job.revision!==w.revision || !Object.hasOwn(shown,job.id))return false;
+        const row=shown[job.id] as {ref?:string;citeAs?:string;kind?:string}|undefined;
+        return row?.ref===job.id && row.kind===job.stage && row.citeAs===key;
+      });
+      if(matches.length===1)return matches[0].id;
+    }
     if(key.startsWith("shown.") && Object.hasOwn(shown,key.slice(6)))return key.slice(6);
     const outcome="outcome:"+key;
     const evidence=shown[outcome] as {id?:string;view?:string;claim?:string}|undefined;
@@ -233,7 +241,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
   }
   for(const row of plan.monitors) {
     const prior=m.work.find(a=>a.id===row.id && a.state==="waiting" && a.wake && !a.dependency && !a.dependencies?.length);
-    if(row.id && !prior)throw new AnswerIssue("plan","Select an active monitor id.",[],"monitor_condition","monitors.id");
+    if(row.id && !prior)throw new AnswerIssue("plan","Use an existing monitor id only to edit or cancel. For new monitors omit id and keep each condition.",[],"monitor_condition","monitors.id");
     if(!row.cancel && !row.condition)throw new AnswerIssue("plan","Specify the monitor condition.",[],"monitor_shape","monitors.condition");
     const condition=row.cancel?undefined:row.condition;
     const topic=row.topic?(bindings.get(row.topic)??row.topic):prior?.topic??w.topic;

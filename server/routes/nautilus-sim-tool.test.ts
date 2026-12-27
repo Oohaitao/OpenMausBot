@@ -55,6 +55,12 @@ describe("nautilus_sim internal route", () => {
     min_leverage: 5, max_leverage: 10, default_leverage: 5,
     positions: [], open_orders: [], mark_price_fresh: true, mark_price: "50000",
   };
+  it("returns account state only for the requested instrument", async () => {
+    const fetchImpl = async () => Response.json(state);
+    const read = (symbol: string) => callRoute({ fetchImpl }, { action: "state", symbol });
+    expect(await read(state.symbol)).toMatchObject({ status: 200, payload: { symbol: state.symbol } });
+    expect(await read("OTHER")).toMatchObject({ status: 409, payload: { error: "sim_state_symbol_mismatch" } });
+  });
   const order = {
     action: "order", client_order_id: "ord-1", side: "BUY", order_type: "MARKET", quantity: "0.002", stop_price: "48000", leverage: 5,
   };
