@@ -110,6 +110,10 @@ export function investmentRuntime(deps:Runtime) {
     },
     repairHost:()=>deps.telegram()?.repairHost,
     available:deps.available,
+    canInfer(agent,selection){
+      const bot=store.bot(agent);
+      return !!bot && !bot.hidden && !bot.movedTo && investmentApi(bot,selection);
+    },
     agents: () => store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home).map(b=>({
       id:b.id,name:b.name,thread:b.threadId,selectedModel:b.modelSelection.model,
       model:investmentApi(b)?b.modelSelection:undefined,canDelegate:!!delegatePlan(b)

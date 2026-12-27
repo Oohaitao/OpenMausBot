@@ -1,10 +1,17 @@
-import { investmentMode, type Mandate, type ManualDrill } from "../../shared/agency.ts";
+import { investmentMode, type AgentChoice, type InvestmentDefaults, type Mandate, type ManualDrill } from "../../shared/agency.ts";
 import type { Host } from "./host.ts";
 import { current, id, type Ledger } from "./ledger.ts";
 import { checkDrillScope, drillLease, type DrillCommand } from "./runtime-drill.ts";
 import { proofHash } from "./independence.ts";
 import { runDrill } from "./drill-session.ts";
 import type { DrillExperience } from "./drill-research.ts";
+
+export function drillSelection(agent:Pick<AgentChoice,"id"|"model">|undefined,
+    saved:InvestmentDefaults|undefined,canInfer:Host["canInfer"]) {
+  if(!agent || saved?.agent!==agent.id)return;
+  const selection=saved.model??agent.model;
+  if(selection && canInfer?.(agent.id,selection))return selection;
+}
 
 const duration=180_000;
 const retention=30*60_000;
@@ -17,9 +24,9 @@ export function manualDrills(ledger:Ledger,host:Host,owner:()=>number|undefined)
     const p=current(m).profile,saved=host.defaults();
     const a=host.agents().find(agent=>agent.id===p.agent);
     const identity=host.identity?.(p.agent);
-    const selection=saved?.model??a?.model;
+    const selection=drillSelection(a,saved,host.canInfer);
     if(owner()!==operator || m.owner!==operator || !host.available() || host.settingsError?.() ||
-      !selection || !a?.model || !identity || identity.botId!==p.agent || saved?.agent!==p.agent ||
+      !selection || !identity || identity.botId!==p.agent || saved?.agent!==p.agent ||
       !host.models().some(o=>o.instanceId===selection.instanceId && o.model===selection.model) ||
       /^(?:gpt-6(?:\.2)?-astra|gemini-4-carbon)$/i.test(selection.model) ||
       m.work.some(w=>w.state==="running" || w.state==="ready" || w.repair?.status==="pending" ||
