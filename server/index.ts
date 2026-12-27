@@ -12655,7 +12655,15 @@ const {host:investmentHost,planInvestmentExecution}=investmentRuntime({
   bookUsage:(row,reported,thread)=>bookTurnUsage(row,reported,thread,{}),
 });
 const investmentHooks = createInvestmentHooks({ bot: (id) => store.bot(id) ?? undefined, departmentReach: "chiefs", host: investmentHost });
-const personal = agency(DATA_DIR,{...investmentHost,hostRecovery,experiences:privateExperiences},sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
+const personal = agency(DATA_DIR,{...investmentHost,hostRecovery,experiences:privateExperiences,
+  simulation(agent,mandate,revision,owner) {
+    const bot=store.bot(agent);
+    if(!bot || bot.hidden || bot.home || bot.movedTo || botHolds.held(agent) || starterAwake.isPaused(agent) ||
+      !investmentHost.available() || !ownHome.ownServer() || CLOUD_TEAM || !quantMarketForBot(bot) ||
+      !isInvestmentDepartmentBot(bot) || owner!==quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS))return;
+    return canMutateInvestmentPortfolio(bot) && process.env.OMB_NAUTILUS_SIM_MANDATE===[mandate,revision,agent].join(":")?"trade":"read";
+  },
+},sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
   ()=>quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS), investmentHooks);
 reportHostIssue=personal.repair.hostIncident;
 ROUTES.push(personal.route);

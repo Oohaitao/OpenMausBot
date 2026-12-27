@@ -21,9 +21,9 @@ it("keeps the full standing guidance under 4.5 KB and all tool schemas English",
   expect(guide).toContain("Simplified Chinese");
   expect(guide).not.toMatch(/deliver|wake\.window/);
   expect(lifeGuide).toContain('"action":"deliver"');
-  expect(parseAction(investmentGuide.split("\n")[1],"investment")).toMatchObject({kind:"report",action:"wait"});
+  expect(investmentGuide).not.toMatch(/"action":"wait"|unlock research/);
   expect(researchTools.map(t=>t.name).sort()).toEqual([
-    "cli","delegate","discover","evidence","fields","intelligence","measure","memory_read","memory_search","program","skill","study"]);
+    "cli","delegate","discover","evidence","fields","intelligence","measure","memory_read","memory_search","nautilus_sim","program","skill","study"]);
   for(const tool of researchTools){
     expect(tool.description.trim()).not.toBe("");
     expect(tool.parameters).not.toHaveProperty("properties.kind");
@@ -78,7 +78,7 @@ it("preserves the exact prefix and ordered tool IDs through restart, and resets 
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
-it("keeps ordinary patrols light, preserves owner limits and opens research on an explicit plan",async()=>{
+it("keeps capabilities stable across patrol and planning without defaulting to a trading style",async()=>{
   const root=mkdtempSync(join(tmpdir(),"omb-routine-"));
   try{
     const ledger=newLedger(root),at=Date.now();
@@ -118,7 +118,12 @@ it("keeps ordinary patrols light, preserves owner limits and opens research on a
     const kb=knowledgeBase(ledger,client as never,host);
     const packet=packets(ledger,host,kb,researchJobs(ledger,host,kb));
     await packet.ask(m,w,obs);
-    expect(inputs[0].tools?.map(t=>t.name)).toEqual(["evidence","fields","intelligence","memory_search","memory_read"]);
+    expect(inputs[0].tools?.map(t=>t.name)).toEqual(expect.arrayContaining(["evidence","fields","intelligence","memory_search","memory_read","program","measure","study","cli","delegate","discover"]));
+    expect(inputs[0].messages[0].content).not.toContain("Style:");
+    expect(inputs[0].tools?.some(t=>t.name==="nautilus_sim")).toBe(false);
+    expect(modelAction({text:"",toolCalls:[{name:"nautilus_sim",arguments:'{"action":"state"}'}]},"investment"))
+      .toEqual({kind:"nautilus_sim",request:{action:"state"}});
+    expect(JSON.parse(inputs[0].messages[1].content).capabilities.cli).toEqual(["custom"]);
     const fields=inputs[0].tools?.find(t=>t.name==="fields");
     expect(fields?.parameters).toHaveProperty("properties.source");
     expect(JSON.parse(inputs[0].messages[1].content).access).toEqual({read:"available"});
@@ -131,8 +136,16 @@ it("keeps ordinary patrols light, preserves owner limits and opens research on a
     expect(client.search).not.toHaveBeenCalled();
     m.questions.push({id:"study",event:"plan:w",text:"Explain this change",at});
     await packet.ask(m,w,obs);
-    expect(inputs[1].tools?.map(t=>t.name)).toEqual(expect.arrayContaining(["program","measure","study","cli","delegate","discover"]));
+    expect(inputs[1].tools).toEqual(inputs[0].tools);
     expect(inputs[1].messages.slice(0,2)).toEqual(inputs[0].messages);
+    host.simulation=()=>"trade";
+    const connected=researchJobs(ledger,host,kb);
+    expect(connected.simulationAccess(m,w)).toBe("trade");
+    expect(connected.simulationAccess(m,{...w,once:true})).toBe("read");
+    expect(connected.simulationAccess(m,{...w,revisit:true})).toBeUndefined();
+    expect(connected.simulationAccess({...m,status:"paused"},w)).toBeUndefined();
+    await packet.ask(m,w,obs);
+    expect(inputs[2].tools?.map(t=>t.name)).toContain("nautilus_sim");
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 

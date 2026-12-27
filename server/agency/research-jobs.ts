@@ -9,6 +9,7 @@ import { memoryDirectory, resolveSource, sameCutoff, type Access } from "./evide
 import { recordUsage, triggerOf } from "./efficiency.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import type { Job } from "./reasoning.ts";
+import { requestNautilusSim, simRequestSchema, simTrade, sameOrder, type SimulationRequest } from "../routes/nautilus-sim-tool.ts";
 import { availableMethod } from "./records.ts";
 import { fieldBatches, fieldKey, projectFields, type FieldJob } from "./field-batch.ts";
 
@@ -82,12 +83,84 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     return ledger.all().filter(a=>a.owner===m.owner && a.domain===m.domain && current(a).profile.market?.pool===pool)
       .flatMap(a=>(a.skills??[]).map(skill=>({skill,owner:a})));
   }
+  function simulationAccess(m:Mandate,parent:Work) {
+    const {profile,version}=current(m);
+    const destination=parent.replyTo??profile.delivery;
+    if(m.domain!=="investment" || !m.owner || m.status!=="active" || parent.revision!==version ||
+      parent.revisit || parent.scenario || destination && destination.chat<=0)return;
+    const role=host.simulation?.(profile.agent,m.id,version,m.owner);
+    return role && (parent.once || parent.observationOnly?"read":role);
+  }
+
+  async function simulate(m:Mandate,w:Work,parent:Work,request:SimulationRequest){
+    const agent=current(m).profile.agent;
+    const input=ledger.artifact(request);
+    const prior=m.receipts.findLast(r=>r.kind==="tool" && r.work===w.id && r.action==="nautilus_sim" && r.input===input);
+    if(prior?.result && prior.status==="returned"){
+      w.artifact=prior.result;
+      return;
+    }
+    const reconcile=!!prior && simTrade(request);
+    const row=receipt(m,w,{kind:"tool",action:"nautilus_sim",status:"requested",input,ref:prior?.id});
+    ledger.save(m);
+    const access=()=>ready(m,w) && parent.state==="waiting" && current(m).profile.agent===agent && simulationAccess(m,parent);
+    const response=await requestNautilusSim({
+      allowed:()=>!!access(),canWrite:()=>access()==="trade",callerId:()=>agent,active:()=>{},
+      signal:AbortSignal.timeout(request.action==="backtest" || request.action==="catalog_sync"?120_000:20_000),
+    },request,reconcile);
+    if(request.action==="fills" && response.status===200 && Array.isArray(response.body.orders) && access()){
+      for(const pending of m.work){
+        if(pending.stage!=="nautilus_sim" || pending.state!=="unknown" || pending.revision!==w.revision)continue;
+        const item=simRequestSchema.safeParse(pending.inputs?.request);
+        if(!item.success || !simTrade(item.data))continue;
+        const intent=item.data;
+        const order=response.body.orders.find(o=>o && sameOrder(o,intent,agent));
+        if(!order)continue;
+        receipt(m,pending,{kind:"tool",action:"nautilus_sim",status:"reconciled",ref:row.id,
+          result:ledger.artifact({domain:"sim-nautilus-account-1",reconciled:true,order})});
+        pending.state="done";
+        pending.finished=Date.now();
+        delete pending.problem;
+      }
+    }
+    const uncertain=response.uncertain || reconcile && response.status!==200;
+    const state=uncertain?"unknown":response.status>=400?"blocked":"done";
+    row.status=uncertain?"unknown":state==="done"?"returned":"rejected";
+    row.elapsedMs=Date.now()-row.at;
+    row.result=ledger.artifact({domain:"sim-nautilus-account-1",action:request.action,status:response.status,
+      observedAt:new Date().toISOString(),uncertain:!!uncertain,reply:response.body});
+    if(ready(m,w)){
+      w.artifact=row.result;
+      w.state=state;
+      w.finished=Date.now();
+      if(state!=="done")w.problem=uncertain?"Simulation result unknown. Check state and fills. Do not resend.":"Simulation rejected. Inspect reply.";
+    }
+    ledger.save(m);
+  }
   function handoff(m:Mandate,parent:Work,jobs:Job[],shown:Record<string,unknown>,access?:Access,available:readonly string[]=[]) {
     if(!parent.snapshot)throw new Error("研究需要已冻结的投资输入");
     const known=new Set(Object.keys(shown));
     const readyJobs=jobs.map((job,index)=>{
       const path=jobs.length===1?"":"jobs["+index+"].";
       const stage:Work["stage"]=job.kind==="study"?"research":job.kind;
+      if(job.kind==="nautilus_sim"){
+        const role=simulationAccess(m,parent);
+        const request=job.request;
+        if(!role || simTrade(request) && role!=="trade")throw new AnswerIssue("reference","Simulation action unavailable for this identity or work.");
+        if(simTrade(request)){
+          const matches=(data:unknown)=>{
+            const prior=simRequestSchema.safeParse(data);
+            return prior.success && simTrade(prior.data) && prior.data.action===request.action &&
+              prior.data.client_order_id===request.client_order_id;
+          };
+          const conflict=m.work.find(c=>c.stage==="nautilus_sim" && matches(c.inputs?.request));
+          if(conflict || jobs.slice(0,index).some(j=>j.kind==="nautilus_sim" && matches(j.request)))
+            throw new AnswerIssue("repeat","This simulation ID already has an intent. Check state and fills before any new action.");
+          if(m.work.some(c=>c.stage==="nautilus_sim" && c.state==="unknown" &&
+            (c.inputs?.request as SimulationRequest)?.action==="order") && request.action==="order" && !request.reduce_only)
+            throw new AnswerIssue("reference","An earlier simulation order is unconfirmed. Reconcile its receipt before adding exposure.");
+        }
+      }
       if(job.kind==="memory_read"){
         const {refs}=memoryDirectory(parent,ref=>!!memory?.visibleRef(m,ref,parent));
         const item=parent.recall?.items.find(i=>i.ref===job.ref);
@@ -96,7 +169,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
           throw new AnswerIssue("reference","Use a visible access.memory reference. next requires the last original with more pages.",
             [job.ref],"memory_ref",path+"ref");
       }
-      const task=job.kind==="memory_search"?"补查记忆 "+job.query:job.kind==="memory_read"?"读取共享原文":
+      const task=job.kind==="nautilus_sim"?"Simulation "+job.request.action:job.kind==="memory_search"?"补查记忆 "+job.query:job.kind==="memory_read"?"读取共享原文":
         job.kind==="fields"?"冻结字段 · "+job.product+" · "+job.group+" · "+job.fields.join("、"):
         "question" in job?job.question:job.kind==="evidence"?job.purpose:
         job.kind==="discover"?"查找线索 "+job.query:job.kind==="intelligence"?"查询公开情报 "+job.query:"测算组合影响";
@@ -119,7 +192,11 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
         }
       }
       const inputs={...job,...(originalCode?{code:originalCode}:{}),...(refs.length?{evidence:Object.fromEntries(refs.map(k=>[k,shown[k]]))}:{})};
-      const event="job:"+parent.id+":"+fingerprint({job,source});
+      const base="job:"+parent.id+":"+fingerprint({job,source});
+      const lastWrite=job.kind==="nautilus_sim" && ["state","health","fills"].includes(job.request.action) &&
+        m.work.findLast(c=>c.parent===parent.id && c.stage==="nautilus_sim" &&
+          ["order","cancel"].includes(String((c.inputs?.request as SimulationRequest)?.action)));
+      const event=lastWrite?base+":after:"+lastWrite.id:base;
       return {stage,task,inputs,event,source};
     });
     const ids=new Set<string>();
@@ -368,6 +445,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     if(!parent || parent.state!=="waiting"){w.state="cancelled";return;}
     const job=w.inputs as Job;
     if(!job?.kind)throw new Error("原工作缺少可接续的工具参数，已保留原件");
+    if(job.kind==="nautilus_sim")return simulate(m,w,parent,job.request);
     if(job.kind==="delegate" || job.kind==="cli")await native(m,w,parent,job);
     else if(job.kind==="memory_search" || job.kind==="memory_read") {
       if(!memory)throw new Error("本次未启用专业记忆");
@@ -392,6 +470,6 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     }
     if(ready(m,w)) {w.state="done";w.finished=Date.now();}
   }
-  return {tool,funds,assess,riskInput,handoff,settle,run,skills};
+  return {tool,funds,assess,riskInput,handoff,settle,run,skills,simulationAccess};
 }
 export type Jobs=ReturnType<typeof researchJobs>;

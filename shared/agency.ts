@@ -352,7 +352,7 @@ export type Work = {
   override?: ModelSelection;
   reviewer?: ModelSelection;
   attached?: string[];
-  stage?: "research" | "review" | "measure" | "delegate" | "skill" | "cli" | "evidence" | "discover" | "repair" | "program" | "fields" | "intelligence" | "memory_search" | "memory_read";
+  stage?: "research" | "review" | "measure" | "delegate" | "skill" | "cli" | "evidence" | "discover" | "repair" | "program" | "fields" | "intelligence" | "memory_search" | "memory_read" | "nautilus_sim";
   expanded?: string[];
   inputs?: Record<string, unknown>;
 };

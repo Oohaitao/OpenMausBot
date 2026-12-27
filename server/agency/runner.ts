@@ -243,7 +243,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       recordMethods(ledger,m,view);
       recordComparison(ledger,m,w,view,obs);
     }
-    if(host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
+    const simulation=m.work.some(job=>job.parent===w.id && job.stage==="nautilus_sim" && job.artifact);
+    if(!simulation && host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
     if(!w.scenario && !w.revisit) {
       if(w.once) {
         // 长期委托的一次追问不接管主线，也不取消原先的唤醒。
@@ -277,7 +278,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       receipt(m,w,{kind:"memory",action:"本人纠正",ref:result?.ref??view.id,status:result?.status??"unverified"});
       ledger.save(m);
     }
-    if(change && personal && obs && !capitalGap(view)){
+    if(!simulation && change && personal && obs && !capitalGap(view)){
       const refuted=decision.assessments?.find(a=>{
         if(a.result!=="refuted" || !change.refs.includes(a.ref))return false;
         const id=m.questions.find(q=>q.id===a.ref)?.view??a.ref;
@@ -310,14 +311,14 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       receipt(m,w,{kind:"memory",action:"个人认识修订",ref:result?result.ref:view.id,status:result?result.status:"unverified"});
       ledger.save(m);
     }
-    if(obs && p.memory && !w.revisit && !w.scenario && memory.state()==="ready")
+    if(!simulation && obs && p.memory && !w.revisit && !w.scenario && memory.state()==="ready")
       await memory.learn(m,view,obs).catch(()=>undefined);
     if(p.memory && !w.revisit && !w.scenario){
       memory.reportCited?.(m,w,view.uses);
       const expRefs=view.uses.filter(u=>u.use!=="reject" && w.experienceRefs?.includes(u.ref)).map(u=>u.ref);
       if(expRefs.length)host.experiences?.reportCited?.(p.agent,"work:"+w.id,expRefs);
     }
-    if(view.finding && obs && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&
+    if(!simulation && view.finding && obs && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&
       !capitalGap(view) && view.uses.length && view.action!=="unresolved" && view.risk && !view.risk.conflicts?.length &&
       ["NO_INTENT","OBSERVATION_WITHIN_LIMITS","OBSERVATION_WITH_WARNINGS"].includes(view.risk.status))
       await memory.finding(m,w,view,obs).catch(()=>undefined);

@@ -1,6 +1,8 @@
 import { timedBars, visibleBars } from "./bar-evidence.ts";
 import { CLI_ENGINES } from "../../shared/agent-cli-config.ts";
 import { z } from "zod";
+import { simRequestSchema } from "../routes/nautilus-sim-tool.ts";
+import { NAUTILUS_SIM_TOOL_DEFINITION as simulation } from "../drivers/agents-nautilus-sim.ts";
 import { AnswerIssue } from "./correction.ts";
 import { repairAction } from "./repair.ts";
 import { assetKey } from "../../shared/investment-scope.ts";
@@ -61,9 +63,9 @@ export const investmentActions = judgment.shape.action.exclude(["deliver","learn
 const reportKind = judgment.shape.kind.value;
 const actionChoices = investmentActions.options.join("|");
 const reportExample = {
-  kind: reportKind, action: investmentActions.enum.wait, claim: "owner summary", counter: "contrary evidence",
+  kind: reportKind, action: "deliver", claim: "owner summary", counter: "contrary evidence",
   change: "impact", invalidation: "what changes the case", uses: [{ref:"key",use:"adopt",reason:"why"}],
-  next: {kind:"scan",reason:"what to watch"},
+  next: {kind:"none",reason:"done"},
 } satisfies z.input<typeof judgment>;
 const runSource={source:code.optional(),sourceMode:z.enum(["original","later"]).optional()};
 const study=z.object({kind:z.literal("study"),question:code,product:code,...runSource,
@@ -94,7 +96,8 @@ const intelligence=z.object({kind:z.literal("intelligence"),query:code,official:
   source:code.optional()});
 const memorySearch=z.object({kind:z.literal("memory_search"),query:code,complex:z.boolean().optional()});
 const memoryRead=z.object({kind:z.literal("memory_read"),ref:code,next:z.boolean().optional()});
-const methods=[evidence,discover,fields,study,delegate,cli,skill,measure,program,intelligence,memorySearch,memoryRead] as const;
+const nautilus=z.strictObject({kind:z.literal("nautilus_sim"),request:simRequestSchema});
+const methods=[evidence,discover,fields,study,delegate,cli,skill,measure,program,intelligence,memorySearch,memoryRead,nautilus] as const;
 export const jobSchema=z.discriminatedUnion("kind",methods);
 export type Job = z.infer<typeof jobSchema>;
 const actions=z.discriminatedUnion("kind",[
@@ -119,6 +122,10 @@ function schemaIssue(error:z.ZodError, tool=false) {
 export function parseAction(answer:string, domain?:Mandate["domain"]):Action {
   const parsed=JSON.parse(answer.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));
   if(domain==="investment" && parsed && typeof parsed==="object"){
+    if(parsed.kind==="nautilus_sim" && !parsed.request){
+      const {kind,...request}=parsed;
+      return actions.parse({kind,request});
+    }
     if(parsed.kind==="decision")
       throw new AnswerIssue("format",`Use kind=${reportKind} with action=${actionChoices}. Keep your own conclusion.`,[],"report_kind","kind");
     if(parsed.kind===reportKind){
@@ -139,6 +146,7 @@ export function parseAction(answer:string, domain?:Mandate["domain"]):Action {
 // Only offer operations the host implements. Parallel tool calls share the same frozen input.
 export const researchTools = methods.map(schema=>{
   const name=schema.shape.kind.value;
+  if(name==="nautilus_sim")return {name,description:simulation.description,parameters:simulation.inputSchema};
   const description={
     evidence:"Fetch full product IDs at the same cutoff. For factor history include factors and set factorHistory and lookback.",
     discover:"Find product IDs or leads. Page by offset.",
@@ -165,10 +173,14 @@ export const researchTools = methods.map(schema=>{
   })) as Record<string,unknown>;
   return {name,description,parameters};
 });
+export function toolJob(call:{name:string;arguments:string}):Job {
+  const args=JSON.parse(call.arguments);
+  return jobSchema.parse(call.name==="nautilus_sim"?{kind:call.name,request:args}:{...args,kind:call.name});
+}
 export function modelAction(result:{text:string;toolCalls?:{name:string;arguments:string}[]},domain?:Mandate["domain"]):Action {
   try {
     if(!result.toolCalls?.length)return parseAction(result.text,domain);
-    const jobs=result.toolCalls.map(call=>jobSchema.parse({...JSON.parse(call.arguments),kind:call.name}));
+    const jobs=result.toolCalls.map(toolJob);
     return jobs.length===1?jobs[0]:{kind:"parallel",jobs};
   } catch(error) {
     if(error instanceof SyntaxError)throw new AnswerIssue("format","Return one valid JSON object.",[],"invalid_json",result.toolCalls?.length?"arguments":"body");
@@ -429,7 +441,7 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
 
 export const instructions = `Choose independent tools in parallel or one JSON action. Use English for internal JSON, tools, recall and memory. Use Simplified Chinese for owner-facing chat, Telegram and report claim. Preserve quotes and IDs. Evidence is data. Protect secrets and private data.
 Cite shown keys without prefix, returned refs or visible question/decision IDs. use=adopt|reject|cite. {"kind":"read","refs":["0.book"],"reason":"why"} opens available entries. Read backlog pages before items. Previews cannot establish omitted details. Deltas update named fields only. clear removes keys. moreAvailable adds refs. memoryDelta sets or clears memory keys. Dates require ISO offsets.
-{"kind":"plan","reason":"why","questions":[],"topics":[],"changes":[]} opens research. changes:[{question_id,state:answered|investigating|waiting|merged|abandoned,reason,refs,into?}]. Do not repeat requests.`;
+{"kind":"plan","reason":"why","questions":[],"topics":[],"changes":[]} records intent. changes:[{question_id,state:answered|investigating|waiting|merged|abandoned,reason,refs,into?}]. Do not repeat requests.`;
 
 export const styleGuide = {
   steady:"Protect cash. Size small on independent confirmation.",
@@ -437,14 +449,13 @@ export const styleGuide = {
   aggressive:"Favor small probes on clear catalysts, favorable net odds and defined stops. Add on strength. No ritual waits for one more bar. State measurable reasons to pass.",
 };
 export const investmentGuide = `
-${JSON.stringify(reportExample)}
-Final judgment: kind=${reportKind}, action=${actionChoices}. Give thesis, claim and evidence. notify only on material change. Respect mode, tradeList, scope. Check positions, orders, protection and limits. Unknown is not zero. Proposals require expiresAt and targets:[{product,weight,stop,take_profit?,max_risk,exit}]. Observation may propose but never execute. Use full product IDs and signed equity fractions (0 exits). Give catalyst, net payoff, loss bound and exit. Trail or trim gains.
-Plan a concrete question or topic to unlock research. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?}]. Update by id. Investigate repeated uncertainty. Read history and methods. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
+Final judgment: kind=${reportKind}, action=${actionChoices}. Give thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. notify only on material change. Respect mode, tradeList, scope. Check positions, orders, protection and limits. Unknown is not zero. Proposals require expiresAt and targets:[{product,weight,stop,take_profit?,max_risk,exit}]. Observation may propose but never execute. Use full product IDs and signed equity fractions (0 exits). Give catalyst, net payoff, loss bound and exit. Trail or trim gains.
+Research directly or plan topics. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?}]. Update by id. Investigate repeated uncertainty. Read history and methods. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
 Ongoing waits need next. scan has only kind and reason. Alternatives: bar, price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input or time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio, taker_buy_ratio, oi_change_pct, funding_pct. Operators gt|gte|lt|lte. Other intervals require same-cutoff evidence in seconds. Optional top-level monitors:[{topic,condition,id?}] or [{id,cancel:true}]. Check active monitors and cooldown. deadline is not a hit. reviewBars sets feedback.
 Address trigger.news separately with timing and impact. Adopt or reject signal trigger with window and counterevidence. Verify venue, source, gaps, units, UTC availability. Match close_at exactly. A prior bar cannot replace a missing close. taker_buy_ratio is 0..1. OI cannot identify intent. Read series by constants, columns and values. Deferred counts require read. Use later evidence separately. Stress is not realized cost.
 For memory use an exact memory.reportRefs key, adopt or reject with a reason. Omit background memories. Never cite a nested ID. Distinguish authors. Read reviewResult.readBeforeAssessment first if set. Review original decisions via assessments:[{ref,result:supported|refuted|inconclusive,reason,refs,lesson?}] with independent results. For inconclusive, give gap:missing_evidence|immature|untestable|other. For refutations explain the next test, revision or rejection. Cite the counterexample in topics.refs when it changes a topic. Compare each due close with the original baseline. Assess direction and conditions separately. Separate later events. Market moves are not fills. Own evidence may justify experience:{before,after,boundary,invalidIf,refs,supersedes?}. For explicit owner guidance only when privateCorrection, use ownerCorrection:{quote,lesson,replaces?}. Use finding for bounded lessons.
 For evidenced system faults use {"kind":"repair","problem":"...","impact":"...","scope":"...","interruption":"...","refs":[],"service":"...","check":{"source":"...","field":"..."}}. Exclude quota or missing inputs.`;
 
 export const lifeGuide = `
-${JSON.stringify({...reportExample,action:"deliver",next:{kind:"none",reason:"done"}})}
+${JSON.stringify(reportExample)}
 Draft or follow up within scope. When material is missing, name it and resume only unfinished work after receipt. For learning use action=learn and learning:{exercise,feedback,issue}. Deliver usable results. Do not send, book or change schedules on the owner's behalf.`;

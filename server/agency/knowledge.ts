@@ -79,6 +79,8 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
   }
 
   async function publish(m: Mandate, v: Report, text: string, replacing?: Knowledge, proof?:MemoryEvidence) {
+    if(m.work.some(job=>job.parent===v.work && job.stage==="nautilus_sim" && job.artifact))
+      throw new Error("模拟结果只保存在模拟域");
     if(!isEnglishMemory(text))throw new Error("请将新增记忆正文整理成英文，原始证据保持原文");
     const evidence=proof??(m.domain==="investment" && host?{domain:"account" as const,layer:"MEDIUM_TERM" as const,
       sources:[v.id,...v.uses.map(u=>u.ref)],work:v.work}:undefined);

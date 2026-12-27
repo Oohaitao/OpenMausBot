@@ -11,7 +11,7 @@ import { availableMethod, methodCandidates,researchTrail,workAuthor } from "./re
 import { AnswerIssue } from "./correction.ts";
 import { evidenceAccess, memoryDirectory, sameCutoff, wakeWindow, type Access } from "./evidence-access.ts";
 import { monitorPolicy } from "./market-scout.ts";
-import { efficiencyAdvice, lightTools, recordUsage, routineWork, triggerOf } from "./efficiency.ts";
+import { efficiencyAdvice, recordUsage, routineWork, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import { current, receipt, type Ledger } from "./ledger.ts";
@@ -19,7 +19,7 @@ import { InferenceBreakerError, isRetryableInferenceError, type InferenceBreaker
 import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
 import { question } from "./recall.ts";
 import { englishCue } from "../shared-memory.ts";
-import { jobSchema, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
+import { toolJob, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
 
 import type {ReachBot} from "../../shared/department-reach.ts";
 import type {DepartmentReach} from "../../shared/departments.ts";
@@ -118,9 +118,9 @@ const sameValue=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 
 function toolOutput(m:Mandate,w:Work,call:Call,results:Fields[],added:Set<string>){
   let job;
-  try{job=jobSchema.parse({...JSON.parse(call.arguments),kind:call.name});}
+  try{job=toolJob(call);}
   catch{return {error:"Invalid tool arguments. Check the schema."};}
-  const child=m.work.find(c=>c.parent===w.id && c.event==="job:"+w.id+":"+fingerprint({job,source:c.snapshot}));
+  const child=m.work.findLast(c=>c.parent===w.id && c.event.split(":").slice(0,3).join(":")==="job:"+w.id+":"+fingerprint({job,source:c.snapshot}));
   if(!child)return {error:"Call was not accepted. See correction."};
   if(child.stage==="memory_search" || child.stage==="memory_read")
     return {status:child.state,operation:child.stage,see:"memory and shown",problem:child.problem};
@@ -679,12 +679,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     }
     if(routine && obs)scanFacts(obs,w,shown,available);
     const directoryMemory=memoryDirectory(w,ref=>memory.visibleRef(m,ref,w));
+    const simulation=obs?jobs.simulationAccess(m,w):undefined;
     const canReadMemory=p.memory && memory.state()!=="unavailable";
     const access=obs?evidenceAccess(w,obs,canReadMemory?directoryMemory.refs:[],sources,lateSources):undefined;
     // Keep tool schemas byte-identical across turns within the same work so provider prompt caching stays warm.
     // Runtime reference and source scope enforcement remains in evidence-access.ts (checkAccess/resolveSource).
     const tools=obs?researchTools.filter(fn=>{
-      if(routine && !lightTools.has(fn.name))return false;
+      if(fn.name==="nautilus_sim")return !!simulation;
       if(fn.name==="memory_read" || fn.name==="memory_search")return canReadMemory;
       if(fn.name==="intelligence")return obs.scope.include.includes("news");
       if(fn.name==="cli")return !!cli.length;
@@ -711,10 +712,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         monitorPolicy:independent && !w.once && "evaluateMonitorGuardrail" in hooks?
           {...monitorPolicy,cooldownUntil:cooldown.size?Object.fromEntries([...cooldown].map(([key,v])=>[key,new Date(v).toISOString()])):undefined}:undefined,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
-        researchMode:w.researchMode,capabilities:{collaborators:routine?undefined:collaborators,cli:routine?undefined:cli,skills:routine?undefined:skills,
-          learn:independent && p.memory,repair:independent,components:independent && !routine?componentServices:undefined}},
-      history:trail?.length && !routine?trail.filter(entry=>available.includes(entry.ref)):undefined,
-      methods:methods.length && !routine?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
+        researchMode:w.researchMode,capabilities:{collaborators,cli,skills,
+          simulation:simulation && {access:simulation,scope:"Separate authorization for paper trading only. Original observe-only limits apply to live funds. Choose if and when to trade. Check state, fills, protection and outcome. Use unique client_order_id. Never resend uncertain orders."},
+          learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
+      history:trail?.length?trail.filter(entry=>available.includes(entry.ref)):undefined,
+      methods:methods.length?methods:undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
       reportRefs:[...Object.keys(memories),...earlier.map(i=>i.ref)],
       hints:directoryMemory.hints?.map(({entity,at,local,...hint})=>hint),
@@ -766,15 +768,15 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       handover:handover.length?{sources:handover,selected:selection.model,
         boundary:"Continue the recorded work. Attribute prior evidence to its author. Recheck capability on this route."}:undefined,
       efficiency:obs?efficiencyAdvice(m,w):undefined};
-    const style=p.style??saved?.style??"aggressive";
-    const guide=instructions+(obs?investmentGuide+"\nStyle: "+styleGuide[style]:lifeGuide)+soulSystemPrompt(identity?.soul??"");
+    const style=p.style;
+    const guide=instructions+(obs?investmentGuide+(style?"\nStyle: "+styleGuide[style]:""):lifeGuide)+soulSystemPrompt(identity?.soul??"");
     // A change in visibility, authority or frozen evidence starts a fresh conversation.
     // Never replay withdrawn material just to maintain a provider cache hit.
     const boundary=fingerprint([m.id,m.owner,w.id,w.revision,w.snapshot,w.wakeEvidence,obs?.id,agent.id,selection,identity?.version,
       obs?.scope,obs?.accountGrant,obs?.portfolio?.accounts?.map(a=>a.id),context.assessmentScope,
       w.tradeList,w.targetMarkets,w.requestScope,w.observationOnly,w.revisit,w.scenario,
       w.experienceRefs?.map(ref=>memories[ref]),context.privateCorrection,
-      context.mode,context.goal,context.limits,context.tradeListRevision,context.reserve,
+      context.mode,context.capabilities?.simulation,context.goal,context.limits,context.tradeListRevision,context.reserve,
       w.correctionVersion,w.experienceRefs,w.feedbackRef,w.replyTo??p.delivery,p.memory,
       w.recall?.items.filter(i=>i.invalid).map(i=>i.ref),w.recall?.referenceSkill?.revision,
       m.ignoredMemory, m.knowledge.filter(k=>k.withdrawn || k.reviewRequired).map(k=>k.id),

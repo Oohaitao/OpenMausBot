@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createNautilusSimToolRoute, resolveLoopbackSimUrl } from "./nautilus-sim-tool.ts";
+import { createNautilusSimToolRoute, requestNautilusSim, resolveLoopbackSimUrl, simRequestSchema, simTradeIssue } from "./nautilus-sim-tool.ts";
 
 const LOCAL_SIM = ["http://", "127.0.0.1", ":30090"].join("");
 const LAN_SIM = ["http://", "192.168.2.130", ":30090"].join("");
@@ -50,20 +50,58 @@ describe("nautilus_sim internal route", () => {
     expect(deniedWrite.payload).toMatchObject({ error: "sim_write_denied" });
   });
 
-  it("forwards chief order writes with X-Sim-Caller-Role: investment_chief", async () => {
+  const state = {
+    account_id: "sim-nautilus-1", live_credentials_present: false, symbol: "BTCUSDT-PERP.BINANCE",
+    min_leverage: 5, max_leverage: 10, default_leverage: 5,
+    positions: [], open_orders: [], mark_price_fresh: true, mark_price: "50000",
+  };
+  const order = {
+    action: "order", client_order_id: "ord-1", side: "BUY", order_type: "MARKET", quantity: "0.002", stop_price: "48000", leverage: 5,
+  };
+  it("uses the sandbox contract and verifies the receipt on both paths", async () => {
     const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      if (init?.method === "GET") return Response.json(state);
       expect(String(url)).toBe(LOCAL_SIM + "/sim/sandbox/order");
       expect(init?.method).toBe("POST");
-      expect((init?.headers as Record<string, string>)["X-Sim-Caller-Role"]).toBe("investment_chief");
-      expect((init?.headers as Record<string, string>)["X-Sim-Caller-Id"]).toBe("4cdd601e");
-      return new Response(JSON.stringify({ ok: true, order_id: "ord-1" }), { status: 200 });
+      expect(init?.headers).toMatchObject({ "X-Sim-Caller-Role": "investment_chief", "X-Sim-Caller-Id": "chief" });
+      const input = JSON.parse(String(init?.body));
+      expect(input).toMatchObject({ limit_price: "49000", leverage: 7.5 });
+      expect(input).not.toHaveProperty("price");
+      return Response.json({ order: { ...input, caller_id: "chief", status: "OPEN" } });
     }) as unknown as typeof fetch;
-
-    const ok = await callRoute(
-      { allowed: true, canWrite: true, callerId: "4cdd601e", fetchImpl: fetchMock },
-      { action: "order", client_order_id: "ord-1", side: "BUY", order_type: "MARKET", quantity: "0.002", stop_price: "48000", leverage: 5 },
-    );
+    const ok = await callRoute({ canWrite: true, callerId: "chief", fetchImpl: fetchMock },
+      { ...order, order_type: "LIMIT", price: "49000", leverage: 7.5 });
     expect(ok.status).toBe(200);
-    expect(ok.payload).toEqual({ ok: true, order_id: "ord-1" });
+    expect(ok.payload).toMatchObject({ protection: "verified", order: { client_order_id: "ord-1" } });
+  });
+
+  it("checks the same leverage range for trades and historical backtests", () => {
+    for (const leverage of [4.99, 5, 7.5, 10, 10.01]) {
+      const allowed = leverage >= 5 && leverage <= 10;
+      expect(simRequestSchema.safeParse({ ...order, leverage }).success).toBe(allowed);
+      expect(simRequestSchema.safeParse({ action: "backtest", start_utc: "a", end_utc: "b",
+        strategy_name: "custom", leverage }).success).toBe(allowed);
+    }
+    expect(simRequestSchema.safeParse({ ...order, stop_price: undefined }).success).toBe(false);
+    expect(simRequestSchema.safeParse({ ...order, stop_price: "0" }).success).toBe(false);
+    const buy = { ...order, action: "order", side: "BUY", order_type: "MARKET" } as const;
+    expect(simTradeIssue({ ...buy, stop_price: "50000" }, state)).toBe("invalid_stop_direction");
+    expect(simTradeIssue(buy, { ...state, mark_price_fresh: false })).toBe("stale_mark_price");
+    const open = { ...state, mark_price_fresh: false, positions: [
+      { side: "SELL", symbol: state.symbol, quantity: "0.002", stop_order_id: "protect" }] };
+    expect(simTradeIssue({ ...buy, stop_price: undefined, reduce_only: true }, open)).toBeUndefined();
+    expect(simTradeIssue({ action: "cancel", client_order_id: "protect" }, open)).toBe("cannot_cancel_position_stop");
+  });
+
+  it("never resends an unconfirmed order, even if a different intent shares its id", async () => {
+    const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      expect(init?.method).toBe("GET");
+      if (String(url).includes("/fills")) return Response.json({ orders: [{ ...order, caller_id: "chief", quantity: "1" }] });
+      return Response.json(state);
+    }) as unknown as typeof fetch;
+    const result = await requestNautilusSim({ canWrite: () => true, allowed: () => true, callerId: () => "chief",
+      active: () => {}, signal: new AbortController().signal, fetchImpl: fetchMock }, order, true);
+    expect(result.uncertain).toBe(true);
+    expect(result.status).toBe(409);
   });
 });
