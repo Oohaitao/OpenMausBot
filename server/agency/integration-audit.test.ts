@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 import { auditSource } from "./audit-source.ts";
+import { pairedProofs } from "./agy-audit.ts";
+import { lossVersion } from "./quality-comparison.ts";
 import { costAudit } from "./cost-audit.ts";
 import { verifiedDecision } from "./cost-proof.ts";
 import { methodVerdict, pairedGain, crossCheckedGain, matchingPairs } from "./gain-audit.ts";
@@ -139,4 +141,32 @@ it.runIf(db)("requires disjoint problems and exact paired evidence without promo
   expect(methodVerdict({stance,qualified:false,negative,status:"frozen"})).toBe("PENDING_OBSERVATION");
   expect(methodVerdict({stance,qualified,negative:true,status:"frozen"})).toBe("REJECT_NEGATIVE_GAIN");
   expect(methodVerdict({stance:"reject",qualified,negative,status:"frozen"})).toBe("REJECT_INCOMPARABLE");
+});
+
+it("accepts one proof for each method and cost pair, rejecting swapped or missing bindings",()=>{
+  const entry=(id:string,source:string,n:number)=>({
+    id,source,method_id:source==="c06_frozen_comparison"?lossVersion:"method",
+    freeze_digest:id+"a",later_freeze_digest:id+"b",ledger_verified:true,evidence_digest_verified:true,
+    pit_violation_count:0,b_stance:"adopt",b_negative:false,withdrawn:false,superseded:false,review_required:false,
+    task_a:{work_id:n+"a",view_id:n+"v1"},task_b:{work_id:n+"b",view_id:n+"v2"},
+  });
+  const checks=Object.fromEntries(["frozen_method","independent_problem","independent_input","non_overlapping_window",
+    "evidence_digest_verified","costs_and_slippage","quality_and_risk","full_cost_accounting",
+    "error_recurrence","user_intervention","not_withdrawn_or_invalidated"].map(k=>[k,"PASS"]));
+  const candidates=[1,2].flatMap(n=>[entry("m"+n,"c05_frozen_method",n),entry("c"+n,"c06_frozen_comparison",n)]);
+  const pairs=[1,2].map(n=>({id:"m"+n,comparison_id:"c"+n,d:20,checks,issues:[]}));
+  const input={
+    method_gain_evaluation:{verdict:"VALIDATED_POSITIVE_GAIN" as const,l4_accepted:true,valid_verified_pairs:2,
+      negative_or_degraded_count:0,unbound_pairs:0,duplicate_or_reused_pairs:0,incomparable_pairs:0,pairs},
+    frozen_methods_audit:{until_utc:"",gate_candidates:candidates,invalid_samples:[],frozen_comparisons:{invalid:[]}},
+  };
+  expect(pairedProofs(input)?.map(p=>p.firstFreeze)).toEqual(["c1a","c2a"]);
+  pairs[0].comparison_id="c2";
+  expect(pairedProofs(input)).toBeUndefined();
+  pairs[0].comparison_id="c1";
+  pairs[0].checks.costs_and_slippage="MISSING";
+  expect(pairedProofs(input)).toBeUndefined();
+  pairs[0].checks.costs_and_slippage="PASS";
+  candidates[1].task_b.view_id="alien";
+  expect(pairedProofs(input)).toBeUndefined();
 });

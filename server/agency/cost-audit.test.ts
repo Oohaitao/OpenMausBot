@@ -133,3 +133,19 @@ it.runIf(db)("keeps paid calls with a pending receipt unconfirmed and never mark
   expect(!!comparisonEvidence(m,w,v,obs,models)).toBe(true);
   expect(frozenComparison(m,w,v,obs,source.original)).toBeUndefined();
 });
+
+it.runIf(db)("separates an earlier failed transport attempt from a successful cached prefix",()=>{
+  const audit=costAudit(auditSource(db!),Date.parse("2026-12-26T10:25:00Z"),Date.parse("2026-12-26T10:45:00Z"));
+  expect(audit.chain.cache).toMatchObject({subsequent:8,reported:0,hits:0,zeroHits:0,unreported:8});
+  expect(audit.chain.retry.requests).toBeGreaterThan(0);
+});
+
+it.runIf(db)("counts the entire blocked work once even if later cancelled and recovered by investigation",()=>{
+  const source=auditSource(db!),start=Date.parse("2026-12-26T21:00:07Z");
+  const audit=costAudit(source,start,Date.parse("2026-12-27T00:53:01Z"));
+  const affected=audit.results.filter(r=>r.stats.blocks);
+  expect(affected).toHaveLength(1);
+  expect(affected[0]).toMatchObject({blockedTokens:39939,terminalBlockedTokens:0,postBlockTokens:32029});
+  expect(audit.chain.cache).toMatchObject({subsequent:34,hits:29,zeroHits:0,unreported:5});
+  expect(audit.summary.total).toBe(570386);
+});

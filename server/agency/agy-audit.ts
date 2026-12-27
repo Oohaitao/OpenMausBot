@@ -11,7 +11,7 @@ type Candidate={
   b_stance?:string;b_negative?:boolean;withdrawn:boolean;superseded:boolean;review_required:boolean;
   task_a:Task;task_b:Task;
 };
-type PairResult={id:string;d:number|null;checks:Record<string,string>;issues:string[]};
+type PairResult={id:string;comparison_id:string;d:number|null;checks:Record<string,string>;issues:string[]};
 type Gain={
   verdict:GainVerdict;l4_accepted:boolean;valid_verified_pairs:number;negative_or_degraded_count:number;
   unbound_pairs:number;duplicate_or_reused_pairs:number;incomparable_pairs:number;pairs:PairResult[];
@@ -37,7 +37,7 @@ function binding(c:Candidate){
   return ids.every(s=>typeof s==="string" && s.length)?proofHash(ids):undefined;
 }
 
-function pairedProofs(report:VerifierReport){
+export function pairedProofs(report:Pick<VerifierReport,"method_gain_evaluation"|"frozen_methods_audit">){
   const {method_gain_evaluation:g,frozen_methods_audit:f}=report;
   if(g.verdict!=="VALIDATED_POSITIVE_GAIN" || g.l4_accepted!==true || g.valid_verified_pairs<2 ||
     g.unbound_pairs!==0 || g.duplicate_or_reused_pairs!==0 || g.incomparable_pairs!==0 ||
@@ -47,9 +47,9 @@ function pairedProofs(report:VerifierReport){
   const methods=candidates.filter(c=>c.source==="c05_frozen_method");
   const comparisons=candidates.filter(c=>c.source==="c06_frozen_comparison" && c.method_id===lossVersion);
   if(methods.length<2 || methods.length!==comparisons.length || candidates.length!==2*methods.length ||
-    checked.size!==g.pairs.length || g.valid_verified_pairs!==g.pairs.length ||
+    checked.size!==methods.length || checked.size!==g.pairs.length || g.valid_verified_pairs!==g.pairs.length ||
     new Set(candidates.map(c=>c.id)).size!==candidates.length ||
-    !g.pairs.every(row=>candidates.some(c=>c.id===row.id)))return;
+    new Set(g.pairs.map(r=>r.comparison_id)).size!==methods.length)return;
   const dimensions=["frozen_method","independent_problem","independent_input","non_overlapping_window",
     "evidence_digest_verified","costs_and_slippage","quality_and_risk","full_cost_accounting",
     "error_recurrence","user_intervention","not_withdrawn_or_invalidated"];
@@ -66,9 +66,9 @@ function pairedProofs(report:VerifierReport){
     const tasks=binding(m);
     const links=comparisons.filter(c=>binding(c)===tasks);
     if(!tasks || links.length!==1 || m.b_stance!=="adopt" || m.b_negative!==false)return;
-    const c=links[0],values=[checked.get(c.id),checked.get(m.id)].flatMap(row=>row?[row.d]:[]);
-    const D=values[0];
-    if(D==null || !values.every(n=>n===D))return;
+    const c=links[0],row=checked.get(m.id);
+    if(!row || row.comparison_id!==c.id || row.d==null)return;
+    const D=row.d;
     proofs.push({method:m.method_id,tasks,firstMethod:m.freeze_digest,secondMethod:m.later_freeze_digest,
       firstFreeze:c.freeze_digest,secondFreeze:c.later_freeze_digest,D});
   }

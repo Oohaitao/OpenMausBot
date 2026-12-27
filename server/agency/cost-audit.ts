@@ -88,10 +88,10 @@ function groupBy<T,K>(list:T[],key:(item:T)=>K){
 type Problem={calls:RequestRow[];receipts:Receipt[];all:Receipt[];members:Work[]};
 type Result={problem:string;group?:string;works:number;judgments:number;verified:number;observed:boolean;silent:number;citations:number[];
   outcome:string;unfinished:boolean;crosses:boolean;spanMs:number|null;spend:ReturnType<typeof requestSpend>;
-  stats:ReturnType<typeof activity>;blockedTokens:number;};
+  stats:ReturnType<typeof activity>;blockedTokens:number;terminalBlockedTokens:number;postBlockTokens:number;};
 
 export function costAudit(source:AuditSource,from:number,until:number){
-  const m=source.mandate,{issue,work}=lineage(m);
+  const m=source.mandate,{issue,work,root}=lineage(m);
   const usage=source.usageWindow(from,until),index=indexUsage([...usage.rows,...usage.boundary]);
   const {rows,...links}=joinedRequests(m,from,until,index);
   const integrity={...links,usageDuplicates:index.duplicates,conflicts:index.conflicts,invalidUsage:usage.invalid,
@@ -107,12 +107,17 @@ export function costAudit(source:AuditSource,from:number,until:number){
     group.members.push(w);
     problems.set(key,group);
   }
+  const firstBlock=new Map<string,number>();
   const checked=new Set<string>(),missing=new Set<string>();
   for(const r of m.receipts){
     const w=work.get(r.work);
     if(!w)continue;
     const group=problems.get(issue(w))!;
     group.all.push(r);
+    if(r.kind==="event" && r.status==="blocked" && r.at<until){
+      const owner=root(w,false).id;
+      firstBlock.set(owner,Math.min(r.at,firstBlock.get(owner)??Infinity));
+    }
     if(!(billed(r)?billedIds.has(r.id):window(completed(r))))continue;
     group.receipts.push(r);
     for(const hash of [r.input,r.result]){
@@ -125,7 +130,10 @@ export function costAudit(source:AuditSource,from:number,until:number){
   for(const [problem,{calls,receipts,all,members}] of problems){
     if(!calls.length && !receipts.some(r=>measured(r) && r.kind!=="memory"))continue;
     const spend=requestSpend(calls);
-    const blockedTokens=requestSpend(calls.filter(c=>c.owner.state==="blocked")).tokens;
+    const blocked=calls.filter(c=>firstBlock.has(c.owner.id));
+    const blockedTokens=requestSpend(blocked).tokens;
+    const terminalBlockedTokens=requestSpend(blocked.filter(c=>c.owner.state==="blocked")).tokens;
+    const postBlockTokens=requestSpend(blocked.filter(c=>c.start>=firstBlock.get(c.owner.id)!)).tokens;
     const owners=members.filter(w=>!w.parent && all.some(r=>r.work===w.id && measured(r)));
     const tasks=new Set(owners.map(w=>w.id));
     const judgments=views.filter(v=>tasks.has(v.work));
@@ -177,7 +185,7 @@ export function costAudit(source:AuditSource,from:number,until:number){
       !stats.manual && checks.every(({v})=>v.risk?.modeState?.restricted===true &&
         v.risk.modeState.eligible===false && !v.corrections?.some(c=>c.effect!=="same" && c.at*1000<until));
     results.push({problem:proofHash(problem),group,works:owners.length,judgments:judgments.length,verified:checks.length,observed,silent:checks.filter(c=>c.silent).length,
-      citations:checks.map(c=>c.citations),outcome,unfinished,crosses,spanMs,spend,stats,blockedTokens});
+      citations:checks.map(c=>c.citations),outcome,unfinished,crosses,spanMs,spend,stats,blockedTokens,terminalBlockedTokens,postBlockTokens});
   }
   const complete=!integrity.invalid && !integrity.ambiguous && !integrity.orphans && !integrity.conflicts &&
     !integrity.invalidUsage && !integrity.missingMonths.length && !integrity.missingOriginals && !integrity.unverified &&

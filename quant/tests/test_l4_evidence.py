@@ -437,6 +437,39 @@ class TestVerifyL4Evidence(unittest.TestCase):
         pair.update(overrides)
         return pair
 
+    def test_matching_method_and_cost_are_one_independent_trial(self):
+        _, audit, methods = self._make_bound_ledger()
+        costs = []
+        for i, method in enumerate(audit["gate_candidates"]):
+            cost = {k: v for k, v in method.items() if k not in ("fee_bps", "slippage_bps", "cost_basis")}
+            cost.update(id=f"cost-{i}", source="c06_frozen_comparison", method_id="policy", policy_verified=True, method_version="cost-v1",
+                        freeze_receipt_id=f"cost-a-{i}", later_receipt_id=f"cost-b-{i}",
+                        freeze_digest=vle._proof_hash(["a", i]), later_freeze_digest=vle._proof_hash(["b", i]))
+            for key in ("task_a", "task_b"):
+                start = method[key]["started_at_ms"]
+                cost[key] = {**method[key], "group": "g", "input_digest": f"cost-{key}-{i}",
+                             "window_start_ms": start, "window_end_ms": start + 400_000}
+            costs.append(cost)
+
+        def evaluate(rows):
+            return vle.evaluate_non_overlapping_windows_and_gain(rows, ledger_audit={"gate_candidates": rows})
+
+        rows = [costs[1], *methods, costs[0]]
+        result = evaluate(rows)
+        self.assertTrue(result["l4_accepted"], result["reason"])
+        self.assertEqual(result["valid_verified_pairs"], 2)
+        self.assertEqual(result["d_values"], [30, 30])
+        self.assertEqual([p["comparison_id"] for p in result["pairs"]], ["cost-0", "cost-1"])
+        self.assertEqual(result["duplicate_or_reused_pairs"], 0)
+        self.assertFalse(evaluate(rows + [costs[0]])["l4_accepted"])
+        self.assertFalse(evaluate(rows[:-1])["l4_accepted"])
+        for patch in ({"task_b": costs[1]["task_b"]}, {"pit_violation_count": None},
+                      {"withdrawn": True}, {"ledger_verified": False}, {"loss_new": 90}, {"policy_verified": False},
+                      {"task_b": {**costs[0]["task_b"], "window_start_ms": 1}}):
+            self.assertFalse(evaluate([*rows[:-1], {**costs[0], **patch}])["l4_accepted"], patch)
+        missing = [{**m, "fee_bps": None} for m in methods]
+        self.assertFalse(evaluate(missing + costs)["l4_accepted"])
+
     def test_a05_strict_12_dimension_l4_gate_and_math_separation(self):
         self.assertEqual(vle.evaluate_non_overlapping_windows_and_gain()["verdict"], "PENDING_OBSERVATION")
         self.assertEqual(vle.evaluate_non_overlapping_windows_and_gain()["market_scout_gate"]["status"], "NOT_APPLICABLE")
@@ -835,6 +868,89 @@ class TestVerifyL4Evidence(unittest.TestCase):
         pit_audit = vle.verify_frozen_methods_from_ledger(m_pit, self.obj_dir)
         self.assertIn("observation_pit_violation", pit_audit["frozen_comparisons"]["invalid"][0]["issues"])
 
+    def test_full_chain_cost_includes_charged_failures_scout_cli_children_and_unknowns(self):
+        m = self._base_mandate()
+        wid = "sameprefix-parent"
+        m["work"] = [{"id": wid, "revision": 3, "state": "done", "finished": 900},
+                     {"id": "child", "parent": wid, "revision": 3, "stage": "research", "state": "done"}]
+        calls = [{"status": "failed", "action": "负责人自纠"}, {"trigger": "scout", "kind": "event"},
+                 {"source": "cli"}, {"work": "child"}, {}, {"status": "unknown"}]
+        m["receipts"] = [{"id": str(i), "kind": "model", "work": wid, "status": "received",
+                          "at": i * 100, "elapsedMs": 20, **call} for i, call in enumerate(calls, 1)]
+        m["receipts"].append({"id": "in", "kind": "input", "work": wid, "at": 720})
+        samples = [{"investment": {"receipt": str(i)}, "at": i * 100 + 20, "input": i, "output": 10,
+                    "costUsd": 0.02, "usageStatus": "partial" if i == 6 else "complete"} for i in range(1, 7)]
+        samples[1].pop("costUsd")
+        usage, _ = vle.index_usage_samples(samples)
+        a = vle.recompute_window_accounting(m, usage, 0, 1000)
+        self.assertEqual(a["total"]["requests"], 6)
+        self.assertEqual(a["total"]["tokens"], 65)
+        self.assertEqual(a["counts"]["unknown_usage"], 1)
+        self.assertEqual(a["counts"]["manual_resumes"], 1)
+        self.assertEqual(a["cost_dimensions"]["known_usd"], 0.10)
+        self.assertEqual(a["cost_dimensions"]["unknown_cost_requests"], 1)
+        self.assertEqual(a["cost_dimensions"]["provider_elapsed_ms"], 120)
+        self.assertEqual(a["breakdown"]["correction_total_tokens"], 11)
+        self.assertEqual(a["breakdown"]["failed"]["tokens"], 11)
+        self.assertEqual(a["breakdown"]["scout"]["tokens"], 12)
+        self.assertEqual(a["breakdown"]["cli"]["tokens"], 13)
+        self.assertEqual(a["breakdown"]["auxiliary"]["tokens"], 14)
+        self.assertEqual(a["ratios"]["subsequent_total_requests"], 0)
+        self.assertEqual(a["by_work"][0]["tokens"], 65)
+
+    def test_trial_costs_require_observed_costs_and_only_accept_external_downgrades(self):
+        old = dict(tokens=80, usd=0.02, span=100, failures=1, tools=3, memory=1, manual=1, recurrences=1,
+                   duplicates=1, unknown=0, risk=True, quality=True, scout=False, complete=True)
+        new = {**old, "tokens": 40, "duplicates": 0, "manual": 0, "usd": 0.0}
+        metrics = vle._trial_metrics(old, new)
+        self.assertEqual((metrics["loss_old"], metrics["loss_new"]), (80, 40))
+        self.assertTrue(metrics["full_cost_verified"])
+        self.assertFalse(metrics["quality_degraded"])
+        missing = vle._trial_metrics(old, {**new, "usd": None})
+        self.assertFalse(missing["full_cost_verified"])
+        self.assertIsNone(vle._trial_metrics(old, {**new, "unknown": 1})["loss_new"])
+        self.assertTrue(vle._trial_metrics(old, {**new, "tools": 4})["quality_degraded"])
+        self.assertTrue(vle._trial_metrics(old, {**new, "risk": False})["risk_degraded"])
+        veto = vle._apply_external_limits(missing, {"full_cost_verified": True, "loss_new": 0, "risk_degraded": True})
+        self.assertFalse(veto["full_cost_verified"])
+        self.assertEqual(veto["loss_new"], 40)
+        self.assertTrue(veto["risk_degraded"])
+
+    def test_blocked_before_cancellation_keeps_earlier_charges_and_distinct_cache_states(self):
+        start = 1_798_300_000_000
+        m = self._base_mandate(base_ms=start)
+        m["work"] = [
+            {"id": key, "revision": 3, "state": "cancelled", "finished": start + 90}
+            for key in ("work", "tool", "event")
+        ]
+        def call(at, tokens, cached=None):
+            return {"id": str(at), "work": "work", "kind": "model", "status": "received", "at": start + at,
+                    "usage": {"input": tokens, "output": 0, "cachedInput": cached}}
+
+        m["receipts"] = [
+            call(1, 10), call(20, 11, 0),
+            {"id": "stop", "work": "work", "kind": "event", "status": "blocked", "at": start + 30},
+            call(40, 12), call(50, 13, 5),
+            {"id": "only", "work": "tool", "kind": "tool", "status": "returned", "at": start + 60},
+            {"id": "cancel", "work": "event", "kind": "event", "status": "cancelled", "at": start + 65},
+        ]
+        partial = vle.recompute_window_accounting(m, {}, start, start + 30)
+        self.assertEqual(partial["breakdown"]["blocked_work"]["tokens"], 0)
+        acc = vle.recompute_window_accounting(m, {}, start + 10, start + 100)
+        self.assertEqual(acc["breakdown"]["blocked_work"]["tokens"], 36)
+        self.assertEqual(acc["breakdown"]["post_block"]["tokens"], 25)
+        self.assertEqual(acc["breakdown"]["terminal_blocked"]["tokens"], 0)
+        self.assertEqual(acc["counts"]["distinct_original_problems"], 2)
+        self.assertEqual(acc["counts"]["tool_only_original_problems"], 1)
+        stats = acc["ratios"]
+        self.assertEqual(stats["subsequent_total_requests"], 3)
+        self.assertEqual(stats["subsequent_cache_hits"], 1)
+        self.assertEqual(stats["subsequent_zero_hit_requests"], 1)
+        self.assertEqual(stats["subsequent_missing_cache_requests"], 1)
+        m["receipts"][0]["status"] = "professional_provider_http_503"
+        retry = vle.recompute_window_accounting(m, {}, start + 10, start + 100)
+        self.assertEqual(retry["ratios"]["subsequent_total_requests"], 2)
+
     def test_c07_cache_missing_subsequent_and_verified_effective_problems(self):
         base_ms = 1_798_300_000_000
         until_ms = base_ms + 100_000
@@ -884,6 +1000,14 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertEqual(c["verified_effective_original_problems"], 1)
         self.assertEqual(c["unverified_judged_original_problems"], 1)
         self.assertIsNone(r["tokens_per_effective_problem"])
+
+        mandate["work"][1]["question"] = "q-ok"
+        combined = vle.recompute_window_accounting(mandate, usage, base_ms, until_ms)
+        self.assertEqual(combined["counts"]["verified_effective_original_problems"], 0)
+        self.assertEqual(combined["counts"]["settled_original_problems"], 0)
+        self.assertEqual(combined["counts"]["delivered_or_silent_original_problems"], 0)
+        self.assertEqual(combined["counts"]["verified_effective_judgments"], 1)
+        self.assertEqual(combined["counts"]["unsettled_judgments"], 1)
         self.assertEqual(r["tokens_per_judged_problem"], 3500)
 
     def test_a04_quality_analysis_no_misattribution_or_time_travel(self):

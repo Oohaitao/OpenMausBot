@@ -74,7 +74,7 @@ type Indexed=ReturnType<typeof indexUsage>;
 export function joinedRequests(m:Mandate,from:number,until:number,index:Indexed,seen=new Set<string>()){
   const {work,root,issue}=lineage(m);
   const rows=[];
-  const first=new Set<string>(),failed=new Set<string>();
+  const successful=new Set<string>(),failed=new Set<string>();
   const matched=new Set<string>();
   let duplicates=0,unmatched=0,invalid=0,incomplete=0,ambiguous=0;
   for(const r of m.receipts){
@@ -108,16 +108,16 @@ export function joinedRequests(m:Mandate,from:number,until:number,index:Indexed,
       const end=sample?atMs(sample.endedAt??sample.at):r.at+(r.elapsedMs??0);
       const start=sample?.startedAt?atMs(sample.startedAt):r.at;
       const stream=JSON.stringify([w.id,scout?"scout":main?"main":r.trigger??r.source]);
-      const previous=first.has(stream);
+      const previous=successful.has(stream);
       const retry=failed.has(stream) || !!w.manualRetry && !previous;
       const unknown=r.status==="requested" || r.status==="unknown";
       const ok=!unknown && (sample?.outcome?.status && calls.length>1?sample.outcome.status==="ok":
         (r.status==="received" || r.status==="done") && (!sample?.outcome?.status || sample.outcome.status==="ok"));
-      first.add(stream);
       if(ok || unknown)failed.delete(stream);
       else failed.add(stream);
       if(!Number.isFinite(end) || !Number.isFinite(start)){invalid++;continue;}
       if(start>end)invalid++;
+      if(ok && start<=end && end<until)successful.add(stream);
       if(end<from || end>=until)continue;
       if(!sample && index.provided)unmatched++;
       const data=index.provided?sample:r.usage;
@@ -166,5 +166,6 @@ export function chainSpend(rows:RequestRow[]){
     unconfirmed:spend(r=>r.unknown),retry:spend(r=>r.retry),
     scout:spend(r=>r.scout),auxiliary:spend(r=>!r.scout && !r.main),cache:{subsequent:subsequent.length,
       reported:reported.length,hits:reported.filter(r=>r.cached!>0).length,cachedInput,denominator,
+      unreported:subsequent.length-reported.length,zeroHits:reported.filter(r=>r.cached===0).length,
       ratio:denominator?cachedInput/denominator:null}};
 }
