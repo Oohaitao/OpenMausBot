@@ -434,7 +434,7 @@ export function currentDecision(m:Mandate) {
 }
 export type Delivery = { view: string; state: string; id: string; at: number; channel: Topic; message?: number };
 export type DrillReceipt = {
-  id:string; at:number; endedAt?:number; kind:"model"|"read"|"plan"|"report"|"correction";
+  id:string; at:number; endedAt?:number; kind:"model"|"read"|"plan"|"report"|"correction"|"context";
   name:string; status:string; input?:string; result?:string; parent?:string; toolsHash?:string;
   ref?:string; publicResult?:string; citations?:{ref:string;use:string}[];
   usage?:{input:number;output:number;cachedInput?:number;reasoning?:number};
@@ -442,7 +442,7 @@ export type DrillReceipt = {
 export type ManualDrill = {
   origin:"manual_drill"; runId:string; mandate:string; operator:number; revision:number; rootWork:string;
   effect:"observe"|"hide_fields"|"hide_one_source"|"withhold_later"|"deny_memory_read"|"fail_first_read";
-  group:string; cutoff:number; createdAt:number; expiresAt:number; startedAt?:number; endedAt?:number; withdrawnAt?:number;
+  group:string; cutoff:number; volumeClose?:number; includeNews?:boolean; createdAt:number; expiresAt:number; startedAt?:number; endedAt?:number; withdrawnAt?:number;
   snapshot:string; questionHash:string; identityVersion:string; agent:string; selectionHash:string;
   state:"prepared"|"running"|"completed"|"stopped"|"withdrawn"; stop?:string; effectUses:0|1; receipts:DrillReceipt[];
 };

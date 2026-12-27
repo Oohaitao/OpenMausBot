@@ -87,3 +87,22 @@ it.runIf(db)("validates the investment selection even when the default chat driv
   expect(drillSelection({id:agent},saved,undefined)).toBeUndefined();
   expect(drillSelection({id:agent},{...saved,agent:crypto.randomUUID()},()=>true)).toBeUndefined();
 });
+
+it.runIf(db)("never substitutes the previous bar for a named close or crosses a gap in a volume baseline",async()=>{
+  const {volumeEvidence}=await import("./bar-evidence.ts");
+  const {factsForAgent}=await import("./reasoning.ts");
+  const s=source(),m=s.mandate;
+  const view=m.views.find(v=>v.snapshot?.startsWith("0c71309d9722"))!;
+  const obs=checkDrillScope(m,m.owner!,3,view.work,s.original);
+  const bars=obs.instruments[0].data.bars!,at=bars.at(-1)!.close_at,interval=obs.scope.interval;
+  const before=factsForAgent({...obs,as_of:at+2})["0.bars"] as typeof bars;
+  expect(before.at(-1)?.close_at).toBe(at-interval);
+  expect(volumeEvidence(bars,interval,at,at+2)).toBeUndefined();
+  const late=volumeEvidence(bars,interval,at,at+6)!;
+  expect(late.ratio).toBeCloseTo(1597.661/410.886,9);
+  expect(late.meanRatio).toBeCloseTo(1597.661/954.76475,9);
+  expect(volumeEvidence(bars.filter(b=>b.close_at!==at-interval),interval,at,at+6)).toBeUndefined();
+  expect(volumeEvidence(bars.slice(-20),interval,at,at+6)?.meanRatio).toBeUndefined();
+  expect(volumeEvidence([...bars,bars.at(-1)!],interval,at,at+6)).toBeUndefined();
+  expect(volumeEvidence(bars,180,at,at+6)).toBeUndefined();
+});

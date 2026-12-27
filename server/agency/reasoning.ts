@@ -1,3 +1,4 @@
+import { visibleBars } from "./bar-evidence.ts";
 import { CLI_ENGINES } from "../../shared/agent-cli-config.ts";
 import { z } from "zod";
 import { AnswerIssue } from "./correction.ts";
@@ -206,7 +207,8 @@ export function factsForAgent(o: Observation) {
   if(o.portfolio)refs.capital = { ...balance, accountCount:accounts.length, outstanding:pending?.length, pending, observed:o.as_of };
   for (const [index, item] of o.instruments.entries()) {
     const {product, data, recent_factors: _window, ...meta} = item;
-    const closed=data.bars?.length??0, split=Math.floor(closed*7/10);
+    const bars=visibleBars(data.bars??[],o.as_of);
+    const closed=bars.length, split=Math.floor(closed*7/10);
     // Each independent period needs a starting close. These are upper bounds before gaps and flat signals.
     const steps=Math.max(0,Math.min(split,closed-split)-1);
     // Directional studies spend h bars on the signal, one on entry and h on the outcome.
@@ -220,7 +222,7 @@ export function factsForAgent(o: Observation) {
       beforeGaps:true,derivativeRows:data.derivatives?.length??0}:undefined;
     refs["product"+index] = {product, ...meta, research};
     for (const key of o.scope.include) {
-      const rows = data[key] ?? [];
+      const rows = key==="bars"?bars:data[key]??[];
       if (rows.length) refs[index+"."+key] = rows;
     }
   }
@@ -440,7 +442,7 @@ ${JSON.stringify(reportExample)}
 Final judgment: kind=${reportKind}, action=${actionChoices}. Give thesis, claim and evidence. notify only on material change. Respect mode, tradeList, scope. Check positions, orders, protection and limits. Unknown is not zero. Proposals require expiresAt and targets:[{product,weight,stop,take_profit?,max_risk,exit}]. Observation may propose but never execute. Use full product IDs and signed equity fractions (0 exits). Give catalyst, net payoff, loss bound and exit. Trail or trim gains.
 Plan a concrete question or topic to unlock research. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?}]. Update by id. Investigate repeated uncertainty. Read history and methods. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
 Ongoing waits need next. scan has only kind and reason. Alternatives: bar, price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input or time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio, taker_buy_ratio, oi_change_pct, funding_pct. Operators gt|gte|lt|lte. Other intervals require same-cutoff evidence in seconds. Optional top-level monitors:[{topic,condition,id?}] or [{id,cancel:true}]. Check active monitors and cooldown. deadline is not a hit. reviewBars sets feedback.
-Address trigger.news separately with timing and impact. Adopt or reject signal trigger with window and counterevidence. Verify venue, source, gaps, units, UTC availability. taker_buy_ratio is 0..1. OI cannot identify intent. Read series by constants, columns and values. Deferred counts require read. Use later evidence separately. Stress is not realized cost.
+Address trigger.news separately with timing and impact. Adopt or reject signal trigger with window and counterevidence. Verify venue, source, gaps, units, UTC availability. Match close_at exactly. A prior bar cannot replace a missing close. taker_buy_ratio is 0..1. OI cannot identify intent. Read series by constants, columns and values. Deferred counts require read. Use later evidence separately. Stress is not realized cost.
 For memory use an exact memory.reportRefs key, adopt or reject with a reason. Omit background memories. Never cite a nested ID. Distinguish authors. Read reviewResult.readBeforeAssessment first if set. Review original decisions via assessments:[{ref,result:supported|refuted|inconclusive,reason,refs,lesson?}] with independent results. For inconclusive, give gap:missing_evidence|immature|untestable|other. For refutations explain the next test, revision or rejection. Cite the counterexample in topics.refs when it changes a topic. Separate the original interval from later events. Market moves are not fills. Own evidence may justify experience:{before,after,boundary,invalidIf,refs,supersedes?}. For explicit owner guidance only when privateCorrection, use ownerCorrection:{quote,lesson,replaces?}. Use finding for bounded lessons.
 For evidenced system faults use {"kind":"repair","problem":"...","impact":"...","scope":"...","interruption":"...","refs":[],"service":"...","check":{"source":"...","field":"..."}}. Exclude quota or missing inputs.`;
 

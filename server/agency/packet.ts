@@ -299,6 +299,17 @@ function monitorBrief(c:Condition) {
 
 // Routine scans keep hard constraints, positions, open orders, trigger proof and
 // the latest observation. Every deferred family has a working read path.
+export function triggerNews(news:DiscoveryEvent[]){
+  const sources:{index:number;id:string;url?:string;related?:string[]}[]=[];
+  const items=news.map(({ref,id,url,related,...fact},index)=>{
+    const defer=!!ref && news.length>=4;
+    if(defer)sources.push({index,id,url,related:related?.map(row=>row.url)});
+    return {...fact,ref:"trigger.news",sourceId:ref,...(defer?{}:{id,url}),
+      related:related?.map(({ref:sourceId,url:link,...row})=>({...row,sourceId,...(defer?{}:{url:link})}))};
+  });
+  return {items,sources};
+}
+
 function scanFacts(obs:Observation,w:Work,shown:Fields,available:string[]){
   const wanted=new Set(w.activeRead);
   const defer=(key:string,preview?:unknown)=>{
@@ -605,16 +616,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       note:"Same rule version, product and direction. Joint means combined assessment. Count only the first complete market window, not fills."};
     if(w.scanEvents?.length){
       // 批量新闻保留每条事实、来源、时点与关联标的。原始网址和事件散列按需展开。
-      const sources:{index:number;id:string;url?:string;related?:string[]}[]=[];
-      const news=w.scanEvents.filter(e=>e.kind==="news");
+      const {items,sources}=triggerNews(w.scanEvents.filter(e=>e.kind==="news"));
       const other=w.scanEvents.filter(e=>e.kind!=="news");
       if(other.length)shown.trigger=other;
-      if(news.length)shown["trigger.news"]=news.map((event,index)=>{
-        if(!event.ref || news.length<4)return event;
-        const {id,url,related,...fact}=event;
-        sources.push({index,id,url,related:related?.map(row=>row.url)});
-        return {...fact,related:related?.map(({url,...row})=>row)};
-      });
+      if(items.length)shown["trigger.news"]=items;
       if(sources.length){
         available.push("trigger.sources");
         if(w.activeRead?.includes("trigger.sources"))shown["trigger.sources"]=sources;

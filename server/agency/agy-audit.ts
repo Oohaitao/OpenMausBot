@@ -18,6 +18,7 @@ type Gain={
 };
 type VerifierReport={
   drills?:AgyEvidence["drills"];
+  drill_evidence?:{issues:number};
   verifier:string;independent_from_codex:boolean;read_only:boolean;
   mandate_head:{id_prefix:string;version:number;revision:number};
   accounting:{
@@ -96,7 +97,7 @@ export function reconcileVerifier(source:AuditSource,report:VerifierReport,from:
     evaluations:h.evaluations_total,supported:h.evaluations_by_status.supported,refuted:h.evaluations_by_status.refuted,
     inconclusive:h.evaluations_by_status.inconclusive,crossWork:h.knowledge_cross_work_cited_all,studies:h.studies_total,
     methodGain:report.method_gain_evaluation.verdict,verifiedPairs:pairedProofs(report),
-    independentComplete:!report.drills?.conflicts && !report.drills?.unmatched && head.version===source.version && [p.digest_mismatched,p.digest_missing,p.non_json_objects,
+    independentComplete:!report.drill_evidence?.issues && !report.drills?.conflicts && !report.drills?.unmatched && head.version===source.version && [p.digest_mismatched,p.digest_missing,p.non_json_objects,
       c.ambiguous_usage_links,c.incomplete_requests,c.invalid_usage_links,c.orphan_usage_in_window,c.unmatched_usage].every(n=>n===0),
   };
   return integrationAudit(source,from,until,evidence);

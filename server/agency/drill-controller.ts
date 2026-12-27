@@ -56,6 +56,11 @@ export function manualDrills(ledger:Ledger,host:Host,owner:()=>number|undefined)
     const cutoff=cmd.cutoff??obs.as_of;
     if(cutoff>obs.as_of || cmd.effect==="withhold_later" && cutoff===obs.as_of)
       throw new Error("演练截止时间超出原件边界");
+    if(cmd.includeNews && (cmd.effect==="hide_one_source" || !obs.scope.include.includes("news")))
+      throw new Error("演练新闻范围不一致");
+    if(cmd.volumeClose!==undefined && (obs.instruments.length!==1 || cmd.volumeClose>cutoff ||
+      cmd.volumeClose%obs.scope.interval!==0 || !obs.scope.include.includes("bars")))
+      throw new Error("指定收盘时点与原件不匹配");
     for(const d of m.drills??[]){
       const s=status(d);
       if(s.active || s.armed || busy.has(m.id))throw new Error("本委托已有演练");
@@ -68,7 +73,7 @@ export function manualDrills(ledger:Ledger,host:Host,owner:()=>number|undefined)
       prior.selectionHash!==selectionHash || prior.rootWork===cmd.rootWork || prior.cutoff>=cutoff))
       throw new Error("未找到适用的已完成演练组");
     const run:ManualDrill={origin:"manual_drill",runId,mandate:m.id,operator,revision:cmd.version,
-      rootWork:cmd.rootWork,group,cutoff,effect:cmd.effect,createdAt:now,expiresAt:now+duration,
+      rootWork:cmd.rootWork,group,cutoff,includeNews:cmd.includeNews,volumeClose:cmd.volumeClose,effect:cmd.effect,createdAt:now,expiresAt:now+duration,
       snapshot:proofHash(obs),questionHash:proofHash(cmd.question),identityVersion,agent,selectionHash,
       state:"prepared",effectUses:0,receipts:[]};
     (m.drills??=[]).push(run);

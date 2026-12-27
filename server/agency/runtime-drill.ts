@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { z } from "zod";
-import { observationMandate, type Bar, type Mandate, type Observation } from "../../shared/agency.ts";
+import { observationMandate, type Mandate, type Observation } from "../../shared/agency.ts";
 import { proofHash } from "./independence.ts";
 
 const revision = z.number().int().positive();
@@ -10,6 +10,7 @@ export const drillCommand = z.discriminatedUnion("action", [
     action: z.literal("prepare"), version:revision, rootWork:z.uuid(),
     question:z.string().trim().min(1).max(900),
     effect:z.enum(["observe","hide_fields","hide_one_source","withhold_later","deny_memory_read","fail_first_read"]),
+    volumeClose:z.number().int().positive().optional(), includeNews:z.literal(true).optional(),
     cutoff:z.number().int().positive().optional(), group:z.uuid().optional(),
   }).strict(),
   z.object({ action:z.literal("run"), ...run }).strict(),
@@ -67,18 +68,7 @@ export function checkDrillScope(m:Mandate,operator:number,version:number,rootWor
   return obs;
 }
 
-export function visibleBars(bars:readonly Bar[],cutoff:number) {
-  return bars.filter(b=>Number.isSafeInteger(b.close_at) && Number.isSafeInteger(b.available_at) &&
-    b.t<b.close_at && b.close_at<=b.available_at && b.available_at<=cutoff).map(b=>{
-    if(b.flow_available_at!=null && b.close_at<=b.flow_available_at && b.flow_available_at<=cutoff)return {...b};
-    const row={...b};
-    delete row.taker_buy_ratio;
-    delete row.taker_buy_volume;
-    delete row.taker_sell_volume;
-    delete row.flow_available_at;
-    return row;
-  });
-}
+export {visibleBars} from "./bar-evidence.ts";
 
 export const drillPermitHash=(mandate:string,body:unknown)=>proofHash([mandate,body]);
 
