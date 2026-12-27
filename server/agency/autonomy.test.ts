@@ -437,6 +437,24 @@ it("separates deadline expiry from a price hit and will not ignore an unknown ti
   expect(tool).not.toHaveBeenCalled();
 });
 
+it("links a topic review only to its own confirmed close without changing either permission",async()=>{
+  const m=active(),base={...m.work[0],state:"waiting" as const,original:"v",question:"q",topic:"t",topicVersion:2};
+  const next={kind:"bar" as const,reason:"Check the next close",product:"BTC"};
+  const review={...base,id:"timer",observationOnly:true,trigger:"review" as const,
+    wake:{kind:"time" as const,at:2700000,reason:"Review volume"}};
+  const bar={...base,id:"bar",wake:next,wakeScope:scope,wakeAfter:1800000} as Work;
+  m.views.push({id:"v",revision:3,next} as never);
+  m.work=[review,{...review,id:"other",original:"different"},{...review,id:"older",topicVersion:1},bar];
+  const hit={product:"BTC",version:"1",close_at:2700,available_at:2701,observed:45062.9,source:"BINANCE"};
+  const tool=async()=>[{changed:true,hit}];
+  await marketWakes({artifact:()=>"e",save:vi.fn()} as never,{tool} as never)(m,2702000);
+  expect(m.work.map(w=>w.state)).toEqual(["done","ready","ready","ready"]);
+  expect(review.observationOnly).toBe(true);
+  expect(bar.observationOnly).toBeUndefined();
+  expect(bar.alsoTriggered).toEqual([expect.objectContaining({work:"timer",reason:"Review volume",condition:review.wake})]);
+  expect(m.receipts).toContainEqual(expect.objectContaining({work:"timer",ref:"bar",status:"reused"}));
+});
+
 it("batches compatible triggers, preserves unrelated questions and never releases a repair dependency",async()=>{
   const m=active(),ledger={artifact:vi.fn(()=>"e"),save:vi.fn()};
   m.work=["A","A","B","C"].map((topic,i)=>({...m.work[0],id:String(i),topic,state:"waiting",wakeAfter:1800000,

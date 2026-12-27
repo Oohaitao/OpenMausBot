@@ -19,6 +19,22 @@ export function validMarketHit(w:Work,context:Observation["scope"],hit:MarketHit
     (width>900 || hit.close_at%width===0);
 }
 
+// A topic timer adds no authority. Only a separately triggered close from the
+// same decision can carry its review. A missing close must not stall the timer.
+function reviewAtClose(m:Mandate,review:Work,due:Work[]){
+  if(review.trigger!=="review" || review.wakeCause!=="time" || !review.observationOnly ||
+      !review.original || !review.topic || !review.question || !review.topicVersion ||
+      review.anchors?.length || review.snapshot || review.once || review.revisit || review.scenario)return;
+  const source=m.views.find(v=>v.id===review.original && v.revision===review.revision && !v.withdrawn && !v.scenario);
+  if(source?.next.kind!=="bar")return;
+  return due.find(bar=>bar.state==="ready" && bar.wakeCause==="market" && bar.wake?.kind==="bar" &&
+    bar.hit && !bar.probeGap && bar.hit.close_at*1000===review.wake?.at &&
+    bar.revision===review.revision && bar.tradeListRevision===review.tradeListRevision &&
+    bar.original===review.original && bar.topic===review.topic && bar.topicVersion===review.topicVersion &&
+    bar.question===review.question && !bar.snapshot && !bar.once && !bar.revisit && !bar.scenario &&
+    JSON.stringify(bar.wake)===JSON.stringify(source.next));
+}
+
 export function marketWakes(ledger:Ledger,host:Host){
   const retries=new Map<string,number>();
   return async (m:Mandate,now:number)=>{
@@ -92,6 +108,7 @@ export function marketWakes(ledger:Ledger,host:Host){
         if(hit.close_at+probes[i].context.interval<=now/1000 || problem)w.observationOnly=true;
         due.push(w);
       }
+      due.sort((a,b)=>Number(a.trigger==="review")-Number(b.trigger==="review"));
       for(const w of due){
         if(!available(m,w))continue;
         retries.delete(w.id);
@@ -114,7 +131,7 @@ export function marketWakes(ledger:Ledger,host:Host){
           if(ref && m.questions.some(q=>q.id===ref && !q.disposition))w.question=ref;
         }
         const hit=w.hit;
-        const same=hit && m.work.find(a=>a!==w && a.revision===w.revision && a.state==="ready" && !a.snapshot &&
+        const same=!hit ? reviewAtClose(m,w,due) : m.work.find(a=>a!==w && a.revision===w.revision && a.state==="ready" && !a.snapshot &&
           !a.dependency && !a.dependencies?.length && a.wake && a.hit?.product===hit.product &&
           a.hit.close_at===hit.close_at && a.hit.version===hit.version && a.hit.available_at===hit.available_at &&
           !!a.observationOnly===!!w.observationOnly && a.topic===w.topic && a.topicVersion===w.topicVersion &&
@@ -124,7 +141,7 @@ export function marketWakes(ledger:Ledger,host:Host){
         if(same){
           remember(same);
           same.alsoTriggered=[...same.alsoTriggered??[],{work:w.id,topic:w.topic,topicVersion:w.topicVersion,
-            question:w.question,reason:w.task,condition:w.wake,hit}];
+            question:w.question,reason:hit?w.task:w.wake!.reason,condition:w.wake,hit}];
           w.state="done";w.finished=now;
           receipt(m,same,{kind:"event",action:w.wake!.reason,status:"triggered",ref:w.id,result:hit?.evidence});
           receipt(m,w,{kind:"event",action:"合并同一问题和时点的唤醒",status:"reused",ref:same.id,result:hit?.evidence});

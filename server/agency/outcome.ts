@@ -235,7 +235,7 @@ export function reviewRevisions(m:Mandate,ledger:Ledger,observation:Observation)
     if(!bar || !observed(bar,observation.as_of,wakeScope.interval) || bar.available_at<hit.available_at)continue;
     const v=m.views.find(view=>view.work===w.id && !view.withdrawn);
     if(!v)continue;
-    const triggers=[w,...(w.alsoTriggered??[]).flatMap(t=>m.work.filter(a=>a.id===t.work))];
+    const triggers=[w,...(w.alsoTriggered??[]).flatMap(t=>m.work.filter(a=>a.id===t.work && a.hit))];
     const checks=triggers.map(a=>{
       const condition=a.wake!;
       let match:boolean|undefined;
