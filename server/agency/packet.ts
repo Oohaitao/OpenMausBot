@@ -676,7 +676,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       // 批量新闻保留每条事实、来源、时点与关联标的。原始网址和事件散列按需展开。
       const {items,sources}=triggerNews(w.scanEvents.filter(e=>e.kind==="news"));
       const other=w.scanEvents.filter(e=>e.kind!=="news");
-      if(other.length)shown.trigger=other;
+      if(other.length)shown.trigger=other.map(({id,ref,...event})=>({...event,ref:"trigger",sourceId:ref,eventId:id}));
       if(items.length)shown["trigger.news"]=items;
       if(sources.length){
         available.push("trigger.sources");
@@ -759,7 +759,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,
           simulation:simulation && {access:simulation,
-            goal:simulation==="trade"?"Decide whether and when to trade. Learn from paper results. Live proposals never place paper orders.":undefined,
+            goal:simulation==="trade"?"Decide whether and when to trade. Use nautilus_sim for paper orders. Leverage 5x-10x. Open or increase only with fresh mark and valid stop. Verify fills and protection.":undefined,
             reviews:reviewIndex.length?reviewIndex.slice(0,3):undefined,
             scope:"Read paper review refs for lessons, refutedBy for contrary evidence and receipt refs for originals. Distinguish market moves, backtests and actual paper fills. Record material use or rejection in uses. Check paper positions, fills, protection and outcomes. Use unique client_order_id. Reconcile uncertain orders before any further action. Never resend them."},
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
@@ -819,7 +819,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         boundary:"Continue the recorded work. Attribute prior evidence to its author. Recheck capability on this route."}:undefined,
       efficiency:obs?efficiencyAdvice(m,w):undefined};
     const style=p.style;
-    const guide=instructions+(obs?investmentGuide+(style?"\nStyle: "+styleGuide[style]:""):lifeGuide)+soulSystemPrompt(identity?.soul??"");
+    const access=context.capabilities?.simulation?.access;
+    const accounts=access==="trade"
+      ?"\nAccount scope for this work: liveMode, live observation and capital coverage describe real funds only. The separate zero-money nautilus_sim account is authorized to trade. Check its own state, prices, stops and risk. Decide from evidence whether to act. A wait is a strategy decision, not a live permission failure."
+      :access==="read"?"\nThe nautilus_sim account is read-only in this work.":"";
+    const guide=instructions+(obs?investmentGuide+(style?"\nStyle: "+styleGuide[style]:""):lifeGuide)+soulSystemPrompt(identity?.soul??"")+accounts;
     // A change in visibility, authority or frozen evidence starts a fresh conversation.
     // Never replay withdrawn material just to maintain a provider cache hit.
     const boundary=fingerprint([m.id,m.owner,w.id,w.revision,w.snapshot,w.wakeEvidence,obs?.id,agent.id,selection,identity?.version,

@@ -173,8 +173,12 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
     expect(prompt).not.toHaveProperty("mode");
     expect(prompt).toMatchObject({liveMode:{eligible:false},capabilities:{simulation:{access:"trade"}}});
     expect(inputs[2].messages[0].content).toContain("Paper authority is independent of liveMode");
+    expect(inputs[2].messages[0].content).toContain("nautilus_sim account is authorized to trade");
+    expect(prompt.liveMode).toMatchObject({scope:"real funds only"});
     await packet.ask(m,{...ongoing,once:true},obs);
     expect(packetSnapshot(inputs[3].messages)).toMatchObject({capabilities:{simulation:{access:"read"}}});
+    expect(inputs[3].messages[0].content).toContain("nautilus_sim account is read-only");
+    expect(inputs[3].messages[0].content).not.toContain("nautilus_sim account is authorized to trade");
     const state={kind:"nautilus_sim",request:{action:"state"}} as const;
     connected.handoff(m,w,[state,state],{});
     expect(w.dependencies).toHaveLength(1);
