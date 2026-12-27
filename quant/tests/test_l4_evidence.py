@@ -223,6 +223,30 @@ def _make_c05_bundle(
 
 
 class TestVerifyL4Evidence(unittest.TestCase):
+    def test_manual_receipts_are_separate_and_unknown_costs_are_not_zero(self):
+        t = vle._parse_iso_ms("2026-12-01T00:00:00Z")
+        record = dict(id="read", at=t - 500, endedAt=t + 1, kind="model",
+                      status="failed", usage=dict(input=12, output=4, cachedInput=5))
+        d = dict(origin="manual_drill", mandate="owned", rootWork="a", runId="x", revision=3)
+        row = dict(drill=dict(d, receipt="read"), turnId="read", input=12, output=4,
+                   cachedInput=5, outcome=dict(status="error"), usageStatus="complete",
+                   endedAt="2026-12-01T00:00:00Z", costUsd=0.25, costSource="estimated")
+        runs = [dict(d, receipts=[record])]
+        totals = vle.drill_spend("owned", runs, [row, dict(row)], t, t + 200)
+        self.assertEqual(totals["requests"], 1)
+        self.assertEqual(totals["duplicates"], 1)
+        self.assertEqual(totals["unknownCost"], 1)
+        self.assertEqual(totals["reportedMicros"], 0)
+        self.assertEqual(totals["estimatedMicros"], 250000)
+        self.assertEqual(totals["failed"], 1)
+        self.assertEqual(totals["conflicts"], 0)
+        self.assertEqual(vle.drill_spend("owned", runs, [row], t - 1000, t)["requests"], 0)
+        self.assertEqual(vle.drill_spend("owned", runs, [], t, t + 200)["unmatched"], 1)
+        for conflict in [dict(row, investment=dict(mandate="owned", receipt="read")),
+                         dict(row, drill=dict(row["drill"], rootWork="b")), dict(row, turnId="other")]:
+            bad = vle.drill_spend("owned", runs, [conflict], t, t + 200)
+            self.assertEqual((bad["conflicts"], bad["unattributedTokens"]), (1, 16))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.obj_dir = Path(self.tmp.name) / "objects"

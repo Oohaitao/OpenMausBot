@@ -1,0 +1,58 @@
+import { expect, it } from "vitest";
+import { auditSource } from "./audit-source.ts";
+import { drillCommand, drillLease, checkDrillScope, visibleBars, drillPermitHash } from "./runtime-drill.ts";
+
+const db=process.env.OMB_L4_AUDIT_DB;
+const source=()=>auditSource(db!);
+
+it("rejects arbitrary destinations and disallows arming a second effect in one run",()=>{
+  const allowed={action:"prepare",version:3,rootWork:crypto.randomUUID(),question:"Check the observation.",effect:"hide_fields"};
+  expect(drillCommand.safeParse(allowed).success).toBe(true);
+  for(const extra of [{effect:"execute"},{url:"https://example.org"},{operator:1},{maxUses:3},
+    {effect:["hide_fields","deny_memory_read"]},{question:""},{version:-1}]){
+    expect(drillCommand.safeParse({...allowed,...extra}).success).toBe(false);
+  }
+});
+
+it("binds a single consumption to the original scope and worker lifetime",()=>{
+  const lease=drillLease();
+  const scope={runId:crypto.randomUUID(),mandate:crypto.randomUUID(),rootWork:crypto.randomUUID(),
+    operator:1,revision:3,expiresAt:200};
+  lease.arm(scope);
+  for(const change of [{operator:2},{mandate:"another"},{rootWork:"another"},{revision:4},{expiresAt:210}])
+    expect(lease.consume({...scope,...change},101)).toBe(false);
+  expect(drillLease().consume(scope,101)).toBe(false);
+  expect(lease.consume(scope,101)).toBe(true);
+  expect(lease.consume(scope,102)).toBe(false);
+  expect(lease.current(scope,102)).toBe(true);
+  lease.release(scope.runId);
+  expect(lease.current(scope,103)).toBe(false);
+  const second={...scope,runId:crypto.randomUUID()};
+  lease.arm(second);
+  expect(lease.consume(second,200)).toBe(false);
+  expect(lease.current(second,201)).toBe(false);
+});
+
+it.runIf(db)("restricts drills to owned completed observations and enforces the real arrival boundary",()=>{
+  const s=source(),m=s.mandate;
+  const view=m.views.find(v=>v.snapshot?.startsWith("0c71309d9722"))!;
+  const observation=checkDrillScope(m,m.owner!,3,view.work,s.original);
+  expect(observation.as_of).toBe(Date.parse("2026-12-27T02:18:16Z")/1000);
+  for(const [operator,revision,root] of [[m.owner!+1,3,view.work],[m.owner!,4,view.work],
+    [m.owner!,3,m.work.find(w=>w.stage==="fields")!.id]] as const){
+    expect(()=>checkDrillScope(m,operator,revision,root,s.original)).toThrow();
+  }
+  const bars=observation.instruments[0].data.bars!,target=bars.at(-1)!;
+  expect(visibleBars(bars,target.close_at+2).at(-1)?.close_at).toBeLessThan(target.close_at);
+  expect(visibleBars(bars,target.close_at+6).at(-1)?.close_at).toBe(target.close_at);
+});
+
+it("binds local authorization to the exact command and rejects multiple effects",()=>{
+  const id=crypto.randomUUID(), rootWork=crypto.randomUUID();
+  const body={action:"prepare",rootWork,version:3,question:"Review.",effect:"observe"};
+  expect(drillCommand.safeParse({...body,cutoff:1}).success).toBe(false);
+  expect(drillCommand.safeParse({...body,effect:"withhold_later"}).success).toBe(false);
+  const hash=drillPermitHash(id,body);
+  expect(drillPermitHash(id,{...body,effect:"hide_fields"})).not.toBe(hash);
+  expect(drillPermitHash(crypto.randomUUID(),body)).not.toBe(hash);
+});

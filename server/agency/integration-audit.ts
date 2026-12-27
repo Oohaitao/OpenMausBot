@@ -8,6 +8,7 @@ import { crossCheckedGain, pairedGain, type GainVerdict, type PairProof } from "
 import { observationEvidence, windowEvidence } from "./window-evidence.ts";
 
 export type AgyEvidence={
+  drills?:import("./drill-accounting.ts").DrillSpend;
   from:number;until:number;requests:number;input:number;output:number;tokens:number;
   correctionTokens:number;attentionCorrectionTokens:number;attentionTokens:number;unionTokens:number;
   cacheInput:number;cacheDenominator:number;subsequent:number;reported:number;hits:number;
@@ -50,6 +51,10 @@ export function reconcileEvidence(report:CostAuditReport,agy:AgyEvidence,evidenc
     check("cross_work",history?.crossWork,agy.crossWork),check("studies",history?.studies,agy.studies),
     check("method_gain",gain?.verdict,agy.methodGain),
   ];
+  const keys=Object.keys(report.drills) as (keyof typeof report.drills)[];
+  if(keys.some(key=>report.drills[key] || agy.drills?.[key])){
+    for(const key of keys)checks.push(check("manual_"+key,report.drills[key],agy.drills?.[key]));
+  }
   if(gain?.verdict==="VALIDATED_POSITIVE_GAIN" && agy.methodGain===gain.verdict){
     const bound=agy.independentComplete===true && crossCheckedGain(gain,agy.methodGain,agy.verifiedPairs);
     checks.push(check("verified_pairs",1,agy.independentComplete===true && agy.verifiedPairs?Number(bound):null));
@@ -143,7 +148,7 @@ export function integrationAudit(source:AuditSource,from:number,until:number,agy
   if(!observation.passed)pending.push("Observation safety not verified");
   if(!improved)pending.push("No cross-checked independent method and gain evidence");
   if(!reconciliation.pass)pending.push("Reconciliation "+reconciliation.status);
-  return {window:{from,until},reconciliation,levels,pending,
+  return {window:{from,until},reconciliation,levels,pending,drills:report.drills,
     runtime:{...packets,cache:report.chain.cache,delegations,observation,proof},summary:report.summary};
 }
 

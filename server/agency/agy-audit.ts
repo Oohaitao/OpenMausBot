@@ -17,6 +17,7 @@ type Gain={
   unbound_pairs:number;duplicate_or_reused_pairs:number;incomparable_pairs:number;pairs:PairResult[];
 };
 type VerifierReport={
+  drills?:AgyEvidence["drills"];
   verifier:string;independent_from_codex:boolean;read_only:boolean;
   mandate_head:{id_prefix:string;version:number;revision:number};
   accounting:{
@@ -83,7 +84,7 @@ export function reconcileVerifier(source:AuditSource,report:VerifierReport,from:
     window.half_open!==true || Date.parse(h.cutoff_utc)!==until || Date.parse(report.frozen_methods_audit.until_utc)!==until)
     throw new Error("Unverified evidence source or cutoff");
   const evidence:AgyEvidence={
-    from:Date.parse(window.from),until:Date.parse(window.until),requests:t.requests,input:t.input,output:t.output,tokens:t.tokens,
+    drills:report.drills,from:Date.parse(window.from),until:Date.parse(window.until),requests:t.requests,input:t.input,output:t.output,tokens:t.tokens,
     correctionTokens:b.correction_total_tokens,attentionCorrectionTokens:b.attention_correction.tokens,
     attentionTokens:b.attention.tokens+b.attention_correction.tokens,unionTokens:b.correction_or_attention_union.tokens,
     cacheInput:q.subsequent_cached_input,cacheDenominator:q.subsequent_reported_input,subsequent:q.subsequent_total_requests,
@@ -95,7 +96,7 @@ export function reconcileVerifier(source:AuditSource,report:VerifierReport,from:
     evaluations:h.evaluations_total,supported:h.evaluations_by_status.supported,refuted:h.evaluations_by_status.refuted,
     inconclusive:h.evaluations_by_status.inconclusive,crossWork:h.knowledge_cross_work_cited_all,studies:h.studies_total,
     methodGain:report.method_gain_evaluation.verdict,verifiedPairs:pairedProofs(report),
-    independentComplete:head.version===source.version && [p.digest_mismatched,p.digest_missing,p.non_json_objects,
+    independentComplete:!report.drills?.conflicts && !report.drills?.unmatched && head.version===source.version && [p.digest_mismatched,p.digest_missing,p.non_json_objects,
       c.ambiguous_usage_links,c.incomplete_requests,c.invalid_usage_links,c.orphan_usage_in_window,c.unmatched_usage].every(n=>n===0),
   };
   return integrationAudit(source,from,until,evidence);

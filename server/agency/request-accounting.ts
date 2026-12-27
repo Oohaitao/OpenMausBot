@@ -1,6 +1,7 @@
 import type {Mandate,Receipt,Work} from "../../shared/agency.ts";
 
 export type UsageSample={
+  drill?:import("../../shared/agency.ts").DrillAttribution;
   promptBytes?:{sections?:Record<string,number>};
   at:number|string; startedAt?:string; endedAt?:string; turnId?:string; instanceId?:string; outcome?:{status?:string};
   actualModel?:string; model?:string; investment?:{receipt:string;work?:string;mandate?:string;trigger?:string;source?:string};
