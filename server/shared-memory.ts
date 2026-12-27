@@ -229,7 +229,10 @@ const layerPrefix = (layer: DurableMemoryLayer) => "openmausbot/memory/" + layer
 const documentSlug = (requestId: string, layer?: DurableMemoryLayer) => (layer ? layerPrefix(layer) : "openmausbot/memory/") + requestId;
 const layerOf = (slug: string | null) => DURABLE_MEMORY_LAYERS.find(layer => slug?.startsWith(layerPrefix(layer)));
 
+export const paperDomain = "sim-nautilus-account-1";
+
 function extractAccountId(entity: string): string | undefined {
+  if (entity === paperDomain) return entity;
   const m = /(?:^|[/-])account-(\d+)(?:\/|$)/i.exec(entity);
   return m?.[1];
 }

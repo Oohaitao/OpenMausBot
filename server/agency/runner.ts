@@ -1,4 +1,5 @@
 import {recordComparison} from "./quality-comparison.ts";
+import {paperWork} from "./records.ts";
 import {recordMethods} from "./method-proof.ts";
 import {checkReviewWindows} from "./feedback.ts";
 import {offerReview,recordFeedback} from "./work-review.ts";
@@ -217,7 +218,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       recordMethods(ledger,m,view);
       recordComparison(ledger,m,w,view,obs);
     }
-    const simulation=m.work.some(job=>job.parent===w.id && job.stage==="nautilus_sim" && job.artifact);
+    const simulation=paperWork(m,w.id);
     if(!simulation && host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
     if(!w.scenario && !w.revisit) {
       if(w.once) {

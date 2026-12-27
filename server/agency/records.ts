@@ -54,11 +54,57 @@ export function availableMethod(m:Mandate,w:Work,seen=new Set<string>()):boolean
     !m.knowledge.some(k=>k.view===report.id && (k.reviewRequired || k.withdrawn));
 }
 
+export function paperWork(m:Mandate,work:string){
+  return m.work.some(j=>j.parent===work && j.stage==="nautilus_sim" && j.artifact ||
+    j.id===work && j.expanded?.some(ref=>ref.startsWith("paper/"))) ||
+    m.views.some(v=>v.work===work && v.uses.some(u=>u.ref.startsWith("paper/")));
+}
+
+export function paperReviews(m:Mandate,w:Work,obs:Observation){
+  const {profile,version}=current(m);
+  if(!profile.memory || !profile.market || profile.market.pool!==obs.scope.pool || version!==w.revision ||
+    ((w.replyTo??profile.delivery)?.chat??1)<=0 ||
+    m.domain!=="investment" || m.status!=="active" || w.revisit || w.scenario || w.once)return [];
+  const cutoff=obs.as_of*1000+999;
+  const parents=new Map<string,Work>();
+  const receipts=new Map<string,Work[]>();
+  for(const job of m.work){
+    if(job.revision!==version || job.state!=="done" || job.id===w.id || job.once || job.scenario || job.revisit ||
+      (job.finished??job.at)>cutoff || !job.artifact)continue;
+    if(!job.parent && !job.stage && job.context?.pool===obs.scope.pool &&
+      ((job.replyTo??profile.delivery)?.chat??1)>0)parents.set(job.id,job);
+    if(job.parent && job.stage==="nautilus_sim"){
+      const group=receipts.get(job.parent)??[];
+      group.push(job);
+      receipts.set(job.parent,group);
+    }
+  }
+  const questions=new Map(m.questions.map(q=>[q.id,q.view]));
+  const originals=new Set(m.views.filter(v=>v.at<=cutoff && !v.withdrawn && !v.scenario &&
+    !v.corrections?.some(c=>c.effect!=="same")).map(v=>v.id));
+  const reports=m.views.filter(v=>v.revision===version && v.at<=cutoff && parents.has(v.work) &&
+    !v.withdrawn && !v.scenario && v.action!=="unresolved" && !v.corrections?.some(c=>c.effect!=="same") &&
+    !m.knowledge.some(k=>k.view===v.id && (k.withdrawn || k.reviewRequired)));
+  const visible=new Set<string>();
+  return reports.flatMap(v=>{
+    const jobs=receipts.get(v.work);
+    if(!jobs?.length || v.uses.some(u=>u.ref.startsWith("paper/") && u.use!=="reject" && !visible.has(u.ref)))return [];
+    const lessons=v.assessments?.filter(a=>a.lesson && a.refs.length && originals.has(questions.get(a.ref)??a.ref));
+    const actions=jobs.map(j=>(j.inputs?.request as {action?:string}|undefined)?.action??"unknown");
+    if(!lessons?.length && !v.finding && !actions.some(action=>["order","cancel","backtest"].includes(action)))return [];
+    const ref="paper/"+v.id;
+    visible.add(ref);
+    for(const job of jobs)visible.add(ref+"/"+job.id);
+    return [{ref,report:v,jobs,actions,lessons}];
+  }).reverse();
+}
+
 // Heuristic discovery only. Similar input fields never authorize reusing a calculation.
 export function methodCandidates(m:Mandate,currentWork:string,until=Infinity) {
   const active=m.work.find(w=>w.id===currentWork);
   const profile=current(m).profile;
-  const before=Math.min(active?.at??Infinity,until);
+  // A monitor can be registered well before the evidence that wakes it.
+  const before=active?.wake && Number.isFinite(until)?until:Math.min(active?.at??Infinity,until);
   const eligible=new Map(m.work.filter(w=>!w.stage && !w.revisit && !w.scenario && !w.once && w.state==="done" &&
     (w.finished??w.at)<before && w.id!==currentWork && m.revisions.some(r=>r.version===w.revision &&
       r.profile.agent===profile.agent && r.profile.market?.pool===profile.market?.pool)).map(w=>[w.id,w]));

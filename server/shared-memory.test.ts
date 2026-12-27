@@ -130,6 +130,10 @@ describe("GBrain internal direct memory client contract", () => {
     }));
     expect(await memory.factReceipt(requestId, "research")).toMatchObject({ id: "42" });
     await expect(memory.factReceipt(requestId, "other")).rejects.toThrow("gbrain_entity_unconfirmed");
+    const entity="sim-nautilus-account-1";
+    await expect(memory.factReceipt(requestId,entity)).rejects.toThrow("gbrain_entity_unconfirmed");
+    expect(calls.at(-1)?.body.scope).toEqual({entity,account_id:entity,subject_id:entity,
+      domain:"account_private",visibility:"private",source_id:"default"});
     expect(calls.every(c => c.path === "/internal/v1/memories/writes/check")).toBe(true);
   });
 

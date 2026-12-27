@@ -11,6 +11,7 @@ import type { KnowledgeBase } from "./knowledge.ts";
 import type { Job } from "./reasoning.ts";
 import { requestNautilusSim, simRequestSchema, simTrade, sameOrder, type SimulationRequest } from "../routes/nautilus-sim-tool.ts";
 import { availableMethod } from "./records.ts";
+import { paperDomain } from "../shared-memory.ts";
 import { fieldBatches, fieldKey, projectFields, type FieldJob } from "./field-batch.ts";
 
 export const ready=(m:Mandate,w:Work)=>canRun(m,w) && w.state==="running" && current(m).version===w.revision;
@@ -172,18 +173,21 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
         const order=response.body.orders.find(o=>o && sameOrder(o,intent,agent));
         if(!order)continue;
         receipt(m,pending,{kind:"tool",action:"nautilus_sim",status:"reconciled",ref:row.id,
-          result:ledger.artifact({domain:"sim-nautilus-account-1",reconciled:true,order})});
+          result:ledger.artifact({domain:paperDomain,reconciled:true,order})});
         pending.state="done";
         pending.finished=Date.now();
         delete pending.problem;
       }
     }
+    const observedAt=new Date().toISOString();
+    const reviewWrite=request.action==="fills" && response.status===200 && access() && current(m).profile.memory
+      ?await memory?.paperReceipt(response.body.trades):undefined;
     const uncertain=response.uncertain || reconcile && response.status!==200;
     const state=uncertain?"unknown":response.status>=400?"blocked":"done";
     row.status=uncertain?"unknown":state==="done"?"returned":"rejected";
     row.elapsedMs=Date.now()-row.at;
-    row.result=ledger.artifact({domain:"sim-nautilus-account-1",action:request.action,status:response.status,
-      observedAt:new Date().toISOString(),uncertain:!!uncertain,reply:response.body});
+    row.result=ledger.artifact({domain:paperDomain,action:request.action,status:response.status,
+      observedAt,uncertain:!!uncertain,reviewWrite,reply:response.body});
     if(ready(m,w)){
       w.artifact=row.result;
       w.state=state;

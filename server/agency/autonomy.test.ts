@@ -289,6 +289,15 @@ it("resolves only shown evidence and visible topic progress without granting acc
   normalizePlan(m,w,cited,{original:{}},m.topics,{cited:{id:"original"}});
   expect(cited.uses[0].ref).toBe("original");
   expect(cited.topics[0].refs).toEqual(["original"]);
+  const review=progress("waiting");
+  const prior={id:"prior-view",claim:"Momentum faded"} as Mandate["views"][number];
+  const q={id:"outcome:"+prior.id,view:prior.id};
+  const book={...m,views:[prior],questions:[{...q,at:1,event:q.id,text:"Review"}]};
+  review.assessments=[{ref:prior.id,refs:["trigger"],result:"supported",reason:"Closed below the level"}];
+  normalizePlan(book,w,review,{[q.id]:q});
+  expect(review.assessments[0].ref).toBe(prior.id);
+  normalizePlan(book,w,review,{[q.id]:{...q,claim:prior.claim}});
+  expect(review.assessments[0].ref).toBe(q.id);
   const plan=progress("waiting");
   normalizePlan(m,w,plan,{trigger:{}},m.topics);
   expect(plan).toMatchObject({changes:[],uses:[{ref:"trigger"}],topics:[{id:"t",status:"waiting",refs:["trigger"]}]});

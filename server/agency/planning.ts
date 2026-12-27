@@ -44,6 +44,11 @@ export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unk
   const ref=(key:string)=>{
     if(Object.hasOwn(shown,key))return key;
     if(key.startsWith("shown.") && Object.hasOwn(shown,key.slice(6)))return key.slice(6);
+    const outcome="outcome:"+key;
+    const evidence=shown[outcome] as {id?:string;view?:string;claim?:string}|undefined;
+    if(evidence?.id===outcome && evidence.view===key && evidence.claim &&
+      m.questions.some(q=>q.id===outcome && q.view===key) &&
+      m.views.some(v=>v.id===key && !v.withdrawn && !v.scenario && v.claim===evidence.claim))return outcome;
     // 只能沿本次请求实际发送的判断解析，不能用恢复时的最新判断替代。
     const original=(key==="prior" || key==="cited") && headers?.[key]?.id;
     return original && Object.hasOwn(shown,original)?original:key;

@@ -1,10 +1,11 @@
 import {supportedKnowledge,invalidateDependents} from "./knowledge-links.ts";
+import { paperWork } from "./records.ts";
 import { methodPair } from "./method-proof.ts";
 import {accountEvidence,confirmAccount} from "./account-memory.ts";
 import {isEnglishMemory} from "../memory-language.ts";
 import { createHash } from "node:crypto";
 import type { Knowledge, Mandate, MemoryEvidence, Observation, Report, Work } from "../../shared/agency.ts";
-import {memoryFailure, type createSharedMemory} from "../shared-memory.ts";
+import {memoryFailure, paperDomain, type createSharedMemory} from "../shared-memory.ts";
 import { memoryEpoch, memoryStartMs } from "../memory-epoch.ts";
 import { current, id, receipt, type Ledger } from "./ledger.ts";
 import {recallService} from "./recall.ts";
@@ -20,6 +21,22 @@ export function capitalGap(v:Report) {
 }
 
 type Memory = ReturnType<typeof createSharedMemory>;
+export async function paperReceipt(client:Memory,trades:unknown) {
+  if(!client.configured || !Array.isArray(trades))return;
+  const trade=trades.find(t=>t?.gbrain_sync_status==="synced" && typeof t.trade_id==="string" && t.gbrain_fact_id);
+  if(!trade)return;
+  // The simulator uses UUIDv5(NAMESPACE_URL, "nautilus-sim:trade:" + trade_id) for its GBrain write.
+  const bytes=createHash("sha1").update(Buffer.from("6ba7b8119dad11d180b400c04fd430c8","hex"))
+    .update("nautilus-sim:trade:"+trade.trade_id).digest();
+  bytes[6]=(bytes[6]&15)|80;
+  bytes[8]=(bytes[8]&63)|128;
+  const hex=bytes.subarray(0,16).toString("hex");
+  const request=[hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
+  const receipt=await client.factReceipt(request,paperDomain).catch(()=>undefined);
+  return {trade:trade.trade_id,fact:String(trade.gbrain_fact_id),
+    status:receipt?.id===String(trade.gbrain_fact_id)?"write_confirmed":"unconfirmed"};
+}
+
 export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
   const state = () => !client.configured ? "unavailable" : client.writable ? "ready" : "read_only";
   // Only an account-scoped identifier or the personal subject leaves the ledger.
@@ -79,7 +96,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
   }
 
   async function publish(m: Mandate, v: Report, text: string, replacing?: Knowledge, proof?:MemoryEvidence) {
-    if(m.work.some(job=>job.parent===v.work && job.stage==="nautilus_sim" && job.artifact))
+    if(paperWork(m,v.work))
       throw new Error("模拟结果只保存在模拟域");
     if(!isEnglishMemory(text))throw new Error("请将新增记忆正文整理成英文，原始证据保持原文");
     const evidence=proof??(m.domain==="investment" && host?{domain:"account" as const,layer:"MEDIUM_TERM" as const,
@@ -287,6 +304,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     return {ok,summary:ok?"GBrain 当前资金池只读召回正常":"GBrain 召回降级",
       reading:{source:result.source,count:result.items.length,degraded:!!result.degraded}};
   }
-  return { ...recall, publish, withdraw, state, checkMemory, learn, learnSignal, learnExecution, finding };
+  return { ...recall, publish, withdraw, state, checkMemory, learn, learnSignal, learnExecution, finding,
+    paperReceipt:(trades:unknown)=>paperReceipt(client,trades) };
 }
 export type KnowledgeBase = ReturnType<typeof knowledgeBase>;

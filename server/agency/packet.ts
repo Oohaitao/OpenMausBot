@@ -7,7 +7,7 @@ import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
 import {settledPrices} from "./review-evidence.ts";
 import { appliedFeedback, authoredDecision, priorCounterexample, workAttention } from "./continuity.ts";
-import { availableMethod, methodCandidates,researchTrail,workAuthor } from "./records.ts";
+import { availableMethod, methodCandidates,paperReviews,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { evidenceAccess, memoryDirectory, sameCutoff, wakeWindow, type Access } from "./evidence-access.ts";
 import { efficiencyAdvice, recordUsage, routineWork, triggerOf } from "./efficiency.ts";
@@ -17,7 +17,7 @@ import { current, receipt, type Ledger } from "./ledger.ts";
 import { InferenceBreakerError, isRetryableInferenceError, type InferenceBreaker } from "./inference-breaker.ts";
 import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
 import { question } from "./recall.ts";
-import { englishCue } from "../shared-memory.ts";
+import { englishCue, paperDomain } from "../shared-memory.ts";
 import { toolJob, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
 
 import type {ReachBot} from "../../shared/department-reach.ts";
@@ -583,7 +583,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       if(!available.includes(q.id))available.push(q.id);
       if(w.activeRead?.includes(q.id))shown[q.id]={...q,text:m.questions.find(row=>row.id===q.id)?.text??q.text};
     }
-    for(const q of context.pending)if(q.view && (q.id===context.reviewQuestion || w.activeRead?.includes(q.id))){
+    for(const q of context.pending)if(q.view && (q.id===context.reviewQuestion || w.expanded?.includes(q.id) || w.activeRead?.includes(q.id))){
       const v=m.views.find(item=>item.id===q.view && !item.withdrawn);
       if(!v)continue;
       const review=q.id===context.reviewQuestion;
@@ -686,6 +686,26 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(routine && obs)scanFacts(obs,w,shown,available);
     const directoryMemory=memoryDirectory(w,ref=>memory.visibleRef(m,ref,w));
     const simulation=obs?jobs.simulationAccess(m,w):undefined;
+    const reviews=simulation && obs?paperReviews(m,w,obs):[];
+    const reviewIndex=reviews.map(({ref,report,actions,lessons})=>({ref,at:report.at,actions:[...new Set(actions)],
+      cue:englishCue(lessons?.[0]?.lesson??report.finding??report.thesis,96)}));
+    directoryPages("paper",reviewIndex);
+    for(const [i,{ref,report,jobs:originals,lessons}] of reviews.entries()){
+      const page=Math.floor(i/12);
+      const key=page?"directory.paper."+(page+1):"directory.paper";
+      if(i>=3 && !w.expanded?.includes(key) && !w.expanded?.includes(ref))continue;
+      available.push(ref);
+      if(!w.expanded?.includes(ref))continue;
+      const evidence=originals.map(job=>({ref:ref+"/"+job.id,action:(job.inputs?.request as Fields)?.action,at:job.finished}));
+      shown[ref]={domain:paperDomain,historical:true,at:report.at,decision:report.id,thesis:report.thesis,
+        invalidation:report.invalidation,finding:report.finding,assessments:lessons,receipts:evidence};
+      for(const [index,entry] of evidence.entries()){
+        available.push(entry.ref);
+        if(!w.expanded.includes(entry.ref))continue;
+        const original=ledger.read<Fields>(originals[index].artifact!);
+        if(original.domain===paperDomain)shown[entry.ref]={historical:true,...original};
+      }
+    }
     const canReadMemory=p.memory && memory.state()!=="unavailable";
     const access=obs?evidenceAccess(w,obs,canReadMemory?directoryMemory.refs:[],sources,lateSources):undefined;
     // Keep tool schemas byte-identical across turns within the same work so provider prompt caching stays warm.
@@ -713,7 +733,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,
           simulation:simulation && {access:simulation,
             goal:simulation==="trade"?"Decide whether and when to trade. Learn from paper results. Live proposals never place paper orders.":undefined,
-            scope:"Check paper positions, fills, protection and outcomes. Use unique client_order_id. Reconcile uncertain orders before any further action. Never resend them."},
+            reviews:reviewIndex.length?reviewIndex.slice(0,3):undefined,
+            scope:"Read paper review refs for lessons and receipt refs for originals. Distinguish market moves, backtests and actual paper fills. Record material use or rejection in uses. Check paper positions, fills, protection and outcomes. Use unique client_order_id. Reconcile uncertain orders before any further action. Never resend them."},
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
       history:trail?.length?trail.filter(entry=>available.includes(entry.ref)).slice(0,6):undefined,
       methods:methods.length?methods.slice(0,5):undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
@@ -886,6 +907,15 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       if(!availableMethod(m,job)){
         invisible.add(job.id);
         delete shown[job.id];
+      }
+    }
+    if(packet.available.some(key=>key.startsWith("paper/"))){
+      const obs=w.snapshot && ledger.read<Observation>(w.snapshot);
+      const valid=new Set(obs && jobs.simulationAccess(m,w)?paperReviews(m,w,obs).flatMap(({ref,jobs})=>
+        [ref,...jobs.map(job=>ref+"/"+job.id)]):[]);
+      for(const key of packet.available)if(key.startsWith("paper/") && !valid.has(key)){
+        invisible.add(key);
+        delete shown[key];
       }
     }
     const available=packet.available.filter(key=>!invisible.has(key));
