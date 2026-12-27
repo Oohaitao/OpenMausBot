@@ -316,11 +316,14 @@ def assess(snapshot, request):
         loss = abs(price-stop)*unit*abs(size) if stop else None
         if size and not stop:
             blockers.append("POSITION_PROTECTION_UNVERIFIED")
-        if size and target.stop and ((price-stop)*size <= 0 or abs(price-stop)/price < D(str(limits.stop_min))):
+        entry_deviation = D(str(limits.entry_deviation))
+        worst = price * (1 + entry_deviation) if size > 0 else price * (1 - entry_deviation)
+        nearest = price * (1 - entry_deviation) if size > 0 else price * (1 + entry_deviation)
+        if size and target.stop and ((nearest-stop)*size <= 0 or abs(nearest-stop)/nearest < D(str(limits.stop_min))):
             blockers.append("STOP_DIRECTION_OR_DISTANCE_INVALID")
         if size and getattr(target, "take_profit", None) is not None:
             take = D(str(target.take_profit))
-            if (take-price)*size <= 0 or abs(take-price)/price < D(str(limits.take_profit_min)):
+            if (take-worst)*size <= 0 or abs(take-worst)/worst < D(str(limits.take_profit_min)):
                 blockers.append("TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID")
         if loss is not None and loss > min(equity * D(str(target.max_risk if target.max_risk is not None else 1)),
                       proposed_margin * D(str(limits.stop_risk))):
