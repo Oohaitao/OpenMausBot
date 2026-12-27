@@ -533,13 +533,28 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         originalSubjects:prior.subjects,reviewSubjects:view.subjects};
     }
     const trail=obs && researchTrail(m,w,obs);
-    for(const entry of trail??[]){
-      const row=m.work.find(a=>a.id===entry.source)!;
-      const old=row.snapshot?ledger.read<Observation>(row.snapshot):undefined;
-      if(!old || !obs || old.scope.pool!==obs.scope.pool || old.as_of>obs.as_of)continue;
-      available.push(entry.ref);
-      if(w.activeRead?.includes(entry.ref))shown[entry.ref]={...entry,as_of:old.as_of,interval:old.scope.interval,
-        inputs:row.inputs,sample:digestResult(ledger.read<Fields>(row.artifact!)),historical:true};
+    const history=[];
+    if(obs && trail?.length){
+      const sources=new Map(m.work.map(job=>[job.id,job]));
+      for(let i=0;i<trail.length;i+=12){
+        const key=i?"directory.history."+(i/12+1):"directory.history";
+        available.push(key);
+        const open=w.activeRead?.includes(key);
+        const page=[];
+        for(const entry of trail.slice(i,i+12)){
+          if(history.length>=6 && !open && !w.expanded?.includes(key) &&
+            !w.expanded?.includes(entry.ref) && !w.activeRead?.includes(entry.ref))continue;
+          const row=sources.get(entry.source);
+          const old=row?.snapshot?ledger.read<Observation>(row.snapshot):undefined;
+          if(!row || !old || old.scope.pool!==obs.scope.pool || old.as_of>obs.as_of)continue;
+          available.push(entry.ref);
+          page.push(entry);
+          if(history.length<6)history.push(entry);
+          if(w.activeRead?.includes(entry.ref))shown[entry.ref]={...entry,as_of:old.as_of,interval:old.scope.interval,
+            inputs:row.inputs,sample:digestResult(ledger.read<Fields>(row.artifact!)),historical:true};
+        }
+        if(open)shown[key]=page;
+      }
     }
     const methods=obs && p.memory && !w.revisit && !w.scenario?methodCandidates(m,w.id,obs.as_of*1000+999).map(r=>({...r,
       question:englishCue(r.question),hint:"Read ref before using fromMethod."})):[];
@@ -641,7 +656,6 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       for(let i=0;i<items.length;i+=12)directory(name+(i?"."+String(i/12+1):""),items.slice(i,i+12));
     }
     directoryPages("methods",methods);
-    if(trail?.length)directoryPages("history",trail.filter(t=>available.includes(t.ref)));
     if(independent)directory("components",componentServices);
     const collaborators=independent?collaboratorsFor(host,p.agent,hooks):[];
     const cli=independent?host.cli?.(p.agent)??[]:[];
@@ -736,7 +750,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
             reviews:reviewIndex.length?reviewIndex.slice(0,3):undefined,
             scope:"Read paper review refs for lessons and receipt refs for originals. Distinguish market moves, backtests and actual paper fills. Record material use or rejection in uses. Check paper positions, fills, protection and outcomes. Use unique client_order_id. Reconcile uncertain orders before any further action. Never resend them."},
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
-      history:trail?.length?trail.filter(entry=>available.includes(entry.ref)).slice(0,6):undefined,
+      history:history.length?history:undefined,
       methods:methods.length?methods.slice(0,5):undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
       reportRefs:[...Object.keys(memories),...earlier.map(i=>i.ref)],

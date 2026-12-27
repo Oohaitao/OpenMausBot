@@ -8,7 +8,7 @@ import {newLedger} from "./ledger.ts";
 import type {Host} from "./host.ts";
 import {knowledgeBase} from "./knowledge.ts";
 import {collaboratorsFor,compactFields,conversation,departmentMember,packets,packetSnapshot} from "./packet.ts";
-import {fingerprint,researchJobs} from "./research-jobs.ts";
+import {fingerprint,interruptReads,researchJobs} from "./research-jobs.ts";
 import {quietScan} from "./runner.ts";
 import {AnswerIssue,conflictingExample,diagnose} from "./correction.ts";
 import {checkAccess,readDirectory} from "./evidence-access.ts";
@@ -29,6 +29,15 @@ it("keeps the full standing guidance under 4.5 KB and all tool schemas English",
     expect(tool.parameters).not.toHaveProperty("properties.kind");
   }
   expect(jobSchema.safeParse({kind:"program",question:"Compute",code:"pass",saveAs:{name:"one",version:"1",applies:"all"}}).success).toBe(false);
+});
+
+it("combines adjacent read requests only and still checks the visible directory",()=>{
+  const read=(ref:string)=>JSON.stringify({kind:"read",refs:[ref],reason:"Check the original."});
+  const result=modelAction({text:read("a")+read("b")+read("a")},"investment");
+  expect(result).toEqual({kind:"read",refs:["a","b"],reason:"Check the original."});
+  if(result.kind==="read")expect(()=>readDirectory(result.refs,["a"])).toThrow(AnswerIssue);
+  expect(()=>modelAction({text:read("a")+'{"kind":"report","action":"wait"}'},"investment")).toThrow(AnswerIssue);
+  expect(()=>modelAction({text:read("a")+'{"kind":"nautilus_sim","action":"cancel"}'},"investment")).toThrow(AnswerIssue);
 });
 
 it("preserves the exact prefix and ordered tool IDs through restart, and resets on a boundary change",()=>{
@@ -140,6 +149,18 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
     expect(inputs[1].messages.slice(0,2)).toEqual(inputs[0].messages);
     host.simulation=()=>"trade";
     const connected=researchJobs(ledger,host,kb);
+    const dangling={id:"read",work:w.id,at,kind:"tool" as const,action:"snapshot",status:"requested",input:ledger.artifact(scope)};
+    const order={...dangling,id:"sim",action:"nautilus_sim"};
+    m.receipts.push(dangling,order);
+    interruptReads(m,w);
+    interruptReads(m,w);
+    expect(m.receipts.filter(r=>r.ref==="read")).toHaveLength(1);
+    expect(dangling.status).toBe("interrupted");
+    expect(dangling).not.toHaveProperty("elapsedMs");
+    expect(order.status).toBe("requested");
+    host.tool=vi.fn(async()=>obs) as Host["tool"];
+    await connected.tool(m,w,"snapshot",scope);
+    expect(m.receipts.at(-1)).toMatchObject({ref:"read",status:"returned"});
     expect(connected.simulationAccess(m,w)).toBe("trade");
     expect(connected.simulationAccess(m,{...w,once:true})).toBe("read");
     expect(connected.simulationAccess(m,{...w,revisit:true})).toBeUndefined();

@@ -18,7 +18,7 @@ import { prepareMonitors, preparePlan, stopBranch } from "./planning.ts";
 import { recordUsage, routineWork, triggerOf } from "./efficiency.ts";
 import { collaboratorsFor,departmentMember,packets,type DepartmentHooks } from "./packet.ts";
 import { createInferenceBreaker, InferenceBreakerError, type InferenceBreaker } from "./inference-breaker.ts";
-import { fingerprint, ready, researchJobs, shortError } from "./research-jobs.ts";
+import { fingerprint, interruptReads, ready, researchJobs, shortError } from "./research-jobs.ts";
 import { AnswerIssue, checkRefs, conflictingExample, diagnose, queueCorrection, type FailureStage } from "./correction.ts";
 import { checkReportReferences } from "./references.ts";
 import { readDirectory, sameCutoff } from "./evidence-access.ts";
@@ -604,6 +604,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     timer=setInterval(sweep,10_000);timer.unref();
     for(const m of ledger.all()) {
       for(const w of m.work.filter(w=>w.state==="running" && w.stage!=="repair" && !active.has(m.id))) {
+        interruptReads(m,w);
         const pending=m.receipts.findLast(r=>r.work===w.id && r.kind==="model" && r.trigger!=="intake");
         // Native tasks have persistent send ids. Recover them by id. A paid
         // request with an unknown outcome must never be silently submitted twice.

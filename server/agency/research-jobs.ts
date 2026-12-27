@@ -19,6 +19,17 @@ export const fingerprint=(v:unknown)=>createHash("sha256").update(JSON.stringify
 export const shortError=(e:unknown)=>e instanceof AnswerIssue?"判断未通过校验 · "+e.code+" · "+e.field:e instanceof Error && !(e instanceof SyntaxError) && /[一-龥]|^professional_/.test(e.message)
   ?e.message.slice(0,240):"未能核对这次结果，请查看原件";
 
+const resumableReads=new Set(["snapshot","market","fields","evidence","discover","intelligence","study","risk"]);
+
+export function interruptReads(m:Mandate,w:Work){
+  for(const prior of m.receipts){
+    if(prior.work!==w.id || prior.kind!=="tool" || prior.status!=="requested" || prior.result ||
+      !prior.input || !resumableReads.has(prior.action))continue;
+    prior.status="interrupted";
+    receipt(m,w,{kind:"event",action:prior.action,status:"interrupted",ref:prior.id,input:prior.input});
+  }
+}
+
 export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
   function funds(m:Mandate,w:Work) {
     const minimum=householdReserve(m,ledger.all(),Date.now());
@@ -34,7 +45,10 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       receipt(m,w,{kind:"tool",action:name,status:"reused",input,result:completed.result});
       return ledger.read<T>(completed.result);
     }
-    const row=receipt(m,w,{kind:"tool",action:name,status:"requested",input});
+    const prior=resumableReads.has(name)?m.receipts.findLast(r=>
+      r.work===w.id && r.kind==="tool" && r.action===name && r.input===input):undefined;
+    const row=receipt(m,w,{kind:"tool",action:name,status:"requested",input,
+      ref:prior?.status==="interrupted"?prior.id:undefined});
     ledger.save(m);
     try {
       const result=await host.tool<T>(m.owner,name,snapshot?{...args,snapshot:ledger.read(snapshot)}:args);

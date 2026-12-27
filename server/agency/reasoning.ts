@@ -102,9 +102,10 @@ const nautilus=z.strictObject({kind:z.literal("nautilus_sim"),request:simRequest
 const methods=[evidence,discover,fields,study,delegate,cli,skill,measure,program,intelligence,memorySearch,memoryRead,nautilus,remember] as const;
 export const jobSchema=z.discriminatedUnion("kind",methods);
 export type Job = z.infer<typeof jobSchema>;
+const readAction=z.object({kind:z.literal("read"),refs:z.array(code).min(1),reason:code});
 const actions=z.discriminatedUnion("kind",[
   judgment,...methods,repairAction,
-  z.object({kind:z.literal("read"),refs:z.array(code).min(1),reason:code}),
+  readAction,
   z.object({kind:z.literal("parallel"),jobs:z.array(jobSchema).min(1)}),
   z.object({kind:z.literal("plan"),changes:z.array(change).default([]),topics:z.array(topic).default([]),
     questions:z.array(code).default([]),reason:code}),
@@ -122,7 +123,15 @@ function schemaIssue(error:z.ZodError, tool=false) {
 }
 
 export function parseAction(answer:string, domain?:Mandate["domain"]):Action {
-  const parsed=JSON.parse(answer.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));
+  const body=answer.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"");
+  const parts=domain==="investment"?body.split(/(?<=\})\s*(?=\{\s*")/):[body];
+  if(parts.length>1){
+    const reads=parts.map(part=>readAction.strict().safeParse(JSON.parse(part)));
+    if(!reads.every(read=>read.success))throw new SyntaxError("Expected one action");
+    return {kind:"read",refs:[...new Set(reads.flatMap(read=>read.data.refs))],
+      reason:[...new Set(reads.map(read=>read.data.reason))].join(" ")};
+  }
+  const parsed=JSON.parse(body);
   if(domain==="investment" && parsed && typeof parsed==="object"){
     if(parsed.kind==="nautilus_sim" && !parsed.request){
       const {kind,...request}=parsed;
