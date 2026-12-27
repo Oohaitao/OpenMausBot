@@ -76,3 +76,14 @@ it.runIf(db)("keeps the account, future metadata and later sources out of every 
   expect(obs.instruments[0].data.news?.length).toBeGreaterThan(0);
   expect(obs.instruments[0].data.bars?.at(-1)?.close_at).toBeGreaterThan(early-3);
 });
+
+it.runIf(db)("validates the investment selection even when the default chat driver is different",async()=>{
+  const {drillSelection}=await import("./drill-controller.ts");
+  const m=source().mandate,agent=m.revisions.at(-1)!.profile.agent;
+  const actual=m.work.find(w=>w.snapshot?.startsWith("0c71309d9722") && !w.stage)!.override!;
+  const saved={agent,model:actual};
+  expect(drillSelection({id:agent},saved,(_id,model)=>model===actual)).toBe(actual);
+  expect(drillSelection({id:agent},saved,()=>false)).toBeUndefined();
+  expect(drillSelection({id:agent},saved,undefined)).toBeUndefined();
+  expect(drillSelection({id:agent},{...saved,agent:crypto.randomUUID()},()=>true)).toBeUndefined();
+});

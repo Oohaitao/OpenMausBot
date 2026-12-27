@@ -34,6 +34,7 @@ export interface Host {
   cli?(agent?:string,difficulty?:NativeRequest["difficulty"]):string[];
   settingsError?():string|undefined;
   available(): boolean;
+  canInfer?(agent:string,selection:ModelSelection):boolean;
   agents(): AgentChoice[];
   models(): InferenceChoice[];
   channels(): Topic[];
