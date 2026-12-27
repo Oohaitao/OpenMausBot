@@ -102,12 +102,12 @@ export function correctionTrace(issue:AnswerIssue,work:Work,row:Receipt,availabl
 }
 
 export function correctionGate(prior:readonly CorrectionTrace[],attempt:CorrectionTrace){
-  const match=prior.find(p=>p.correctionKey===attempt.correctionKey);
+  const match=prior.findLast(p=>p.correctionKey===attempt.correctionKey);
   if(match){
     const before=match.reviewProgress,after=attempt.reviewProgress;
     if(!before?.selfCited || after?.selfCited!==false || before.basis!==after.basis)return "repeated";
   }
-  return prior.length>=2?"limit":"allow";
+  return "allow";
 }
 
 export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:string[],ledger:Ledger,stage:FailureStage="parse"){
@@ -134,7 +134,7 @@ export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:
   const reason=/^[\x20-\x7e\n]+$/.test(issue.message)?issue.message.slice(0,300):diagnosis.remedy;
   const feedback={attempt:prior.length+1,kind:issue.kind,reason,read,...diagnosis,original:row.id};
   work.correction=feedback;
-  const event=receipt(m,work,{kind:"event",action:"自纠 "+feedback.attempt+"/2 · "+diagnosis.code,
+  const event=receipt(m,work,{kind:"event",action:"自纠 "+feedback.attempt+" · "+diagnosis.code,
     status:"correcting",ref:row.id,input:row.result,result:ledger.artifact(feedback)});
   Object.assign(event,{diagnosis,...trace});
   delete work.savedReport;

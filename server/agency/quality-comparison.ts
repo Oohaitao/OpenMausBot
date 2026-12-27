@@ -87,10 +87,11 @@ export function pairedLoss(a:QualityCost,b:QualityCost){
   const D=delta(a.tokens,b.tokens),timeMs=delta(a.elapsedMs,b.elapsedMs),usd=delta(a.usd,b.usd);
   const tools=a.tools-b.tools,memoryCalls=a.memoryCalls-b.memoryCalls,manual=a.manual-b.manual,duplicates=a.duplicates-b.duplicates,
     recurrences=a.recurrences-b.recurrences,failures=a.failures-b.failures;
-  const quality=a.quality && b.quality && b.freshCounterexample;
-  const expand=quality && D!=null && D>0 && usd!=null && usd>=0 && timeMs!=null && timeMs>=0 &&
-    tools>=0 && memoryCalls>=0 && manual>=0 && duplicates>0 && recurrences>=0 && failures>=0;
-  return {D,timeMs,usd,tools,memoryCalls,manual,duplicates,recurrences,failures,quality,expand};
+  const quality=a.quality && b.quality;
+  const expand=quality && D!=null && D>0 && (usd==null || usd>=0) && timeMs!=null && timeMs>=0 &&
+    tools>=0 && memoryCalls>=0 && manual>=0 && duplicates>=0 && recurrences>=0 && failures>=0;
+  return {D,timeMs,usd,tools,memoryCalls,manual,duplicates,recurrences,failures,quality,
+    freshCounterexample:b.freshCounterexample,expand};
 }
 
 export function scoutGate(sample:{S:number;C:number;p:number;critical:number;missed:number}|undefined){

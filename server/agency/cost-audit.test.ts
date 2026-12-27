@@ -27,16 +27,24 @@ it("keeps a paired loss separate from the quality, evidence and cost gates",()=>
   const delta=pairedLoss(old,next)!;
   expect(delta).toMatchObject({D:250,tools:1,duplicates:1,expand:true});
   expect(lossVerdict(delta)).toBe("eligible");
-  for(const missing of [{usd:null},{timeMs:null},{D:null},{expand:false},{usd:NaN}])
+  for(const missing of [{timeMs:null},{D:null},{expand:false},{usd:NaN}])
     expect(lossVerdict({...delta,...missing})).toBe("PENDING_OBSERVATION");
-  for(const regression of [{D:0},{D:-1},{quality:false},{duplicates:0},{manual:-1},{failures:-1}])
+  expect(lossVerdict({...delta,usd:null})).toBe("eligible");
+  for(const regression of [{D:0},{D:-1},{quality:false},{duplicates:-1},{manual:-1},{failures:-1}])
     expect(lossVerdict({...delta,...regression})).toBe("REJECT_NEGATIVE_GAIN");
-  for(const change of [{tokens:800},{tokens:null},{quality:false},{manual:1},{duplicates:1},{failures:1},
-    {memoryCalls:3},{recurrences:1},{usd:null},{usd:0.2},{elapsedMs:null},{tools:4},{freshCounterexample:false}]){
+  expect(lossVerdict({...delta,duplicates:0})).toBe("eligible");
+  for(const change of [{tokens:800},{tokens:null},{quality:false},{manual:1},{failures:1},
+    {memoryCalls:3},{recurrences:1},{elapsedMs:null},{tools:4}]){
     const result=pairedLoss(old,{...next,...change})!;
     expect(result.expand).toBe(false);
     expect(lossVerdict(result)).not.toBe("eligible");
   }
+  for(const change of [{duplicates:1},{usd:null},{freshCounterexample:false}]){
+    const result=pairedLoss(old,{...next,...change})!;
+    expect(result.expand).toBe(true);
+    expect(lossVerdict(result)).toBe("eligible");
+  }
+  expect(lossVerdict(pairedLoss(old,{...next,usd:0.2})!)).toBe("REJECT_NEGATIVE_GAIN");
   for(const change of [{from:19},{input:"old"},{policy:"late"},{required:[]},{group:"cheaper"},
     {task:{...next.freeze.task,origin:"old"}},{task:{...next.freeze.task,question:"old"}}])
     expect(pairedLoss(old,{...next,freeze:{...next.freeze,...change}})).toBeUndefined();

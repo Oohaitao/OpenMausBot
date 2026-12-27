@@ -374,6 +374,7 @@ export type Receipt = {
   usage?: { input: number; output: number; cachedInput?: number; reasoning?:number; cacheWrite?:number };
   retry?:{failures:number;after:number;trippedAt?:number};
   usageStatus?: string;
+  reflectionReason?:string;
   trigger?:string; elapsedMs?:number; source?:"api"|"cli"; sections?:Record<string,number>;
   request?: string;
   input?: string;

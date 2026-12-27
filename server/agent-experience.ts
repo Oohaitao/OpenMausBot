@@ -341,11 +341,15 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     const head=subject(bot)+"-"+high;
     return rows.filter(r=>r.entity===head).length>=64?subject(bot)+"-"+(high+1):head;
   }
-  function stage(bot:string,event:Event,staged=false){
-    if(!enabled(bot) || !client.writable || event.at<memoryStartMs || !isEnglishMemory(event.text) ||
-       !Number.isSafeInteger(event.at) || event.at>Date.now() || event.text.trim().length<12 || event.text.length>1600 || redactSecretsInText(event.text)!==event.text ||
-       event.parents?.some(p=>!visible(bot,p)))return;
-    if(staged && event.replaces && !book(bot).some(r=>r.ref===event.replaces))return;
+  function stage(bot:string,event:Event,staged=false,reject?:(reason:string)=>void){
+    const denied=(reason:string)=>{reject?.(reason);return undefined;};
+    if(!enabled(bot) || !client.writable)return denied("memory_disabled");
+    if(event.at<memoryStartMs || !Number.isSafeInteger(event.at) || event.at>Date.now())return denied("invalid_time");
+    if(!isEnglishMemory(event.text))return denied("invalid_language");
+    if(event.text.trim().length<12 || event.text.length>1600)return denied("invalid_length");
+    if(redactSecretsInText(event.text)!==event.text)return denied("sensitive_content");
+    if(event.parents?.some(p=>!visible(bot,p)))return denied("parent_unavailable");
+    if(staged && event.replaces && !book(bot).some(r=>r.ref===event.replaces))return denied("replacement_unavailable");
     const rows=book(bot);
     const ref=reference(bot,event.kind,event.source);
     let row=rows.find(e=>e.ref===ref);
@@ -353,20 +357,22 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       const {text,quote,...meta}=event;
       const anchor=quote && sources?locate(bot,event):undefined;
       row={...meta,...anchor && {anchor},ref,entity:nextShard(bot),pending:text,hash:hash(text),staged};
-      if(!episodeIndex.safeParse(row).success || !sourceValid(bot,row))return;
+      if(!episodeIndex.safeParse(row).success)return denied("invalid_metadata");
+      if(!sourceValid(bot,row))return denied("invalid_source");
       if(event.replaces){
         const old=rows.find(e=>e.ref===event.replaces);
-        if(!old || !visible(bot,old.ref) || old.at>event.at || event.kind!=="correction")return;
+        if(!old || !visible(bot,old.ref) || old.at>event.at || event.kind!=="correction")return denied("replacement_conflict");
         retire(bot,old.ref);
       }
       rows.push(row);
     }
     if(!row.withdrawn)return row;
+    return denied("withdrawn");
   }
-  async function add(bot:string,event:Event){
-    if(!enabled(bot) || !client.writable)return;
+  async function add(bot:string,event:Event,reject?:(reason:string)=>void){
+    if(!enabled(bot) || !client.writable){reject?.("memory_disabled");return;}
     const ready=await bounded(restore(bot)).then(()=>true,()=>false);
-    const row=stage(bot,event,!ready);
+    const row=stage(bot,event,!ready,reject);
     if(!row)return;
     save(bot);
     if(ready)await flush(bot).catch(()=>undefined);

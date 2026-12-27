@@ -196,7 +196,7 @@ export function personalDecision(list:Mandate[],bot:string,ref:string) {
     const view=m.views.find(v=>v.work===work && (!kind || kind==="view" && v.id===viewId && "v"+v.revision===version));
     if(!view || !authoredDecision(m,bot,view))continue;
     const child=origin && m.work.find(w=>w.parent===work && w.id===origin && w.state==="done" &&
-      w.revision===view.revision && w.artifact && ["program","research","skill","intelligence"].includes(w.stage??""));
+      w.revision===view.revision && w.artifact && ["program","research","skill","intelligence","fields","evidence"].includes(w.stage??""));
     const resolved=assessmentEvidence(m,bot,view,origin);
     const prior=resolved?.prior;
     if(kind && !child && !prior)return;

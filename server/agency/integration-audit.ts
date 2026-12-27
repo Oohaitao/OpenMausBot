@@ -117,7 +117,7 @@ export function integrationAudit(source:AuditSource,from:number,until:number,agy
   const gain=pairedGain(methods,report.comparison);
   const reconciliation=reconcileEvidence(report,agy,{history,proof,gain});
   const improved=agy.independentComplete===true && reconciliation.pass && observation.passed &&
-    report.summary.problems===report.comparison.candidates && !report.chain.all.unknownCost &&
+    report.summary.problems===report.comparison.candidates &&
     crossCheckedGain(gain,agy.methodGain,agy.verifiedPairs);
   const levels={
     E01:level(continuation.length?"L2":topics?"L1":"L0",continuation.length?

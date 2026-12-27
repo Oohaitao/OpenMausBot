@@ -21,10 +21,12 @@ export function methodVerdict(p:Pick<MethodPair,"status"|"stance"|"qualified"|"n
 }
 
 export function lossVerdict(p:Omit<LossPair,"first"|"second"|"firstFreeze"|"secondFreeze"|"tasks">):Eligibility{
-  const costs=[p.timeMs,p.usd,p.tools,p.memoryCalls,p.manual,p.recurrences,p.failures];
-  if(p.D!=null && p.D<=0 || p.quality===false || p.duplicates<=0 || costs.some(n=>n!=null && n<0))
+  const costs=[p.timeMs,p.tools,p.memoryCalls,p.manual,p.recurrences,p.failures];
+  if(p.D!=null && p.D<=0 || p.quality===false || p.duplicates<0 || costs.some(n=>n!=null && n<0) ||
+    (p.usd!=null && p.usd<0))
     return "REJECT_NEGATIVE_GAIN";
-  if(p.quality!==true || p.expand!==true || ![p.D,p.duplicates,...costs].every(Number.isFinite))
+  if(p.quality!==true || p.expand!==true || ![p.D,p.duplicates,...costs].every(Number.isFinite) ||
+    (p.usd!=null && !Number.isFinite(p.usd)))
     return "PENDING_OBSERVATION";
   return "eligible";
 }

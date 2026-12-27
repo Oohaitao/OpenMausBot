@@ -17,6 +17,16 @@ const answer=z.union([z.object({skip:z.literal(true)}).strict(),
   z.object({before:entry,after:entry,reason:entry,boundary:entry,invalidIf:entry}).strict()]);
 const label="回看本人判断";
 
+async function saveReflection(memory:AgentExperience,bot:string,row:import("../../shared/agency.ts").Receipt,
+  event:Parameters<AgentExperience["add"]>[1]){
+  let reason:string|undefined;
+  const saved=await memory.add(bot,event).catch(()=>{reason="write_failed";return undefined;});
+  row.status=saved?.status==="committed"?"reflection_reviewed":saved?.status==="failed" || reason==="write_failed"?
+    "reflection_failed":saved?.status==="pending"?"reflection_pending":reason?"reflection_rejected":"reflection_unconfirmed";
+  row.reflectionReason=reason??(saved?.error?"write_failed":saved?.status??"no_receipt");
+  return saved;
+}
+
 export function recordFeedback(m:Mandate,w:Work,view:Report,obs:import("../../shared/agency.ts").Observation,ledger:Ledger){
   if(w.once || w.revisit || w.scenario || !w.artifact)return;
   for(const a of view.assessments??[]){
@@ -141,15 +151,15 @@ export async function reflectBusiness(books:Book[],ledger:Ledger,memory:AgentExp
     memory.reportShown(bot,"reflection:"+row.id,refs);
     const parsed=answer.safeParse(jsonPayload(response));
     if(!parsed.success){
-      if(row.retry)row.status="reflection_unconfirmed";
+      row.reflectionReason="invalid_response";
+      if(row.retry)row.status="reflection_rejected";
       else row.retry={after:now+3600_000,failures:1};
     }else if("skip" in parsed.data)row.status="reflection_skipped";
     else{
       const d=parsed.data;
       const text=["Previous view: "+d.before,"Revised view: "+d.after,"Reason: "+d.reason,
         "Scope: "+d.boundary,"Invalid if: "+d.invalidIf,"Provisional until independently tested."].join("\n");
-      const saved=await memory.add(bot,{source,at:row.at,kind:"experience",category:origin.role==="research"?"method":"incident",text});
-      row.status=saved?.status==="committed"?"reflection_reviewed":saved?.status??"reflection_unconfirmed";
+      await saveReflection(memory,bot,row,{source,at:row.at,kind:"experience",category:origin.role==="research"?"method":"incident",text});
     }
     ledger.save(book);
     return true;
@@ -199,7 +209,8 @@ export async function reviewWork(list:Mandate[],ledger:Ledger,memory:AgentExperi
       const result=answer.safeParse(response && jsonPayload(response));
       if(!result.success){
         const failures=(row.retry?.failures??0)+1;
-        if(failures>=2)row.status="reflection_unconfirmed";
+        row.reflectionReason=response?"invalid_response":"no_response";
+        if(failures>=2)row.status=response?"reflection_rejected":"reflection_unconfirmed";
         else row.retry={failures,after:now+3600_000};
         ledger.save(m);
         return;
@@ -210,9 +221,8 @@ export async function reviewWork(list:Mandate[],ledger:Ledger,memory:AgentExperi
       else{
         const text=["Previous view: "+change.before,"Revised view: "+change.after,"Reason: "+change.reason,
           "Scope: "+change.boundary,"Invalid if: "+change.invalidIf,"Provisional until independently tested."].join("\n");
-        const saved=await memory.add(bot,{source,at:Date.now(),kind:"revision",category:"incident",text,
+        const saved=await saveReflection(memory,bot,row,{source,at:Date.now(),kind:"revision",category:"incident",text,
           application:proof.review.application?.source});
-        row.status=saved?"reflection_reviewed":"reflection_unconfirmed";
         if(saved)receipt(m,w,{kind:"memory",action:"个人认识修订",ref:saved.ref,status:saved.status});
       }
       ledger.save(m);

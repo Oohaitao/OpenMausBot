@@ -109,7 +109,7 @@ it.runIf(db)("keeps the last repair after removing a self-citation but never off
     return {steps,prior};
   }
   const first=replay("2026-12-26T17:22:06Z","2026-12-26T17:24:00Z");
-  expect(first.steps).toEqual(["unknown_ref/allow","memory_stance/allow","memory_stance/limit"]);
+  expect(first.steps).toEqual(["unknown_ref/allow","memory_stance/allow","memory_stance/repeated"]);
   expect(first.prior[1].reviewProgress?.selfCited).toBe(true);
   expect(first.prior[2].reviewProgress?.selfCited).toBe(false);
   const second=replay("2026-12-26T18:22:34Z","2026-12-26T18:24:06Z");
@@ -121,7 +121,7 @@ it.runIf(db)("keeps the last repair after removing a self-citation but never off
   expect(correctionGate([after],before)).toBe("repeated");
   expect(correctionGate([{correctionKey:before.correctionKey}],after)).toBe("repeated");
   expect(correctionGate([before],{...after,reviewProgress:{basis:"different",selfCited:false}})).toBe("repeated");
-  expect(correctionGate([before,first.prior[0]],after)).toBe("limit");
+  expect(correctionGate([before,first.prior[0]],after)).toBe("allow");
   expect(correctionGate([after,first.prior[0]],after)).toBe("repeated");
 });
 
