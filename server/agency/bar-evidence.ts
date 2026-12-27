@@ -1,5 +1,9 @@
 import type {Bar} from "../../shared/agency.ts";
 
+export function timedBars<T extends {close_at:number}>(rows:readonly T[]){
+  return rows.map(b=>({...b,closedUTC:new Date(b.close_at*1000).toISOString()}));
+}
+
 export function visibleBars(bars:readonly Bar[],cutoff:number) {
   return bars.filter(b=>Number.isSafeInteger(b.close_at) && Number.isSafeInteger(b.available_at) &&
     b.t<b.close_at && b.close_at<=b.available_at && b.available_at<=cutoff).map(b=>{

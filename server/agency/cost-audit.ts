@@ -200,7 +200,7 @@ export function costAudit(source:AuditSource,from:number,until:number){
     const crosses=set.filter(r=>r.crosses).length;
     return {problems:set.length,judgments,judged,solved,waiting,effective,unresolved:count("unresolved"),pending:count("pending"),
       unfinished:incomplete,crosses,total,unknown,
-      perResult:complete && !unknown && !crosses && !incomplete && effective?total/effective:null};
+      perResult:complete && !unknown && !crosses && !incomplete && effective && judged===effective?total/effective:null};
   }
   const strata=[...groupBy(results,r=>r.group)].map(([group,set])=>({group,...summary(set)}));
   return {from,until,integrity,complete,drills:usage.drillsSpent,checked:checked.size,chain:chainSpend(rows),results,strata,

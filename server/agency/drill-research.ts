@@ -3,7 +3,7 @@ import type { Host } from "./host.ts";
 import type { Job, Judgment } from "./reasoning.ts";
 import { researchTools } from "./reasoning.ts";
 import { proofHash } from "./independence.ts";
-import { visibleBars, volumeEvidence } from "./bar-evidence.ts";
+import { timedBars, visibleBars, volumeEvidence } from "./bar-evidence.ts";
 
 type Fields = Extract<Job,{kind:"fields"}>;
 type Effect=ManualDrill["effect"];
@@ -96,6 +96,11 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
       return {status:"UNKNOWN_DATASET_FIELD",group:job.group};
     if(result.status==="AVAILABLE" && (result.as_of!==run.cutoff || !result.available_at ||
       result.available_at>run.cutoff))return {status:"INVALID_CUTOFF"};
+    if(result.status==="AVAILABLE" && job.group==="bars" && result.rows){
+      const bars=result.rows.filter((r):r is {close_at:number}=>Number.isSafeInteger((r as {close_at?:number})?.close_at));
+      if(bars.length!==result.rows.length)return {status:"INVALID_BAR_TIME"};
+      return {...result,rows:timedBars(bars)};
+    }
     return result;
   }
   async function execute(job:Job,ref:string):Promise<Record<string,unknown>>{
@@ -125,7 +130,8 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
       const n=Math.min(24,job.lookback??8);
       const instruments=snapshot.instruments.filter(i=>job.products.includes(i.product.id)).map(i=>({
         product:i.product.id,units:i.units,
-        bars:(job.include??["bars"]).includes("bars")?i.data.bars?.slice(-n):undefined,
+        bars:(job.include??["bars"]).includes("bars") && i.data.bars?
+          timedBars(i.data.bars.slice(-n) as {close_at:number}[]):undefined,
       }));
       if(!instruments.some(i=>i.bars?.length))return {status:"NO_VISIBLE_ROWS"};
       if(basis && instruments.some(i=>i.bars?.some(b=>(b as {close_at:number}).close_at===target)))volumes.add(ref);
