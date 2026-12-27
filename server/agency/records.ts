@@ -56,7 +56,7 @@ export function availableMethod(m:Mandate,w:Work,seen=new Set<string>()):boolean
 
 export function paperWork(m:Mandate,work:string){
   return m.work.some(j=>j.parent===work && j.stage==="nautilus_sim" && j.artifact ||
-    j.id===work && j.expanded?.some(ref=>ref.startsWith("paper/"))) ||
+    j.id===work && (j.trigger==="paper" || j.expanded?.some(ref=>ref.startsWith("paper/")))) ||
     m.views.some(v=>v.work===work && v.uses.some(u=>u.ref.startsWith("paper/")));
 }
 

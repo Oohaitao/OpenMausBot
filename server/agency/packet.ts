@@ -700,6 +700,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(routine && obs)scanFacts(obs,w,shown,available);
     const directoryMemory=memoryDirectory(w,ref=>memory.visibleRef(m,ref,w));
     const simulation=obs?jobs.simulationAccess(m,w):undefined;
+    if(w.trigger==="paper"){
+      if(!simulation)throw new Error("模拟权限已变化，保留原回执");
+      const change=m.receipts.find(r=>r.work===w.id && r.kind==="event" && r.action==="paper_change");
+      const evidence=change?.result && ledger.read<Fields>(change.result);
+      if(!evidence || evidence.domain!==paperDomain)throw new Error("无法核实模拟回执来源");
+      shown["paper.change"]=evidence;
+    }
     const reviews=simulation && obs?paperReviews(m,w,obs):[];
     const reviewIndex=reviews.map(({ref,report,actions,lessons,refutedBy})=>({ref,at:report.at,refutedBy,actions:[...new Set(actions)],
       cue:englishCue(lessons?.[0]?.lesson??report.finding??report.thesis,96)}));

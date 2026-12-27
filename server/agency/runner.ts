@@ -582,6 +582,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     for(const w of m.work)if(w.stage!=="repair" && w.state==="waiting" && w.native &&
       !w.dependency && !w.dependencies?.length && ["accepted","running"].includes(w.native.status))w.state="ready";
     await checkWakes(m,now);
+    await jobs.checkPaper(m).catch(()=>console.warn("Paper state unavailable",m.id));
     const firstNew=m.questions.length;
     await observations.scan(m,now);
     if(m.questions.length>firstNew && !host.settingsError?.() && reviewOpportunity(m,firstNew,now))ledger.save(m);

@@ -553,7 +553,7 @@ export function investmentMode(profile:Profile, tracking:Mandate["status"], gran
   const restricted=observationMandate(profile);
   const reason=work?.revisit?"历史复看":work?.scenario?"现金情景":
     work?.once || work?.trigger==="ask"?"单次提问或观察":
-    work?.stage || work?.parent || work?.observationOnly?"仅供研究":
+    work?.stage || work?.parent || work?.observationOnly || work?.trigger==="paper"?"仅供研究":
     tracking!=="active"?tracking==="closed"?"委托已结束":"跟踪已暂停":
     profile.until && profile.until<=now?"委托已到期":
     restricted?"本人委托限制为观察":settingsError?"交易名单暂不可用":

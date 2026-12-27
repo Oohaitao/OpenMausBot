@@ -30,6 +30,14 @@ export function interruptReads(m:Mandate,w:Work){
   }
 }
 
+export function paperExposure(state:Record<string,unknown>){
+  if(!Array.isArray(state.positions) || !Array.isArray(state.open_orders))return;
+  const rows=[...state.positions,...state.open_orders];
+  if(rows.some(r=>!r || typeof r!=="object" || !r.symbol || !r.side || !(Number(r.quantity)>0)))return;
+  return rows.map(r=>[r.symbol,r.side,r.quantity,r.client_order_id,r.order_type,r.status,
+    r.stop_order_id,r.stop_price,r.take_profit_price,r.limit_price,r.reduce_only]).sort();
+}
+
 export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
   function funds(m:Mandate,w:Work) {
     const minimum=householdReserve(m,ledger.all(),Date.now());
@@ -160,6 +168,39 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       parent.revisit || parent.scenario || destination && destination.chat<=0)return;
     const role=host.simulation?.(profile.agent,m.id,version,m.owner);
     return role && (parent.once || parent.observationOnly?"read":role);
+  }
+
+  const settled=new Map<string,string>();
+  async function checkPaper(m:Mandate) {
+    if(!host.simulation || m.domain!=="investment" || m.status!=="active")return;
+    const {version,profile}=current(m);
+    const latest=()=>m.work.findLast(j=>j.revision===version && j.stage==="nautilus_sim" && j.state==="done" &&
+      j.artifact && ["order","cancel"].includes(String((j.inputs?.request as SimulationRequest)?.action)));
+    const source=latest();
+    if(!source?.artifact || settled.get(m.id)===source.id)return;
+    const parent=m.work.find(j=>j.id===source.parent);
+    if(!parent || !["done","blocked"].includes(parent.state))return;
+    const allowed=()=>current(m).profile===profile && simulationAccess(m,parent)==="trade" &&
+      (!profile.until || profile.until>Date.now()) && latest()===source;
+    if(!allowed())return;
+    const prior=m.receipts.findLast(r=>r.action==="paper_change" && r.kind==="event" && r.ref===source.id);
+    const last=ledger.read<{domain:string;reply:Record<string,unknown>}>(prior?.result??source.artifact);
+    if(last.domain!==paperDomain || !last.reply)return;
+    const before=paperExposure(last.reply);
+    if(before && !before.length){settled.set(m.id,source.id);return;}
+    const response=await requestNautilusSim({allowed,canWrite:()=>false,callerId:()=>profile.agent,active:()=>{},
+      signal:AbortSignal.timeout(3000)},{action:"state"});
+    if(!allowed() || response.status!==200 || response.body.account_id!=="sim-nautilus-1")return;
+    const after=paperExposure(response.body);
+    if(!after || JSON.stringify(before)===JSON.stringify(after))return;
+    const event="paper:"+(prior?.id??source.id)+":"+fingerprint(after);
+    if(m.work.some(j=>j.event===event))return;
+    const original=m.views.find(v=>v.work===parent.id && !v.withdrawn)?.id;
+    const w=enqueue(m,event,"Paper exposure changed. Reconcile fills and protection, review the outcome and decide what follows.",
+      {trigger:"paper",original,replyTo:parent.replyTo});
+    receipt(m,w,{kind:"event",action:"paper_change",status:"observed",ref:source.id,
+      result:ledger.artifact({domain:paperDomain,observedAt:new Date().toISOString(),reply:response.body})});
+    ledger.save(m);
   }
 
   async function simulate(m:Mandate,w:Work,parent:Work,request:SimulationRequest){
@@ -561,6 +602,6 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     }
     if(ready(m,w)) {w.state="done";w.finished=Date.now();}
   }
-  return {tool,funds,assess,riskInput,handoff,settle,run,skills,simulationAccess};
+  return {tool,funds,assess,riskInput,handoff,settle,run,skills,simulationAccess,checkPaper};
 }
 export type Jobs=ReturnType<typeof researchJobs>;

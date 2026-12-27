@@ -8,7 +8,7 @@ export function formalWork(m:Mandate,w:Work) {
   const p=current(m).profile;
   return m.domain==="investment" && !!m.owner && m.status==="active" && !!p.market && ready(m,w) &&
     !observationMandate(p) &&
-    !w.once && !w.parent && !w.stage && !w.revisit && !w.scenario && !w.observationOnly && w.trigger!=="ask" &&
+    !w.once && !w.parent && !w.stage && !w.revisit && !w.scenario && !w.observationOnly && w.trigger!=="ask" && w.trigger!=="paper" &&
     (!p.until || p.until>Date.now());
 }
 

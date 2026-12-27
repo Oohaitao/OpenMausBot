@@ -20,6 +20,7 @@ import {fieldBatches,fieldKey,projectFields,type FieldJob} from "./field-batch.t
 import {evidenceAccess,sameCutoff,wakeWindow} from "./evidence-access.ts";
 import {attendStall,investmentAgenda,reviewOpportunity,workAttention} from "./continuity.ts";
 import {discoveryEvents} from "./packet.ts";
+import {paperExposure} from "./research-jobs.ts";
 
 const grant={enabled:true,supported:true,revision:3,updated:1};
 const scope={pool:"one",products:["BTC"],interval:900,lookback:12,include:["bars"],required:[]};
@@ -133,10 +134,21 @@ it("preserves legacy observation on ordinary edits, lifting only standalone clau
   expect(revisionPolicy(before,{goal:"撤销只读观察限制"})).toBe("observe");
 });
 
+it("tracks paper protection and open orders independently of quote ticks",()=>{
+  const position={symbol:"BTC",side:"BUY",quantity:"1",stop_order_id:"a",stop_price:"99"};
+  const stop={symbol:"BTC",side:"SELL",quantity:"1",client_order_id:"a",order_type:"STOP_MARKET",reduce_only:true};
+  const open={positions:[position],open_orders:[stop],mark_price:"101"};
+  expect(paperExposure(open)).toEqual(paperExposure({...open,mark_price:"102"}));
+  expect(paperExposure(open)).not.toEqual(paperExposure({...open,open_orders:[]}));
+  expect(paperExposure(open)).not.toEqual(paperExposure({...open,positions:[{...position,quantity:"2"}]}));
+  expect(paperExposure({positions:[],open_orders:[]})).toEqual([]);
+  expect(paperExposure({positions:[]})).toBeUndefined();
+});
+
 it("retains the account grant but excludes read-only, one-off and historical work from dispatch",()=>{
   const m=active(),p=m.revisions[0].profile,w=m.work[0];
   expect(formalWork(m,w)).toBe(true);
-  for(const flag of [{once:true},{observationOnly:true},{revisit:"v"},{scenario:{}},{trigger:"ask"}]){
+  for(const flag of [{once:true},{observationOnly:true},{revisit:"v"},{scenario:{}},{trigger:"ask"},{trigger:"paper"}]){
     const task={...w,...flag} as Work;
     expect(investmentMode(p,m.status,grant,task).eligible).toBe(false);
     expect(formalWork(m,task)).toBe(false);
