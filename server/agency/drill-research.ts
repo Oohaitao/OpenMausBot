@@ -10,12 +10,28 @@ type Effect=ManualDrill["effect"];
 const bytesWithinLimit=(value:unknown)=>Buffer.byteLength(JSON.stringify(value))<=14_000;
 type Projection = {name:string; version:string; signature:string; rationale:string; boundary:string; invalidIf:string;
   source:string; query:Omit<Fields,"product">};
-type Columns={status:string; rows?:unknown[]; as_of?:number; available_at?:number; count?:number; reason?:string};
+type Columns={status:string; group?:string; rows?:unknown[]; as_of?:number; available_at?:number; count?:number; reason?:string};
 export type DrillExperience = {method:Projection; run:ManualDrill; expiresAt:number};
-export const drillTools=(effect:Effect)=>researchTools.filter(t=>
+const frozenTools=researchTools.map(t=>{
+  if(t.name==="fields")return {...t,description:t.description+
+    " Here omit source. UTC seconds, at most 18 columns and 64 rows. Use offset for older pages."};
+  if(t.name==="evidence")return {...t,description:"Up to 24 latest visible bars at this interval. Use exact product IDs. Only include bars."};
+  return t;
+});
+export const drillTools=(effect:Effect)=>frozenTools.filter(t=>
   ["fields","evidence","memory_search","memory_read","skill"].includes(t.name) &&
   !(effect==="hide_fields" && (t.name==="fields" || t.name==="skill")));
 export const drillCanRead=(tools:typeof researchTools,name:string)=>tools.some(t=>t.name===name);
+
+export function fieldRestriction(job:Fields,scope:{include:string[];products:string[]},cutoff:number){
+  if(job.source || job.sourceMode==="later")return "FROZEN_SOURCE_ONLY";
+  if(!scope.products.includes(job.product))return "PRODUCT_UNAVAILABLE";
+  if(!scope.include.includes(job.group))return "GROUP_UNAVAILABLE";
+  if(job.fields.length>18)return "TOO_MANY_COLUMNS";
+  if(job.limit>64)return "LIMIT_EXCEEDS_64";
+  if((job.end??0)>cutoff || (job.start??0)>cutoff || (job.availableAfter??0)>cutoff)return "FUTURE_QUERY";
+  if(job.start!=null && job.end!=null && job.start>job.end)return "INVALID_RANGE";
+}
 
 function signature(obs:Observation,product:string) {
   const instrument=obs.instruments.find(i=>i.product.id===product);
@@ -71,12 +87,13 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
       item.run.identityVersion===run.identityVersion && item.run.selectionHash===run.selectionHash &&
       item.expiresAt>Date.now() && item.run.cutoff<run.cutoff?item.method:undefined;
   }
-  async function fields(job:Fields) {
-    if(job.source || job.sourceMode==="later" || !snapshot.scope.include.includes(job.group) ||
-      !snapshot.scope.products.includes(job.product) || job.fields.length>18 ||
-      (job.end??0)>run.cutoff || job.limit>64)return {status:"OUTSIDE_FROZEN_INPUT"};
+  async function fields(job:Fields):Promise<Columns> {
+    const restriction=fieldRestriction(job,snapshot.scope,run.cutoff);
+    if(restriction)return {status:restriction};
     guard();
     const result=await host.tool<Columns>(run.operator,"fields",{...job,snapshot});
+    if(result.status==="UNAVAILABLE" && result.reason==="UNKNOWN_DATASET_FIELD")
+      return {status:"UNKNOWN_DATASET_FIELD",group:job.group};
     if(result.status==="AVAILABLE" && (result.as_of!==run.cutoff || !result.available_at ||
       result.available_at>run.cutoff))return {status:"INVALID_CUTOFF"};
     return result;
@@ -100,9 +117,11 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
       return {...result};
     }
     if(job.kind==="evidence"){
-      if((job.interval??obs.scope.interval)!==obs.scope.interval || job.products.length>3 ||
-        job.products.some(p=>!snapshot.scope.products.includes(p)) || job.factorHistory ||
-        (job.include??[]).some(g=>!snapshot.scope.include.includes(g)))return {status:"OUTSIDE_FROZEN_INPUT"};
+      if((job.interval??obs.scope.interval)!==obs.scope.interval)return {status:"INTERVAL_UNAVAILABLE"};
+      if(job.products.length>3 || job.products.some(p=>!snapshot.scope.products.includes(p)))
+        return {status:"PRODUCT_UNAVAILABLE"};
+      if(job.factorHistory || (job.include??[]).some(g=>g!=="bars" || !snapshot.scope.include.includes(g)))
+        return {status:"BARS_ONLY"};
       const n=Math.min(24,job.lookback??8);
       const instruments=snapshot.instruments.filter(i=>job.products.includes(i.product.id)).map(i=>({
         product:i.product.id,units:i.units,

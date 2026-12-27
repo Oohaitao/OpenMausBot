@@ -4,6 +4,7 @@ import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "..
 import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
+import {settledPrices} from "./review-evidence.ts";
 import { appliedFeedback, authoredDecision, priorCounterexample, workAttention } from "./continuity.ts";
 import { availableMethod, methodCandidates,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
@@ -570,6 +571,9 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         action:v.action,claim:v.claim,counter:v.counter,invalidation:v.invalidation,
         outcome:review?undefined:v.outcome,corrections:v.corrections?.filter(c=>obs && c.at<=obs.as_of).map(c=>ledger.read(c.evidence))};
       if(review)shown.reviewResult={question:q.id,decisionAt:v.at,outcome:v.outcome,signal:v.signalReview,
+        prices:obs && v.reviewWindow?.interval===obs.scope.interval && v.reviewWindow.pool===obs.scope.pool &&
+          v.reviewWindow.products.every(product=>obs.scope.products.includes(product))?
+          settledPrices(v,obs.as_of,ledger.read):undefined,
         author:workAuthor(m,v.work),
         application:privateContext && obs && !w.once?appliedFeedback(m,p.agent,v,obs.as_of*1000):undefined,
         ownFeedback:privateContext && !w.once && !!v.outcome?.evidence && authoredDecision(m,p.agent,v) || undefined,

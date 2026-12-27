@@ -279,10 +279,81 @@ def volume_at_close(rows, width, close, cutoff):
             "mean": mean, "mean_ratio": series[0] / mean if mean else None}
 
 
+def valid_review_report(assessment, cites, action, settled):
+    used = {c.get("ref") for c in cites if c.get("use") in ("cite", "adopt")}
+    result = assessment.get("result")
+    if "prior" not in used or ("reviewResult" in used) != settled:
+        return False
+    if not settled and (action != "unresolved" or result != "inconclusive"):
+        return False
+    if result == "inconclusive":
+        return assessment.get("gap") in ("missing_evidence", "immature", "untestable", "other")
+    return not assessment.get("gap") and (result == "supported" or (
+        result == "refuted" and _is_sha256(assessment.get("revision"))))
+
+
+def _review_window(m, objects_dir, run, obs):
+    wid, cutoff = run["reviewWork"], run["cutoff"]
+    work = next((w for w in m["work"] if w["id"] == wid), {})
+    view = next((v for v in m["views"] if v["work"] == wid), {})
+    report, error = _read_verified_object(Path(objects_dir), work.get("artifact"))
+    if (error or not report or wid == run["rootWork"] or work.get("state") != "done"
+            or work.get("revision") != run["revision"] or not work.get("finished")
+            or work["finished"] > cutoff*1000 or view.get("withdrawn")
+            or any(work.get(k) for k in ("stage", "once", "parent", "revisit", "scenario"))
+            or any(view.get(k) != report.get(k) for k in
+                   ("work", "id", "snapshot", "revision", "claim", "invalidation", "at"))):
+        return None
+    original, error = _read_verified_object(Path(objects_dir), report["snapshot"])
+    window = report["reviewWindow"]
+    width, product = window["interval"], window["products"][0]
+    if (error or not original or len(window["products"]) != 1 or product not in obs["scope"]["products"]
+            or not 1 <= window["bars"] <= 24 or width != obs["scope"]["interval"]
+            or original["scope"]["interval"] != width or window["pool"] != obs["scope"]["pool"]
+            or original["scope"]["pool"] != window["pool"] or report["at"] >= cutoff*1000
+            or any(view["reviewWindow"].get(k) != window.get(k) for k in
+                   ("pool", "interval", "until", "products", "bars"))):
+        return None
+    rows = next(i for i in original["instruments"] if i["product"]["id"] == product)["data"]["bars"]
+    base = next(b for b in reversed(rows) if b["t"]+width == b["close_at"]
+                and b["close_at"] <= b["available_at"] <= original["as_of"] and b["c"] > 0)
+    first = (max(original["as_of"], report["at"]//1000)//width+1)*width
+    if first+(window["bars"]-1)*width != window["until"]:
+        return None
+    contexts = {"prior": work["artifact"]}
+    outcome = view.get("outcome") or {}
+    if (outcome.get("status") != "MARKET_ONLY" or window["until"] > cutoff
+            or outcome["assessedAt"] > cutoff*1000):
+        return contexts, None
+    proof, error = _read_verified_object(Path(objects_dir), outcome["evidence"])
+    if (error or not proof or proof["decision"] != report["id"] or proof["snapshot"] != report["snapshot"]
+            or proof["interval"] != width or proof["first"] != first or proof["until"] != window["until"]
+            or proof["observedThrough"]*1000 != outcome["assessedAt"] or len(proof["samples"]) != 1):
+        return None
+    sample = proof["samples"][0]
+    if (sample["product"] != product or len(sample["closes"]) != window["bars"]
+            or any(sample["baseline"].get(k) != base.get(k) for k in
+                   ("t", "close_at", "available_at", "source", "quote_unit", "c"))):
+        return None
+    moves = []
+    for i, row in enumerate(sample["closes"]):
+        if (row["t"]+width != row["close_at"] or row["close_at"] != first+i*width or row["c"] <= 0
+                or not row["close_at"] <= row["available_at"] <= proof["observedThrough"] <= cutoff
+                or any(row.get(k) != base.get(k) for k in ("source", "quote_unit"))):
+            return None
+        moves.append(row["c"]/base["c"]-1)
+    finding = next(f for f in outcome["findings"] if f["product"] == product)
+    if (finding["state"] != "MARKET_ONLY" or finding.get("actualFill") is not None
+            or finding.get("realizedReturn") is not None or finding["marketChange"] != moves[-1]):
+        return None
+    contexts["reviewResult"] = outcome["evidence"]
+    return contexts, moves
+
+
 def verify_drill_outputs(mandate, objects_dir, start, end):
     """Check content digests, actual time boundaries, parent links and referenced reads independently."""
     summary = dict(completed=0, stopped=0, withdrawn=0, verified_reads=0, issues=0,
-                   missing_windows=0, volume_windows=[])
+                   missing_windows=0, volume_windows=[], review_windows=[])
     for run in mandate.get("drills", []):
         if not start <= (run.get("endedAt") or run.get("createdAt", 0)) < end:
             continue
@@ -301,6 +372,17 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
         width = original["scope"]["interval"]
         valid = set()
         seen, plans = set(), set()
+        contexts = {}
+        if run.get("reviewWork"):
+            try:
+                check = _review_window(mandate, objects_dir, run, original)
+            except (KeyError, IndexError, StopIteration, TypeError, ValueError, ZeroDivisionError):
+                check = None
+            if not check:
+                summary["issues"] += 1
+                continue
+            contexts, moves = check
+            summary["review_windows"].append(dict(cutoff=cutoff, changes=moves))
         close = run.get("volumeClose")
         observed = False
         if close is not None:
@@ -315,6 +397,12 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
                 summary["issues"] += 1
             if r["kind"] == "plan":
                 plans.add(r["id"])
+            if r["kind"] == "context" and contexts:
+                ref = r.get("ref")
+                if ref in seen or ref not in contexts or r.get("result") != contexts[ref]:
+                    summary["issues"] += 1
+                else:
+                    seen.add(ref)
             if r["kind"] == "context" and run.get("includeNews") and r.get("ref") == "trigger.news":
                 root = next((w for w in mandate["work"] if w["id"] == run["rootWork"]), {})
                 if any(e["kind"] == "news" and e["at"] <= e["available_at"] <= cutoff
@@ -323,6 +411,9 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
             if r["kind"] == "report":
                 summary["completed"] += 1
                 cites = r.get("citations", [])
+                if contexts and not valid_review_report(r.get("assessment") or {}, cites, r["name"],
+                                                        "reviewResult" in contexts):
+                    summary["issues"] += 1
                 if (not cites or any(u.get("ref") not in seen for u in cites)
                         or close is not None and ((not expected and r["name"] != "unresolved")
                             or expected and not any(u["ref"] in valid and u["use"] != "reject" for u in cites))):

@@ -5,7 +5,7 @@ import { assessmentGap, reviewBasis } from "./feedback.ts";
 type Sample={product:string;baseline?:Bar;closes:Bar[]};
 type Proof={snapshot:string;decision:string;interval:number;observedThrough:number;first:number;until:number;samples:Sample[]};
 
-export function marketProof(source:AuditSource,prior:Report,asOf:number){
+export function marketProof(source:Pick<AuditSource,"original">,prior:Report,asOf:number){
   const window=prior.reviewWindow,outcome=prior.outcome;
   if(!window || !prior.snapshot || !outcome?.evidence || outcome.status!=="MARKET_ONLY" ||
     outcome.assessedAt>asOf*1000 || outcome.assessedAt<=prior.at || window.until>asOf)return false;
