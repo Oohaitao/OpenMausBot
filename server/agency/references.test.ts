@@ -143,3 +143,28 @@ it.runIf(db)("distinguishes the news item identifier from the report ref for an 
   expect(()=>checkRefs([rejected.ref],new Set(["trigger.news"]))).toThrow();
   expect(()=>checkRefs([projected.items[0].ref],new Set(["trigger.news"]))).not.toThrow();
 });
+
+it.runIf(db)("recovers only originals actually shown before a stage change within the same prompt boundary",async()=>{
+  const {previouslyShown}=await import("./packet.ts");
+  const source=auditSource(db!),m=source.mandate;
+  const w=m.work.find(w=>!w.stage && w.snapshot?.startsWith("ef29f91327e9"))!;
+  const v=m.views.find(v=>v.work===w.id)!;
+  const rows=m.receipts.filter(r=>r.work===w.id && r.kind==="model");
+  const last=rows.at(-1)!;
+  const snapshot=(r:typeof last)=>packetSnapshot(source.original<{messages:Parameters<typeof packetSnapshot>[0]}>(r.input!).messages);
+  const packet=snapshot(last);
+  expect(packet.shown).not.toHaveProperty(["0.news"]);
+  expect(packet.available).toContain("0.news");
+  expect(snapshot(rows[1]).shown).toHaveProperty(["0.news"]);
+  expect(originalAnswer(source,w,last)?.uses.some(u=>u.ref==="0.news")).toBe(true);
+  expect(verifiedDecision(source,w,v,m.receipts,Date.parse("2026-12-27T07:35:30Z"))?.outcome).toBe("verified_wait");
+  expect(verifiedDecision(source,w,v,m.receipts,Date.parse("2026-12-27T07:32:30Z"))?.outcome).toBe("pending");
+  const recover=(row:typeof last,p=packet)=>previouslyShown(m,w,row,p,source.original);
+  expect(recover(last)["0.news"]).toEqual(snapshot(rows[1]).shown["0.news"]);
+  expect(recover({...last,promptBoundary:"changed"})).not.toHaveProperty(["0.news"]);
+  expect(recover(last,{...packet,identity:{botId:"another",version:"changed"}})).not.toHaveProperty(["0.news"]);
+  expect(recover(last,{...packet,readPreviously:[]})).not.toHaveProperty(["0.news"]);
+  expect(recover(last,{...packet,available:[]})).not.toHaveProperty(["0.news"]);
+  expect(recover(rows[2],snapshot(rows[2]))).not.toHaveProperty(["0.factors"]);
+  expect(recover(rows[0])).not.toHaveProperty(["0.news"]);
+});

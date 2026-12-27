@@ -1,5 +1,5 @@
 import {soulSystemPrompt} from "../bot-folder.ts";
-import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, ResearchTopic, Work } from "../../shared/agency.ts";
+import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, Receipt, ResearchTopic, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
@@ -84,6 +84,32 @@ export function packetSnapshot(messages:readonly Turn[]):Snapshot {
     if(Array.isArray(rows))for(const row of rows)if(row?.ref)results.set(row.ref,row);
   }
   return {...state,shown,results:[...results.values()]} as Snapshot;
+}
+
+// A stage change can start a new message prefix. The directory alone never proves access.
+export function previouslyShown(m:Mandate,w:Work,row:Receipt,packet:Snapshot,read:Ledger["read"]){
+  const recovered:Fields=Object.create(null);
+  if(row.work!==w.id || !row.promptBoundary || row.kind!=="model" || row.status!=="received")return recovered;
+  const readBefore=Array.isArray(packet.readPreviously)?packet.readPreviously:[];
+  const candidates=new Set((w.expanded??[]).filter(k=>readBefore.includes(k) && packet.available.includes(k)));
+  const memory=isRecord(packet.memory) && Array.isArray(packet.memory.reportRefs)?packet.memory.reportRefs:[];
+  for(const i of w.recall?.items??[]){
+    if(i.sent && i.original && !i.invalid && memory.includes(i.ref))candidates.add(i.ref);
+  }
+  for(const key of Object.keys(packet.shown))candidates.delete(key);
+  if(!candidates.size)return recovered;
+  for(const prior of m.receipts){
+    if(prior.id===row.id)return recovered;
+    if(prior.work!==w.id || prior.kind!=="model" || prior.status!=="received" || !prior.input ||
+      prior.trigger==="intake" || prior.at>row.at || prior.promptBoundary!==row.promptBoundary)continue;
+    const historical=(prior as {originals?:Record<string,string>}).originals;
+    if(historical && Object.entries(historical).some(([ref,hash])=>
+      !m.work.some(job=>job.id===ref && job.parent===w.id && job.state==="done" && job.artifact===hash)))continue;
+    const history=packetSnapshot(read<{messages:Turn[]}>(prior.input).messages);
+    if(history.identity?.botId!==packet.identity?.botId || history.identity?.version!==packet.identity?.version)continue;
+    for(const ref of candidates)if(Object.hasOwn(history.shown,ref))recovered[ref]=history.shown[ref];
+  }
+  return {};
 }
 
 const sameValue=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
@@ -828,20 +854,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const shown={...packet.shown};
     // 升级前的普通行情命中展示在顶层 triggered，仍以当时发送的原件为准。
     if(packet.triggered)shown[shown.trigger?"marketHit":"trigger"]=packet.triggered;
-    // A later tool call may use a reference actually read on a prior turn.
-    // Only recover what was sent, never a catalogue entry or an unseen file.
-    const earlier=[...w.expanded??[],...w.recall?.items.filter(i=>i.sent && i.original).map(i=>i.ref)??[]]
-      .filter(ref=>!Object.hasOwn(shown,ref) && (packet.available.includes(ref) ||
-        isRecord(packet.memory) && Array.isArray(packet.memory.reportRefs) && packet.memory.reportRefs.includes(ref)));
-    if(earlier.length)for(const prior of m.receipts){
-      if(prior.work!==w.id || prior.kind!=="model" || prior.status!=="received" || !prior.input || prior.trigger==="intake")continue;
-      if(row.promptBoundary && prior.promptBoundary!==row.promptBoundary)continue;
-      const historical=(prior as {originals?:Record<string,string>}).originals;
-      if(historical && Object.entries(historical).some(([ref,hash])=>
-        !m.work.some(job=>job.id===ref && job.parent===w.id && job.state==="done" && job.artifact===hash)))continue;
-      const history=packetSnapshot(ledger.read<{messages:Turn[]}>(prior.input).messages);
-      for(const ref of earlier)if(history.shown && Object.hasOwn(history.shown,ref))shown[ref]=history.shown[ref];
-    }
+    Object.assign(shown,previouslyShown(m,w,row,packet,ledger.read));
     for(const output of packet.results)if(typeof output.ref==="string")shown[output.ref]??=output;
     for(const q of packet.pending)shown[q.id]??=q;
     if(packet.prior)shown[packet.prior.id]=packet.prior;

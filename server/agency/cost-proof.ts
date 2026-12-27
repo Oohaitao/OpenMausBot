@@ -1,7 +1,7 @@
 import { investmentMode, type Bar, type Observation, type Receipt, type Report, type Risk, type Work } from "../../shared/agency.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { marketProof } from "./feedback-audit.ts";
-import { packetSnapshot } from "./packet.ts";
+import { packetSnapshot, previouslyShown } from "./packet.ts";
 import { modelAction } from "./reasoning.ts";
 import { checkReportReferences } from "./references.ts";
 
@@ -14,6 +14,11 @@ export function originalAnswer(source:AuditSource,w:Work,r:Receipt){
   if(answer.kind!=="report")return;
   const known=new Set([...Object.keys(packet.shown),...packet.results.map(x=>String(x.ref)),
     ...packet.pending.map(q=>q.id),...packet.prior?[packet.prior.id]:[],...packet.cited?[packet.cited.id]:[]]);
+  const needed=[...answer.uses.map(u=>u.ref),...answer.assessments?.flatMap(a=>[a.ref,...a.refs])??[]];
+  if(needed.some(ref=>!known.has(ref))){
+    const earlier=previouslyShown(source.mandate,w,r,packet,source.original);
+    for(const ref of Object.keys(earlier))known.add(ref);
+  }
   for(const item of w.recall?.items??[])if(item.invalid)known.delete(item.ref);
   checkReportReferences(source.mandate,w,answer,known,packet.available,packet.access?.memory);
   return answer;

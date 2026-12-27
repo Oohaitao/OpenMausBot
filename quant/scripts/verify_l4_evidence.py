@@ -444,6 +444,9 @@ def verify_drill_outputs(mandate, objects_dir, start, end):
                     if not (isinstance(event, int) and event <= row.get("available_at", -1) <= cutoff
                             and event <= row.get("flow_available_at", event) <= cutoff):
                         summary["issues"] += 1
+                    elif "closedUTC" in row and row["closedUTC"] != datetime.fromtimestamp(
+                            event, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"):
+                        summary["issues"] += 1
                     if close is not None and expected and event == close and row.get("v") == expected["volume"]:
                         valid.add(ref)
             summary["verified_reads"] += 1

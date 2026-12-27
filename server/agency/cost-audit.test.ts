@@ -157,3 +157,11 @@ it.runIf(db)("counts the entire blocked work once even if later cancelled and re
   expect(audit.chain.cache).toMatchObject({subsequent:34,hits:29,zeroHits:0,unreported:5});
   expect(audit.summary.total).toBe(570386);
 });
+
+it.runIf(db)("does not divide all paid tokens by just the mature subset of judgments",()=>{
+  const s=auditSource(db!),start=Date.parse("2026-12-27T01:56:09.073Z");
+  const incomplete=costAudit(s,start,Date.parse("2026-12-27T07:32:30Z"));
+  expect(incomplete.summary).toMatchObject({pending:1,judged:3,effective:2,total:181380,perResult:null});
+  const settled=costAudit(s,start,Date.parse("2026-12-27T07:35:30Z"));
+  expect(settled.summary).toMatchObject({pending:0,judged:3,effective:3,total:181380,perResult:60460});
+});

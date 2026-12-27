@@ -126,3 +126,13 @@ it("publishes stable field limits and diagnoses bounded reads without echoing ra
   expect(fieldRestriction({...query,availableAfter:101},scope,100)).toBe("FUTURE_QUERY");
   expect(fieldRestriction({...query,product:"other"},scope,100)).toBe("PRODUCT_UNAVAILABLE");
 });
+
+it.runIf(db)("renders the same calendar close on both frozen routes and validates all displayed timestamps",async()=>{
+  const {timedBars}=await import("./bar-evidence.ts");
+  const s=source(),view=s.mandate.views.find(v=>v.snapshot?.startsWith("ef29f91327e9"))!;
+  const obs=checkDrillScope(s.mandate,s.mandate.owner!,3,view.work,s.original);
+  const last=timedBars(obs.instruments[0].data.bars!.slice(-2));
+  expect(last.map(b=>b.closedUTC)).toEqual(["2026-12-27T07:00:00.000Z","2026-12-27T07:15:00.000Z"]);
+  expect(last.map(b=>Date.parse(b.closedUTC)/1000)).toEqual(last.map(b=>b.close_at));
+  expect(timedBars([{close_at:1798355700,closedUTC:"2027-01-26"}])[0].closedUTC).toBe(last[1].closedUTC);
+});

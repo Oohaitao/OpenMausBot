@@ -1,4 +1,4 @@
-import { visibleBars } from "./bar-evidence.ts";
+import { timedBars, visibleBars } from "./bar-evidence.ts";
 import { CLI_ENGINES } from "../../shared/agent-cli-config.ts";
 import { z } from "zod";
 import { AnswerIssue } from "./correction.ts";
@@ -146,7 +146,7 @@ export const researchTools = methods.map(schema=>{
     study:"Run a reproducible holdout study. source can be an evidence ref.",
     fields:"Frozen columns. Omit source for this snapshot or pick a listed source. Inclusive times, availableAfter for increments. Use name for factor or signal. Latest 20 by default. Bars: close_at,available_at,o,h,l,c,v,q,taker_buy_ratio. News: t,available_at,title,source_domain,source_url.",
     program:"Run Python with qtmath. Use code or a read fromMethod. Read dataset.instruments[i].data.bars via dict keys. Return result as JSON object. Declare saveAs.inputs, e.g. bars.c. Set product for single.",
-    delegate:"Assign a listed agent a specific question. Require original sources.",
+    delegate:"Assign a listed agent a specific question. Require original sources. Only pass refs in shown or already read. Never copy the available directory.",
     cli:"Use a research CLI for public sources, code or skill repair. Specify deliverables.",
     skill:"Run a registered version. Specify product for a single-input skill in a basket.",
     memory_search:"Find methods or counterexamples in English. Set complex only for cross-period synthesis.",
@@ -266,8 +266,7 @@ export function briefing(o: Observation, refs: Record<string, unknown>, expanded
     if (source === "bars" && Array.isArray(raw)) {
       // An explicit read expands the latest complete sample. Larger samples stay with the math tool.
       const count = expanded.includes(ref) ? 60 : 3;
-      const rows=raw.slice(-count).map(({close_at,available_at,...bar})=>({...bar,
-        close_at, closedUTC:new Date(close_at*1000).toISOString(), available_at}));
+      const rows=timedBars(raw.slice(-count));
       shown[ref] = { count: raw.length, last:rows };
     } else if (source==="factors" && o.origin && Array.isArray(raw) && raw.length>20) {
       shown[ref]={count:raw.length,last:raw.slice(-20),note:"Use fields on this source ref for the full series."};
@@ -329,7 +328,7 @@ export function focusEvidence(m:Mandate,w:Work,obs:Observation,shown:Record<stri
     if(!required || history.length)shown[ref]={interval,product:item.product.id,factors:required?undefined:selected,
       history:history.length?history:undefined,note:history.length?
         "Same source and interval: [close UTC s,visible UTC s,value]. Null breaks continuity.":
-        "Current interval only. Use evidence for other intervals or history."};
+        "Current interval only. Cite "+ref+" for these factors. Read "+index+".factors before citing that separate series."};
   }
 }
 
