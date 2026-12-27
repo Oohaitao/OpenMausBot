@@ -1,25 +1,28 @@
-import type { ManualDrill, Observation } from "../../shared/agency.ts";
+import type { DrillReceipt, ManualDrill, Observation } from "../../shared/agency.ts";
 import type { Host } from "./host.ts";
 import type { Job, Judgment } from "./reasoning.ts";
 import { researchTools } from "./reasoning.ts";
 import { proofHash } from "./independence.ts";
-import { timedBars, visibleBars, volumeEvidence } from "./bar-evidence.ts";
+import {auditProjection,chargeLookup,consumeDenial,recognizeLookup,recordLookup,rejectsExecution} from "./drill-method.ts";
+import {drillBars,runStudy} from "./drill-study.ts";
+import { visibleBars, volumeEvidence } from "./bar-evidence.ts";
 
 type Fields = Extract<Job,{kind:"fields"}>;
 type Effect=ManualDrill["effect"];
 const bytesWithinLimit=(value:unknown)=>Buffer.byteLength(JSON.stringify(value))<=14_000;
 type Projection = {name:string; version:string; signature:string; rationale:string; boundary:string; invalidIf:string;
-  source:string; query:Omit<Fields,"product">};
+  source:string; query:Omit<Fields,"product">; ref:string; start:number; end:number; count:number};
 type Columns={status:string; group?:string; rows?:unknown[]; as_of?:number; available_at?:number; count?:number; reason?:string};
 export type DrillExperience = {method:Projection; run:ManualDrill; expiresAt:number};
 const frozenTools=researchTools.map(t=>{
+  if(t.name==="study")return {...t,description:"Check a hypothesis on frozen bars. Chronological 70/30 split. Omit source. Diagnostic only. Missing costs or funding preclude net profit claims."};
   if(t.name==="fields")return {...t,description:t.description+
     " Here omit source. UTC seconds, at most 18 columns and 64 rows. Use offset for older pages."};
   if(t.name==="evidence")return {...t,description:"Up to 24 latest visible bars at this interval. Use exact product IDs. Only include bars."};
   return t;
 });
 export const drillTools=(effect:Effect)=>frozenTools.filter(t=>
-  ["fields","evidence","memory_search","memory_read","skill"].includes(t.name) &&
+  ["fields","evidence","memory_search","memory_read","skill","study"].includes(t.name) &&
   !(effect==="hide_fields" && (t.name==="fields" || t.name==="skill")));
 export const drillCanRead=(tools:typeof researchTools,name:string)=>tools.some(t=>t.name===name);
 
@@ -36,8 +39,8 @@ export function fieldRestriction(job:Fields,scope:{include:string[];products:str
 function signature(obs:Observation,product:string) {
   const instrument=obs.instruments.find(i=>i.product.id===product);
   if(!instrument)return;
-  const {market,venue,kind,currency}=instrument.product;
-  return proofHash([market,venue,kind,currency,obs.scope.interval,instrument.units]);
+  const {id,market,venue,kind,currency}=instrument.product;
+  return proofHash([id,market,venue,kind,currency,obs.scope.interval,instrument.units]);
 }
 
 export function drillProjection(obs:Observation,cutoff:number,effect:Effect) {
@@ -77,8 +80,9 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
   const catalog=snapshot.instruments.map(i=>({product:i.product.id,base:i.product.base,
     groups:Object.keys(i.data).filter(k=>i.data[k].length)}));
   const refs=new Set<string>(),readable=new Set<string>();
-  const adopted=new Map<string,{query:Fields;result:string}>();
-  const applied=new Map<string,string>();
+  const adopted=new Map<string,{query:Fields;result:Columns}>();
+  const applied=new Set<string>(),memory=new Set<string>();
+  const charge=chargeLookup(run);
   function available(){
     const item=prior();
     return item && item.run.state==="completed" && item.run.group===run.group &&
@@ -97,28 +101,37 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
     if(result.status==="AVAILABLE" && (result.as_of!==run.cutoff || !result.available_at ||
       result.available_at>run.cutoff))return {status:"INVALID_CUTOFF"};
     if(result.status==="AVAILABLE" && job.group==="bars" && result.rows){
-      const bars=result.rows.filter((r):r is {close_at:number}=>Number.isSafeInteger((r as {close_at?:number})?.close_at));
+      const bars=result.rows.filter((r):r is {close_at:number;available_at:number}=>
+        Number.isSafeInteger((r as {close_at?:number})?.close_at) && Number.isSafeInteger((r as {available_at?:number})?.available_at));
       if(bars.length!==result.rows.length)return {status:"INVALID_BAR_TIME"};
-      return {...result,rows:timedBars(bars)};
+      return {...result,rows:drillBars(bars)};
     }
     return result;
   }
-  async function execute(job:Job,ref:string):Promise<Record<string,unknown>>{
+  async function execute(job:Job,ref:string,receipt:DrillReceipt):Promise<Record<string,unknown>>{
     guard();
     if(!drillCanRead(tools,job.kind))return {status:"UNAVAILABLE"};
-    if(run.effect==="fail_first_read" && !run.effectUses && ["evidence","fields"].includes(job.kind)){
+    if(run.effect==="fail_first_read" && !run.effectUses && ["evidence","fields","study"].includes(job.kind)){
       run.effectUses=1;
       return {status:"READ_UNAVAILABLE",retryable:true};
     }
     if(target!==undefined && !basis && (job.kind==="fields" || job.kind==="evidence" || job.kind==="skill"))
       return {status:"EXACT_WINDOW_UNAVAILABLE",close_at:target,as_of:run.cutoff};
+    if(job.kind==="study")return runStudy(run,obs,job,host);
     if(job.kind==="fields"){
       const result=await fields(job);
       if(basis && job.group==="bars" && job.fields.includes("v") && result.rows?.some(r=>{
         const bar=r as {close_at:number;v:number};
         return bar.close_at===target && bar.v===basis.volume;
       }))volumes.add(ref);
-      if(result.status==="AVAILABLE" && bytesWithinLimit(result))adopted.set(ref,{query:job,result:proofHash(result)});
+      if(result.status==="AVAILABLE" && bytesWithinLimit(result)){
+        adopted.set(ref,{query:job,result});
+        const prior=available();
+        if(prior && signature(obs,job.product)===prior.signature && recognizeLookup(job,prior.query)){
+          recordLookup(receipt,prior.version,"repeated");
+          if(readable.has(prior.version))applied.add(ref);
+        }
+      }
       return {...result};
     }
     if(job.kind==="evidence"){
@@ -126,12 +139,12 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
       if(job.products.length>3 || job.products.some(p=>!snapshot.scope.products.includes(p)))
         return {status:"PRODUCT_UNAVAILABLE"};
       if(job.factorHistory || (job.include??[]).some(g=>g!=="bars" || !snapshot.scope.include.includes(g)))
-        return {status:"BARS_ONLY"};
+        return {status:"BARS_ONLY",hint:"This restriction is local to evidence. Check catalog for available groups."};
       const n=Math.min(24,job.lookback??8);
       const instruments=snapshot.instruments.filter(i=>job.products.includes(i.product.id)).map(i=>({
         product:i.product.id,units:i.units,
         bars:(job.include??["bars"]).includes("bars") && i.data.bars?
-          timedBars(i.data.bars.slice(-n) as {close_at:number}[]):undefined,
+          drillBars(i.data.bars.slice(-n) as {close_at:number;available_at:number}[]):undefined,
       }));
       if(!instruments.some(i=>i.bars?.length))return {status:"NO_VISIBLE_ROWS"};
       if(basis && instruments.some(i=>i.bars?.some(b=>(b as {close_at:number}).close_at===target)))volumes.add(ref);
@@ -143,21 +156,34 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
       const terms=job.query.toLowerCase().match(/[a-z0-9]{3,}/g)??[];
       const body=JSON.stringify(method).toLowerCase();
       if(!terms.some(t=>body.includes(t)))return {status:"EMPTY"};
+      const entry={status:"AVAILABLE",memoryRef:method.name,version:method.version,boundary:method.boundary};
+      if(!charge(entry))return {status:"BUDGET"};
       readable.add(method.name);
-      return {status:"AVAILABLE",name:method.name,version:method.version,boundary:method.boundary};
+      memory.add(ref);
+      recordLookup(receipt,method.version,"search");
+      return entry;
     }
     if(job.kind==="memory_read"){
-      if(run.effect==="deny_memory_read"){run.effectUses=1;return {status:"READ_UNAVAILABLE"};}
-      if(!method || !readable.has(job.ref) || method.name!==job.ref)return {status:"UNAVAILABLE"};
+      const allowed=!!method && readable.has(job.ref) && method.name===job.ref && !job.next;
+      if(consumeDenial(run,allowed))return {status:"READ_UNAVAILABLE"};
+      if(!allowed || !method)return {status:"UNAVAILABLE"};
+      const entry={status:"AVAILABLE",name:method.name,version:method.version,query:method.query,
+        rationale:method.rationale,boundary:method.boundary,invalidIf:method.invalidIf};
+      if(!charge(entry))return {status:"BUDGET"};
+      memory.add(ref);
       readable.add(method.version);
-      return {status:"AVAILABLE",...method};
+      recordLookup(receipt,method.version,"read");
+      return entry;
     }
     if(job.kind==="skill" && method && job.name===method.name && job.version===method.version &&
       readable.has(method.version) && !job.source && job.sourceMode!=="later"){
       const product=job.product??(catalog.length===1?catalog[0].product:undefined);
       if(!product || signature(obs,product)!==method.signature)return {status:"INPUT_MISMATCH"};
       const result=await fields({...method.query,product});
-      if(result.status==="AVAILABLE")applied.set(ref,method.name);
+      if(result.status==="AVAILABLE" && bytesWithinLimit(result)){
+        applied.add(ref);
+        recordLookup(receipt,method.version,"applied");
+      }
       return {...result};
     }
     return {status:"UNAVAILABLE"};
@@ -169,22 +195,21 @@ export function drillResearch(run:ManualDrill,obs:Observation,host:Pick<Host,"to
       !report.next.reason.trim() || !report.invalidation.trim())return {error:"unsupported_report"};
     if(target!==undefined && (basis?!report.uses.some(u=>u.use!=="reject" && volumes.has(u.ref)):
       report.action!=="unresolved"))return {error:"exact_window_required"};
-    for(const [ref,name] of applied){
-      if(report.uses.some(u=>(u.ref===ref || u.ref===name) && u.use==="reject"))return {error:"contradictory_reuse"};
-    }
+    if(rejectsExecution(report.uses,memory,applied))return {error:"contradictory_reuse"};
+    if(run.group!==run.runId || run.reviewWork || target!==undefined || report.action==="unresolved")return {};
     const lesson=report.experience;
     if(!lesson || !lesson.invalidIf || lesson.refs.some(ref=>!refs.has(ref)))return {};
     const chosen=report.uses.find(u=>u.use==="adopt" && lesson.refs.includes(u.ref) && adopted.has(u.ref));
     if(!chosen)return {};
     const {query:job,result}=adopted.get(chosen.ref)!;
-    if(job.group!=="bars" || job.start!=null || job.end!=null || job.availableAfter!=null || job.offset ||
-      job.name || job.provider || job.venue)return {};
-    const {product,...query}=job;
+    const audit=auditProjection(run,job,chosen.ref,result,obs.scope.interval);
+    if(!audit)return {};
+    const {product,...evidence}=audit;
     const key=signature(obs,product);
     if(!key || JSON.stringify(lesson).length>1500)return {};
-    const name="projection-"+proofHash(query).slice(0,12);
-    const method={name,signature:key,query,rationale:lesson.after,boundary:lesson.boundary,invalidIf:lesson.invalidIf,source:result};
-    return {method:{...method,version:proofHash(method).slice(0,16)}};
+    const name="projection-"+proofHash(evidence.query).slice(0,12);
+    const method={name,signature:key,...evidence,rationale:lesson.after,boundary:lesson.boundary,invalidIf:lesson.invalidIf};
+    return {method:{...method,version:proofHash(method)}};
   }
   return {tools,catalog,refs,execute,finish};
 }

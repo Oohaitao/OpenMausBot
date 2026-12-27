@@ -15,6 +15,29 @@ from scripts import verify_l4_evidence as vle
 
 
 class TestFrozenReview(unittest.TestCase):
+
+    def test_independent_bar_range_requires_real_spacing_and_valid_dates(self):
+        self.assertEqual(vle.study_window([90, 60, 30], 30), (0, 90))
+        self.assertIsNone(vle.study_window([30, 90], 30))
+        self.assertIsNone(vle.study_window([30, 30], 30))
+        self.assertIsNone(vle.study_window([], 30))
+        self.assertFalse(vle.utc_matches(10**25, "invalid"))
+        self.assertFalse(vle.utc_matches(None, "invalid"))
+        self.assertTrue(vle.utc_matches(1798355704, "2026-12-27T07:15:04.000Z"))
+
+    def test_independent_returns_account_for_entry_delay_and_flat_signals(self):
+        self.assertEqual(vle.study_sign("momentum", 90, 100), 1)
+        self.assertEqual(vle.study_sign("reversal", 100, 90), 1)
+        self.assertEqual(vle.study_sign("momentum", 90, 90), 0)
+        self.assertEqual(vle.study_sign("drift", 100, 90), 1)
+
+    def test_study_ranges_do_not_overlap_training_or_cross_the_cutoff(self):
+        self.assertTrue(vle.valid_holdout_ranges([[50, 60], [60, 70]], 40, 70, 2))
+        self.assertFalse(vle.valid_holdout_ranges([[40, 50]], 40, 70, 1))
+        self.assertFalse(vle.valid_holdout_ranges([[50, 60], [55, 70]], 40, 70, 2))
+        self.assertFalse(vle.valid_holdout_ranges([[50, 80]], 40, 70, 1))
+        self.assertFalse(vle.valid_holdout_ranges([[50, 60]], 40, 70, 2))
+
     def test_review_claim_requires_due_evidence_and_a_disposition(self):
         cites = [{"ref": "prior", "use": "cite"}, {"ref": "reviewResult", "use": "adopt"}]
         assessment = dict(result="refuted", revision="b"*64)
