@@ -2,6 +2,7 @@
 import json
 import time
 import unittest
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 from cryptography.fernet import InvalidToken
@@ -55,6 +56,23 @@ def _policy():
 class TestCapitalObservation(unittest.TestCase):
     def setUp(self):
         facts._LAST_VALID_CAPITAL.clear()
+
+    def test_position_effect_preserves_direction_and_sub_float_precision(self):
+        from investment.risk import position_effect
+        for before, target, expected in (
+            ("-1", "1", "reverse"), ("-1", "0", "close"), ("-1", "-0.5", "reduce"),
+            ("0", "-0.000000000001", "open"), ("-0.000000000001", "0.000000000001", "reverse"),
+            ("1", "-1", "reverse"), ("1", "1", "protect"), ("-0", "0", "noop"),
+            ("999999999999.999999999998", "999999999999.999999999999", "increase"),
+            ("-999999999999.999999999999", "-999999999999.999999999998", "reduce"),
+        ):
+            with self.subTest(before=before, target=target):
+                self.assertEqual(position_effect(Decimal(before), Decimal(target)), expected)
+        for invalid in ("NaN", "Infinity", "-Infinity"):
+            with self.assertRaises(ValueError):
+                position_effect(Decimal(invalid), Decimal(0))
+            with self.assertRaises(ValueError):
+                position_effect(Decimal(0), Decimal(invalid))
 
     def test_error_classification_is_sanitized(self):
         cases = [

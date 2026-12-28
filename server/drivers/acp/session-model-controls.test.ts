@@ -20,6 +20,14 @@ function fixture(model = "two") {
 }
 
 describe("ACP session model controls", () => {
+  it("confirms a provider-qualified snapshot for an unpinned date without switching", async () => {
+    const { controls } = fixture("two");
+    controls.receive(modern("provider/two-2026-12-25"), true);
+    const request = vi.fn();
+    expect(controls.confirms("two")).toBe(true);
+    await expect(controls.select(request, "s", 100)).resolves.toBe("provider/two-2026-12-25");
+    expect(request).not.toHaveBeenCalled();
+  });
   it.each([
     { acknowledged: "wire-model", shared: undefined, expected: ["local::picker-model"] },
     { acknowledged: "wire-model", shared: ["wire-model", "other"], expected: ["local::picker-model", "other"] },

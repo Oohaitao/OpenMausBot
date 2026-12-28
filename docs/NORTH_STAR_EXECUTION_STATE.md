@@ -2,6 +2,18 @@
 
 只在 Home-Intel 的 `/agent/OpenMausBot` 工作。接续先看[北极星计划 v2](NORTH_STAR_EXECUTION_PLAN_V2.md)、当前 Git 差异、在役 SHA 与正式账本。以下按时间倒序记录，历史结果不代表当前授权。
 
+## 2026-12-28 · P1 T04 条件监控与问题处置
+
+**授权与文档**　用户已明确授权本轮开发、设计和测试使用现有操作与权限并允许必要改动。`docs/NORTH_STAR_EXECUTION_PLAN_V2.md` 已按 `AGENTS.md` 同步，文档提交为 [`ba4645328`](https://github.com/Oohaitao/OpenMausBot/commit/ba4645328)。该授权覆盖本轮任务范围，真实业务操作仍保留原键、授权版本、风控、保护、对账、通知与回退记录。
+
+**T04 实现**　新增 `server/agency/monitor-policy.ts`。`prepareMonitors()` 现在将 `next` 和 `monitors` 合并后统一检查。按同一委托、修订、行情池、周期和只读资格计算授权域，单产品条件监控最多 3 条，存量超限只允许净减少，同一条件 900 秒冷却，同类可比价位距离至少 0.35%。已触发的历史监控也参与冷却，取消、不同周期、不同只读资格和不同修订不会互相消耗 cap。相同语义条件仍可跨工作去重，课题和问题不兼容时保留独立工作。
+
+**问题处置**　到期问题新增只读分类。未完成行情、缺证据、inconclusive 和本人待答不会被自动结案。每项工作最多两次语义自纠，重复同错或超过预算会进入“缺陷处置”并阻断继续重复调查。监控策略常量和作用域通过同一包上下文提供给负责人。Zod 条件与监控 schema 已导出并复用。
+
+**验证**　服务端两套 TypeScript 检查通过。T04 定向 Vitest 54 项通过、9 项跳过，失败 0。Quant unittest 238 项通过。真实现场只读核对中，Nautilus Sim health 正常，Quant API 需要有效引擎凭据，ClickHouse `192.168.2.110:8123/ping` 本次连接失败，Agency HTTP 入口要求 Cloudflare Access JWT，未绕过认证或写入现场。没有交易、账户权限变更、解除暂停、外发消息或服务重启。
+
+**未发布代码**　P0 历史工作区改动和本次 T04 代码仍未合并提交。下一步先审查差异并补齐 T04 现场可读接口，再决定是否在本轮授权范围内提交、构建和发布。发布后必须核对 GitHub SHA、部署 SHA 和实际运行态。
+
 ## 2026-12-29 · v2 第一批，身份、通知与持仓风险
 
 **发布边界**　源码基线和实施前计划书提交为 [`5ff7704fe`](https://github.com/Oohaitao/OpenMausBot/commit/5ff7704fe7d5ae0a194b8f95a040a3d61aa81689)，本状态文档随后单独提交为 [`1061171dd`](https://github.com/Oohaitao/OpenMausBot/commit/1061171dd5335afbd007d6b448c643c77c74a9a1)。宿主、Web 与 Quant API 部署标记均为 `cb622683b`，通用 Worker 标记 `932f31a0a`，新闻标记 `0d8f3a777`。下述实现留在工作区，未发布。未向交易所发单、触发模拟交易、发消息、补写历史、修改授权、启停服务或变更系统权限。

@@ -1,5 +1,6 @@
 // The fixture of drivers/claude.test.ts's turn tests, which are split over claude-turns.test.ts and its numbered siblings.
-import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { ensureExecutable } from "./ensure-executable.ts";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,7 +59,7 @@ export function useClaudeTurns() {
   };
   beforeEach(() => {
     ensureDirs();
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     scratch = mkdtempSync(join(tmpdir(), "omb-claude-test-"));
   });
   afterEach(async () => {

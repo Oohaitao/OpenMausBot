@@ -2,6 +2,7 @@ import { assetKey } from "../../shared/investment-scope.ts";
 import type { Mandate, MarketHit, Observation, Work } from "../../shared/agency.ts";
 import type { Host } from "./host.ts";
 import {current, receipt, type Ledger} from "./ledger.ts";
+import { authorizationDomain } from "./monitor-policy.ts";
 
 export const CLOSE_RETRY_MS=30_000;
 
@@ -136,6 +137,8 @@ export function marketWakes(ledger:Ledger,host:Host){
           a.hit.close_at===hit.close_at && a.hit.version===hit.version && a.hit.available_at===hit.available_at &&
           !!a.observationOnly===!!w.observationOnly && a.topic===w.topic && a.topicVersion===w.topicVersion &&
           a.question===w.question && (a.topic || a.question || a.original && a.original===w.original) &&
+          authorizationDomain(m,a,{scope:a.wakeScope,observationOnly:!!a.observationOnly,revision:a.revision})===
+            authorizationDomain(m,w,{scope:w.wakeScope,observationOnly:!!w.observationOnly,revision:w.revision}) &&
           a.hit.source===hit.source && (a.wakeAfter??a.at)===(w.wakeAfter??w.at) &&
           JSON.stringify(a.wakeScope)===JSON.stringify(w.wakeScope));
         if(same){

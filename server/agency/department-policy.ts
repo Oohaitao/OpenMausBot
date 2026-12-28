@@ -1,14 +1,8 @@
 import type { DepartmentReach } from "../../shared/departments.ts";
 import { departmentWall, type ReachBot } from "../../shared/department-reach.ts";
 
-export const INVESTMENT_DEPARTMENT = "投资部";
-export const ENGINEERING_DEPARTMENT = "工程运维部";
-
-const INVESTMENT_SECTION_ALIASES = new Set([
-  INVESTMENT_DEPARTMENT.toLowerCase(),
-  "investment",
-  "investment department",
-]);
+import { localMember, matchesRole, type RoleBot } from "./role-bindings.ts";
+export { INVESTMENT_DEPARTMENT, ENGINEERING_DEPARTMENT } from "./role-bindings.ts";
 
 export interface CollaboratorRef {
   id: string;
@@ -35,12 +29,12 @@ export function filterAllowedCollaborators(
   reach: DepartmentReach = "chiefs",
 ): CollaboratorRef[] {
   const caller = bots.find((bot) => bot.id === callerId);
-  if (!caller || caller.hidden === true) return [];
+  if (!localMember(caller)) return [];
 
   const allowed: CollaboratorRef[] = [];
   for (const target of bots) {
     if (target.id === caller.id) continue;
-    if (target.hidden === true) continue;
+    if (!localMember(target)) continue;
     if (target.canDelegate === false) continue;
     if (departmentWall(caller, target, reach, bots) !== null) continue;
 
@@ -56,10 +50,6 @@ export function filterAllowedCollaborators(
 }
 
 /** Only the Investment Department chief may propose portfolio changes or modify monitors. */
-export function canMutateInvestmentPortfolio(
-  bot: Pick<ReachBot, "id" | "section" | "chiefOfStaff">,
-): boolean {
-  if (bot.chiefOfStaff !== true) return false;
-  const sec = bot.section?.trim().toLowerCase() ?? "";
-  return INVESTMENT_SECTION_ALIASES.has(sec);
+export function canMutateInvestmentPortfolio(bot: RoleBot): boolean {
+  return matchesRole(bot, "investChief");
 }

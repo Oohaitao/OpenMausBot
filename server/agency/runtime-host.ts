@@ -11,6 +11,8 @@ import { resolveExecutionPlan, type ExecutionIntent } from "../agent-execution.t
 import { requestQuantEngine } from "../routes/quant.ts";
 import type { Host } from "./host.ts";
 import { nativeExecution } from "./native.ts";
+import { modelAllowed, verifiedInference } from "./model-policy.ts";
+import { boundRole } from "./role-bindings.ts";
 
 const nonChatModel=/image|audio|embedding|realtime|tts|transcribe|moderation|codex-auto-review/i;
 
@@ -35,7 +37,7 @@ export function investmentRuntime(deps:Runtime) {
   }
   function investmentApi(bot:BotRecord,selection=bot.modelSelection,state=registry.lastSnapshot(selection.instanceId)) {
     const instance=registry.get(selection.instanceId);
-    if(deps.held(bot.id) || !instance?.enabled || instance.driverKind!=="openai-compat" || !instance.professionalInference ||
+    if(!modelAllowed(selection.model) || deps.held(bot.id) || !instance?.enabled || instance.driverKind!=="openai-compat" || !instance.professionalInference ||
       !instance.models.options.some(o=>o.id===selection.model && !o.orgBlocked && !nonChatModel.test(o.id)) ||
       executionRouterDeps(bot).unavailable?.(selection))return false;
     return !state || state.state==="available" && state.authenticated!==false;
@@ -96,6 +98,7 @@ export function investmentRuntime(deps:Runtime) {
           ...(run.error?{error:{type:"step_failed" as const,step,message:run.error}}:{})});
     },
     newsLead:deps.newsLead,
+    investmentLead:()=>boundRole(store.bots,"investChief")?.id,
     async newsReceipts(owner,after) {
       const agent=deps.newsLead?.();
       if(!agent || !store.bot(agent) || deps.held(agent))return;
@@ -119,19 +122,20 @@ export function investmentRuntime(deps:Runtime) {
       model:investmentApi(b)?b.modelSelection:undefined,canDelegate:!!delegatePlan(b)
     })),
     models: () => registry.instances().filter(i=>i.enabled && i.driverKind==="openai-compat" && i.professionalInference)
-      .flatMap(i=>i.models.options.filter(o=>!o.orgBlocked && !nonChatModel.test(o.id))
+      .flatMap(i=>i.models.options.filter(o=>modelAllowed(o.id) && !o.orgBlocked && !nonChatModel.test(o.id))
         .map(o=>({instanceId:i.instanceId,model:o.id,provider:i.displayName}))),
     channels: () => deps.telegram()?.channels() ?? [],
-    liveNotice:(key,mandate,text,agent)=>deps.telegram()?.liveNotice(key,mandate,text,agent),
+    liveNotice:(...args)=>deps.telegram()?.liveNotice(...args),
     notify: (channel,key,ref,line)=>deps.telegram()?.mandateNotice(channel,key,ref,line),
     async infer(agent,selection,input,work) {
       const bot=store.bot(agent), instance=registry.get(selection.instanceId);
-      if (!bot || !instance?.professionalInference || !investmentApi(bot,selection))
+      if (!bot || !instance?.professionalInference || input.model!==selection.model || !investmentApi(bot,selection))
         return {text:"",error:"inference_api_unavailable"};
       deps.checkBudget();
       const identityVersion=standingIdentity(bot).version;
       const start=Date.now();
-      const result=await instance.professionalInference(input).catch(error=>({text:"",error:professionalFailure(error)} as import("../professional-task.ts").ProfessionalInferenceResult));
+      const result=verifiedInference(selection.model,await instance.professionalInference(input)
+        .catch(error=>({text:"",error:professionalFailure(error)})));
       const metrics=work?.sections;
       const usage=result.usage;
       deps.bookUsage({botId:agent,botName:bot.name,identityVersion,identityScope:"mandate",actualModel:result.actualModel,threadId:work?.thread??bot.threadId,instanceId:selection.instanceId,

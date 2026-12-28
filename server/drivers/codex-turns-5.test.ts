@@ -705,12 +705,13 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect((await fx.instance.snapshot()).update).toBeUndefined();
   });
 
-  it("offers newer releases even when Astra is already available", async () => {
+  it("offers newer releases while filtering a denied Astra default", async () => {
     process.env.FAKE_CODEX_VERSION = "codex-cli 0.153.0";
     process.env.FAKE_CODEX_ASTRA = "1";
     await fx.create();
 
-    expect(fx.instance.models.options.map((model) => model.id)).toContain("gpt-6-astra");
+    expect(fx.instance.models.options.map((model) => model.id)).not.toContain("gpt-6-astra");
+    expect(fx.instance.models.default).toBe("gpt-fake-default");
     expect((await fx.instance.snapshot()).update?.title).toBe("Update Codex to 0.156.1");
   });
 

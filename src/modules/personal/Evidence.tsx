@@ -1,5 +1,5 @@
 import { SignalEvidence } from "./SignalEvidence";
-import { executionReasons, riskLabel } from "../../../shared/agency";
+import { executionReasons, executionSummary, modeText, positionIntentLabels, riskLabel } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import type { Collection, Condition, Desk, Mandate, Observation, Outcome, Receipt, Report, Source, Study, Work } from "../../../shared/agency";
 import { newsTriggers, sources } from "../../../shared/agency";
@@ -250,7 +250,7 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
         <div><span>实账户读取</span><strong>{state(p.status)}</strong></div>
         <div><span>仓位 / 在途</span><strong>{p.positions?.length??"—"} / {p.orders?.length??"—"}</strong></div>
         <div><span>风险结论</span><strong>{risk?riskLabel(risk):"尚未核算"}</strong></div>
-        <div><span>提交订单</span><strong>{risk?.orders_sent??"—"}</strong></div>
+        <div><span>实际执行</span><strong>{executionSummary(v).label}</strong></div>
       </div>
       {p.balance_observed_at!=null && <p>资金读数 {factTime(Number(p.balance_observed_at))} · 核算 {factTime(risk?.at)}
         {risk?.blockers.includes("CAPITAL_STALE") && " · 核算时超过 120 秒，保留原读数，不推算可用额度。"}</p>}
@@ -284,7 +284,9 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
           <p>目标仓位压力测算 · 下跌 20% 时 {amount(a.stress_down_20_usd)} USD · 上涨 20% 时 {amount(a.stress_up_20_usd)} USD</p>
         </div>)}
       </>}
-      {v.intent && v.intent.targets.map(t=><p key={t.product}>{t.product} · 目标 {percent(t.weight)} · {t.exit}</p>)}
+      {risk?.modeState && <p>当时授权与工作资格 · {modeText(risk.modeState)}</p>}
+      {v.intent && v.intent.targets.map(t=><p key={t.product}>{t.product} · {t.intent?positionIntentLabels[t.intent]:"历史目标"} ·
+        {t.quantity!=null?" 最终手数 "+t.quantity:typeof t.weight==="string"?" 权重 "+t.weight:" 权重 "+percent(t.weight)} · {t.exit}</p>)}
       <Raw value={p} title="余额、持仓及在途原件"/><Raw value={risk} title="测算、约束与处理结果"/>
     </section>
     {obs.collection && <CollectionEvidence value={obs.collection}/>}

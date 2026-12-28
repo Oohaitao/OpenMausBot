@@ -1,6 +1,7 @@
 // The fixture of drivers/codex.test.ts's turn tests, which are split over codex-turns.test.ts and its numbered siblings.
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync } from "node:fs";
+import { ensureExecutable } from "./ensure-executable.ts";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,7 +70,7 @@ export function useCodexTurns() {
   };
   const record = (mount: string) => `OMB_REMOTE_MCP_CONFIG_${createHash("sha256").update(mount).digest("hex")}`;
   beforeEach(() => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     scratch = mkdtempSync(join(tmpdir(), "omb-codex-test-"));
   });
   afterEach(async () => {

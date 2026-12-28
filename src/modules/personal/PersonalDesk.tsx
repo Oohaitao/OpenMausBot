@@ -1,3 +1,4 @@
+import { repairScope } from "../../../shared/telegram";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ChartCandlestick, Settings2 } from "lucide-react";
 import type { Desk, Mandate, MarketContext, Product, Summary } from "../../../shared/agency";
@@ -9,7 +10,7 @@ import { Repair } from "./WorkTrack";
 import { Laboratory } from "./Laboratory";
 import "./desk.css";
 import { Trading } from "./Trading";
-import {LiveProvider, PauseLive} from "./LiveControls";
+import {LiveNotices, LiveProvider, PauseLive} from "./LiveControls";
 import { Journal } from "./Journal";
 
 const SettingsWorkspace=lazy(()=>import("../quant/QuantSettingsWorkspace").then(m=>({default:m.QuantSettingsWorkspace})));
@@ -106,11 +107,12 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
     <button type="button" aria-label="交易配置" title="交易配置" className="tx-settings" onClick={()=>open("settings")}><Settings2/><span>交易配置</span></button>
   </div></header>
   <main id="desk-content" tabIndex={-1}>{!sheet && errorBox}
+    <LiveNotices/>
     {!desk && !error && <p role="status">读取账户目录…</p>}
     {desk?.hostRepairs?.filter(c=>key==="repairs" || c.status==="pending" || c.status==="deferred").map(c=>
       <details key={c.id} open={key==="repairs"}><summary className="tx-request">
         大总管 · {c.status==="pending"?"待本人决定":c.status==="deferred"?"已暂缓":"宿主维修"} · {c.problem}
-      </summary><Repair change={c} busy={busy} decide={decision=>send("repairs/"+c.id,{decision})}/></details>)}
+      </summary><Repair change={c} busy={busy} decide={decision=>send("repairs/"+c.id,{decision,scopeProof:repairScope(c)})}/></details>)}
     {desk?.mandates.flatMap(entry=>entry.pendingRepairs?.map(r=><a key={r.id} className="tx-request" href={"#"+entry.id+"?tab=work&work="+r.id}>
       大总管待批自愈 · {r.problem}　查看并处理 →</a>)??[])}
     {signals && <div className="tx-collection tx-signals">

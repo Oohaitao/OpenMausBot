@@ -8,6 +8,9 @@ import { queuedSteeredMessage } from "../steer-queue.ts";
 import { flushUsageLedger, readUsage } from "../usage-ledger.ts";
 import type { NativeJob } from "../../shared/agency.ts";
 import type { Attribution, NativeRequest, NativeOutput } from "./host.ts";
+import { assertModelAllowed, modelAllowed, modelMismatch } from "./model-policy.ts";
+import { departmentWall } from "../../shared/department-reach.ts";
+import { localMember, repairTeam } from "./role-bindings.ts";
 
 type Dependencies = {
   store:Store;
@@ -39,13 +42,15 @@ function collect(dir:string) {
 }
 
 // 仅在有终态时读取宿主已记账的调用。轮询、缺失用量与未运行的任务都不能增加用量。
-async function usageOf(dir:string,job:NativeJob,context?:Attribution):Promise<Pick<NativeOutput,"usage"|"usageStatus"|"actualModel">>{
+async function usageOf(dir:string,job:NativeJob,context?:Attribution):Promise<Pick<NativeOutput,"usage"|"usageStatus"|"actualModel"|"error">>{
   await flushUsageLedger(dir);
   const rows=readUsage(dir,{from:new Date(job.startedAt),to:new Date()})
     .filter(r=>r.threadId===job.threadId && r.botId===job.botId && (!context || r.investment?.receipt===context.receipt));
   const known=rows.filter(r=>r.usageStatus!=="unavailable" && (r.input || r.output || r.usageStatus==="complete"));
   const actualModel=rows.length && rows.every(r=>r.actualModel && r.actualModel===rows[0].actualModel)?rows[0].actualModel:undefined;
-  if(!known.length)return {usageStatus:"unavailable",actualModel};
+  const error = rows.some(row=>modelMismatch(job.selection.model,row.actualModel))
+    ? {error:"模型路由异常，已拒绝原生委派的答复和文件。"} : {};
+  if(!known.length)return {usageStatus:"unavailable",actualModel,...error};
   const usage={input:0,output:0,cachedInput:undefined as number|undefined,reasoning:undefined as number|undefined};
   for(const r of known){
     usage.input+=r.input;usage.output+=r.output;
@@ -54,7 +59,7 @@ async function usageOf(dir:string,job:NativeJob,context?:Attribution):Promise<Pi
   }
   // 任一调用缺少缓存回执时，不能把其他调用的缓存小计当作整项任务的缓存量。
   if(known.some(r=>r.cachedInput==null))usage.cachedInput=undefined;
-  return {usage,actualModel,usageStatus:known.length===rows.length && known.every(r=>r.usageStatus!=="partial")?"complete":"partial"};
+  return {usage,actualModel,...error,usageStatus:known.length===rows.length && known.every(r=>r.usageStatus!=="partial")?"complete":"partial"};
 }
 
 // Driver errors may contain prompts, URLs or credentials. Only a fixed classification may leave the source thread.
@@ -115,13 +120,20 @@ export function nativeExecution(deps:Dependencies) {
       if(store.bots.some(b=>b.id!==bot.id && b.tasks?.some(t=>t.creationKey===key)))
         throw new Error("该项工作已交给其他智能体，请从原任务核对结果");
       const owner=store.bot(request.agent);
-      if(!owner || bot.hidden || bot.home || bot.movedTo)throw new Error("未找到可用的受托智能体");
+      if(!localMember(owner) || !localMember(bot))throw new Error("未找到可用的受托智能体");
       const cli=request.kind==="cli";
+      if(cli ? owner.id!==bot.id : departmentWall(owner,bot,"chiefs",store.bots)!==null)
+        throw new Error("当前部门权限不允许交办");
+      if(repair){
+        const team=repairTeam(store.bots);
+        if(cli || team.chief!==owner.id || team.engineer!==bot.id)throw new Error("修复任务的负责人绑定无效");
+      }
       const plan=cli?deps.plan(bot,{needsCode:true,taskType:"quantitative_research",
         engine:request.engine,difficulty:request.difficulty}):deps.delegatePlan(bot);
       if(!plan)throw new Error(bot.name+" 当前无法接收委派，请核对暂停状态与原会话模型");
       if(plan.blocked || !plan.selection || (cli && !plan.engine))
         throw new Error("所选研究 CLI 当前不可用 · "+(plan.blocked??"请指定已配置且可用的执行引擎"));
+      assertModelAllowed(plan.selection.model);
       const created=store.createTask(bot.id,request.title,false,undefined,
         {botId:owner.id,name:owner.name,at:Date.now(),kind:"work"},undefined,plan.selection,
         undefined,undefined,key);
@@ -153,9 +165,12 @@ export function nativeExecution(deps:Dependencies) {
       engine:plan?.engine,status:"unknown",startedAt:task.createdAt};
     if(plan?.notStarted)return {job:{...job,status:"failed"},error:plan.failure??"原生任务未成功启动，请核对会话和执行配置"};
     const result=outcome(deps,job);
+    const usage:Pick<NativeOutput,"usage"|"usageStatus"|"actualModel"|"error">=
+      job.status==="done" || job.status==="failed"?await usageOf(deps.dataDir,job,plan?.investment):{};
+    if(usage.error || !modelAllowed(job.selection.model))
+      return {job:{...job,status:"failed"},...usage,error:usage.error??"原生委派的模型已禁用。"};
     const artifacts=job.status==="done" && task.cwd && !repair?collect(task.cwd):[];
     job.outputs=artifacts.map(f=>f.name);
-    const usage=job.status==="done" || job.status==="failed"?await usageOf(deps.dataDir,job,plan?.investment):{};
     return {job,...result,...usage,artifacts};
   };
 }

@@ -6,6 +6,7 @@ import { cloudHomeConfigured } from "./cloud-home.ts";
 import { hostedWorkspaceConfiguration } from "./enterprise.ts";
 import type { InstanceConfigMap, ModelSelection, ProviderInstance } from "./contracts.ts";
 import type { Store } from "./store.ts";
+import { modelAllowed } from "./agency/model-policy.ts";
 
 export const HOSTED_MODEL_POLICY_HEADER = "X-Omb-Hosted-Model-Policy";
 export const HOSTED_MODEL_SETUP_ERROR = "No company models are assigned to this workspace. Ask your administrator to enable model access in Admin.";
@@ -33,7 +34,7 @@ export function hostedModelPolicy(dataDirectory: string, env: NodeJS.ProcessEnv 
     if (!env.OMB_HOSTED_MODELS || env.OMB_HOSTED_MODELS.length > 65536) throw new Error();
     catalog = catalogSchema.parse(JSON.parse(env.OMB_HOSTED_MODELS));
   } catch { throw new Error("Invalid hosted model catalog."); }
-  for (const key of ["anthropic", "openai", "openrouter"] as const) catalog[key] = [...new Set(catalog[key])];
+  for (const key of ["anthropic", "openai", "openrouter"] as const) catalog[key] = [...new Set(catalog[key])].filter(modelAllowed);
   const token = env.OMB_HOSTED_MODEL_TOKEN!;
   const base = `${hosted.admin.origin}/api/gateway/${hosted.workspace}`;
   const assigned = (id: string): string[] => Object.hasOwn(providerFor, id) ? catalog[providerFor[id as keyof typeof providerFor]] : [];
@@ -50,6 +51,7 @@ export function hostedModelPolicy(dataDirectory: string, env: NodeJS.ProcessEnv 
   };
   const select = (previous?: ModelSelection): ModelSelection => {
     const current = previous ? normalized(previous) : undefined;
+    if (current?.model && !modelAllowed(current.model)) return { instanceId: "", model: "" };
     if (current && allows(current)) return { ...current };
     const id = current && assigned(current.instanceId).length ? current.instanceId
       : Object.keys(providerFor).find(id => assigned(id).length);
@@ -118,10 +120,10 @@ export function hostedModelPolicy(dataDirectory: string, env: NodeJS.ProcessEnv 
       const changedRoute = !existsSync(marker) || readFileSync(marker, "utf8") !== identity;
       for (const bot of store.bots) {
         const previousDefault = bot.modelSelection;
-        const nextDefault = select(previousDefault);
+        const nextDefault = previousDefault.model && !modelAllowed(previousDefault.model) ? previousDefault : select(previousDefault);
         for (const task of store.tasks(bot.id)) {
           const current = task.modelSelection ?? previousDefault;
-          const next = select(current);
+          const next = current.model && !modelAllowed(current.model) ? current : select(current);
           const changed = JSON.stringify(next) !== JSON.stringify(current);
           if (changed || changedRoute) store.patchTask(bot.id, task.threadId, {
             ...(task.modelSelection ? { modelSelection: next } : {}), resumeCursors: {}, lastInstanceId: undefined, rewound: true,

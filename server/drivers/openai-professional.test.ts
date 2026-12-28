@@ -10,6 +10,19 @@ const reply = { model: input.model, choices: [{ finish_reason: "stop", message: 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("direct professional inference", () => {
+  it("rejects denied requests before fetch and quarantines a provider model switch", async () => {
+    const fetcher = vi.fn(async () => Response.json({ ...reply, model: "gemini-4-carbon",
+      choices: [{ finish_reason: "tool_calls", message: { content: "unsafe", tool_calls: [
+        { id: "1", function: { name: "write", arguments: "{}" } },
+      ] } }] }));
+    vi.stubGlobal("fetch", fetcher);
+    const infer = openAIProfessionalInference("https://fixture.invalid/v1", "fixture", 5000);
+    expect((await infer({ ...input, model: "gpt-6-astra" })).error).toBe("forbidden_model");
+    expect(fetcher).not.toHaveBeenCalled();
+    const out = await infer({ ...input, actionStep: true, tools: [{ name: "write", description: "write", parameters: {} }] });
+    expect(out).toMatchObject({ actualModel: "gemini-4-carbon", error: "professional_provider_model_mismatch", text: "" });
+    expect(out.toolCalls).toBeUndefined();
+  });
   it("sends exactly one tool-free native structured request, retaining actual model and usage", async () => {
     const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json(reply));
     vi.stubGlobal("fetch", fetcher);

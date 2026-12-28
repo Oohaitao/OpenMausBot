@@ -1,13 +1,10 @@
+import { modelAllowed } from "./model-policy.ts";
+export { FORBIDDEN_MODELS } from "./model-policy.ts";
+
 export const LIGHTWEIGHT_SCOUT_MODELS: readonly string[] = Object.freeze([
   "gpt-6-luna",
   "gemini-4-hydrogen",
   "grok-4.7",
-]);
-
-export const FORBIDDEN_MODELS: readonly string[] = Object.freeze([
-  "gpt-6-Astra",
-  "gpt-6.2-Astra",
-  "gemini-4-carbon",
 ]);
 
 export const IDLE_PRICE_MOVE_PCT = 0.35;
@@ -116,7 +113,7 @@ export interface MarketScoutDecision {
 export function validateScoutModel(model: string): { allowed: boolean; reason?: string } {
   const normalized = model.trim().toLowerCase();
   if (!normalized) return { allowed: false, reason: "empty_model" };
-  if (FORBIDDEN_MODELS.some((m) => m.toLowerCase() === normalized)) {
+  if (!modelAllowed(model)) {
     return { allowed: false, reason: "forbidden_model" };
   }
   if (LIGHTWEIGHT_SCOUT_MODELS.some((m) => m.toLowerCase() === normalized)) {

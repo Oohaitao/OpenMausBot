@@ -157,6 +157,7 @@ function partsText(parts: unknown, ...fields: string[]): string {
 export async function readResponsesStream(body: ReadableStream<Uint8Array> | null, handlers: {
   reasoning: boolean;
   onBytes(): void;
+  onModel?(reported: string): void;
   onDelta(delta: string, kind: "assistant_text" | "reasoning_text"): void;
   fail(status: number, body: string): Error;
 }): Promise<Completion> {
@@ -221,6 +222,8 @@ export async function readResponsesStream(body: ReadableStream<Uint8Array> | nul
   };
 
   const consume = (event: Record<string, unknown>): boolean => {
+    const model = object(event.response)?.model;
+    if (typeof model === "string" && model.trim()) handlers.onModel?.(model);
     const delta = typeof event.delta === "string" ? event.delta : "";
     switch (event.type) {
       case "response.output_text.delta":

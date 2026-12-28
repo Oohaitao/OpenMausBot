@@ -1,4 +1,5 @@
 import { freeFallback, rankAis } from "../shared/ai-ranking.ts";
+import { allowedCatalog, modelAllowed } from "./agency/model-policy.ts";
 import { offeredEffortLevels } from "../shared/wire.ts";
 import type { EffortLevel, EngineAccess, InstanceConfigMap, ModelCatalog, ModelSelection, ProviderSnapshot } from "./contracts.ts";
 
@@ -33,6 +34,7 @@ const best = (instances: readonly SelectableInstance[], context: DefaultSelectio
 export function withInstanceConfig<T extends SelectableInstance>(instances: readonly T[], configs: InstanceConfigMap): T[] {
   return instances.filter((instance) => configs[instance.instanceId]?.hidden !== true).map((instance) => ({
     ...instance,
+    models: allowedCatalog(instance.models ?? { default: "", options: [] }),
     enabled: configs[instance.instanceId]?.enabled ?? instance.enabled,
     ...(configs[instance.instanceId]?.access ? { access: configs[instance.instanceId].access } : {}),
   }));
@@ -53,9 +55,9 @@ export function readyToRun(instance: SelectableInstance, context: DefaultSelecti
   return instance.enabled !== false && confirmedAvailable(instance) && context.refusal?.(instance) === undefined && !signedOut(instance);
 }
 
-const defaultModel = (instance: SelectableInstance) => instance.models.default.trim()
+const defaultModel = (instance: SelectableInstance) => modelAllowed(instance.models.default)
   ? instance.models.default
-  : instance.models.options.find((model) => model.id.trim())?.id ?? "";
+  : instance.models.options.find((model) => modelAllowed(model.id) && !model.orgBlocked && !model.needsCliUpdate)?.id ?? "";
 
 /** A saved choice is intentional: an unavailable provider sends new bots to setup, never silently to another provider. On
  * an enrolled desktop a working personal engine beats a Company one, so billing stays the person's choice. */
@@ -70,7 +72,7 @@ export function selectDefaultModelSelection(
       instance?.snapshot.state !== "available" ||
       instance.enabled === false ||
       signedOut(instance) ||
-      !preferred.model.trim() ||
+      !modelAllowed(preferred.model) ||
       // A disallowed saved engine is unusable like an unavailable one: setup, never another provider.
       context.refusal?.(instance) !== undefined ||
       (preferred.variant !== undefined && !instance.capabilities?.modelVariants) ||

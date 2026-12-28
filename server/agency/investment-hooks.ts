@@ -3,7 +3,6 @@ import type { ReachBot } from "../../shared/department-reach.ts";
 import type { Host } from "./host.ts";
 import type { InvestmentHooks } from "./runner.ts";
 import {
-  INVESTMENT_DEPARTMENT,
   canMutateInvestmentPortfolio,
   filterAllowedCollaborators,
 } from "./department-policy.ts";
@@ -15,28 +14,17 @@ import {
   validateScoutModel,
 } from "./market-scout.ts";
 
-const INVESTMENT_SECTIONS = new Set([
-  INVESTMENT_DEPARTMENT.toLowerCase(),
-  "investment",
-  "investment department",
-]);
+import { boundRole, investmentSection, localMember, ROLE_IDS, type RoleBot } from "./role-bindings.ts";
 
-export function isInvestmentDepartmentBot(
-  bot: Pick<ReachBot, "id" | "section" | "chiefOfStaff"> | undefined,
-): boolean {
-  if (!bot) return false;
-  if (canMutateInvestmentPortfolio(bot)) return true;
-  const sec = bot.section?.trim().toLowerCase() ?? "";
-  return INVESTMENT_SECTIONS.has(sec);
+export function isInvestmentDepartmentBot(bot: RoleBot | undefined): boolean {
+  return localMember(bot) && investmentSection(bot.section);
 }
 
 export function createInvestmentHooks(deps: {
   bot: (id: string) => ReachBot | undefined;
   departmentReach?: DepartmentReach;
   host: Pick<Host, "models" | "infer" | "agents">;
-  scoutBotId?: string;
 }): InvestmentHooks {
-  const scoutBotId = deps.scoutBotId ?? "market-scout";
   return {
     departmentBot: (id) => deps.bot(id),
     departmentReach: deps.departmentReach ?? "chiefs",
@@ -63,14 +51,12 @@ export function createInvestmentHooks(deps: {
           modelTier: "lightweight",
         };
       }
-      const agents = deps.host.agents();
-      const caller =
-        agents.find((a) => a.id === scoutBotId)?.id ??
-        agents.find((a) => {
-          const b = deps.bot(a.id);
-          return b && canMutateInvestmentPortfolio(b);
-        })?.id;
-      if (!caller) {
+      const caller = ROLE_IDS.marketScout;
+      const roster = deps.host.agents().flatMap(a => {
+        const bot = deps.bot(a.id);
+        return bot ? [{ name: a.name, ...bot }] : [];
+      });
+      if (!boundRole(roster, "marketScout")) {
         return {
           verdict: "escalate",
           summaryEn: "No active investment scout identity available; escalate to chief.",

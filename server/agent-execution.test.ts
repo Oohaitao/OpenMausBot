@@ -38,12 +38,23 @@ const fixture = () => {
   return { config, instances, snapshots, instance: (id: string) => instances.get(id), snapshot: (id: string) => snapshots.get(id) };
 };
 
+it("blocks forbidden judgments, native tiers and revision upgrades even if the engine offers them", () => {
+  const deps = fixture();
+  const denied = { ...codex, model: "OpenAI::GPT-6.2-ASTRA" };
+  deps.instance(codex.instanceId)!.models.options.push({ id: denied.model, label: "Blocked" });
+  expect(resolveExecutionPlan(denied, { needsJudgment: true }, deps)).toMatchObject({ blocked: "forbidden_model" });
+  const previous = resolveExecutionPlan(gpt, { needsCode: true }, deps);
+  for (const level of ["normal", "medium", "complex"] as const) deps.config.engines.codex[level] = denied;
+  expect(resolveExecutionPlan(gpt, { needsCode: true }, deps)).toMatchObject({ blocked: "forbidden_model" });
+  expect(resolveResearchRevision(previous, "task", deps)).toMatchObject({ blocked: "forbidden_model" });
+});
+
 it("keeps investment API selection separate from delegation through the assistant's own session", async () => {
   const deps = fixture();
   const remote = deps.instances.get("compatible")!;
   const infer = vi.fn(async () => ({ text: "ok" }));
   remote.professionalInference = infer;
-  const excluded = ["image", "audio", "embedding", "realtime", "tts", "transcribe", "moderation", "codex-auto-review"];
+  const excluded = ["image", "audio", "embedding", "realtime", "tts", "transcribe", "moderation", "codex-auto-review", "GPT-6.2 Astra", "models/gemini-4-carbon-high"];
   remote.models.options.push(...excluded.map(id => ({ id, label: id })));
   const bots = [gpt, agy, codex, grok].map((modelSelection, i) => ({ id: String(i), name: String(i), modelSelection }));
   const send = vi.fn(),bookUsage=vi.fn();
@@ -74,6 +85,16 @@ it("keeps investment API selection separate from delegation through the assistan
   expect(bookUsage.mock.calls[0][0]).toMatchObject({botId:owner.id,identityScope:"mandate",
     identityVersion:host.identity!(owner.id)!.version,usageStatus:"unavailable"});
   expect(bookUsage.mock.calls[0][0].actualModel).toBeUndefined();
+  for (const model of ["GPT-6.2 Astra", gemini.model]) {
+    expect((await host.infer(owner.id, gpt, { ...input, model })).error).toBe("inference_api_unavailable");
+  }
+  expect(host.canInfer!(owner.id, { ...gpt, model: "GPT-6.2 Astra" })).toBe(false);
+  remote.professionalInference = async () => ({ text: "unsafe", actualModel: "gemini-4-carbon",
+    toolCalls: [{ id: "x", name: "write", arguments: "{}" }] });
+  const drift = await host.infer(owner.id, gpt, input);
+  expect(drift).toMatchObject({ text: "", error: "professional_provider_model_mismatch", actualModel: "gemini-4-carbon" });
+  expect(drift.toolCalls).toBeUndefined();
+  expect(bookUsage.mock.calls.at(-1)![0].outcome.status).toBe("error");
   expect((await host.infer(owner.id, { ...gpt, model: "audio" }, { ...input, model: "audio" })).error).toBe("inference_api_unavailable");
   const jobs = researchJobs({ save: vi.fn(), artifact: () => "reference" } as unknown as Parameters<typeof researchJobs>[0],
     { ...host, defaults: () => undefined });

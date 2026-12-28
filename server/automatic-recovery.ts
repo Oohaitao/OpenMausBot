@@ -1,4 +1,5 @@
 import type { ProviderAdapter } from "./contracts.ts";
+import { modelAllowed } from "./agency/model-policy.ts";
 import { recoveryCapabilityProblem, supportsWorkspaceFiles } from "../shared/recovery-compatibility.ts";
 import { offeredEffortLevels, type ModelSelection } from "../shared/wire.ts";
 
@@ -8,14 +9,15 @@ type Backup = ModelSelection;
 /** The backups a bot's turn tries, in order, when its AI provably never started it: the bot's own list, which needs no
  * switch, or else the installation's one backup while Automatic recovery is on. */
 export function startupBackups(bot: { fallback?: Backup[] }, recovery?: { enabled: boolean; backup?: Backup }): Backup[] {
-  if (bot.fallback?.length) return bot.fallback;
-  return recovery?.enabled && recovery.backup ? [recovery.backup] : [];
+  if (bot.fallback?.length) return bot.fallback.filter(option => modelAllowed(option.model));
+  return recovery?.enabled && recovery.backup && modelAllowed(recovery.backup.model) ? [recovery.backup] : [];
 }
 
 /** Every backup a limited bot may be moved to: its own list, then the installation's one backup, which counts only
  * while Automatic recovery is on (the backup stays saved while it is off). */
 export function chosenBackups(bot: { fallback?: Backup[] } | null | undefined, recovery?: { enabled: boolean; backup?: Backup }): Backup[] {
-  return [...(bot?.fallback ?? []), ...(recovery?.enabled && recovery.backup ? [recovery.backup] : [])];
+  return [...(bot?.fallback ?? []), ...(recovery?.enabled && recovery.backup ? [recovery.backup] : [])]
+    .filter(option => modelAllowed(option.model));
 }
 
 /** A backup as `engine` takes it now: a saved reasoning level or variant the AI no longer offers is left to its default,

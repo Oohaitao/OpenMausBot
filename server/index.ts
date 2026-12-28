@@ -509,6 +509,7 @@ import { keepTransient, lazyClaimFailedText, lazyClaimRetryText, reclaimAutoVm, 
 import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_WAIT_MS, controlRefusal, type ControlState } from "./control-client.ts";
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
+import { assertModelAllowed, modelAllowed } from "./agency/model-policy.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
 import { investmentRuntime } from "./agency/runtime-host.ts";
 import { nativeAttribution, withAttribution } from "./agency/native.ts";
@@ -526,7 +527,7 @@ import { createQuantMemoryToolRoute } from "./routes/quant-memory-tool.ts";
 import { createQuantNewsSignalToolRoute } from "./routes/quant-news-signal-tool.ts";
 import { createNautilusSimToolRoute } from "./routes/nautilus-sim-tool.ts";
 import { createInvestmentHooks, isInvestmentDepartmentBot } from "./agency/investment-hooks.ts";
-import { canMutateInvestmentPortfolio } from "./agency/department-policy.ts";
+import { authorizedLead, boundRole } from "./agency/role-bindings.ts";
 import { browserIsThePlace, chosenPin, cloudPlaceRefusal, computerSelectionPrompt, computerSkippedNote, computerToolsRefusal, handoffUsesOwnCloud, isHandedWork, failedOnHostPath, openBrowserBeside, ownCloudStateWithin, parseSurface, pinSource, PlaceUnavailableError, placeUnavailable, resolveSurface, surfaceLabel, surfaceOfComputerKind, surfacePrompt, thisComputerSwitch, type ComputerWant, type PlaceSource, type Surface } from "./surface.ts"; import { chatComputer, runCloudComputerOwner, runComputerPin, type RunCloudComputerDeps } from "./routine-computer.ts"; import type { RoutineComputer } from "../shared/routines.ts";
 import { cloudRefusal, type PlaceRow } from "../shared/place-view.ts";
 import { cloudFailureOf, cloudLimitFields, cloudLimitText } from "./boat-limit.ts";
@@ -808,7 +809,7 @@ const cfg = loadConfig();
 const hostedModels = hostedModelPolicy(DATA_DIR);
 const providerConfigs = () => hostedModels ? hostedModels.configs() : instanceConfigs(cfg);
 const decorateHostedProvider = hostedModels ? (instance: ProviderInstance) => hostedModels.decorate(instance) : undefined;
-if (hostedModels) {
+if (hostedModels && (!cfg.defaultModelSelection?.model || modelAllowed(cfg.defaultModelSelection.model))) {
   const selection = hostedModels.select(cfg.defaultModelSelection);
   if (selection.instanceId && JSON.stringify(selection) !== JSON.stringify(cfg.defaultModelSelection)) saveConfig({ defaultModelSelection: selection });
   cfg.defaultModelSelection = selection;
@@ -2686,6 +2687,7 @@ function checkedModelSelection(
   if (typeof value.model !== "string" || !value.model.trim()) {
     return { ok: false, status: 400, error: "modelSelection.model is required" };
   }
+  if (!modelAllowed(value.model)) return { ok: false, status: 400, error: "该模型已禁用，请选择可用模型。" };
   const named: ModelSelection = { instanceId: value.instanceId.trim(), model: value.model.trim() }, selection = namedByBot ? withAntigravityThinking(registry.get(named.instanceId), named, value.effort !== undefined || value.variant !== undefined) : named;
   if (hostedModels && !hostedModels.allows(selection)) return { ok: false, status: 400, error: hostedModels.error() };
   if (value.effort !== undefined) {
@@ -7029,6 +7031,7 @@ bus.subscribe((event: RuntimeEvent) => {
           instanceId: selection.instanceId,
           driverKind: registry.get(selection.instanceId)?.driverKind ?? "unknown",
           model: routedModel ?? selection.model,
+          actualModel: event.reportedModel,
           ...(investment ? { investment, usageStatus: tokens ? "complete" as const : "unavailable" as const } : {}),
           input: tokens?.input ?? 0,
           output: tokens?.output ?? 0,
@@ -7093,6 +7096,7 @@ bus.subscribe((event: RuntimeEvent) => {
           instanceId: selection?.instanceId ?? "unknown",
           driverKind: (selection && registry.get(selection.instanceId)?.driverKind) ?? "unknown",
           model: selection?.model ?? "unknown",
+          actualModel: event.reportedModel,
           input: tokens?.input ?? 0,
           output: tokens?.output ?? 0,
           ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}),
@@ -9795,7 +9799,7 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
   },
   runDirect: async (botId, threadId, selection, input) => {
     const bot = store.bot(botId), instance = registry.get(selection.instanceId);
-    if (!bot || bot.home || !instance?.professionalInference || executionOnly(instance.driverKind) || policyModelRefusal(instance) || botHolds.held(botId)) {
+    if (input.model !== selection.model || !modelAllowed(input.model) || !bot || bot.home || !instance?.professionalInference || executionOnly(instance.driverKind) || policyModelRefusal(instance) || botHolds.held(botId)) {
       return { text: "", error: "professional_model_unavailable" };
     }
     assertWithinBudget(cfg, DATA_DIR);
@@ -10082,6 +10086,7 @@ async function runClaimedGroupMemberTurn(
   const reportDispatchError = (message: string) => { roomFailure = message; onDispatchError?.(message); };
   try { await foreignTurns.get(internalGeneration)?.noted;
   assertWithinBudget(cfg, DATA_DIR); if (!operation?.continuesRun) usageCapGate.assertTurn(bot.id, personWaitingInRoom(operation, routineTriggerOf(threadId)), threadLanguage(threadId));
+  assertModelAllowed(turnSelection.model);
   assertModelVariantSupported(turnSelection, instance.adapter.capabilities);
   const integrations: NonNullable<Parameters<typeof instance.adapter.sendTurn>[0]["integrations"]> = {};
   const roomSkills = roomSkillsTurn(skillAuthoringClaim, hop, bot.id, { allowed: skillAuthoringEnabled(cfg) && !cardContinuation, canWrite: instance.adapter.capabilities.agentsMcp === true, personStarted: operation?.personStarted === true });
@@ -12645,8 +12650,8 @@ const {host:investmentHost,planInvestmentExecution}=investmentRuntime({
   store,registry,executionRouterDeps,history:skillBurgerRuns.history,dataDir:DATA_DIR,
   newsLead:()=> {
     if(CLOUD_TEAM || !ownHome.ownServer())return;
-    const leads=store.bots.filter(b=>!b.hidden && !b.home && !b.movedTo && quantProfessionalRole(b.id)==="news");
-    return leads.length===1?leads[0].id:undefined;
+    const lead=boundRole(store.bots,"intelSpecialist");
+    return lead && quantProfessionalRole(lead.id)==="news"?lead.id:undefined;
   },
   send:acceptDirectSend,workspace:ensureTaskWorkspace,telegram:()=>telegram,
   held:id=>botHolds.held(id),busy:(bot,thread)=>threadBusy(bot,thread) || directRootPending(thread),
@@ -12661,7 +12666,7 @@ const personal = agency(DATA_DIR,{...investmentHost,hostRecovery,experiences:pri
     if(!bot || bot.hidden || bot.home || bot.movedTo || botHolds.held(agent) || starterAwake.isPaused(agent) ||
       !investmentHost.available() || !ownHome.ownServer() || CLOUD_TEAM || !quantMarketForBot(bot) ||
       !isInvestmentDepartmentBot(bot) || owner!==quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS))return;
-    return canMutateInvestmentPortfolio(bot) && process.env.OMB_NAUTILUS_SIM_MANDATE===[mandate,revision,agent].join(":")?"trade":"read";
+    return authorizedLead(investmentHost,agent) && process.env.OMB_NAUTILUS_SIM_MANDATE===[mandate,revision,agent].join(":")?"trade":"read";
   },
 },sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
   ()=>quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS), investmentHooks);
@@ -13630,7 +13635,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }),
         createNautilusSimToolRoute({
           allowed: () => quantMarketForBot(internalSender) && isInvestmentDepartmentBot(internalSender) && !store.groupByThread(internalCapability.threadId) && !outsideWorkStaysHere(internalCapability.threadId) && !cloudGuestDriven(internalCapability.threadId),
-          canWrite: () => canMutateInvestmentPortfolio(internalSender),
+          canWrite: () => privateOwner(internalSender.id,internalCapability.threadId) && personal.paperAuthorized(internalSender.id),
           callerId: () => internalSender.id,
           read: readInternalBody,
           active: requireActiveInternalCapability,

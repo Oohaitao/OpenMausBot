@@ -1,3 +1,4 @@
+import { boundRole } from "../agency/role-bindings.ts";
 import { hostFaultOf } from "../host-fault.ts";
 import type { HostIncident, HostRecovery } from "./repair-coordination.ts";
 import { requestNeedsInput } from "../guarded-requests.ts";
@@ -365,7 +366,7 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
       return deps.threadBusy(agent,thread) || deps.threadQueued?.(agent,thread)?"busy":"ready";
     },
     async resume(event){
-      const bot=store.bot(event.agent),chief=store.bots.find(b=>b.chiefOfStaff && !b.hidden && !b.movedTo && !b.home);
+      const bot=store.bot(event.agent),chief=boundRole(store.bots,"vp");
       if(!bot || !chief || hostRecovery.inspect(event)!=="ready")throw new Error("原会话不再等待接续");
       await retryThread({bot,chief,threadId:event.thread,unattended:true,automatic:true});
     },

@@ -12,14 +12,13 @@ import { codexHome, codexReadArgs } from "./codex-identity.ts";
 import { MODEL_ID, SEP, TIERED_ID, codexTierOf } from "./codex-tier.ts";
 import { unconfirmedModelCatalog } from "../startup-model-catalog.ts";
 import { codexLocalProviderArgs, mergeLocalInject } from "./local-inject.ts";
+import { allowedCatalog } from "../agency/model-policy.ts";
 
 export const STATIC_CODEX_MODELS: ModelCatalog = {
   default: "gpt-5.6-sol",
   options: [
     // Only used when live discovery fails; these rows do not establish account access.
-    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra (availability unverified)" },
     { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (availability unverified)" },
-    { id: "gpt-6-astra", label: "GPT-6 Astra (availability unverified)" },
     { id: "gpt-6-sol", label: "GPT-6 Sol (availability unverified)" },
     { id: "gpt-6-luna", label: "GPT-6 Luna (availability unverified)" },
     { id: "gpt-5.6-sol", label: "GPT-5.6 Sol" },
@@ -424,7 +423,7 @@ export async function readCodexModelCatalog(
 ): Promise<ModelCatalog> {
   let official = cli ? await readCodexAppServerModelCatalog(cli, env) : null;
   if (cli && official === null) official = await readCodexAppServerModelCatalog(cli, env);
-  const catalog = await catalogAround(official ?? STATIC_CODEX_MODELS, official !== null, env, fetchImpl);
+  const catalog = allowedCatalog(await catalogAround(official ?? STATIC_CODEX_MODELS, official !== null, env, fetchImpl));
   if (cli && !official) unconfirmedModelCatalog(catalog);
   return catalog;
 }

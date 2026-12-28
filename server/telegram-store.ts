@@ -27,6 +27,8 @@ export interface Delivery {
   note?: string;
   buttons?: TelegramButtons;
   recordRef?: string;
+  live?: { account:number; owner:number; agent:string; parts:number };
+  repair?: { account:number; owner:number; agent:string; parts:number; scopeProof:string };
 }
 
 export interface Account extends Omit<TelegramConnection, "state" | "error" | "issues" | "chats"> {

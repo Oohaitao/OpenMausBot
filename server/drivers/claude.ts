@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { DATA_DIR, stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
+import { assertModelAllowed, assertModelRoute, modelMismatch } from "../agency/model-policy.ts";
 import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath, findCliCandidates } from "../env-path.ts"; import { BASH_MAX_TIMEOUT_MS } from "../system-prompt.ts";
@@ -703,6 +704,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const turnEnvironment = environment();
       const turnModel = config.managed ? turn.model : await resolveClaudeTurnModel(turn.model, turnEnvironment, config.endpointModels);
       const injected = config.managed || config.endpointModels ? { model: turnModel ?? null, injected: false } : applyClaudeInject({ ...turnEnvironment }, turnModel);
+      if (injected.model) assertModelAllowed(injected.model);
       const launchCli = findCliCandidates(config.cli, turnEnvironment.PATH ?? "")[0]; await ensureCliVersion(turnEnvironment);
       for (let tries = 0; tries < 2 && cliVersionChecked && cliProbedAt !== launchCli; tries++) await ensureCliVersion(turnEnvironment); // another copy's late check landed while this turn waited
       const ownCli = cliProbedAt === launchCli, turnCliVersion = ownCli ? cliVersion : null; // still another copy's state: none of its flags, its version counts as unknown
@@ -1641,9 +1643,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
 
     /** One-shot call, prompt on its input (approval summaries can hold secrets), no tools or MCP servers. */
     const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, maxOutputTokens?: number): Promise<string> => {
+      const model = named ?? config.managedModels?.[0] ?? config.endpointModels?.[0] ?? "claude-haiku-5-5";
+      assertModelAllowed(model);
       await ensureCliVersion(environment());
       if (config.requireApiKey && !input.environment.ANTHROPIC_API_KEY) throw new Error(NO_ANTHROPIC_KEY);
-      const model = named ?? config.managedModels?.[0] ?? config.endpointModels?.[0] ?? "claude-haiku-5-5";
       const env: NodeJS.ProcessEnv = { ...environment(config.endpointModels ? undefined : model), ...(maxOutputTokens === undefined ? {} : { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutputTokens) }) };
       // Runs in an empty temp folder so no project settings or files leak in.
       const cwd = mkdtempSync(join(tmpdir(), "omb-claude-background-"));
@@ -1658,21 +1661,23 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (signal?.aborted) throw new Error("Claude review aborted");
         const result = ran.result as { is_error?: unknown; result?: unknown; usage?: Record<string, unknown>; total_cost_usd?: unknown; modelUsage?: unknown } | null;
         if (!result) throw new Error(ran.error === "output exceeded the limit" ? "Claude review output exceeded 1 MB" : ran.error === "Claude review timed out" || ran.error === "Claude review aborted" ? ran.error : ran.stderr.trim() || ran.error || `Claude review exited ${ran.code}`);
+        const usedModels = result.modelUsage && typeof result.modelUsage === "object" && !Array.isArray(result.modelUsage)
+          ? Object.keys(result.modelUsage).filter(id => id.trim()) : [];
+        const mismatch = usedModels.find(id => modelMismatch(model, id));
         if (onUsage) {
           const count = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
           const cachedInput = count(result.usage?.cache_read_input_tokens);
           const inputs = [count(result.usage?.input_tokens), cachedInput, count(result.usage?.cache_creation_input_tokens)]
             .filter((value): value is number => value !== undefined);
-          const usedModels = result.modelUsage && typeof result.modelUsage === "object" && !Array.isArray(result.modelUsage)
-            ? Object.keys(result.modelUsage) : [];
           onUsage({
-            model: usedModels.length === 1 ? usedModels[0]! : usedModels.find(candidate => candidate === model || candidate.startsWith(`${model}-`)) ?? model,
+            model: mismatch ?? usedModels[0] ?? model,
             input: inputs.length ? inputs.reduce((sum, value) => sum + value, 0) : undefined,
             output: count(result.usage?.output_tokens),
             cachedInput,
             costUsd: count(result.total_cost_usd),
           });
         }
+        assertModelRoute(model, mismatch);
         if (result.is_error === true) throw new Error(typeof result.result === "string" && result.result.trim() ? result.result : ran.stderr.trim() || "Claude text generation failed");
         if (typeof result.result !== "string") throw new Error("Claude text generation returned no text");
         return result.result.trim();

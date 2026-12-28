@@ -121,9 +121,18 @@ export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:
   if(["authorization","identity","evidence","external","risk","upstream"].includes(diagnosis.category))return false;
   const trace=correctionTrace(issue,work,row,available);
   const gate=correctionGate(prior as (Receipt & CorrectionTrace)[],trace);
-  if(gate!=="allow"){
-    if(gate==="repeated")issue.repeated=true;
-    return false;
+  const defect=gate!=="allow" || prior.length>=2;
+  if(defect){
+    issue.repeated=true;
+    const reason=gate!=="allow"?"Same semantic error repeated after self-correction.":"Semantic correction budget exhausted for this work.";
+    const problem={kind:"monitor_protocol_defect",reason,diagnosis,attempts:prior.length,original:row.id};
+    work.correction={attempt:prior.length,kind:"defect",reason,read:[],original:row.id};
+    work.problem=reason;
+    work.state="blocked";
+    const event=receipt(m,work,{kind:"event",action:"缺陷处置",status:"queued",ref:row.id,
+      input:row.result,result:ledger.artifact(problem)});
+    Object.assign(event,{diagnosis,...trace,defect:true});
+    return true;
   }
   const mayRead=issue.code==="unread_original" || issue.code==="review_original";
   const read=mayRead?[...new Set(issue.refs.filter(key=>available.includes(key)))]:[];

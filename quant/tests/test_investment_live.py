@@ -7,7 +7,7 @@ from decimal import Decimal as D
 from unittest.mock import MagicMock, patch
 
 from investment import execution as ex
-from investment.api import Dispatch
+from investment.api import Dispatch, Target, NoticePage, NoticeAck, live_notices, acknowledge_notices
 from investment.authorization import Control, controls, outstanding
 from investment.live_ledger import Journal, database, now_ms
 from services.trading_engines.binance_trading_client import BinanceTradingClient
@@ -19,6 +19,7 @@ class Venue:
 
     def __init__(self):
         self.sent, self.protection, self.lookups = [], [], []
+        self.positions, self.regular = {}, []
         self.failure = None
         self.next_algo = 42
 
@@ -30,13 +31,16 @@ class Venue:
 
     def submit_ioc(self, symbol, params):
         self.sent.append(params)
+        fill = D(self.order(params)["executedQty"])
+        self.positions[symbol] = self.positions.get(symbol, D(0)) + (fill if params["side"] == "BUY" else -fill)
         if self.failure in ("timeout", "unknown"):
             raise TimeoutError()
         return dict(raw_response=self.order(params))
 
     def order(self, params):
         return dict(orderId=len(self.sent), clientOrderId=params["newClientOrderId"], side=params["side"],
-                    symbol=params["symbol"], status="FILLED", avgPrice="100",
+                    symbol=params["symbol"], status="EXPIRED" if self.failure == "partial" else "FILLED", avgPrice="100",
+                    positionSide="BOTH", origQty=params["quantity"], reduceOnly=params.get("reduceOnly", "false"),
                     executedQty="0.3" if self.failure == "partial" else params["quantity"])
 
     def get_order(self, symbol, client_order_id):
@@ -63,6 +67,11 @@ class Venue:
 
     def _request(self, method, endpoint, args, signed):
         assert method == "GET"
+        if endpoint.endswith("positionRisk"):
+            symbol = args["symbol"]
+            return [dict(symbol=symbol, positionSide="BOTH", positionAmt=str(self.positions.get(symbol, 0)))]
+        if endpoint.endswith("openOrders"):
+            return [row for row in self.regular if row["symbol"] == args["symbol"]]
         if endpoint.endswith("userTrades"):
             p = self.sent[int(args["orderId"])-1]
             return [dict(id=88, orderId=args["orderId"], symbol=args["symbol"], price="100", realizedPnl="0",
@@ -87,11 +96,13 @@ class LiveExecution(unittest.TestCase):
         catalog = {s:dict(id=s, symbol=s, market="CRYPTO", venue="binance", kind="PERPETUAL",
                           settlement="USDT", currency="USDT", multiplier=1) for s in ["BTCUSDT", "ETHUSDT"]}
         items = [dict(product=p, data=dict(bars=[dict(close_at=now, available_at=now, c=100)]),
-                      fx=dict(quote_to_usd=1, observed_at=now)) for p in catalog.values()]
+                      fx=dict(quote_to_usd=1, observed_at=now),
+                      trading_terms=dict(step_size="0.001", min_qty="0.001")) for p in catalog.values()]
         observation = dict(id="test", as_of=now, portfolio=account, instruments=items,
                            scope=dict(pool="pool", interval=900, products=list(catalog)))
         self.req = Dispatch(mode="formal", work="work", mandate="mandate", started=now_ms(), revision=1,
-                            targets=[dict(product="BTCUSDT", weight=.1, stop=96, max_risk=.02, exit="跌破")],
+                            intent_protocol="position_v2",
+                            targets=[dict(product="BTCUSDT", intent="open", weight="0.1", stop=96, max_risk=.02, exit="跌破")],
                             expires_at=now+60, snapshot=observation)
         self.account = self.req.snapshot["portfolio"]
         for name, value in dict(read_engine=MagicMock(), _group=dict(id="pool", venue="binance", bound=True),
@@ -106,7 +117,511 @@ class LiveExecution(unittest.TestCase):
         self.req.revision = self.j.grant()["revision"]
 
     def run_order(self):
+        if not self.j.previous(self.req.work):
+            self.venue.positions = {row["venue_symbol"]: D(row["quantity"]) for row in self.account["positions"]}
         return ex.execute(11, self.req)
+
+    def test_position_protocol_rejects_ambiguous_sizes_and_stages(self):
+        data = self.req.model_dump()
+        for fields in (
+            dict(quantity="1"), dict(intent="open", weight=0.1), dict(intent="open", weight=True),
+            dict(intent="open", weight="1e-2"), dict(intent="open", weight="0.0000000000001"),
+            dict(intent="open", weight="0.1", quantity="1"), dict(intent="open", quantity=1),
+            dict(intent="close", quantity="-0.000000000001"), dict(intent="close", weight="0"),
+            dict(intent="protect", weight="0.1", stop=96), dict(intent="protect", quantity="1"),
+            dict(intent="open", quantity="1", stages=["close", "open"]),
+            dict(intent="reverse", quantity="1"), dict(intent="reverse", quantity="1", stages=["open", "close"]),
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                Dispatch.model_validate(dict(data, targets=[dict(product="BTCUSDT", exit="exit", **fields)]))
+        for fields in ({}, {"quantity": "-0.0000"}):
+            target = Target(product="BTCUSDT", intent="close", exit="exit", **fields)
+            self.assertEqual(target.quantity, "0")
+        self.assertFalse(self.venue.sent)
+
+    def test_unversioned_dispatch_is_lookup_only_and_does_not_change_history(self):
+        self.enable()
+        data = self.req.model_dump(exclude={"intent_protocol", "targets"})
+        legacy = Dispatch(**data, targets=[dict(product="BTCUSDT", weight=0.1, stop=96, max_risk=.02, exit="stop")])
+        assessment = ex.assess(legacy.snapshot, legacy)
+        self.assertNotIn("intent_protocol", assessment)
+        self.assertEqual(assessment["orders_sent"], 0)
+        for version in (None, "position_v1", "position_v3"):
+            with self.subTest(version=version):
+                legacy.intent_protocol = version
+                self.assertEqual(ex.execute(11, legacy)["reason"], "INTENT_PROTOCOL_REQUIRED")
+                self.assertIsNone(self.j.previous(legacy.work))
+        self.assertFalse(self.venue.sent)
+        ex.capital.assert_not_called()
+        with self.j.locked():
+            self.j.reserve(legacy.work, legacy.mandate, [dict(client="prior", amount="1")])
+        pending = self.j.previous(legacy.work)
+        self.assertEqual(ex.execute(11, legacy), pending)
+        self.assertEqual(self.run_order(), pending)
+        self.assertNotIn("intent_protocol", pending)
+        self.assertFalse(self.venue.sent)
+
+    def test_stale_balance_keeps_frozen_effect_but_cannot_authorize_execution(self):
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="-1", position_side="BOTH", mark_price=100)]
+        self.account["balance_observed_at"] = 1
+        self.req.targets = [Target(product="BTCUSDT", intent="close", exit="exit")]
+        risk = ex.assess(self.req.snapshot, self.req)
+        self.assertIn("CAPITAL_STALE", risk["missing"])
+        self.assertIsNone(risk["valid_until"])
+        self.assertEqual(risk["status"], "INSUFFICIENT_DATA")
+        self.assertEqual(risk["adjustments"][0]["effect"], "close")
+        self.assertEqual(risk["orders_sent"], 0)
+
+    def test_wrong_effect_is_reconsidered_before_stop_or_cash_and_never_sent(self):
+        self.enable()
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="-1", position_side="BOTH", mark_price=100)]
+        for intent, quantity, effect in (
+            ("open", "1", "reverse"), ("increase", "1", "reverse"), ("reduce", "1", "reverse"),
+            ("reduce", "0", "close"), ("reduce", "-1.001", "increase"), ("protect", "-0.9", "reduce"),
+            ("increase", "-1", "protect"), ("reverse", "-2", "increase"),
+        ):
+            with self.subTest(intent=intent, quantity=quantity):
+                self.req.targets = [Target(product="BTCUSDT", intent=intent, quantity=quantity, stop=104,
+                    stages=["close", "open"] if intent == "reverse" else None, exit="exit")]
+                risk = ex.assess(self.req.snapshot, self.req)
+                self.assertEqual(risk["status"], "RECONSIDER")
+                self.assertEqual(risk["adjustments"][0]["effect"], effect)
+                self.assertIn("INTENT_POSITION_MISMATCH", risk["conflicts"])
+                self.assertNotIn("LOSS_BOUND_OR_EXIT_MISSING", risk["blockers"])
+                self.assertEqual(self.run_order()["reason"], "INTENT_POSITION_MISMATCH")
+        self.req.targets = [Target(product="BTCUSDT", intent="close", exit="exit")]
+        self.req.targets[0].quantity = "1"  # Recheck even an already parsed, subsequently altered request.
+        for stop in (None, 96):
+            self.req.targets[0].stop = stop
+            self.assertEqual(self.run_order()["reason"], "INTENT_CLOSE_NONZERO")
+        self.assertFalse(self.venue.sent)
+        self.assertIsNone(self.j.previous("work"))
+
+    def test_exact_effect_needs_no_quote_and_snapshot_tick_is_binding(self):
+        item = self.req.snapshot["instruments"][0]
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="-1", position_side="BOTH", mark_price=100)]
+        target = Target(product="BTCUSDT", intent="reduce", quantity="1", exit="exit")
+        self.req.targets = [target]
+        with patch.dict(item["data"], bars=[]):
+            assessment = ex.assess(self.req.snapshot, self.req)
+            self.assertEqual(assessment["adjustments"][0]["effect"], "reverse")
+            self.assertIn("INTENT_POSITION_MISMATCH", assessment["conflicts"])
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="-1", stop=104.001, exit="exit")]
+        with patch.dict(item["trading_terms"], tick_size="0.01"):
+            self.assertIn("INTENT_PRICE_PRECISION", ex.assess(self.req.snapshot, self.req)["conflicts"])
+        self.assertFalse(self.venue.sent)
+
+    def test_weight_is_bound_to_frozen_basis_and_exact_lot_even_with_nonzero_tolerance(self):
+        self.enable()
+        target = self.req.targets[0]
+        item = self.req.snapshot["instruments"][0]
+        risk = ex.assess(self.req.snapshot, self.req)
+        self.assertEqual((risk["intent_protocol"], risk["orders_sent"]), ("position_v2", 0))
+        self.assertEqual(risk["adjustments"][0]["target_quantity"], "1")
+        with patch.dict(item["fx"], quote_to_usd="0.8"), patch.dict(item["product"], multiplier="2"):
+            row = ex.assess(self.req.snapshot, self.req)["adjustments"][0]
+            self.assertEqual(row["target_quantity"], "0.625")
+        with patch.dict(item["data"]["bars"][0], c=99):
+            self.assertIn("INTENT_WEIGHT_INEXACT", ex.assess(self.req.snapshot, self.req)["conflicts"])
+        with patch.dict(item, trading_terms={}):
+            self.assertIn("INTENT_WEIGHT_STEP_REQUIRED", ex.assess(self.req.snapshot, self.req)["conflicts"])
+        for weight in ("0.10001", "0.000000000001"):
+            with self.subTest(weight=weight), patch.object(target, "weight", weight):
+                self.assertEqual(self.run_order()["reason"], "INTENT_LOT_MISMATCH")
+        ex.capital.return_value = dict(self.account, venue_reported_equity="1000.0001")
+        self.assertEqual(self.run_order()["reason"], "CAPITAL_CHANGED")
+        ex.capital.return_value = self.account
+        with patch.dict(item["trading_terms"], step_size="0.0001"), patch.object(target, "weight", "0.10001"):
+            self.assertEqual(self.run_order()["reason"], "INTENT_LOT_MISMATCH")
+        self.assertFalse(self.venue.sent)
+
+    def test_protection_requires_real_change_and_never_widens_on_same_direction(self):
+        self.enable()
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", mark_price=100)]
+        self.account["orders"] = [dict(venue_symbol="BTCUSDT", side="SELL", order_type="STOP_MARKET",
+            reduce_only=True, close_position=False, trigger_price="96", quantity="1")]
+        for intent, quantity, stop, reason in (
+            ("protect", "1", 96, "INTENT_PROTECTION_UNCHANGED"),
+            ("protect", "1", 95, "INTENT_STOP_WIDENED"),
+            ("increase", "1.1", 95, "INTENT_STOP_WIDENED"),
+            ("reduce", "0.8", 95, "INTENT_STOP_WIDENED"),
+            ("protect", "1", 96.001, "INTENT_PRICE_PRECISION"),
+        ):
+            with self.subTest(intent=intent, stop=stop):
+                self.req.targets = [Target(product="BTCUSDT", intent=intent, quantity=quantity, stop=stop,
+                                           max_risk=.02, exit="exit")]
+                self.assertEqual(self.run_order()["reason"], reason)
+        self.assertFalse(self.venue.sent)
+        self.assertFalse(self.venue.protection)
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, exit="exit")]
+        result = self.run_order()
+        self.assertEqual((result["status"], result["orders"][0]["phase"]), ("EXECUTED", "protect"))
+        self.assertFalse(self.venue.sent)
+        self.assertEqual(len(self.venue.protection), 1)
+
+    def test_partial_close_keeps_tighter_managed_stop_even_when_a_manual_stop_is_looser(self):
+        self.enable()
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        manual = dict(self.venue.protection[0], clientAlgoId="manual", algoId=902, triggerPrice="92")
+        self.venue.protection.append(manual)
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", mark_price=100)]
+        self.account["orders"] = [dict(venue_symbol="BTCUSDT", side="SELL", order_id=str(o["algoId"]),
+            order_type="STOP_MARKET", reduce_only=True, close_position=False, trigger_price=o["triggerPrice"],
+            quantity=o["quantity"]) for o in self.venue.protection]
+        self.req.work = "partial-exit"
+        self.req.targets = [Target(product="BTCUSDT", intent="close", exit="exit")]
+        self.venue.failure = "partial"
+        result = self.run_order()
+        self.assertEqual(result["status"], "PARTIAL", result)
+        self.assertIn(manual, self.venue.protection)
+        self.assertEqual([(D(o["triggerPrice"]), D(o["quantity"])) for o in self.venue.protection if o != manual],
+                         [(D(96), D("0.7"))])
+
+    def reverse_request(self):
+        self.enable()
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="-1", position_side="BOTH", mark_price=100)]
+        self.req.targets = [Target(product="BTCUSDT", intent="reverse", stages=["close", "open"],
+                                   quantity="1", stop=96, max_risk=.02, exit="stop")]
+        ex.capital.side_effect = [self.account, dict(self.account, positions=[])]
+
+    def test_reverse_requires_confirmed_close_before_revaluing_the_open(self):
+        self.reverse_request()
+        report = ex.assess(self.req.snapshot, self.req)
+        result = self.run_order()
+        self.assertEqual(result["status"], "EXECUTED", result)
+        self.assertEqual(result["intent_protocol"], "position_v2")
+        self.assertEqual([(p["intent"], p["phase"], p["state"]) for p in result["orders"]],
+                         [("reverse", "close", "CLOSED"), ("reverse", "open", "PROTECTED")])
+        self.assertEqual([p.get("reduceOnly") for p in self.venue.sent], ["true", None])
+        self.assertEqual([p["side"] for p in self.venue.sent], ["BUY", "BUY"])
+        self.assertEqual(ex.capital.call_count, 2)
+        self.assertEqual(self.run_order(), result)
+        self.assertEqual(report["orders_sent"], 0)
+        self.assertEqual(report["execution"], "NO_SUBMISSION")
+        self.assertEqual(len(self.venue.sent), 2)
+
+    def test_reverse_does_not_reopen_after_partial_exit(self):
+        self.reverse_request()
+        self.account["orders"] = [dict(venue_symbol="BTCUSDT", side="BUY", order_type="STOP_MARKET",
+            reduce_only=True, close_position=False, trigger_price="104", quantity="1")]
+        self.venue.failure = "partial"
+        result = self.run_order()
+        self.assertEqual((result["status"], result["reason"]), ("PARTIAL", "IOC_NOT_FULLY_FILLED"))
+        self.assertEqual(result["orders"][1]["state"], "SKIPPED")
+        self.assertEqual(self.venue.protection[0]["quantity"], "0.7")
+        self.assertEqual(D(self.venue.protection[0]["triggerPrice"]), 104)
+        self.assertEqual(len(self.venue.sent), 1)
+
+    def test_reverse_fee_gap_postpones_open_and_reconciliation_never_replays_it(self):
+        self.reverse_request()
+        with patch.object(ex, "commission", side_effect=TimeoutError()):
+            result = self.run_order()
+        self.assertEqual((result["status"], result["reason"]), ("PARTIAL", "INTENT_REVERSE_CLOSE_UNCONFIRMED"))
+        self.assertTrue(result["orders"][0]["feePending"])
+        self.assertEqual(result["orders"][1]["state"], "SKIPPED")
+        ex.reconcile(11)
+        self.assertNotIn("feePending", self.j.entries(self.req.work)[0])
+        self.assertEqual(self.run_order(), result)
+        self.assertEqual(len(self.venue.sent), 1)
+
+    def test_reverse_refuses_a_contradictory_close_receipt(self):
+        self.reverse_request()
+        original = self.venue.order
+        with patch.object(self.venue, "order", side_effect=lambda params: dict(original(params), status="REJECTED")):
+            result = self.run_order()
+        self.assertEqual(result["status"], "TRIPPED", result)
+        self.assertEqual(result["orders"][0]["state"], "UNKNOWN")
+        self.assertEqual(result["orders"][1]["state"], "SKIPPED")
+        self.assertEqual(len(self.venue.sent), 1)
+
+    def test_reverse_rejects_residual_position_order_or_changed_binding(self):
+        self.reverse_request()
+        for index, (fields, reason) in enumerate((
+            (dict(positions=self.account["positions"]), "INTENT_REVERSE_NOT_FLAT"),
+            (dict(orders=[dict(venue_symbol="BTCUSDT", reduce_only=True)]), "INTENT_REVERSE_RESIDUAL_ORDER"),
+            (dict(execution_account_id=2), "RISK_OR_BINDING_CHANGED"),
+            (dict(venue_reported_available="1"), "CASH_AFTER_COSTS"),
+        )):
+            with self.subTest(reason=reason):
+                if not self.j.grant()["enabled"]:
+                    self.enable()
+                self.req.work = str(index)
+                after = dict(self.account, positions=[])
+                after.update(fields)
+                ex.capital.side_effect = [self.account, after]
+                result = self.run_order()
+                expected = "TRIPPED" if reason == "INTENT_REVERSE_NOT_FLAT" else "PARTIAL"
+                self.assertEqual((result["status"], result["reason"]), (expected, reason))
+                self.assertEqual(result["orders"][1]["state"], "SKIPPED")
+                self.assertEqual(len(self.venue.sent), index + 1)
+                self.assertTrue(self.venue.sent[-1]["reduceOnly"])
+
+    def test_reverse_revalidates_intent_and_expiry_after_close(self):
+        self.reverse_request()
+        for field, value, reason in (("intent", "open", "INTENT_POSITION_MISMATCH"),
+                                     ("expires_at", 1, "INTENT_EXPIRED")):
+            with self.subTest(field=field):
+                self.req.work = field
+                obj = self.req if field == "expires_at" else self.req.targets[0]
+                previous = getattr(obj, field)
+                def capital_read(*args):
+                    if len(self.venue.sent) and self.venue.sent[-1]["newClientOrderId"] == ex.client_id(*self.j.key, field, 0):
+                        setattr(obj, field, value)
+                        return dict(self.account, positions=[])
+                    return self.account
+                ex.capital.side_effect = capital_read
+                result = self.run_order()
+                setattr(obj, field, previous)
+                self.assertEqual((result["status"], result["reason"]), ("PARTIAL", reason))
+                self.assertEqual(result["orders"][1]["state"], "SKIPPED")
+        self.assertEqual(len(self.venue.sent), 2)
+
+    def test_ambiguous_positions_are_rejected_before_netting(self):
+        self.enable()
+        row = dict(venue_symbol="BTCUSDT", position_side="BOTH", quantity="1", mark_price=100)
+        self.req.targets = [Target(product="BTCUSDT", intent="close", exit="exit")]
+        for positions in ([row, row], [row, dict(row, quantity="-1")], [dict(row, position_side="SHORT")],
+                          [dict(row, position_side="LONG")], [dict(row, venue="other")]):
+            with self.subTest(positions=positions):
+                self.account["positions"] = positions
+                self.assertIn("INTENT_POSITION_AMBIGUOUS", ex.assess(self.req.snapshot, self.req)["conflicts"])
+                self.assertEqual(self.run_order()["reason"], "INTENT_POSITION_AMBIGUOUS")
+        self.assertFalse(self.venue.sent)
+
+    def test_partial_stop_coverage_cannot_hide_a_tighter_stop(self):
+        self.enable()
+        for sign in (1, -1):
+            self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity=str(sign), position_side="BOTH", mark_price=100)]
+            tighter = dict(venue_symbol="BTCUSDT", side="SELL" if sign == 1 else "BUY", order_type="STOP_MARKET",
+                reduce_only=True, close_position=False, quantity="0.3", trigger_price=str(100 - 3 * sign))
+            looser = dict(tighter, quantity="1", trigger_price=str(100 - 5 * sign))
+            for orders in ([tighter], [tighter, looser]):
+                self.account["orders"] = orders
+                for intent, size in (("protect", "1"), ("increase", "1.1"), ("reduce", "0.8")):
+                    with self.subTest(side=sign, intent=intent, stops=len(orders)):
+                        self.req.targets = [Target(product="BTCUSDT", intent=intent, quantity=str(sign * D(size)),
+                                                   stop=100 - 4 * sign, max_risk=.02, exit="exit")]
+                        self.assertEqual(self.run_order()["reason"], "INTENT_STOP_WIDENED")
+        self.assertFalse(self.venue.sent)
+        self.assertFalse(self.venue.protection)
+
+    def managed_position(self):
+        self.enable()
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        stop = self.venue.protection[0]
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", mark_price=100)]
+        self.account["orders"] = [dict(venue_symbol="BTCUSDT", side="SELL", order_id=str(stop["algoId"]), order_scope="ALGO",
+            order_type="STOP_MARKET", reduce_only=True, close_position=False, trigger_price=stop["triggerPrice"], quantity="1")]
+        self.req.work = "next"
+        return stop
+
+    def test_confirmed_close_needs_signed_flat_read_before_retiring_old_protection(self):
+        old = self.managed_position()
+        self.req.targets = [Target(product="BTCUSDT", intent="close", exit="exit")]
+        read = self.venue._request
+        def stale_after_fill(method, path, params, signed):
+            if path.endswith("positionRisk") and len(self.venue.sent) == 2:
+                return [dict(symbol="BTCUSDT", positionSide="BOTH", positionAmt="-1")]
+            return read(method, path, params, signed)
+        with patch.object(self.venue, "_request", side_effect=stale_after_fill):
+            result = self.run_order()
+            self.assertEqual(result["status"], "TRIPPED", result)
+            self.assertFalse(self.j.grant()["enabled"])
+            self.assertNotEqual(result["orders"][0]["state"], "CLOSED")
+            self.assertEqual(self.venue.protection, [old])
+            ex.reconcile(11)
+            self.assertNotEqual(self.j.entries("next")[0]["state"], "CLOSED")
+        self.assertEqual(self.run_order(), result)
+        self.assertEqual(len(self.venue.sent), 2)
+
+    def test_protect_rechecks_signed_size_after_replacement_before_old_stop_is_canceled(self):
+        old = self.managed_position()
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, exit="stop")]
+        read = self.venue._request
+        def changed_during_replace(method, path, params, signed):
+            if path.endswith("positionRisk") and len(self.venue.protection) > 1:
+                return [dict(symbol="BTCUSDT", positionSide="BOTH", positionAmt="-1")]
+            return read(method, path, params, signed)
+        with patch.object(self.venue, "_request", side_effect=changed_during_replace):
+            result = self.run_order()
+            self.assertEqual(result["status"], "TRIPPED", result)
+            self.assertIn(old, self.venue.protection)
+            self.assertFalse(self.j.grant()["enabled"])
+            ex.reconcile(11)
+            self.assertEqual(self.j.entries("next")[0]["state"], "PROTECTION_UNKNOWN")
+        self.assertEqual(len(self.venue.sent), 1)
+
+    def test_second_reduce_rechecks_position_without_retiring_any_existing_protection(self):
+        self.enable()
+        self.account["positions"] = [dict(venue_symbol=symbol, quantity="1", position_side="BOTH", mark_price=100)
+                                     for symbol in ("BTCUSDT", "ETHUSDT")]
+        self.req.targets = [Target(product=symbol, intent="close", exit="exit") for symbol in ("BTCUSDT", "ETHUSDT")]
+        read = self.venue._request
+        def intervening_change(method, path, params, signed):
+            if path.endswith("positionRisk") and params["symbol"] == "ETHUSDT" and self.venue.sent:
+                return [dict(symbol="ETHUSDT", positionSide="BOTH", positionAmt="-1")]
+            return read(method, path, params, signed)
+        with patch.object(self.venue, "_request", side_effect=intervening_change):
+            result = self.run_order()
+        self.assertEqual(result["status"], "TRIPPED", result)
+        self.assertEqual(result["orders"][1]["state"], "SKIPPED")
+        self.assertEqual(len(self.venue.sent), 1)
+
+    def test_reconciliation_never_infers_safe_protection_from_absolute_size_or_order_alone(self):
+        old = self.managed_position()
+        self.venue.positions["BTCUSDT"] = D(-1)
+        ex.reconcile(11)
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+        self.assertFalse(self.j.grant()["enabled"])
+        ex.reconcile(11)
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+        self.assertEqual(self.venue.protection, [old])
+        self.venue.positions["BTCUSDT"] = D(1)
+        ex.reconcile(11)
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTED")
+        self.assertFalse(self.j.grant()["enabled"])
+
+    def test_reconciliation_refuses_rebound_wallet_without_exposing_binding_in_receipts(self):
+        self.enable()
+        result = self.run_order()
+        self.assertNotIn("binding", str(result))
+        with self.j.locked():
+            self.j.change(True, "new-binding")
+        ex.binding.return_value = ({}, "new-binding")
+        ex.client_for.reset_mock()
+        ex.reconcile(11)
+        ex.client_for.assert_not_called()
+        self.assertFalse(self.j.grant()["enabled"])
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+
+    def test_new_open_keeps_unknown_or_manual_residual_regular_and_conditional_orders(self):
+        self.enable()
+        manual = dict(symbol="BTCUSDT", algoId=77, clientAlgoId="owner", reduceOnly=True)
+        for source in ("regular", "conditional", "snapshot"):
+            with self.subTest(source=source):
+                self.req.work = source
+                self.venue.regular = [manual] if source == "regular" else []
+                self.venue.protection = [manual] if source == "conditional" else []
+                self.account["orders"] = [dict(venue_symbol="BTCUSDT", order_scope="REGULAR",
+                    order_id="77", reduce_only=True, close_position=False)] if source == "snapshot" else []
+                self.assertEqual(self.run_order()["reason"], "INTENT_OPEN_RESIDUAL_ORDER")
+                self.assertEqual(self.venue.regular, [manual] if source == "regular" else [])
+                self.assertEqual(self.venue.protection, [manual] if source == "conditional" else [])
+        self.assertFalse(self.venue.sent)
+
+    def test_sibling_cleanup_requires_both_ids_and_an_empty_reread(self):
+        self.enable()
+        sibling = dict(symbol="BTCUSDT", side="SELL", quantity="1", triggerPrice="96", clientAlgoId="stop-client",
+                       algoId=91, algoStatus="NEW", reduceOnly=True, orderType="STOP_MARKET")
+        prior = dict(client="prior", amount="100", symbol="BTCUSDT", stopClient="stop-client", stopOrder="91",
+                     stopSide="SELL", stop="96", stopQuantity="1", remainingProtection="stop")
+        with self.j.locked():
+            self.j.reserve("prior", "mandate", [prior])
+            self.j.mark(prior, "TAKE_PROFIT")
+            self.j.finish("prior", "EXECUTED")
+        self.venue.protection = [dict(sibling, clientAlgoId="manual")]
+        self.account["orders"] = [dict(venue_symbol="BTCUSDT", order_id="91", order_scope="ALGO",
+                                        reduce_only=True, close_position=False)]
+        self.assertEqual(self.run_order()["reason"], "INTENT_OPEN_RESIDUAL_ORDER")
+        self.assertEqual(self.venue.protection[0]["clientAlgoId"], "manual")
+        self.venue.protection = [sibling]
+        self.req.work = "retry"
+        cancel = self.venue.cancel_algo_order
+        def interleaved_order(symbol, order_id):
+            cancel(symbol, order_id)
+            self.venue.regular.append(dict(symbol=symbol, orderId=92, reduceOnly=True))
+        with patch.object(self.venue, "cancel_algo_order", side_effect=interleaved_order):
+            self.assertEqual(self.run_order()["reason"], "INTENT_OPEN_RESIDUAL_ORDER")
+        self.assertFalse(self.venue.protection)
+        self.assertEqual(self.venue.regular[0]["orderId"], 92)
+        self.assertFalse(self.venue.sent)
+
+    def test_unverified_fees_block_any_add_in_same_pool_but_not_protection_or_close(self):
+        self.enable()
+        self.account["positions"] = [dict(venue_symbol="ETHUSDT", quantity="1", position_side="BOTH", mark_price=100)]
+        self.req.targets.append(Target(product="ETHUSDT", intent="close", exit="exit"))
+        ex.capital.return_value = self.account
+        with patch.object(ex, "commission", side_effect=TimeoutError()):
+            result = self.run_order()
+        self.assertEqual((result["status"], result["reason"]), ("PARTIAL", "FILL_FEES_UNCONFIRMED"))
+        self.assertEqual(result["orders"][1]["state"], "SKIPPED")
+        self.account["positions"] = []
+        self.req.targets.pop()
+        self.req.work = "another"
+        self.assertEqual(self.run_order()["reason"], "FILL_FEES_UNCONFIRMED")
+        self.assertEqual([o["symbol"] for o in self.venue.sent], ["ETHUSDT"])
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", mark_price=100)]
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, exit="stop")]
+        self.req.work = "protect"
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        self.req.targets = [Target(product="BTCUSDT", intent="close", exit="exit")]
+        self.req.work = "close"
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        ex.reconcile(11)
+        self.assertNotIn("feePending", self.j.entries("work")[0])
+        self.assertEqual([o["symbol"] for o in self.venue.sent], ["ETHUSDT", "BTCUSDT"])
+
+    def test_contradictory_venue_terms_stay_unknown_until_original_order_is_verified(self):
+        self.enable()
+        original = self.venue.order
+        with patch.object(self.venue, "order", side_effect=lambda params: dict(original(params), reduceOnly="true")):
+            result = self.run_order()
+        self.assertEqual(result["status"], "TRIPPED", result)
+        self.assertFalse(self.j.grant()["enabled"])
+        self.assertEqual(result["orders"][0]["state"], "UNKNOWN")
+        for fields in (dict(positionSide="LONG"), dict(reduceOnly="true"), dict(origQty="0.999"),
+                       dict(type="MARKET"), dict(timeInForce="GTC"), dict(closePosition="true"),
+                       dict(side="SELL"), dict(symbol="ETHUSDT")):
+            with self.subTest(fields=fields):
+                with patch.object(self.venue, "order", side_effect=lambda params: dict(original(params), **fields)):
+                    ex.reconcile(11)
+                    self.assertEqual(self.j.entries(self.req.work)[0]["state"], "UNKNOWN")
+        ex.reconcile(11)
+        self.assertEqual(self.j.entries(self.req.work)[0]["state"], "UNPROTECTED")
+        self.assertEqual(len(self.venue.sent), 1)
+        self.assertEqual(set(self.venue.lookups), {self.venue.sent[0]["newClientOrderId"]})
+
+    def test_flat_or_signed_position_needs_consistent_product_and_one_way_evidence(self):
+        row = dict(symbol="BTCUSDT", positionSide="BOTH", positionAmt="1")
+        for responses in (([], [row]), ([dict(row, symbol="ETHUSDT")],), ([row, row],),
+                          ([dict(row, positionSide="LONG")],), ([dict(row, positionAmt="NaN")],), (None,)):
+            with self.subTest(responses=responses), patch.object(self.venue, "_request", side_effect=responses):
+                with self.assertRaisesRegex(ex.Refused, "POSITION_UNCONFIRMED"):
+                    ex.signed_position(self.venue, "BTCUSDT")
+        with patch.object(self.venue, "_request", side_effect=[[], [dict(row, symbol="ETHUSDT")]]) as read:
+            self.assertEqual(ex.signed_position(self.venue, "BTCUSDT"), 0)
+            self.assertEqual([call.args[2] for call in read.call_args_list], [{"symbol": "BTCUSDT"}, {}])
+
+    def test_read_only_notice_pages_advance_without_ack_or_reconciliation(self):
+        with self.j.locked():
+            for idx in range(51):
+                self.j.notify(str(idx), "mandate", {"status": "EXECUTED", "orders": []})
+        with patch("investment.api.reconcile", side_effect=AssertionError("scan must be read only")):
+            first = live_notices(11, NoticePage())
+            self.assertEqual(len(first["items"]), 50)
+            self.assertTrue(first["more"])
+            with self.j.locked():
+                self.j.notify("urgent", "mandate", {"status": "TRIPPED", "orders": []})
+            page = live_notices(11, NoticePage(after=first["items"][-1]["id"], through=first["through"]))
+            self.assertEqual([r["work"] for r in page["items"]], ["50"])
+            self.assertFalse(page["more"])
+            current = live_notices(11, NoticePage(after=first["through"]))
+            self.assertEqual([r["work"] for r in current["items"]], ["urgent"])
+            self.assertEqual(live_notices(12, NoticePage())["items"], [])
+            self.assertEqual(self.db.execute("SELECT sum(delivered) FROM notices").fetchone()[0], 0)
+        item = current["items"][0]
+        ack = {k: item[k] for k in ("id", "pool", "work", "mandate")}
+        for owner, patch_ in [(12, {}), (11, {"work": "other"}), (11, {"pool": "other"}), (11, {"mandate": "other"})]:
+            with self.assertRaises(ValueError):
+                acknowledge_notices(owner, NoticeAck(items=[{**ack, **patch_}]))
+        self.assertEqual(self.db.execute("SELECT sum(delivered) FROM notices").fetchone()[0], 0)
+        for _ in range(2):
+            self.assertEqual(acknowledge_notices(11, NoticeAck(items=[ack])), {"acknowledged": [ack["id"]]})
+        self.assertEqual(self.db.execute("SELECT sum(delivered) FROM notices").fetchone()[0], 1)
+        with self.assertRaises(ValueError):
+            NoticePage(after=-1)
+        with self.assertRaises(ValueError):
+            NoticePage(acknowledge=[ack["id"]])
 
     def test_closed_stale_grant_pause_and_unbound(self):
         self.assertEqual(self.run_order()["status"], "OBSERVATION")
@@ -136,7 +651,7 @@ class LiveExecution(unittest.TestCase):
         for field, value, reason in (("stop", None, "LOSS_BOUND_OR_EXIT_MISSING"),
                                       ("stop", 105, "STOP_DIRECTION_OR_DISTANCE_INVALID"),
                                       ("take_profit", 90, "TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID"),
-                                      ("weight", .5, "ENTRY_MARGIN_LIMIT")):
+                                      ("weight", "0.5", "ENTRY_MARGIN_LIMIT")):
             with self.subTest(field=field):
                 with patch.object(self.req.targets[0], field, value):
                     self.assertEqual(self.run_order()["reason"], reason)
@@ -153,8 +668,7 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(self.run_order()["reason"], "CROSS_MARKET_READ_INCOMPLETE")
         self.assertFalse(self.venue.sent)
         self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", mark_price=100)]
-        self.req.targets[0].weight = 0
-        self.req.targets[0].stop = None
+        self.req.targets[0] = Target(product="BTCUSDT", intent="close", exit="exit")
         self.assertEqual(self.run_order()["status"], "EXECUTED")
         self.assertEqual(ex.binance_other_exposure.call_count, 2)
 
@@ -186,7 +700,6 @@ class LiveExecution(unittest.TestCase):
 
     def mixed_market(self):
         from investment.facts import account_limits
-        from investment.api import Target
         group = dict(venue="binance", accounts=[
             dict(id=1, market="US_EQUITY", leverage=1),
             dict(id=2, market="CRYPTO", leverage=10),
@@ -205,7 +718,7 @@ class LiveExecution(unittest.TestCase):
         ex.venue_terms.return_value = (5, D(".0004"))
         self.req.snapshot["instruments"][0]["trading_terms"] = dict(
             venue_leverage=5, step_size=".001", min_qty=".001")
-        self.req.targets = [Target(product="BTCUSDT", quantity="1.001", stop=96, max_risk=.02, exit="stop")]
+        self.req.targets = [Target(product="BTCUSDT", intent="open", quantity="1.001", stop=96, max_risk=.02, exit="stop")]
         self.enable()
 
     def test_market_cap_does_not_multiply_the_shared_gross_budget(self):
@@ -229,7 +742,7 @@ class LiveExecution(unittest.TestCase):
         self.mixed_market()
         terms = self.req.snapshot["instruments"][0].pop("trading_terms")
         self.req.targets[0].quantity = "1.0011"
-        self.assertEqual(self.run_order()["reason"], "POSITION_PORTION_TOLERANCE")
+        self.assertEqual(self.run_order()["reason"], "INTENT_LOT_MISMATCH")
         self.req.targets[0].quantity = "1.001"
         self.req.targets[0].stop = None
         self.assertEqual(self.run_order()["reason"], "LOSS_BOUND_OR_EXIT_MISSING")
@@ -247,14 +760,13 @@ class LiveExecution(unittest.TestCase):
         self.assertFalse(self.venue.sent)
 
     def test_exact_target_is_exclusive_and_may_reduce_above_the_market_cap(self):
-        from investment.api import Target
         self.mixed_market()
         for size in ({}, {"quantity": "1", "weight": 0}, {"quantity": "1e20"}, {"quantity": 1.001},
                      {"quantity": "NaN"}, {"quantity": "0.0000000000001"}, {"weight": True}):
             with self.assertRaises(ValueError):
                 Target(product="BTCUSDT", exit="stop", **size)
         self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="-1.001", position_side="BOTH", mark_price=100)]
-        self.req.targets[0] = Target(product="BTCUSDT", quantity="0", exit="exit")
+        self.req.targets[0] = Target(product="BTCUSDT", intent="close", quantity="0", exit="exit")
         ex.venue_terms.return_value = (11, D(".0004"))
         self.assertEqual(self.run_order()["status"], "EXECUTED")
         self.assertTrue(self.venue.sent[0]["reduceOnly"])
@@ -378,12 +890,13 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(self.run_order(), first)
         self.req.work = "exit"
         self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", mark_price=100)]
-        self.req.targets[0].weight = 0
+        first_target = self.req.targets[0]
+        self.req.targets[0] = Target(product="BTCUSDT", intent="close", exit="exit")
         self.assertEqual(self.run_order()["status"], "EXECUTED")
         self.assertFalse(self.venue.protection)
         self.req.work = "second"
         self.account["positions"] = []
-        self.req.targets[0].weight = .1
+        self.req.targets[0] = first_target
         result = self.run_order()
         self.assertEqual(result["status"], "EXECUTED", result)
         self.assertEqual(len(self.venue.sent), 3)
@@ -392,7 +905,7 @@ class LiveExecution(unittest.TestCase):
     def test_close_first_exactly_once_with_fees_and_stop(self):
         self.enable()
         self.account["positions"] = [dict(venue_symbol="ETHUSDT", quantity="1", position_side="BOTH", mark_price=100)]
-        self.req.targets.append(self.req.targets[0].model_copy(update=dict(product="ETHUSDT", weight=0, stop=None)))
+        self.req.targets.append(Target(product="ETHUSDT", intent="close", exit="exit"))
         ex.capital.side_effect = [self.account, dict(self.account, positions=[])]
         result = self.run_order()
         self.assertEqual(result["status"], "EXECUTED", result)
@@ -414,7 +927,7 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(self.run_order()["reason"], "CAPITAL_CHANGED")
         self.assertFalse(self.venue.sent)
         self.account["positions"] = [dict(venue_symbol="ETHUSDT", quantity="1", position_side="BOTH", mark_price=100)]
-        self.req.targets.append(self.req.targets[0].model_copy(update=dict(product="ETHUSDT", weight=0, stop=None)))
+        self.req.targets.append(Target(product="ETHUSDT", intent="close", exit="exit"))
         ex.capital.side_effect = [self.account, dict(self.account, positions=[], venue_reported_available="1")]
         result = self.run_order()
         self.assertEqual((result["status"], result["reason"]), ("PARTIAL", "CASH_AFTER_COSTS"))
@@ -433,20 +946,21 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(self.venue.lookups, [self.venue.sent[-1]["newClientOrderId"]])
         self.assertEqual(len(self.venue.sent), 2)
 
-    def test_stop_failure_or_unknown_pauses_and_alerts(self):
-        for fault in ("stop","unknown"):
-            with self.subTest(fault=fault):
-                self.enable()
-                self.venue.failure = fault
-                self.req.work = fault
-                result = self.run_order()
-                self.assertEqual(result["status"], "TRIPPED", result)
-                self.assertFalse(self.j.grant()["enabled"])
-                self.assertEqual(outstanding(11, [])[-1]["result"]["status"], "TRIPPED")
-                self.assertEqual(self.run_order(), result)
-                with self.j.locked():
-                    self.j.mark(result["orders"][0], "CLOSED")
-        self.assertEqual(len(self.venue.sent), 2)
+    def assert_paused_and_alerted(self, fault):
+        self.enable()
+        self.venue.failure = fault
+        result = self.run_order()
+        self.assertEqual(result["status"], "TRIPPED", result)
+        self.assertFalse(self.j.grant()["enabled"])
+        self.assertEqual(outstanding(11, [])[-1]["result"]["status"], "TRIPPED")
+        self.assertEqual(self.run_order(), result)
+        self.assertEqual(len(self.venue.sent), 1)
+
+    def test_stop_failure_pauses_and_alerts(self):
+        self.assert_paused_and_alerted("stop")
+
+    def test_unknown_order_pauses_and_alerts(self):
+        self.assert_paused_and_alerted("unknown")
 
     def test_lost_protection_stays_paused_until_verified_and_reauthorized(self):
         self.enable()
@@ -472,7 +986,7 @@ class LiveExecution(unittest.TestCase):
             self.assertEqual(self.run_order()["reason"], "CAPITAL_STALE")
         with patch.dict(self.req.snapshot["instruments"][0]["fx"], observed_at=int(time.time())-121):
             self.assertEqual(self.run_order()["reason"], "FX_MISSING_OR_STALE")
-        with patch.object(self.req.targets[0], "weight", .001):
+        with patch.object(self.req.targets[0], "weight", "0.001"):
             self.assertEqual(self.run_order()["reason"], "VENUE_LOT_OR_NOTIONAL_LIMIT")
         self.assertFalse(self.venue.sent)
 
@@ -486,14 +1000,17 @@ class LiveExecution(unittest.TestCase):
         manual = dict(self.venue.protection[0], clientAlgoId="manual", algoId=900)
         self.venue.protection.append(manual)
         self.venue.failure = None
-        for work, before, weight, take, size in [("add", ".3", .1, 115, "1"), ("trim", "1", .05, 111, ".5"),
-                                                 ("close", ".5", 0, None, "0")]:
+        for work, before, weight, take, size in [("increase", ".3", "0.1", 115, "1"),
+                                                  ("reduce", "1", "0.05", 111, ".5"),
+                                                  ("close", ".5", None, None, "0")]:
             self.req.work = work
             self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity=before, position_side="BOTH", mark_price=100)]
             self.account["orders"] = [dict(venue_symbol=o["symbol"], order_id=str(o["algoId"]),
                 side=o["side"], order_type=o["orderType"], reduce_only=True, close_position=False,
                 trigger_price=o["triggerPrice"], quantity=o["quantity"]) for o in self.venue.protection]
-            target.weight, target.take_profit = weight, take
+            target.intent, target.weight, target.take_profit = work, weight, take
+            if work == "close":
+                self.req.targets[0] = Target(product="BTCUSDT", intent="close", exit="exit")
             result = self.run_order()
             self.assertEqual(result["status"], "EXECUTED", result)
             self.assertEqual(self.run_order(), result)
@@ -517,13 +1034,12 @@ class LiveExecution(unittest.TestCase):
             order_type=o["orderType"], reduce_only=True, close_position=False,
             trigger_price=o["triggerPrice"], quantity="1") for o in self.venue.protection]
         self.req.work = "profit-only"
-        self.req.targets[0].take_profit = 115
+        self.req.targets[0] = Target(product="BTCUSDT", intent="protect", quantity="1", take_profit=115, exit="profit")
         self.assertEqual(self.run_order()["status"], "EXECUTED")
         self.assertEqual(len(self.venue.sent), 1)
         self.assertEqual([D(o["triggerPrice"]) for o in self.venue.protection], [D(96), D(115)])
         self.req.work = "exit"
-        self.req.targets[0].weight = 0
-        self.req.targets[0].take_profit = None
+        self.req.targets[0] = Target(product="BTCUSDT", intent="close", exit="exit")
         old = self.venue.protection.pop()
         query = self.venue._request
         def auto_canceled(method, path, params, signed):
@@ -555,14 +1071,15 @@ class LiveExecution(unittest.TestCase):
     def test_short_take_profit_receipt_cannot_be_mistaken_for_a_stop_or_replayed(self):
         self.enable()
         target = self.req.targets[0]
-        target.weight, target.stop, target.take_profit = -.1, 104, 92
+        target.weight, target.stop, target.take_profit = "-0.1", 104, 92
         result = self.run_order()
         self.assertEqual(result["status"], "EXECUTED", result)
         self.assertEqual([o["side"] for o in self.venue.protection], ["BUY", "BUY"])
         take = self.venue.protection.pop()
         receipt = dict(take, actualOrderId="88", algoStatus="FINISHED")
         order = dict(symbol="BTCUSDT", orderId="88", side="BUY", status="FILLED", executedQty="1")
-        with (patch.object(self.venue, "_request", side_effect=[receipt, []]),
+        self.venue.positions["BTCUSDT"] = D(0)
+        with (patch.object(self.venue, "_request", side_effect=[receipt, [dict(symbol="BTCUSDT", positionSide="BOTH", positionAmt="0")]]),
               patch.object(self.venue, "get_order", return_value=order),
               patch.object(ex, "commission", return_value=dict(fees={"USDT":".04"}, average="92", realized="8"))):
             ex.reconcile(11)

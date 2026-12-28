@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ROLE_IDS } from "../agency/role-bindings.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
 const DEFAULT_SIM_HOST = "127.0.0.1";
@@ -160,21 +161,22 @@ export async function requestNautilusSim(deps: Simulator, request: unknown, reco
     details: parsed.error.issues.slice(0, 4).map(i => i.path.join(".") + ": " + i.message),
   }};
   const data = parsed.data;
-  if (simTrade(data) && !deps.canWrite()) return failure(403, "sim_write_denied");
+  const caller = deps.callerId();
+  const canWrite = () => caller === ROLE_IDS.investChief && deps.canWrite();
+  if (simTrade(data) && !canWrite()) return failure(403, "sim_write_denied");
   let origin: string;
   try { origin = resolveLoopbackSimUrl(deps.baseUrl ?? process.env.NAUTILUS_SIM_URL); }
   catch { return failure(500, "nautilus_sim_invalid_endpoint"); }
-  const caller = deps.callerId();
   async function send(path: string, method = "GET", payload?: Fields): Promise<SimulationReply> {
     deps.active();
     const write = path.startsWith("/sim/sandbox/order");
-    if (!deps.allowed() || deps.callerId() !== caller || (write && !deps.canWrite())) return failure(403, "sim_access_changed");
+    if (!deps.allowed() || deps.callerId() !== caller || (write && !canWrite())) return failure(403, "sim_access_changed");
     try {
       const res = await (deps.fetchImpl ?? fetch)(origin + path, {
         method, redirect: "error", signal: deps.signal,
         headers: {
           Accept: "application/json", "X-Sim-Caller-Id": caller,
-          "X-Sim-Caller-Role": deps.canWrite() ? "investment_chief" : "investment_specialist",
+          "X-Sim-Caller-Role": canWrite() ? "investment_chief" : "investment_specialist",
           ...(payload ? { "Content-Type": "application/json" } : {}),
         },
         body: payload && JSON.stringify(payload),

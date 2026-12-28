@@ -332,6 +332,8 @@ assert position_effect(Decimal("-1"), Decimal("-0.5")) == "reduce"
 
 ### T04　条件监控、问题处置与调用成本
 
+**当前状态（2026-12-28）**　已完成本地实现和 T04 定向验证。真实现场只读核对已触达 Nautilus Sim，Agency 入口仍需 Cloudflare Access JWT，Quant API 需要有效引擎凭据，ClickHouse 直连本次失败。尚未发布本批代码，现场验收和自然样本仍待完成。
+
 **改动**　新增 `server/agency/monitor-policy.ts`。修改 `server/agency/planning.ts`、`server/agency/market-wakes.ts`、`server/agency/reasoning.ts`、`server/agency/correction.ts`、`server/agency/outcome.ts`、`server/agency/work-review.ts`、`server/agency/packet.ts` 和 `server/agency/mandate-db.ts`。
 
 **测试**　`server/agency/autonomy.test.ts`、`server/agency/packet.test.ts`、`server/agency/feedback.test.ts`、`server/agency/references.test.ts`、`server/agency/mandate-db.test.ts`。

@@ -11,6 +11,7 @@ import { scriptsRefused } from "./routine-script-place.ts";
 import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
 import type { RoutineScript } from "../shared/routines.ts";
 import type { ModelSelection } from "../shared/wire.ts";
+import { modelAllowed } from "./agency/model-policy.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
 import { userErrorThrown } from "./user-errors.ts";
 
@@ -44,6 +45,7 @@ export function routineModelRefusal(body: unknown, checks: RoutineModelChecks, e
     selection = (body as { modelSelection: ModelSelection }).modelSelection = checked.selection;
   }
   const botId = typeof fields.botId === "string" ? fields.botId.trim() : existing?.botId;
+  if (selection && !modelAllowed(selection.model)) return { status: 400, error: "例行任务选择的模型已禁用。" };
   if (!selection || !botId) return null;
   const asked = Object.hasOwn(fields, "botIds") ? fields.botIds : existing && updatedRoutineBots(existing, { botId });
   const bots = routineBots({ botId, botIds: cleanRoutineBots(botId, asked) });
@@ -54,7 +56,7 @@ export function routineModelRefusal(body: unknown, checks: RoutineModelChecks, e
  * permissions changed since so that it no longer may. */
 export function routineThreadModel(routine: Pick<Routine, "botId" | "modelSelection"> | undefined,
   checks: Pick<RoutineModelChecks, "bot" | "engineSwitchNeedsAsk">, botId = routine?.botId): ModelSelection | undefined {
-  return routine?.modelSelection && botId && keepsPermissions(checks, botId, routine.modelSelection) ? routine.modelSelection : undefined;
+  return routine?.modelSelection && modelAllowed(routine.modelSelection.model) && botId && keepsPermissions(checks, botId, routine.modelSelection) ? routine.modelSelection : undefined;
 }
 
 /** What a routine's next run works on, for checks made before it starts: a run that continues its trigger's conversation
@@ -68,7 +70,10 @@ export function routineRunModel(routine: Pick<Routine, "id" | "botId" | "modelSe
   const bot = checks.bot(routine.botId);
   if (!bot) return undefined;
   const thread = routine.sameConversation && routine.target === "bot" ? checks.continued(routine) : null;
-  if (thread) return checks.threadModel(routine.botId, thread);
+  if (thread) {
+    const current = checks.threadModel(routine.botId, thread);
+    return current && modelAllowed(current.model) ? current : undefined;
+  }
   const own = routineThreadModel(routine, checks);
   return own && !checks.givesWay(own, bot.modelSelection) ? own : undefined;
 }

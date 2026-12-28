@@ -5,6 +5,26 @@ import { expect, it, vi } from "vitest";
 import type { TelegramStatus } from "../shared/telegram.ts";
 import type { RouteContext } from "./routes/pass.ts";
 import type { Message } from "./store.ts";
+import { liveParts, queuedDelivery, readyPart } from "./telegram-outbox.ts";
+import type { Delivery } from "./telegram-store.ts";
+
+it("quarantines the old live queue and requires every private part before confirming delivery",()=>{
+  const old:Delivery={kind:"notice",threadId:"",key:"k",messageId:"live-1-1",chatId:7,part:0,status:"pending",version:"v"};
+  expect(queuedDelivery(old)).toBe(false);
+  expect(queuedDelivery({...old,messageId:"live-pause-2"})).toBe(true);
+  const first:Delivery={...old,recordRef:"live/m",live:{account:1,owner:7,agent:"vp",parts:2},telegramId:10,status:"sent"};
+  const second={...first,part:1,telegramId:11};
+  expect(liveParts([first])).toBeUndefined();
+  expect(liveParts([second,second])).toBeUndefined();
+  expect(liveParts([first,{...second,chatId:-7}])).toBeUndefined();
+  expect(liveParts([first,{...second,telegramId:undefined}])).toBeUndefined();
+  expect(liveParts([first,{...second,status:"unknown"}])?.status).toBe("unknown");
+  const next={...second,status:"pending" as const};
+  expect(readyPart(next,[first,next])).toBe(true);
+  for(const status of ["failed","unknown","pending","sending"] as const)
+    expect(readyPart(next,[{...first,status},next])).toBe(false);
+  expect(liveParts([first,second])).toEqual({status:"sent",message:11});
+});
 
 it("recognizes a turn that failed before its first word, without retrying a failed step or a later success", async () => {
   const { telegramRequest, telegramFailure } = await import("./telegram-outbox.ts");
@@ -33,9 +53,12 @@ it("binds the investment bot to its owner, receives direct follow-ups and keeps 
   const {telegramStore}=await import("./telegram-store.ts");
   const {closeMessageDb}=await import("./message-db.ts");
   const store=new Store(()=>({instanceId:"fixture",model:"local"}));
-  const create=(name:string)=>store.createBot({name},{seedMessages:false});
-  const chief=create("大总管"),investor=create("投资负责人"),other=create("情报负责人");
-  store.setChiefOfStaff(chief.id);
+  const {ROLE_IDS}=await import("./agency/role-bindings.ts");
+  const create=(id:string,name:string,section?:string)=>store.createBot({name,section},{seedMessages:false,id});
+  const chief=create(ROLE_IDS.vp,"VP"),investor=create(ROLE_IDS.investChief,"Lead","投资部"),
+    other=create(ROLE_IDS.intelSpecialist,"投资负责人","投资部"),engineer=create(ROLE_IDS.engChief,"Ops","工程运维部");
+  for(const b of [chief,investor,engineer])store.setChiefOfStaff(b.id);
+  chief.managedSections=["投资部","工程运维部"];
   const owner=42,manager=1234500,member=manager+1;
   const accounts=[chief,investor,other].map((bot,i)=>({
     id:manager+i,agentId:bot.id,ownerId:owner,enabled:true,offset:0,since:0,username:"bot"+i,
@@ -74,6 +97,7 @@ it("binds the investment bot to its owner, receives direct follow-ups and keeps 
     }});
   try {
     host.start();
+    expect(host.repairHost.team()).toEqual({chief:chief.id,engineer:engineer.id});
     await vi.waitFor(()=>expect(sent[0]).toEqual({bot:member,text:expect.stringContaining("我是投资负责人")}));
     const target=host.channels().find(c=>c.investmentAgent===investor.id)!;
     expect(target).toMatchObject({account:member,manager,chat:owner});
@@ -96,9 +120,17 @@ it("binds the investment bot to its owner, receives direct follow-ups and keeps 
     const path=store.activePath(thread);
     expect(ownersOwnAsk(path.slice(0,-1))).toBe(true);
     expect(ownersOwnAsk(path)).toBe(false);
-    expect(host.liveNotice("live-normal","m","成交摘要",investor.id)?.channel).toEqual(target);
-    expect(host.liveNotice("live-emergency","m","熔断")?.channel?.account).toBe(manager);
+    expect(host.liveNotice("live-wrong","m","不应投递",other.id)).toBeUndefined();
+    expect(host.liveNotice("live-wrong","m","不应投递",investor.id,{...target,chat:77})).toBeUndefined();
+    expect(host.liveNotice("live-absent","m","不应投递",investor.id)).toBeUndefined();
+    expect(host.liveNotice("live-group","m","不应投递",investor.id,{...target,chat:-1})).toBeUndefined();
+    expect(host.liveNotice("live-other","m","不应投递",investor.id,{...target,account:123})).toBeUndefined();
+    expect(host.liveNotice("live-normal","m","成交摘要",investor.id,target)?.channel).toEqual(target);
+    expect(host.liveNotice("live-emergency","m","熔断",undefined,target)?.channel?.account).toBe(manager);
     await vi.waitFor(()=>expect(sent.some(r=>r.bot===manager && r.text==="熔断")).toBe(true));
+    expect(host.liveNotice("live-emergency","m",undefined)).toMatchObject({verified:true,status:"sent"});
+    expect(host.liveNotice("live-emergency","other",undefined)).toBeUndefined();
+    expect(host.liveNotice("live-normal","m","越权重发")).toBeUndefined();
   } finally {host.stop();closeMessageDb();vi.unstubAllEnvs();rmSync(home,{recursive:true,force:true});}
 },10000);
 
@@ -114,7 +146,10 @@ it("keeps one thread after replay, ignores strangers and retries a delivery with
   const { telegramApi } = await import("./telegram-api.ts");
   const { closeMessageDb } = await import("./message-db.ts");
   const store = new Store(() => ({ instanceId: "fixture", model: "local" }));
-  const bot = store.createBot();
+  const {ROLE_IDS}=await import("./agency/role-bindings.ts");
+  const bot = store.createBot({name:"VP"},{seedMessages:false,id:ROLE_IDS.vp});
+  store.setChiefOfStaff(bot.id);
+  bot.managedSections=["投资部","工程运维部"];
   const token = "1234567:" + "a".repeat(35);
   const sent: string[] = [];
   const offsets: number[] = [];

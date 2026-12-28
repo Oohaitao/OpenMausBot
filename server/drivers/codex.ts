@@ -17,6 +17,7 @@ import { codexConfigMcp, codexConfigRunsServer, codexMcpDisableArgs, mountedMcpS
 
 import { stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
 import { laterStartup, openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, modelCatalogUnconfirmed, writeStartupModelCache } from "../startup-model-catalog.ts";
+import { allowedCatalog, assertModelAllowed, modelAllowed } from "../agency/model-policy.ts";
 import { chatgptAccountDirectory, chatgptAccountHome, chatgptAccountSignsInByDevice } from "./codex-account-home.ts";
 import { serverVersion } from "../environment.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
@@ -345,6 +346,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
     const sendTurn = async (turn: SendTurnInput) => {
       if (startupModelRefresh) await startupRefreshNow(startupModelRefresh);
+      if (turn.model || models.default) assertModelAllowed(turn.model ?? models.default);
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
       const generation = planGeneration;
       const assertPlanCurrent = () => {
@@ -359,7 +361,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const refused = planAuth.refusedModels();
         if (turn.model && refused.includes(turn.model)) {
           if (!models.options.length) { await refreshModels(); assertPlanCurrent(); }
-          const usable = models.options.find(option => !refused.includes(option.id));
+          const usable = models.options.find(option => modelAllowed(option.id) && !refused.includes(option.id));
           if (usable) turn = { ...turn, model: usable.id };
         }
         if (!turn.model || !models.options.some(model => model.id === turn.model)) {
@@ -1325,6 +1327,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               resumed = await resumeUnarchived();
             }
             approvalParams = withResolvedSandbox(approvalParams, resumed);
+            startedModel = resumed?.model ?? null;
             codexThreadId = resumed?.thread?.id ?? cursor;
             rolloutAt = rolloutMark(resumed?.thread?.path);
             resumedNativeThread = true;
@@ -1365,6 +1368,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           startedModel = started?.model ?? null;
         }
         if (!codexThreadId) throw new Error("Codex did not return a native thread id");
+        // The CLI reports a local session setting, not an upstream model receipt.
+        if (startedModel) assertModelAllowed(startedModel);
         const { deliverVolatile, hadVolatile, deliverRoster, hadRoster, commitVolatile, resetSession } = await syncCodexInstructions(threadId, codexThreadId, instructionsFor(approvalParams),
           promptSplit ? turn.systemVolatile ?? "" : "", resumedNativeThread, request, Boolean(turn.mentionTurn), Boolean(turn.recoveryText?.trim()), { roster: promptSplit ? turn.systemRoster ?? "" : "", configUpdated: !reused });
         if (resetSession) { droppedSession = "instruction-overflow"; return relaunch("instruction_overflow", "Codex did not shut down while moving this conversation to a fresh session", "rpc_error"); }
@@ -1535,7 +1540,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     displayName: input.displayName,
     enabled: input.enabled,
     get models() {
-      return models;
+      return allowedCatalog(models);
     },
     get modelsUnconfirmed() { return models === STATIC_CODEX_MODELS || modelCatalogUnconfirmed(models); },
     quickModelsUsable: smallModelsUsable,

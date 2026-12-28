@@ -83,3 +83,91 @@ it.runIf(db)("keeps expired repairs and automatic attention separate from origin
   const key=incidentKey(m,w,spec),scope=w.context??m.revisions.at(-1)!.profile.market!;
   expect(incidentKey(m,{...w,context:{...scope,pool:"other"}},spec)===key).toBe(false);
 });
+
+it("pins approval to the service, incident, first source, check and interruption",async()=>{
+  const {repairScope}=await import("../../shared/telegram.ts");
+  const c={id:"r",service:"host",scope:"original",interruption:"host only",problem:"unavailable",impact:"delayed",
+    check:{source:"telegram" as const},refs:["source"],status:"pending" as const,
+    incident:{agent:"lead",key:"incident",first:1,last:1,count:1}};
+  const original=repairScope(c);
+  expect(repairScope({...c,refs:["source","another"],incident:{...c.incident,count:2}})).toBe(original);
+  for(const patch of [{service:"other"},{interruption:"more"},{scope:"extra"},{check:{source:"memory" as const}},
+    {refs:["changed"]},{incident:{...c.incident,key:"other"}}])expect(repairScope({...c,...patch})).not.toBe(original);
+});
+
+it("requires a fresh natural result for a delivery repair and rejects duplicate receipts",async()=>{
+  const {repairOutcome}=await import("../host/repair-coordination.ts");
+  const channel={account:5,chat:8,title:"owner"};
+  const parent={id:"p",state:"done",revision:1,event:"origin",trigger:"scan",at:1,artifact:"old",finished:6};
+  const m={owner:1,domain:"investment",revisions:[{version:1,profile:{agent:"lead",delivery:channel,market:{pool:"one"}}}],
+    work:[parent],views:[{id:"old",work:"p",revision:1,at:5}],receipts:[
+      {kind:"event",work:"p",ref:"old",status:"recorded",at:5,result:"old"},
+      {kind:"message",id:"failed",work:"p",ref:"old",status:"failed",at:6,channel}]};
+  const w={id:"r",parent:"p",revision:1,at:7,finished:10};
+  const c={id:"r",refs:["failed"],incident:{agent:"lead"},check:{source:"telegram"},status:"restored",result:{restored:true,target:"release"},live:{version:"release"},reading:"proof"};
+  const outcome=()=>repairOutcome(m as never,w as never,c as never);
+  expect(outcome()?.state).toBe("pending");
+  m.work.push({...parent,id:"new",event:"scan:now",at:15,artifact:"new",finished:21});
+  m.views.push({id:"later",work:"new",revision:1,at:20});
+  m.receipts.push({kind:"event",work:"new",ref:"later",status:"recorded",at:20,result:"new"});
+  const sent={kind:"message",id:"sent",work:"new",ref:"later",at:21,channel,status:"sent",message:7};
+  m.receipts.push({...sent,channel:{...channel,chat:12}});
+  expect(outcome()?.state).not.toBe("completed");
+  m.receipts.pop();m.receipts.push(sent);
+  expect(outcome()?.state).not.toBe("completed");
+  const model={kind:"model",work:"new",at:19,status:"received",input:"facts",result:"answer",agent:"lead",action:"负责人判断"};
+  m.receipts.push(model as never);
+  expect(outcome()).toMatchObject({state:"completed",view:"later",delivery:"sent"});
+  const migrated={...channel,account:7,manager:channel.account,investmentAgent:"lead"};
+  m.receipts[3]={...sent,channel:migrated};
+  expect(outcome()?.state).toBe("completed");
+  for(const patch of [{message:-1},{message:1.2},{at:17},{channel:{...migrated,investmentAgent:"wrong"}}]){
+    m.receipts[3]={...sent,...patch};
+    expect(outcome()?.state).not.toBe("completed");
+  }
+  m.receipts[3]=sent;
+  m.receipts[1].channel={...channel,chat:12};
+  expect(outcome()?.state).not.toBe("completed");
+  m.receipts[1].channel=channel;
+  c.incident.agent="changed";
+  expect(outcome()?.state).not.toBe("completed");
+  c.incident.agent="lead";
+  m.receipts.push({...model,action:"本人要求续做"} as never);
+  expect(outcome()?.state).not.toBe("completed");
+  m.receipts.pop();
+  m.receipts.push({...sent,work:"p",ref:"old"});
+  expect(outcome()?.state).not.toBe("completed");
+  m.receipts.pop();
+  m.receipts.push({...sent});
+  expect(outcome()?.state).toBe("blocked");
+});
+
+it("requires the original recipient, message number and handback chronology for non-delivery repairs",async()=>{
+  const {repairOutcome}=await import("../host/repair-coordination.ts");
+  const channel={account:5,chat:8,title:"owner"};
+  const parent={id:"p",state:"done",revision:1,event:"scan:1",trigger:"scan",at:1,artifact:"saved",finished:18};
+  const sent={work:"p",kind:"message",status:"sent",at:19,ref:"v",channel,message:42};
+  const returned={work:"p",kind:"event",status:"received",at:11,ref:"r",result:"repair-proof"};
+  const m={owner:1,domain:"investment",revisions:[{version:1,profile:{agent:"lead",delivery:channel,market:{pool:"one"}}}],
+    work:[parent],views:[{id:"v",work:"p",revision:1,at:17}],receipts:[returned,
+      {kind:"model",work:"p",at:12,status:"received",input:"facts",result:"answer",agent:"lead",action:"负责人判断"},
+      {kind:"event",work:"p",ref:"v",status:"recorded",at:18,result:"saved"},sent]};
+  const w={id:"r",parent:"p",revision:1,at:7,finished:10,artifact:"repair-proof"};
+  const c={id:"r",resumed:"p",incident:{agent:"lead"},check:{source:"inference"},status:"restored",
+    result:{restored:true,target:"release"},live:{version:"release"},reading:"proof"};
+  const outcome=()=>repairOutcome(m as never,w as never,c as never);
+  expect(outcome()?.state).toBe("completed");
+  for(const patch of [{message:0},{message:-1},{message:1.1},{channel:{...channel,account:3}},{at:16}]){
+    m.receipts[3]={...sent,...patch};
+    expect(outcome()?.state).toBe("blocked");
+  }
+  m.receipts[3]=sent;
+  Object.assign(m,{delivery:{view:"v",state:"sent",channel,message:42}});
+  m.receipts.pop();
+  expect(outcome()?.state).not.toBe("completed");
+  m.receipts.push(sent);
+  returned.at=9;
+  expect(outcome()?.state).toBe("blocked");
+  returned.at=13;
+  expect(outcome()?.state).toBe("blocked");
+});

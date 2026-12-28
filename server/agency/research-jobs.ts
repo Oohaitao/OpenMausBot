@@ -4,6 +4,7 @@ import type { Discovery, Holding, Intelligence, Mandate, Observation, ResearchSk
 import { householdReserve } from "../life/commitments.ts";
 import type { Host, NativeRequest } from "./host.ts";
 import { current, enqueue, id, receipt, type Ledger } from "./ledger.ts";
+import { INTENT_PROTOCOL, canonicalTargets } from "./intent.ts";
 import { AnswerIssue, checkRefs } from "./correction.ts";
 import { memoryDirectory, resolveSource, sameCutoff, type Access } from "./evidence-access.ts";
 import { recordUsage, triggerOf } from "./efficiency.ts";
@@ -94,7 +95,9 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
   async function assess(m:Mandate,w:Work,targets:Holding[],expiresAt?:number, refreshed?:string) {
     const parent=w.parent?m.work.find(a=>a.id===w.parent)!:w;
     const key=refreshed??riskInput(parent,targets);
-    const settings={...funds(m,parent),targets,current_exposure:!parent.revisit && !parent.scenario,assessment_scope:parent.assessmentScope??current(m).profile.assessmentScope??"ACCOUNT",
+    const validated=targets.length?canonicalTargets(ledger.read<Observation>(key),targets).map(row=>row.target):[];
+    const settings={...funds(m,parent),targets:validated,intent_protocol:INTENT_PROTOCOL,
+      current_exposure:!parent.revisit && !parent.scenario,assessment_scope:parent.assessmentScope??current(m).profile.assessmentScope??"ACCOUNT",
       expires_at:expiresAt && Math.floor(expiresAt/1000)};
     // 账户边界和授权可随时变更。保留历史回执，每次正式判断按现值核算。
     if(!refreshed && key!==parent.snapshot)receipt(m,w,{kind:"tool",action:"合并同一时点的目标证据",status:"read",result:key});
@@ -167,7 +170,9 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     if(m.domain!=="investment" || !m.owner || m.status!=="active" || parent.revision!==version ||
       parent.revisit || parent.scenario || destination && destination.chat<=0)return;
     const role=host.simulation?.(profile.agent,m.id,version,m.owner);
-    return role && (parent.once || parent.observationOnly?"read":role);
+    return role && (parent.once || parent.riskReview || parent.observationOnly || parent.trigger==="research" || parent.trigger==="review" ||
+      parent.trigger==="paper" || parent.parent || parent.stage || profile.until && profile.until<=Date.now() ||
+      host.settingsError?.()?"read":role);
   }
 
   const settled=new Map<string,string>();
@@ -257,6 +262,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     const readyJobs=jobs.map((job,index)=>{
       const path=jobs.length===1?"":"jobs["+index+"].";
       const stage:Work["stage"]=job.kind==="study"?"research":job.kind;
+      if(job.kind==="measure")canonicalTargets(ledger.read<Observation>(riskInput(parent,job.targets)),job.targets);
       if(job.kind==="nautilus_sim"){
         const role=simulationAccess(m,parent);
         const request=job.request;

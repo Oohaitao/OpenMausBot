@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import { helperModelAllowed } from "../shared/wire.ts";
+import { modelAllowed } from "./agency/model-policy.ts";
 import type { MemoryModelFailure, MemoryModelOutcome, MemoryModelRun, MemoryModelSelection, MemoryModelStatus } from "../shared/memory-model.ts";
 import { ChatCompletionError, ChatHttpError } from "./drivers/openai-chat-refusals.ts";
 import { openRouterModelUnavailable } from "./drivers/openrouter-free.ts";
@@ -36,7 +37,7 @@ export function helperSelection(cfg: HelperConfig, env: Record<string, string | 
   if (!instanceId) return null;
   const model = (env.OMB_HELPER_MODEL ?? cfg.helper?.model)?.trim();
   if (!model) return { instanceId };
-  return ONE_OFF_MODEL_ID.test(model) ? { instanceId, model } : null;
+  return ONE_OFF_MODEL_ID.test(model) && modelAllowed(model) ? { instanceId, model } : null;
 }
 
 /** "representative": a person's assistant answering a teammate's question for them, which must never get tools. */
@@ -159,7 +160,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (own.driverKind === "claudeAgent" || own.quickModelsUsable?.() === false) return {};
     const current = bot.modelSelection.instanceId === own.instanceId && bot.modelSelection.model ? bot.modelSelection.model : own.models.default;
     const model = fastModelFor(own.models, current, deps.smallModels.refused(own.instanceId));
-    return model && (!deps.modelAllowed || deps.modelAllowed({ instanceId: own.instanceId, model })) ? { model } : {};
+    return model && modelAllowed(model) && (!deps.modelAllowed || deps.modelAllowed({ instanceId: own.instanceId, model })) ? { model } : {};
   };
 
   /** A refused quick model is remembered, so the next card skips it; there is no time left to retry this one. */
@@ -223,7 +224,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   const lightText = (bot: SideJobBot, own: SideJobInstance): SideJobText | null => {
     const refused = deps.smallModels.refused(own.instanceId);
     const light = deps.lightModel?.(own, refused);
-    if (!light || (deps.modelAllowed && !deps.modelAllowed({ instanceId: own.instanceId, model: light.model }))) return null;
+    if (!light || !modelAllowed(light.model) || (deps.modelAllowed && !deps.modelAllowed({ instanceId: own.instanceId, model: light.model }))) return null;
     const call = (light.call === "text" ? own.generateText : own.generateMemoryText)?.bind(own);
     if (!call) return null;
     const pinned: TextGenerationOptions = { model: light.model, fallback: { model: light.model, refused, onRefused: (model) => deps.smallModels.remember(own.instanceId, model) } };
@@ -233,7 +234,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   const writeMemory = (bot: SideJobBot, own: SideJobInstance, call: TextCall, selected: MemoryModelSelection): SideJobText["generateText"] =>
     async (prompt, { onMemoryModel, ...options } = {}) => {
       const report = (result: MemoryModelOutcome) => onMemoryModel?.({ ...selected, ...result });
-      const allowed = (model: string) => deps.modelAllowed?.({ instanceId: own.instanceId, model }) !== false;
+      const allowed = (model: string) => modelAllowed(model) && deps.modelAllowed?.({ instanceId: own.instanceId, model }) !== false;
       const stillSelected = () => {
         const current = deps.bot(bot.id);
         return current?.modelSelection.instanceId === own.instanceId && current.memoryModel?.instanceId === own.instanceId &&
@@ -303,6 +304,8 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (!instance.generateText) return unused(`the helper instance ${name} cannot make a one-off text call`);
     const refusal = deps.refusal(instance);
     if (refusal) return unused(`the helper instance ${name} is not used (${refusal})`);
+    const named = helper.model ?? instance.models.default;
+    if (named && !modelAllowed(named)) return unused("the helper model is disabled");
     if (helper.model && deps.modelAllowed && !deps.modelAllowed({ instanceId: helper.instanceId, model: helper.model })) {
       return unused(`the helper model ${JSON.stringify(helper.model)} is not assigned to this workspace`);
     }
@@ -323,6 +326,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (!record) return null;
     const bot = at.threadId ? { ...record, threadId: at.threadId } : record;
     const selection = (job === "thread-title" ? at.modelSelection : undefined) ?? bot.modelSelection;
+    if (selection.model && !modelAllowed(selection.model)) return null;
     const own = at.instance ?? deps.instance(selection.instanceId);
     if (!own || deps.refusal(own)) return null;
     const ownTitleModel = selection.instanceId === own.instanceId ? selection.model : undefined;
@@ -331,7 +335,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       if (at.titleModel && !at.ownOnly) {
         const { instanceId, model } = at.titleModel;
         const target = deps.instance(instanceId);
-        if (!target?.enabled || !target.generateText || deps.refusal(target) || deps.modelAllowed?.(at.titleModel) === false) return null;
+        if (!modelAllowed(model) || !target?.enabled || !target.generateText || deps.refusal(target) || deps.modelAllowed?.(at.titleModel) === false) return null;
         const option = target.models.options.find(({ id }) => id === model);
         if (option?.orgBlocked || option?.needsCliUpdate) return null;
         return { via: "engine", generateText: booked(job, bot, target, target.generateText.bind(target), { kind: "bot", botId: bot.id }, () => ({ model })) };
@@ -340,7 +344,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     }
     if (job === "suggested-reply") return lightText(bot, own);
     const selectedMemory = job === "memory" && bot.memoryModel?.instanceId === own.instanceId ? bot.memoryModel : undefined;
-    if (selectedMemory && (!own.openRouter || !own.enabled || !own.generateText)) return null;
+    if (selectedMemory && (!modelAllowed(selectedMemory.model) || !own.openRouter || !own.enabled || !own.generateText)) return null;
     // The review's changes are written with the bot's own skill tools, whoever read the conversation.
     if (job === "skill-review" && own.adapter.capabilities.agentsMcp !== true) return null;
     const call = ownCall(job, own);

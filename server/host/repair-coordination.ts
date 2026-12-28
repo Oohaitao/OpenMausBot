@@ -1,7 +1,8 @@
-import type { Mandate, Work } from "../../shared/agency.ts";
+import { investmentHistory, type Mandate, type Topic, type Work } from "../../shared/agency.ts";
 import type { RepairChange } from "../../shared/telegram.ts";
 import type { HostFault } from "../host-fault.ts";
 import { id, receipt, type Ledger } from "../agency/ledger.ts";
+import { autonomous } from "../agency/independence.ts";
 
 export type HostIncident={agent:string;thread:string;fault:HostFault;at:number;request?:string;route?:string};
 export type HostRecovery={
@@ -111,23 +112,66 @@ export function noteIncident(prior:RepairChange|undefined,key:string,agent:strin
 export function repairOutcome(m:Mandate,w:Work,c:RepairChange):RepairChange["followup"] {
   const parent=m.work.find(a=>a.id===(c.resumed??w.parent));
   if(!parent || parent.state==="cancelled")return {state:"inactive"};
-  const view=m.views.find(v=>v.work===parent.id && !v.withdrawn);
+  const deliveryRepair=c.status==="restored" && c.check.source==="telegram";
+  const profile=m.revisions.find(r=>r.version===w.revision)?.profile;
+  const original=m.views.find(v=>v.work===parent.id && !v.withdrawn);
+  const recipient=parent.replyTo??profile?.delivery;
+  const matchesRecipient=(channel?:Topic)=>!!channel && !!recipient &&
+    Number.isSafeInteger(channel.account) && channel.account>0 && Number.isSafeInteger(channel.chat) && channel.chat!==0 &&
+    investmentHistory(recipient,channel) && (channel.account===recipient.account || channel.investmentAgent===profile?.agent);
+  const after=w.finished??Infinity;
+  // A saved pre-repair result must not be replayed or used as proof of recovery.
+  const manual=(work:string)=>m.receipts.some(r=>r.work===work &&
+    (r.action==="本人要求续做" || r.action==="沿用原答复" || r.status==="attention"));
+  const view=deliveryRepair?m.views.find(v=>v.at>after && v.revision===w.revision &&
+    !v.withdrawn && !v.scenario && !manual(v.work) &&
+    m.work.some(a=>a.id===v.work && a.state==="done" && a.revision===w.revision && autonomous(a) && a.at>after &&
+      matchesRecipient(a.replyTo??profile?.delivery)) &&
+    m.receipts.some(r=>r.kind==="message" && r.work===v.work && r.ref===v.id && r.status==="sent" && r.at>=v.at &&
+      Number.isSafeInteger(r.message) && r.message!>0 && matchesRecipient(r.channel))):original;
   if(!view)return {state:parent.state==="blocked" || parent.state==="unknown"?"blocked":"pending"};
-  const messages=m.receipts.filter(r=>r.work===parent.id && r.kind==="message" && r.ref===view.id);
+  const messages=m.receipts.filter(r=>r.work===view.work && r.kind==="message" && r.ref===view.id);
   const queued=[m.delivery,...m.pendingDeliveries??[]].find(d=>d?.view===view.id);
-  const silent=m.receipts.some(r=>r.work===parent.id && r.ref===view.id && r.status==="silent");
+  const silent=m.receipts.some(r=>r.work===view.work && r.kind==="event" && r.at>=view.at && r.ref===view.id && r.status==="silent");
   const delivery=messages.at(-1)?.status??queued?.state??(silent?"silent":"not_requested");
   if(c.status==="restored"){
     const returned=m.receipts.filter(r=>r.work===parent.id && r.kind==="event" && r.ref===c.id && r.status==="received");
-    const result=m.receipts.find(r=>r.work===parent.id && r.status==="recorded" && r.ref===view.id && r.result);
+    const source=m.work.find(a=>a.id===view.work);
+    const results=m.receipts.filter(r=>r.work===view.work && r.kind==="event" && r.status==="recorded" &&
+      r.ref===view.id && r.at>=view.at && r.result && r.result===source?.artifact);
+    const dispatches=(key:string)=>m.receipts.filter(r=>r.work===key && r.kind==="tool" && r.action==="实盘派单");
+    const unsafe=(key:string)=>{
+      const rows=dispatches(key);
+      return rows.length>1 || rows.some(r=>!r.result || !["EXECUTED","REJECTED","OBSERVATION"].includes(r.status));
+    };
+    const author=m.receipts.findLast(r=>r.work===view.work && r.kind==="model" && r.status==="received" &&
+      r.at<=view.at && (r.action==="负责人判断" || r.action.startsWith("负责人自纠 ")));
     const sent=messages.filter(r=>r.status==="sent");
+    const failed=m.receipts.filter(r=>r.work===parent.id && r.kind==="message" && r.ref===original?.id);
     if(parent.id!==w.parent || parent.revision!==w.revision || view.revision!==w.revision ||
-      !c.result?.restored || !c.reading || c.result.target!==c.live?.version || !result ||
-      c.check.source!=="telegram" && (c.resumed!==parent.id || returned.length!==1 || returned[0].at>view.at) ||
+      !c.result?.restored || !c.reading || c.result.target!==c.live?.version || results.length!==1 ||
+      unsafe(view.work) || unsafe(parent.id) || manual(parent.id) || manual(view.work) ||
+      !source || source.revision!==w.revision || source.state!=="done" || source.manualRetry || parent.manualRetry ||
+      !author?.input || !author.result || author.at<after || author.at<source.at || author.at+(author.elapsedMs??0)>view.at ||
+      author.agent!==profile?.agent || !source.finished || source.finished<view.at ||
+      deliveryRepair && (!original || c.incident?.agent!==profile?.agent || original.at>after ||
+        !failed.some(r=>r.status==="failed" && r.at>=original.at && r.at<=w.at && matchesRecipient(r.channel) &&
+          (w.id!==c.id || c.refs.includes(r.id))) || failed.some(r=>r.status==="sent" || r.status==="unknown" || r.at>after)) ||
+      !profile?.agent || profile.agent!==m.revisions.at(-1)?.profile.agent || profile.market?.pool!==m.revisions.at(-1)?.profile.market?.pool ||
+      deliveryRepair && (sent.length!==1 || returned.length!==0 || !!c.resumed) ||
+      !deliveryRepair && (c.resumed!==parent.id || returned.length!==1 || returned[0].at<after ||
+        returned[0].at>author.at || !w.artifact || returned[0].result!==w.artifact) ||
+      delivery==="sent" && sent.length!==1 ||
+      sent.length && (silent || delivery!=="sent" || !Number.isSafeInteger(sent[0].message) || sent[0].message!<=0 ||
+        queued && (queued.state!=="sent" || queued.message!==sent[0].message || !matchesRecipient(queued.channel) ||
+          queued.channel.account!==sent[0].channel?.account) ||
+        messages.some(r=>!matchesRecipient(r.channel) || r.at<view.at || r.at>sent[0].at ||
+          r.channel?.account!==sent[0].channel?.account || r.message!=null && r.message!==sent[0].message ||
+          !["pending","sending","sent"].includes(r.status))) ||
       parent.state!=="done" || sent.length>1 || view.execution && ["PENDING","PARTIAL","TRIPPED"].includes(view.execution.status) ||
       ["unknown","failed"].includes(delivery))return {state:"blocked",view:view.id,delivery};
     if(!["sent","silent","not_requested"].includes(delivery) ||
-      delivery==="not_requested" && (parent.replyTo || m.revisions.at(-1)?.profile.delivery))
+      delivery==="not_requested" && recipient)
       return {state:"pending",view:view.id,delivery};
   }
   return {state:"completed",view:view.id,delivery};

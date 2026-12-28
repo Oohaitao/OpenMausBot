@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { ensureExecutable } from "../testing/ensure-executable.ts";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,17 +77,18 @@ describe("readCodexModelCatalog", () => {
     );
   });
 
-  it("lists GPT-6.2 Astra and Sol first when the static cloud fallback is used", async () => {
+  it("excludes blocked models when the static cloud fallback is used", async () => {
     const catalog = await readCodexModelCatalog({ HOME: join(tmpdir(), "omb-codex-missing-home") });
-    expect(catalog.options.slice(0, 2)).toEqual([
-      { id: "gpt-6.2-astra", label: "GPT-6.2 Astra (availability unverified)" },
+    expect(catalog.options.map(row => row.id)).not.toContain("gpt-6.2-astra");
+    expect(catalog.options.map(row => row.id)).not.toContain("gpt-6-astra");
+    expect(catalog.options.slice(0, 1)).toEqual([
       { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (availability unverified)" },
     ]);
     expect(catalog.default).toBe("gpt-5.6-sol");
   });
 
   it("uses every visible page from the installed Codex app-server catalog", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const catalog = await readCodexModelCatalog(
       { HOME: join(tmpdir(), "omb-codex-app-server-models"), PATH: process.env.PATH },
       fetch,
@@ -103,7 +105,7 @@ describe("readCodexModelCatalog", () => {
   });
 
   it("reads the app-server catalog again when the first listing fails", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const home = scratchHome({});
     const attempts = join(home, "catalog-attempts");
     const catalog = await readCodexModelCatalog(
@@ -123,7 +125,7 @@ describe("readCodexModelCatalog", () => {
   });
 
   it("falls back to the static catalog when the second listing also fails", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const home = scratchHome({});
     const attempts = join(home, "catalog-attempts");
     const catalog = await readCodexModelCatalog(
@@ -137,7 +139,7 @@ describe("readCodexModelCatalog", () => {
   });
 
   it("sends a model_catalog_json listing to the provider that serves it", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const home = scratchHome({
       "config.toml": [
         'model = "gpt-fake-default"',
@@ -160,7 +162,7 @@ describe("readCodexModelCatalog", () => {
   });
 
   it("keeps a model_catalog_json listing on OpenAI when OpenAI serves it", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const home = scratchHome({ "config.toml": "model_catalog_json = 'models.json'\n" });
 
     const catalog = await readCodexModelCatalog({ HOME: home, PATH: process.env.PATH }, fetch, FAKE_CLI);
@@ -169,7 +171,7 @@ describe("readCodexModelCatalog", () => {
   });
 
   it("keeps OpenAI's listing beside a local provider that has no model_catalog_json", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const home = scratchHome({
       "config.toml": 'model = "local-model"\nmodel_provider = "gw"\n\n[model_providers.gw]\nname = "My gateway"\nbase_url = "http://127.0.0.1:9/v1"\n',
     });
@@ -180,7 +182,7 @@ describe("readCodexModelCatalog", () => {
   });
 
   it("adds a Fast row after each model that offers Fast and does not already run on it", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const catalog = await readCodexModelCatalog(
       { HOME: join(tmpdir(), "omb-codex-app-server-tiers"), PATH: process.env.PATH, FAKE_CODEX_TIERS: "1" },
       fetch,
@@ -198,7 +200,7 @@ describe("readCodexModelCatalog", () => {
   });
 
   it("reads per-model supportedReasoningEfforts so only supporting models advertise ultra", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const catalog = await readCodexModelCatalog(
       { HOME: join(tmpdir(), "omb-codex-app-server-efforts"), PATH: process.env.PATH, FAKE_CODEX_TIERS: "1", FAKE_CODEX_EFFORTS: "1" },
       fetch,
@@ -228,7 +230,7 @@ describe("readCodexModelCatalog", () => {
   });
 
   it("preserves CLI-listed effortLevels when model_catalog_json also matches the configured model", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const home = scratchHome({
       "config.toml": `
 model_provider = "omlx"
@@ -261,7 +263,7 @@ name = "oMLX"
   });
 
   it("emits every distinct non-default fast tier (Fast and Ultrafast) without dropping later tiers", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const catalog = await readCodexModelCatalog(
       {
         HOME: join(tmpdir(), "omb-codex-app-server-ultrafast"),
@@ -286,7 +288,7 @@ name = "oMLX"
   });
 
   it("strips all tiered options when model_catalog_json routes models to a custom provider", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const home = scratchHome({
       "config.toml": [
         'model = "gpt-fake-default"',
@@ -455,7 +457,7 @@ name = "oMLX"
 
 describe("CodexDriver catalog", () => {
   it("loads the config catalog when the instance is created", async () => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     const home = scratchHome({
       "config.toml": `
 model_provider = "omlx"

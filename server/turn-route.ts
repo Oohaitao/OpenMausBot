@@ -2,6 +2,7 @@ import type { ModelCatalog, ModelSelection } from "./contracts.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { offeredEffortLevels, type EffortLevel } from "../shared/wire.ts";
 import { assertModelVariantSupported } from "./member-turn.ts";
+import { assertModelAllowed } from "./agency/model-policy.ts";
 
 export type TurnTier = "simple" | "complex";
 
@@ -135,7 +136,9 @@ export function routeDirectTurn(
 
 /** The route, refused before any work starts when this engine cannot honor the effort or variant it names. */
 export function checkedDirectRoute(...args: Parameters<typeof routeDirectTurn>): RouteResult {
+  assertModelAllowed(args[0].modelSelection.model);
   const route = routeDirectTurn(...args);
+  assertModelAllowed(route.model);
   const instance = args[4];
   assertModelVariantSupported({ variant: route.variant, effort: route.effort }, instance.adapter.capabilities);
   if (route.effort && !offeredEffortLevels(instance, route.model).includes(route.effort)) {

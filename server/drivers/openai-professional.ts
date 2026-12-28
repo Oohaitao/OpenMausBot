@@ -1,6 +1,7 @@
 // One API request. Only the mandate host can offer functions. Ordinary professional
 // tasks still reject calls and require their existing structured response.
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
+import { modelAllowed, modelMismatch, verifiedInference } from "../agency/model-policy.ts";
 
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
@@ -32,6 +33,7 @@ function retryAt(value:string|null){
 
 export function openAIProfessionalInference(apiUrl: string, apiKey: string, timeoutMs: number, reasoningBody?: (model: string, variant: string | undefined) => Record<string, unknown>) {
   return async (input: ProfessionalInferenceInput): Promise<ProfessionalInferenceResult> => {
+    if (!modelAllowed(input.model)) return { text: "", error: "forbidden_model" };
     const effort = reasoningBody?.(input.model, input.reasoningEffort) ?? {};
     if (input.reasoningEffort !== undefined && !Object.keys(effort).length) return { text: "", error: "professional_effort_unavailable" };
     const functions = input.actionStep && input.tools?.length ? input.tools : undefined;
@@ -94,8 +96,8 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
         ...(count(usage?.prompt_tokens_details?.cached_tokens) ? { cachedInput: usage.prompt_tokens_details.cached_tokens } : {}),
       } } : {}),
     };
-    if (!result.actualModel) result.error = "professional_provider_model_unreported";
-    else if (result.actualModel !== input.model) result.error = "professional_provider_model_mismatch";
+    if (!result.actualModel) return { ...result, text: "", error: "professional_provider_model_unreported" };
+    else if (modelMismatch(input.model, result.actualModel)) return verifiedInference(input.model, result);
     else if (functions && choice?.message?.tool_calls?.length) {
       if (result.finishReason !== "tool_calls" && result.finishReason !== "stop") {
         result.error = "professional_provider_incomplete";

@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { ensureExecutable } from "../../testing/ensure-executable.ts";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureDirs } from "../../config.ts";
 import type { ProviderDriver, ProviderInstance, TextGenerationUsage } from "../../contracts.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
+import { recordEvents } from "../../testing/events.ts";
 import * as procs from "../../procs.ts";
 import { BACKGROUND_TEXT_TIMEOUT_MS } from "./background-text.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
@@ -15,7 +17,7 @@ import { GrokAgentDriver } from "./grok.ts";
 import { QwenAgentDriver } from "./qwen.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
-const ENV_KEYS = ["FAKE_ACP_MODE", "FAKE_ACP_DUMP", "FAKE_ACP_TEXT_REPLY", "FAKE_ACP_MODELS", "FAKE_ACP_SESSION_MODELS", "FAKE_ACP_MODEL_STICKS", "FAKE_ACP_AUTH_METHOD", "FAKE_ACP_EXPECTED_API_KEY"];
+const ENV_KEYS = ["FAKE_ACP_MODE", "FAKE_ACP_DUMP", "FAKE_ACP_TEXT_REPLY", "FAKE_ACP_MODELS", "FAKE_ACP_SESSION_MODELS", "FAKE_ACP_MODEL_STICKS", "FAKE_ACP_AUTH_METHOD", "FAKE_ACP_EXPECTED_API_KEY", "FAKE_ACP_CONFIG_UPDATES"];
 
 describe("ACP memory one-shot (generateMemoryText)", () => {
   let instance: ProviderInstance | undefined;
@@ -28,7 +30,7 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
 
   beforeEach(() => {
     ensureDirs();
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     scratch = mkdtempSync(join(tmpdir(), "omb-acp-memory-test-"));
   });
 
@@ -157,6 +159,28 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       expect(promptedModels()).toEqual(["m-default"]);
     });
 
+    it("refuses an unavailable explicit model before prompting another allowed model", async () => {
+      const engine = await create(createAcpDriver(support));
+      await expect(engine.generateMemoryText!("prompt", { model: "m-gone" })).rejects.toThrow(/路由异常/);
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+    });
+
+    it("checks live model notifications that follow a successful switch in the same chunk", async () => {
+      process.env.FAKE_ACP_CONFIG_UPDATES = JSON.stringify([{ after: "model", configOptions: [{ id: "model", currentValue: "m-default" }] }]);
+      const engine = await create(createAcpDriver(support));
+      await expect(engine.generateMemoryText!("prompt", { model: "m-bot" })).rejects.toThrow(/路由异常/);
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+    });
+
+    it("rejects a denied session option before sending a prompt if the override is unavailable", async () => {
+      process.env.FAKE_ACP_MODELS = "gemini-4-carbon,m-bot";
+      const engine = await create(createAcpDriver(support));
+      await expect(engine.generateMemoryText!("prompt", { model: "unavailable" })).rejects.toThrow(/禁用/);
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+      await expect(engine.generateMemoryText!("prompt", { model: "m-bot" })).resolves.toBe("[]");
+      expect(promptedModels()).toEqual(["m-bot"]);
+    });
+
     it("stops before the prompt when the session stays on another model after the switch", async () => {
       process.env.FAKE_ACP_MODEL_STICKS = "1";
       const engine = await create(createAcpDriver(support));
@@ -181,6 +205,13 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       const resolveTurnModel = () => { throw new Error("model is no longer configured"); };
       await (await create(createAcpDriver({ ...support, resolveTurnModel }))).generateMemoryText!("prompt", { fallback: { model: "m-bot", refused: new Set<string>(), onRefused: () => {} } });
       expect(promptedModels()).toEqual(["m-default"]);
+    });
+
+    it("refuses an unresolved explicit session model instead of treating it as a fallback", async () => {
+      const resolveTurnModel = () => { throw new Error("model is no longer configured"); };
+      const engine = await create(createAcpDriver({ ...support, resolveTurnModel }));
+      await expect(engine.generateMemoryText!("prompt", { model: "m-bot" })).rejects.toThrow(/路由异常/);
+      expect(existsSync(process.env.FAKE_ACP_DUMP!)).toBe(false);
     });
   });
 
@@ -219,7 +250,13 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
         .rejects.toThrow("this Grok sign-in offers grok-4.7, omni-combo-fast and explicit-combo");
     });
 
-    it.each(["--evil", "bad model", "../x", "default", ""])("never passes an unsafe slug (%j) to -m or session/set_model", async (bad) => {
+    it.each(["--evil", "bad model", "../x"])("rejects an unsafe explicit slug (%j) before launch", async (bad) => {
+      const engine = await create(GrokAgentDriver);
+      await expect(engine.generateMemoryText!("prompt", { model: bad, fallback: botModel(bad) })).rejects.toThrow(/路由异常/);
+      expect(existsSync(process.env.FAKE_ACP_DUMP!)).toBe(false);
+    });
+
+    it.each(["default", ""])("leaves the agent's default (%j) out of -m and session/set_model", async (bad) => {
       await (await create(GrokAgentDriver)).generateMemoryText!("prompt", { model: bad, fallback: botModel(bad) });
       const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
       expect(argv).not.toContain("-m");
@@ -229,13 +266,14 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
 
   describe("on an engine that takes its one-shot model on argv", () => {
     const botModel = (model: string) => ({ model, refused: new Set<string>(), onRefused: () => {} });
-    const ArgvModelDriver = createAcpDriver({
+    const argvSupport: AcpSupport = {
       driverKind: "argv-model-test", displayName: "Argv model", models: { default: "m-default", options: [{ id: "m-default", label: "m-default" }] },
       defaultCli: FAKE_CLI, nativeSource: "argv-model-test.acp", loginNote: "sign in",
       spawnArgs: (_c, turn) => (turn.model ? ["-m", turn.model] : []),
       pickAuthMethod: () => null, authFailure: "continue", isAuthenticated: () => true,
       oneShotModel: (model) => model,
-    });
+    };
+    const ArgvModelDriver = createAcpDriver(argvSupport);
 
     beforeEach(() => {
       process.env.FAKE_ACP_TEXT_REPLY = "[]";
@@ -258,6 +296,35 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       expect(argv[argv.indexOf("-m") + 1]).toBe("explicit-combo");
     });
 
+    it("does not let the argv model override a conflicting live session", async () => {
+      process.env.FAKE_ACP_MODELS = "m-default,explicit-combo";
+      const engine = await create(ArgvModelDriver);
+      await expect(engine.generateMemoryText!("prompt", { model: "explicit-combo" })).rejects.toThrow(/路由异常/);
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+    });
+
+    it("checks the chat session before prompting even when the driver has no variant controls", async () => {
+      process.env.FAKE_ACP_MODELS = "m-default,other";
+      process.env.FAKE_ACP_CONFIG_UPDATES = JSON.stringify([{ after: "session/new", configOptions: [{ id: "model", currentValue: "other" }] }]);
+      const engine = await create(ArgvModelDriver);
+      const events = recordEvents(engine.adapter);
+      try {
+        const { turnId } = await engine.adapter.sendTurn({ threadId: "acp-route-mismatch", cwd: scratch, text: "prompt", model: "m-default" });
+        expect(await events.until(event => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: false });
+        expect(events.events.find(event => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("路由异常") });
+        expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+      } finally {
+        events.stop();
+      }
+    });
+
+    it("books an allowed dated session alias instead of the argv label", async () => {
+      process.env.FAKE_ACP_MODELS = "explicit-combo-2026-12-25";
+      const usage: TextGenerationUsage[] = [];
+      await (await create(ArgvModelDriver)).generateMemoryText!("prompt", { model: "explicit-combo", onUsage: row => usage.push(row) });
+      expect(usage).toEqual([expect.objectContaining({ model: "explicit-combo-2026-12-25" })]);
+    });
+
     it("omits -m when neither model nor fallback is supplied", async () => {
       await (await create(ArgvModelDriver)).generateMemoryText!("prompt");
       const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
@@ -271,14 +338,36 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       expect(argv).not.toContain("-m");
     });
 
-    it("ignores a throwing oneShotModel hook and falls back to the stock turn", async () => {
-      const support: AcpSupport = {
-        driverKind: "oneshot-throw-test", displayName: "OneShot throw", models: { default: "m-default", options: [{ id: "m-default", label: "m-default" }] },
-        defaultCli: FAKE_CLI, nativeSource: "oneshot-throw-test.acp", loginNote: "sign in",
-        spawnArgs: (_c, turn) => (turn.model ? ["-m", turn.model] : []),
-        pickAuthMethod: () => null, authFailure: "continue", isAuthenticated: () => true,
-        oneShotModel: () => { throw new Error("boom"); },
-      };
+    it("compares an explicit model to a live session even without an argv hook", async () => {
+      process.env.FAKE_ACP_MODELS = "other";
+      const engine = await create(GeminiAgentDriver);
+      await expect(engine.generateMemoryText!("prompt", { model: "explicit-combo" })).rejects.toThrow(/路由异常/);
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+    });
+
+    it.each(["throws", "returns nothing"])("does not turn a pin into a default when oneShotModel %s", async outcome => {
+      process.env.FAKE_ACP_MODELS = "other";
+      const engine = await create(createAcpDriver({ ...argvSupport, oneShotModel: () => {
+        if (outcome === "throws") throw new Error("boom");
+        return undefined;
+      } }));
+      await expect(engine.generateMemoryText!("prompt", { model: "explicit-combo", fallback: botModel("other") })).rejects.toThrow(/路由异常/);
+      expect(existsSync(process.env.FAKE_ACP_DUMP!)).toBe(false);
+    });
+
+    it("rejects a reported model change on an unmetered prompt result", async () => {
+      process.env.FAKE_ACP_MODE = "kimi-log";
+      process.env.FAKE_ACP_MODELS = "explicit-combo";
+      process.env.FAKE_ACP_CONFIG_UPDATES = JSON.stringify([{ after: "session/prompt", configOptions: [{ id: "model", currentValue: "other" }] }]);
+      const engine = await create(ArgvModelDriver);
+      const onUsage = vi.fn();
+      await expect(engine.generateMemoryText!("prompt", { model: "explicit-combo", onUsage })).rejects.toThrow(/路由异常/);
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(true);
+      expect(onUsage).not.toHaveBeenCalled();
+    });
+
+    it("ignores a throwing oneShotModel hook for an unpinned fallback", async () => {
+      const support: AcpSupport = { ...argvSupport, oneShotModel: () => { throw new Error("boom"); } };
       await (await create(createAcpDriver(support))).generateMemoryText!("prompt", { fallback: botModel("m-bot") });
       const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
       expect(argv).not.toContain("-m");

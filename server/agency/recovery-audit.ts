@@ -1,7 +1,7 @@
 import type { NativeOutput, NativeRequest } from "./host.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { verifiedDecision } from "./cost-proof.ts";
-import type { RepairReply, WebDecision } from "../../shared/telegram.ts";
+import { repairScope, type RepairReply, type WebDecision } from "../../shared/telegram.ts";
 import { repairOutcome } from "../host/repair-coordination.ts";
 
 export function recoveryAudit(source:AuditSource,until:number,from=-Infinity){
@@ -19,8 +19,9 @@ export function recoveryAudit(source:AuditSource,until:number,from=-Infinity){
     const output=call?.result?original<NativeOutput>(call.result):undefined;
     const approval=approvals.length===1 && decision?.action==="approve" && decision.id===c.id &&
       decision.event===c.decision?.event && decision.owner===c.decision.owner &&
+      decision.scopeProof===repairScope(c) && c.decision.scopeProof===decision.scopeProof &&
       (decision.via==="web"?decision.owner===m.owner:decision.message===requests[0]?.message &&
-        decision.owner===c.request?.owner && decision.channel.account===c.request?.channel?.account &&
+        decision.owner===c.request?.owner && decision.scopeProof===c.request?.scopeProof && decision.channel.account===c.request?.channel?.account &&
         decision.channel.chat===c.request?.channel?.chat && decision.channel.topic===c.request?.channel?.topic);
     const assignment=calls.length===1 && request?.id==="repair-"+c.id && request.agent===c.task?.chief &&
       request.executor===c.task.agent && request.attribution?.receipt===call.id && call.status==="received" &&
@@ -31,18 +32,24 @@ export function recoveryAudit(source:AuditSource,until:number,from=-Infinity){
     const version=!!reading?.live && reading.live.version===c.result?.target && c.result.running===reading.live.version &&
       c.result.restored && c.before?.location===reading.live.location;
     const followup=repairOutcome(m,w,c);
-    const view=m.views.find(v=>v.id===followup?.view && v.at<until && v.work===parent?.id);
-    const handback=m.receipts.filter(r=>r.work===parent?.id && r.at<until && r.ref===c.id && r.status==="received");
+    const view=m.views.find(v=>v.id===followup?.view && v.at<until);
+    const business=m.work.find(a=>a.id===view?.work);
+    const handback=m.receipts.filter(r=>r.kind==="event" && r.work===parent?.id && r.at<until && r.ref===c.id && r.status==="received");
+    const afterCall=call && call.at+(call.elapsedMs??0);
+    const returned=!!business && !!view && !!w.finished && afterCall<=w.finished &&
+      (c.check.source==="telegram"?handback.length===0 && business.id!==parent?.id && business.at>w.finished &&
+        m.receipts.some(r=>r.kind==="message" && r.work===business.id && r.ref===view.id && r.status==="sent" &&
+          r.at>=view.at && r.at<until):
+        business.id===parent?.id && handback.length===1 && w.finished<=handback[0].at && handback[0].at<=view.at);
     const notified=rows.filter(r=>r.kind==="message" && r.action==="大总管通知" && r.status==="sent");
     const verified=requests.length===1 && approval && assignment && version && !!view && !!parent &&
       !view.withdrawn && !view.scenario && !parent.manualRetry && !!parent.finished && parent.finished<until &&
       requests[0].at>=w.at && call.at+(call.elapsedMs??0)<until &&
-      requests[0].at<=approvals[0].at && approvals[0].at<=call.at && handback.length===1 &&
-      call.at+(call.elapsedMs??0)<=handback[0].at && handback[0].at<=view.at && parent.trigger!=="attention" &&
+      requests[0].at<=approvals[0].at && approvals[0].at<=call.at && returned && parent.trigger!=="attention" &&
       c.status==="restored" && followup?.state==="completed" && notified.length<=1 &&
       rows.filter(r=>r.status==="completed" && r.ref===view.id && r.at>=view.at).length===1 &&
       !view.execution?.orders.length && !view.executions?.length && view.risk?.orders_sent===0 &&
-      !!verifiedDecision(source,parent,view,m.receipts.filter(r=>r.at>=from && r.at+(r.elapsedMs??0)<until),until);
+      !!verifiedDecision(source,business,view,m.receipts.filter(r=>r.at>=from && r.at+(r.elapsedMs??0)<until),until);
     return {status:c.status,requests:requests.length,approval,assignment,version,handbacks:handback.length,
       followup:followup?.state,delivery:followup?.delivery,verified};
   });

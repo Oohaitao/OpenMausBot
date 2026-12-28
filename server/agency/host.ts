@@ -26,6 +26,8 @@ export interface Host {
     Promise<{ok:boolean;summary:string;reading:object}>;
   checkMemory?(m:import("../../shared/agency.ts").Mandate):Promise<{ok:boolean;summary:string;reading:object}>;
   newsLead?():string|undefined;
+  investmentLead?():string|undefined;
+  investmentOwner?():number|undefined;
   newsReceipts?(owner:number,after?:number):Promise<import("../host/publication-recovery.ts").NewsReadings | undefined>;
   hostRecovery?:import("../host/repair-coordination.ts").HostRecovery;
   repairHost?(): import("./repair.ts").RepairHost | undefined;
@@ -42,6 +44,6 @@ export interface Host {
   infer(agent: string, model: ModelSelection, input: ProfessionalInferenceInput, attribution?:Attribution): Promise<ProfessionalInferenceResult>;
   simulation?(agent:string, mandate:string, revision:number, owner:number): "read"|"trade"|undefined;
   tool<T>(owner: number, name: string, data?: object): Promise<T>;
-  liveNotice?(key:string, mandate:string, text:string|undefined, agent?:string): {status:string; message?:number; channel?:Topic}|undefined;
+  liveNotice?(key:string, mandate:string, text:string|undefined, agent?:string, original?:Topic): {status:string; message?:number; channel?:Topic; verified?:boolean}|undefined;
   notify(topic: Topic, key: string, reference: string, text?: string): { status: string; message?: number } | undefined;
 }

@@ -65,17 +65,17 @@ describe("createOpenAIChatRuntime one-shot usage", () => {
   };
   const choices = [{ message: { content: "helper result" }, finish_reason: "stop" }];
 
-  it("reports the actual helper model and known provider usage once, preserving the text result", async () => {
+  it("reports billed helper usage but rejects text after provider model drift", async () => {
     const instance = await fixture({
       model: "grok-3-mini-actual", choices,
       usage: { prompt_tokens: 120, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 100 }, cost: 0.004 },
     });
     const onUsage = vi.fn();
-    await expect(instance.generateText!("summarize", { onUsage })).resolves.toBe("helper result");
+    await expect(instance.generateText!("summarize", { onUsage })).rejects.toThrow(/路由异常/);
     expect(JSON.parse(vi.mocked(fetch).mock.calls[0]![1]!.body as string).model).toBe("grok-3-mini");
     expect(instance.models.default).toBe("grok-4.7");
     expect(onUsage.mock.calls).toEqual([[{ model: "grok-3-mini-actual", input: 120, output: 20, cachedInput: 100, costUsd: 0.004 }]]);
-    await expect(instance.generateText!("plain summary")).resolves.toBe("helper result");
+    await expect(instance.generateText!("plain summary")).rejects.toThrow(/路由异常/);
     await instance.dispose();
   });
 

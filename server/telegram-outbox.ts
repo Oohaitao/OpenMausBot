@@ -17,6 +17,40 @@ export const deliveredTo = (chat: TelegramChat, item: Delivery) => sameTelegramC
 type Chat = Account["chats"][number];
 type End = { account: Account; chat: Chat };
 
+export function liveRow(row:Delivery) {
+  return !!row.live || row.recordRef?.startsWith("live/") ||
+    row.kind==="notice" && /^(?:live-(?!pause-)|inference-breaker-)/.test(row.messageId);
+}
+
+export function queuedDelivery(row:Delivery) {
+  return row.status==="pending" && (!liveRow(row) || !!row.live) &&
+    (!/^repair-(request|notification)-/.test(row.messageId) || !!row.repair);
+}
+
+/** Check the whole message. A successful final chunk alone proves nothing. */
+export function liveParts(input:Delivery[]):{status:Delivery["status"];message?:number}|undefined {
+  const rows=[...input].sort((a,b)=>a.part-b.part);
+  const first=rows[0], proof=first?.live??first?.repair;
+  if(!proof || proof.parts!==rows.length || (first.live?!first.recordRef?.startsWith("live/"):
+      !first.repair?.scopeProof || !/^repair(-result)?\//.test(first.recordRef??"")) ||
+    rows.some((r,i)=>{
+      const marker=first.live?r.live:r.repair;
+      return r.kind!=="notice" || r.part!==i || r.recordRef!==first.recordRef || r.messageId!==first.messageId ||
+        r.chatId!==proof.owner || r.topicId!=null || marker?.account!==proof.account || marker.owner!==proof.owner ||
+        marker.agent!==proof.agent || marker.parts!==proof.parts || r.repair?.scopeProof!==first.repair?.scopeProof ||
+        r.status==="sent" && (!Number.isSafeInteger(r.telegramId) || !r.telegramId || r.telegramId<1);
+    }))return;
+  for(const status of ["unknown","failed","sending","pending"] as const)
+    if(rows.some(r=>r.status===status))return {status};
+  if(!rows.every(r=>r.status==="sent") || new Set(rows.map(r=>r.telegramId)).size!==rows.length)return;
+  return {status:"sent" as const,message:rows.at(-1)!.telegramId};
+}
+
+export function readyPart(row:Delivery,rows:Delivery[]) {
+  return row.status==="pending" && liveParts(rows)?.status==="pending" &&
+    rows.every(r=>r.part<row.part?r.status==="sent":r.status==="pending");
+}
+
 // 模型在首个字之前失败时，Web 只会留下失败活动和回执，不会有 turnSucceeded 文本。
 export function telegramRequest(path: Message[]) {
   const source = path.findLast(m => m.role === "user" && m.kind === "text" && !m.automated && !m.from && !m.aside && !m.peerAsk);
@@ -57,6 +91,7 @@ export function telegramOutbox(deps: {
   save(): void;
   valid(chat: Chat): boolean;
   canTrade(account: Account, chat: Chat): boolean;
+  privateSender(account:Account,chat:Chat):boolean;
   userName(): string;
 }) {
   const { store, accounts, save } = deps;
@@ -101,7 +136,7 @@ export function telegramOutbox(deps: {
   }
 
   function remove(row: Delivery) {
-    if (row.kind === "inbound" || row.kind === "remove" || row.status === "unknown") return;
+    if (row.kind === "inbound" || row.kind === "remove" || row.status === "unknown" || liveRow(row) || row.repair) return;
     row.kind = "remove";
     row.version = "removed";
     if (row.status !== "sending") row.status = row.telegramId ? "pending" : "sent";
@@ -298,7 +333,7 @@ export function telegramOutbox(deps: {
 
   function wake(account: Account) {
     if (timers.has(account) || writing.has(account) || !deps.api(account)) return;
-    const row = account.deliveries.find(item => item.status === "pending");
+    const row = account.deliveries.find(queuedDelivery);
     if (!row) return;
     const next = nextDelivery(account, row);
     const timer = setTimeout(() => {
@@ -311,9 +346,18 @@ export function telegramOutbox(deps: {
 
   async function drain(account: Account) {
     const api = deps.api(account);
-    const row = account.deliveries.find(item => item.status === "pending");
+    const row = account.deliveries.find(queuedDelivery);
     if (!row || !api || writing.has(account)) return;
     const chat = account.chats.find(c => sameTelegramChat(c, row));
+    const marker=row.live??row.repair;
+    if ((liveRow(row) || row.repair) && (!chat || !deps.privateSender(account,chat) || marker?.account!==account.id ||
+        marker.owner!==account.ownerId || marker.agent!==account.agentId ||
+        !readyPart(row,account.deliveries.filter(d=>d.messageId===row.messageId)))) {
+      row.status="failed";
+      row.error="专用通知的原身份、收件人或消息分片未核实，已停止发送。";
+      save();
+      return wake(account);
+    }
     if (!chat || (row.threadId && (!deliveredTo(chat, row) || !deps.valid(chat)))) {
       account.deliveries = account.deliveries.filter(item => item !== row);
       save();

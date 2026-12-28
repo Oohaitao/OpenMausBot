@@ -1,5 +1,6 @@
 """Personal live controls. Only the host can submit a formal mandate for execution."""
 import json
+import sqlite3
 from contextlib import closing
 from typing import Literal
 
@@ -10,7 +11,7 @@ from services.evidence_hash import digest
 from services.trading_engines.binance_trading_client import BinanceTradingClient
 from services.trading_venue_positions import existing_cipher
 from .facts import _group, account_limits, bound_wallet, pools, select_account
-from .live_ledger import Journal, database
+from .live_ledger import Journal, database, journal_path
 
 
 class Control(BaseModel, extra="forbid"):
@@ -193,9 +194,39 @@ def current_risk(owner, snapshot, *, check_cross_market=False):
     return dict(snapshot, portfolio=account), grant
 
 
-def outstanding(owner, acknowledged):
+def notice_page(owner, after=0, through=None):
+    """Freeze the owner watermark in the same read transaction as the page. Never initialize the journal here."""
+    path = journal_path()
+    if not path.exists():
+        if after or through:
+            raise ValueError("NOTICE_JOURNAL_MISSING")
+        return dict(through=0, items=[], more=False)
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        high = db.execute("SELECT coalesce(max(id),0) FROM notices WHERE owner=?", (owner,)).fetchone()[0]
+        limit = high if through is None else through
+        if not 0 <= after <= limit <= high:
+            raise ValueError("NOTICE_CURSOR_INVALID")
+        rows = db.execute("""SELECT id,pool,mandate,work,at,body FROM notices
+            WHERE owner=? AND delivered=0 AND id>? AND id<=? ORDER BY id LIMIT 51""", (owner, after, limit)).fetchall()
+        items = [dict(id=r["id"], pool=r["pool"], mandate=r["mandate"], work=r["work"], at=r["at"],
+                      result=json.loads(r["body"])) for r in rows[:50]]
+        return dict(through=limit, items=items, more=len(rows) > 50)
+
+
+def acknowledge_page(owner, items):
     with closing(database()) as db, db:
-        db.executemany("UPDATE notices SET delivered=1 WHERE owner=? AND id=?", [(owner, i) for i in acknowledged])
-        rows = db.execute("SELECT * FROM notices WHERE owner=? AND delivered=0 ORDER BY id LIMIT 50", (owner,))
-        return [dict(id=r["id"], pool=r["pool"], mandate=r["mandate"], work=r["work"], at=r["at"],
-                     result=json.loads(r["body"])) for r in rows]
+        for item in items:
+            row = db.execute("""UPDATE notices SET delivered=1
+                WHERE owner=? AND pool=? AND mandate=? AND work=? AND id=?""",
+                (owner, item.pool, item.mandate, item.work, item.id))
+            if row.rowcount != 1:
+                raise ValueError("NOTICE_BINDING_MISMATCH")
+    return dict(acknowledged=[item.id for item in items])
+
+
+def outstanding(owner, acknowledged):
+    if acknowledged:
+        raise ValueError("SCOPED_ACK_REQUIRED")
+    return notice_page(owner)["items"]

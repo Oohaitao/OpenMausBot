@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { TRIAL_CREDIT_REFUSED } from "../../shared/trial-credit.ts";
+import { ROLE_IDS } from "../agency/role-bindings.ts";
 import "../server-line-packs.ts";
 import { engineFailureMessage } from "../drivers/engine-errors.ts";
 import { memoryStopText } from "../engine-memory.ts";
@@ -56,6 +57,9 @@ describe("why a Chief's retry of a teammate's thread is refused", () => {
     const event=hostIncident.mock.calls[0][0];
     expect(event).toMatchObject({fault:"process_start",request:"ask",thread:"ada-main"});
     expect(JSON.stringify(event)).not.toContain("private request");
+    await expect(f.notices.hostRecovery.resume(event)).rejects.toThrow("原会话不再等待接续");
+    expect(continueRequest).not.toHaveBeenCalled();
+    Object.assign(f.chief,{id:ROLE_IDS.vp,managedSections:["投资部","工程运维部"]});
     await f.notices.hostRecovery.resume(event);
     expect(continueRequest).toHaveBeenCalledOnce();
     f.store.appendMessage("ada-main",{role:"bot",kind:"text",requestMessageId:"ask",turnSucceeded:true});

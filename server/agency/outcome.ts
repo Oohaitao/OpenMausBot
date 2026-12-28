@@ -1,10 +1,30 @@
-import type { Bar, Mandate, Observation, Outcome, PoolHit, Report, SignalComparison, SignalReview, Work } from "../../shared/agency.ts";
+import type { Bar, Mandate, Observation, Outcome, PoolHit, Question, Report, SignalComparison, SignalReview, Work } from "../../shared/agency.ts";
 import {receipt, type Ledger} from "./ledger.ts";
 import type {Lesson} from "./learning.ts";
 
 function observed(b:Bar, cutoff:number, width:number) {
   return b.close_at===b.t+width && b.close_at<=cutoff && b.close_at<=b.available_at && b.available_at<=cutoff &&
     Number.isFinite(b.c) && b.c>0;
+}
+
+export type QuestionDisposition = "answered" | "inconclusive" | "missing_evidence" | "owner_pending" | "unresolved";
+
+/** Classify an outcome question without mutating the ledger. A question is
+ * closable only when its own settlement and a later explicit assessment are
+ * both present. Missing data and inconclusive assessments stay open. */
+export function questionDisposition(m:Mandate, q:Question):{kind:QuestionDisposition;canClose:boolean;reason:string} {
+  if(q.disposition || q.state==="answered" || q.state==="abandoned" || q.state==="merged")
+    return {kind:"answered",canClose:true,reason:q.disposition??q.reason??"already disposed"};
+  if(!q.event.startsWith("outcome:") || !q.view)
+    return {kind:"unresolved",canClose:false,reason:"The question has no settled outcome record."};
+  const view=m.views.find(v=>v.id===q.view && !v.withdrawn);
+  if(!view?.outcome?.evidence || view.outcome.status!=="MARKET_ONLY")
+    return {kind:"missing_evidence",canClose:false,reason:"The market outcome is incomplete or its evidence is missing."};
+  const assessments=m.views.flatMap(v=>v.assessments??[]).filter(a=>a.ref===q.id || a.ref===q.view);
+  const latest=assessments.at(-1);
+  if(!latest)return {kind:"owner_pending",canClose:false,reason:"The settled outcome still needs the owner's explicit assessment."};
+  if(latest.result==="inconclusive")return {kind:"inconclusive",canClose:false,reason:"The assessment is inconclusive and must remain open."};
+  return {kind:"answered",canClose:true,reason:"The outcome and explicit assessment are complete."};
 }
 
 /** A change in a quoted price can test a claim. It is never an account return. */

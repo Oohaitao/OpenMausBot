@@ -10,9 +10,9 @@ from .laboratory import laboratory
 from .intelligence import Intelligence, public_reports
 from .program import run_program, runner_probe, query_fields
 from .research import study
-from .risk import assess
+from .risk import INTENT_PROTOCOL, POSITION_DECIMAL, assess, intent_error
 from .memory import PoolMemory, pool_memory
-from .authorization import Control, grant_status, controls, current_risk, outstanding
+from .authorization import Control, grant_status, controls, current_risk, notice_page, acknowledge_page
 from .execution import execute, reconcile
 
 router = APIRouter(prefix="/investment")
@@ -191,30 +191,53 @@ class Program(BaseModel):
     code: str = Field(min_length=1, max_length=30000)
 
 
+PositionDecimal = Annotated[str, Field(strict=True, pattern=POSITION_DECIMAL)]
+LegacyWeight = Annotated[float, Field(allow_inf_nan=False, strict=True)]
+
+
 class Target(BaseModel, extra="forbid"):
     product: str
-    weight: float | None = Field(default=None, allow_inf_nan=False, strict=True)
-    quantity: str | None = Field(default=None, pattern=r"^-?(?:0|[1-9][0-9]{0,11})(?:[.][0-9]{1,12})?$")
-    stop: float | None = Field(default=None, gt=0)
-    take_profit: float | None = Field(default=None, gt=0)
+    intent: Literal["open", "increase", "reduce", "close", "protect", "reverse"] | None = None
+    stages: list[Literal["close", "open"]] | None = None
+    weight: PositionDecimal | LegacyWeight | None = None
+    quantity: PositionDecimal | None = None
+    stop: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    take_profit: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     max_risk: float | None = Field(default=None, ge=0, le=1)
     exit: str
 
     @model_validator(mode="after")
     def one_size(self):
-        if (self.weight is None) == (self.quantity is None):
-            raise ValueError("EXACTLY_ONE_OF_WEIGHT_OR_QUANTITY")
+        if self.intent is None:
+            # Historical numeric weights and quantities remain readable, with no submission rights.
+            if (self.weight is None) == (self.quantity is None):
+                raise ValueError("EXACTLY_ONE_OF_WEIGHT_OR_QUANTITY")
+            if self.stages is not None or isinstance(self.weight, str):
+                raise ValueError("INTENT_REQUIRED")
+            return self
+        issue = intent_error(self)
+        if issue:
+            raise ValueError(issue)
+        if self.intent == "close":
+            self.quantity = "0"
         return self
 
 
 class Assessment(BaseModel):
     snapshot: dict
+    intent_protocol: str | None = None
     current_exposure: bool = False
     assessment_scope: Literal['ACCOUNT', 'BINANCE_UM'] = 'ACCOUNT'
     reserve: float = Field(default=0, ge=0, le=1)
     reserve_usd: float = Field(default=0, ge=0)
     targets: list[Target] = []
     expires_at: int | None = None
+
+    @model_validator(mode="after")
+    def require_current_intent(self):
+        if self.intent_protocol == INTENT_PROTOCOL and any(t.intent is None for t in self.targets):
+            raise ValueError("INTENT_REQUIRED")
+        return self
 
 
 class Dispatch(Assessment, extra="forbid"):
@@ -225,8 +248,24 @@ class Dispatch(Assessment, extra="forbid"):
     revision: int = Field(gt=0)
 
 
-class Notices(BaseModel):
-    acknowledge: list[int] = []
+class NoticePage(BaseModel, extra="forbid"):
+    after: int = Field(default=0, ge=0, strict=True)
+    through: int | None = Field(default=None, ge=0, strict=True)
+
+
+class NoticeRef(BaseModel, extra="forbid"):
+    id: int = Field(gt=0, strict=True)
+    pool: str = Field(min_length=1)
+    mandate: str = Field(min_length=1)
+    work: str = Field(min_length=1)
+
+
+class NoticeAck(BaseModel, extra="forbid"):
+    items: list[NoticeRef] = Field(min_length=1, max_length=50)
+
+
+class LegacySweep(BaseModel, extra="forbid"):
+    acknowledge: list[int] = Field(max_length=0)
 
 
 @router.post("/memory")
@@ -247,11 +286,28 @@ def execution(x_quant_user_id: Owner, request: Dispatch):
     return execute(x_quant_user_id, request)
 
 
-@router.post("/live-events")
-def live_events(x_quant_user_id: Owner, request: Notices):
-    if not request.acknowledge:
-        reconcile(x_quant_user_id)
-    return outstanding(x_quant_user_id, request.acknowledge)
+@router.post("/live-notices")
+def live_notices(x_quant_user_id: Owner, request: NoticePage):
+    return notice_page(x_quant_user_id, request.after, request.through)
+
+
+@router.post("/live-notice-ack")
+def acknowledge_notices(x_quant_user_id: Owner, request: NoticeAck):
+    return acknowledge_page(x_quant_user_id, request.items)
+
+
+@router.post("/live-reconcile")
+def live_reconcile(x_quant_user_id: Owner):
+    reconcile(x_quant_user_id)
+    return {"ok": True}
+
+
+@router.post("/live-events", deprecated=True)
+def legacy_sweep(x_quant_user_id: Owner, request: LegacySweep):
+    # During a rolling upgrade keep the old host's protection sweep, but never
+    # hand an old sender an unscoped backlog or accept an id-only ACK.
+    reconcile(x_quant_user_id)
+    return []
 
 
 class Search(BaseModel):

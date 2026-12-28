@@ -2,12 +2,14 @@ export type TelegramState = "off" | "connecting" | "online" | "retrying" | "conf
 
 // 正式变更随发现问题的工作保存。送达、本人答复、研发任务和业务读数各有独立原件。
 export type RepairNotice = {
+  scopeProof?: string;
   status: string;
   channel?: import("./agency.ts").Topic;
   owner?: number;
   message?: number;
 };
 export type RepairReply = {
+  scopeProof?: string;
   id: string;
   action: "approve" | "defer" | "reject" | "details";
   channel: import("./agency.ts").Topic;
@@ -20,7 +22,7 @@ export type RepairReply = {
   at: number;
 };
 export type WebDecision = Pick<RepairReply,"id"|"event"|"at"|"owner"> & {
-  via:"web"; action:"approve"|"defer"|"reject"; channel?:never; message?:never;
+  via:"web"; scopeProof?:string; action:"approve"|"defer"|"reject"; channel?:never; message?:never;
 };
 export const componentChecks = ["inference","cli","memory","python","telegram","web","workflow"] as const;
 export type ComponentCheck = typeof componentChecks[number];
@@ -49,6 +51,12 @@ export type RepairChange = {
   incident?: {key:string;first:number;last:number;count:number;agent:string;thread?:string};
   followup?: {state:"pending"|"completed"|"blocked"|"inactive";view?:string;digest?:string;delivery?:string};
 };
+
+/** Stable across appended observations of the same incident, never across a scope change. */
+export function repairScope(c:RepairChange) {
+  return JSON.stringify([c.id,c.incident?.key,c.incident?.agent,c.refs[0],c.problem,c.impact,c.service,c.scope,
+    c.check.source,c.check.product,c.check.field,c.interruption]);
+}
 
 export interface TelegramTarget {
   agentId?: string;

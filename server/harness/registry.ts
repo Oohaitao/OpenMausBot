@@ -9,6 +9,7 @@ import { engineMemory as memoryGate, withEngineMemory } from "../engine-memory.t
 import { withEngineHomes } from "../engine-homes/engine-homes.ts";
 import { withOwnSignIns } from "../engine-homes/own-claude.ts";
 import { withLocalContext } from "../drivers/local-inject.ts";
+import { withModelPolicy } from "../agency/model-policy.ts";
 import { engineStatusFile, snapshotFrom } from "./engine-status-file.ts";
 import {
   CALM_FAILURES_BELIEVED, cliPresent, heldSnapshot, inconclusiveFailure, PERSON_CHECK_MS, PROBE_QUEUE_WAIT_MS, PROBE_RETRY_MS, PROMPT_RETRIES, PROMPT_RETRY_MS,
@@ -267,7 +268,7 @@ export class ProviderRegistry {
       })))))), { entry, config })));
       this.shareSnapshot(live);
       this.watchTurns(instanceId, live);
-      return { instanceId, live: decorate ? decorate(live) : live };
+      return { instanceId, live: withModelPolicy(decorate ? decorate(live) : live) };
     } catch (e) {
       return {
         instanceId,

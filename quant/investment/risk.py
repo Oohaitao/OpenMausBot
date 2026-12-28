@@ -1,5 +1,7 @@
 """Feasibility only. This module has no order writer."""
 from decimal import Decimal as D
+from fractions import Fraction
+from re import fullmatch
 from time import time
 from typing import Annotated
 
@@ -8,6 +10,73 @@ from pydantic import Field
 from services.trading_plans.portfolio_risk import available_entry_margin, check_limits
 from services.trading_risk_policy import RiskLimits, runtime_policy
 from services.trading_plans.position_kernel import decimal
+
+
+INTENT_PROTOCOL = "position_v2"
+POSITION_DECIMAL = r"^-?(?:0|[1-9][0-9]{0,11})(?:[.][0-9]{1,12})?$"
+
+
+def position_effect(before: D, target: D) -> str:
+    """Classify final signed quantities, never the direction of the order used to get there."""
+    if not before.is_finite() or not target.is_finite():
+        raise ValueError("INVALID_POSITION")
+    if target == before:
+        return "protect" if before else "noop"
+    if not target:
+        return "close"
+    if not before:
+        return "open"
+    if (before < 0) != (target < 0):
+        return "reverse"
+    return "reduce" if target.copy_abs() < before.copy_abs() else "increase"
+
+
+def intent_error(target):
+    """Check untrusted intent fields again at assessment, even for already parsed requests."""
+    intent = getattr(target, "intent", None)
+    if intent not in ("open", "increase", "reduce", "close", "protect", "reverse"):
+        return "INTENT_REQUIRED"
+    if getattr(target, "stages", None) != (["close", "open"] if intent == "reverse" else None):
+        return "INTENT_STAGES_INVALID"
+    quantity, weight = target.quantity, target.weight
+    for value in (quantity, weight):
+        if value is not None and (not isinstance(value, str) or not fullmatch(POSITION_DECIMAL, value)):
+            return "INTENT_DECIMAL_REQUIRED"
+    if intent == "close":
+        if weight is not None or (quantity is not None and D(quantity) != 0):
+            return "INTENT_CLOSE_NONZERO"
+    elif (quantity is None) == (weight is None):
+        return "INTENT_ONE_SIZE_REQUIRED"
+    elif intent == "protect":
+        if quantity is None:
+            return "INTENT_PROTECTION_QUANTITY_REQUIRED"
+        if target.stop is None and target.take_profit is None:
+            return "INTENT_PROTECTION_REQUIRED"
+    return None
+
+
+def plain_quantity(value):
+    text = format(value, "f") if value else "0"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def record_effect(result, held, size):
+    effect = position_effect(held, size)
+    result.update(target_quantity=plain_quantity(size), effect=effect)
+    return result["intent"] == effect
+
+
+def weight_quantity(weight, equity, price, rate, multiplier, step):
+    """Check exact divisibility before converting back to a bounded signed decimal."""
+    if not step or decimal(step) <= 0:
+        raise ValueError("INTENT_WEIGHT_STEP_REQUIRED")
+    units = Fraction(weight) * Fraction(equity) / (Fraction(price) * Fraction(rate) * Fraction(multiplier))
+    scaled = units * 10**12
+    if scaled.denominator != 1 or abs(scaled.numerator) >= 10**24:
+        raise ValueError("INTENT_WEIGHT_INEXACT")
+    if (units / Fraction(decimal(step))).denominator != 1:
+        raise ValueError("INTENT_LOT_MISMATCH")
+    return D(scaled.numerator).scaleb(-12)
 
 
 class PortfolioLimits(RiskLimits):
@@ -44,19 +113,44 @@ def executable_contract(product):
             and decimal(product.get("multiplier") or 0) == 1)
 
 
-def protected_stop(position, orders):
+def protected_stop(position, orders, *, tightest=False):
+    """Use the weakest full cover for risk, but never relax even a partial tighter stop."""
     qty = decimal(position["quantity"])
     side = "SELL" if qty > 0 else "BUY"
-    mark = decimal(position["mark_price"])
+    mark = decimal(position["mark_price"]) if not tightest else None
     stops = [o for o in orders if o["venue_symbol"] == position["venue_symbol"] and o["side"] == side
              and o.get("position_side") in (None, "BOTH", position.get("position_side"))
              and o["order_type"] in ("STOP", "STOP_MARKET") and (o["reduce_only"] or o["close_position"])
-             and o.get("trigger_price") and (mark-decimal(o["trigger_price"]))*qty > 0]
+             and (o["close_position"] or decimal(o.get("quantity") or 0) > 0)
+             and o.get("trigger_price") and decimal(o["trigger_price"]) > 0
+             and (tightest or (mark-decimal(o["trigger_price"]))*qty > 0)]
+    if tightest and stops:
+        return (max if qty > 0 else min)(decimal(o["trigger_price"]) for o in stops)
     if not stops or (not any(o["close_position"] for o in stops)
                      and sum(decimal(o["quantity"] or 0) for o in stops) < abs(qty)):
         return None
     result = (min if qty > 0 else max)(decimal(o["trigger_price"]) for o in stops)
     return result if result > 0 else None
+
+
+def protection_error(target, held, protection, tightest, orders, symbol):
+    """A protection edit must change an actual exit without relaxing the current stop."""
+    if target.stop is not None and tightest and (decimal(target.stop) - tightest) * held < 0:
+        return "INTENT_STOP_WIDENED"
+    if target.intent != "protect":
+        return None
+    if not protection and target.stop is None:
+        return "INTENT_PROTECTION_REQUIRED"
+    if target.stop is not None and decimal(target.stop) != protection:
+        return None
+    if target.take_profit is not None and not any(
+        row["venue_symbol"] == symbol and row.get("side") == ("SELL" if held > 0 else "BUY")
+        and row.get("order_type") in ("TAKE_PROFIT", "TAKE_PROFIT_MARKET")
+        and (row.get("close_position") or row.get("reduce_only") and decimal(row.get("quantity") or 0) >= abs(held))
+        and decimal(row.get("trigger_price") or 0) == decimal(target.take_profit) for row in orders
+    ):
+        return None
+    return "INTENT_PROTECTION_UNCHANGED"
 
 
 def remaining_positions(account, targeted, rates, *, strict):
@@ -87,7 +181,7 @@ def _position_legs(account, product):
     for row in account["positions"]:
         if row.get("venue", account["venue"]) != product["venue"] or row["venue_symbol"] != product["symbol"]:
             continue
-        amount = D(row["quantity"])
+        amount = decimal(row["quantity"])
         side = row.get("position_side")
         if side == "SHORT" or (side != "LONG" and amount < 0):
             short += abs(amount)
@@ -96,13 +190,33 @@ def _position_legs(account, product):
     return long, short
 
 
+def one_way_positions(account):
+    """Do not net duplicate rows, foreign products or hedge-mode legs into an apparent flat position."""
+    seen = set()
+    for row in account.get("positions") or []:
+        symbol = row.get("venue_symbol")
+        if (not symbol or symbol in seen or not isinstance(row.get("quantity"), str)
+                or row.get("venue", account["venue"]) != account["venue"]
+                or row.get("position_side") not in (None, "BOTH")):
+            return False
+        seen.add(symbol)
+    return all(row.get("venue_symbol") and row.get("position_side") in (None, "BOTH")
+               and row.get("venue", account["venue"]) == account["venue"] for row in account.get("orders") or [])
+
+
 def assess(snapshot, request):
     now = int(time())
+    protocol = getattr(request, "intent_protocol", None)
+    versioned = protocol == INTENT_PROTOCOL
     account = snapshot["portfolio"]
     scope = snapshot["scope"]
     limits = PortfolioLimits.model_validate(account["limits"])
     policy = runtime_policy(limits, limits.max_leverage)
     blockers = list(account.get("blockers", []))
+    if not versioned and (protocol is not None or any(getattr(t, "intent", None) for t in request.targets)):
+        blockers.append("INTENT_PROTOCOL_REQUIRED")
+    if versioned and request.targets and not one_way_positions(account):
+        blockers.append("INTENT_POSITION_AMBIGUOUS")
     required = set(scope.get("required", []))
     absent = sorted({s for i in snapshot["instruments"] for s in i.get("missing", []) if s in required})
     if absent:
@@ -139,9 +253,9 @@ def assess(snapshot, request):
         account.get("venue_reported_" + field) is not None for field in ("equity", "available", "margin"))
     if not capital_known and balance_at and account["status"] == "AVAILABLE" and "CAPITAL_STALE" not in blockers:
         blockers.append("CAPITAL_INCOMPLETE")
-    equity = D(account.get("venue_reported_equity") or "0")
-    available = D(account.get("venue_reported_available") or "0")
-    margin = D(account.get("venue_reported_margin") or "0")
+    equity = decimal(account.get("venue_reported_equity") or "0")
+    available = decimal(account.get("venue_reported_available") or "0")
+    margin = decimal(account.get("venue_reported_margin") or "0")
     reserve = max(equity * D(str(request.reserve)), D(str(request.reserve_usd)))
     cash = available-reserve
     room = available_entry_margin(equity=equity, cash=cash, margin_used=margin,
@@ -163,6 +277,8 @@ def assess(snapshot, request):
         market_leverage_caps=limits.market_leverage_caps,
         assessment_scope="BINANCE_UM" if local else "ACCOUNT",
         valid_until=None, expires_at=request.expires_at)
+    if versioned:
+        report.update(version="portfolio/7", intent_protocol=INTENT_PROTOCOL)
     deadlines = [balance_at + 120] if capital_known else []
     if request.expires_at:
         deadlines.append(request.expires_at - 1)
@@ -170,7 +286,8 @@ def assess(snapshot, request):
     def finish():
         # 仅观察测算允许保留未覆盖项，原始缺口和未知成本仍如实展示。
         reasons = report["blockers"] = list(dict.fromkeys(blockers))
-        conflicts = report["conflicts"] = [code for code in reasons if code in _CONFLICTS]
+        conflicts = report["conflicts"] = [code for code in reasons if code in _CONFLICTS
+            or code.startswith("INTENT_") and code not in ("INTENT_EXPIRED", "INTENT_EXPIRY_REQUIRED")]
         warnings = report["warnings"] = [code for code in reasons if code in _OBSERVATION_WARNINGS]
         missing = report["missing"] = [code for code in reasons if code not in conflicts and code not in warnings]
         if not request.targets:
@@ -187,7 +304,7 @@ def assess(snapshot, request):
             report["valid_until"] = min(deadlines)
         return report
 
-    if not request.targets:
+    if not request.targets or "INTENT_PROTOCOL_REQUIRED" in blockers or "INTENT_POSITION_AMBIGUOUS" in blockers:
         return finish()
     if request.expires_at is None:
         blockers.append("INTENT_EXPIRY_REQUIRED")
@@ -218,6 +335,12 @@ def assess(snapshot, request):
                       stress_up_20_usd=None, stress_down_20_usd=None, incremental_margin_usd=None,
                       holding_cost_usd=None, holding_cost_basis="FUNDING_SETTLEMENT_UNVERIFIED")
         report["adjustments"].append(result)
+        if versioned:
+            issue = intent_error(target)
+            if issue:
+                blockers.append(issue)
+                continue
+            result.update(intent=target.intent, stages=list(target.stages) if target.stages else None)
         result["contract_executable"] = executable_contract(product)
         if not result["contract_executable"]:
             blockers.append("OBSERVATION_ONLY_CONTRACT")
@@ -227,14 +350,25 @@ def assess(snapshot, request):
         if product["venue"] != account.get("venue"):
             blockers.append("DIFFERENT_VENUE")
             continue
-        if not capital_known or account.get("positions") is None:
+        # A frozen signed position can still explain the intended direction.
+        # Never price it or grant validity from stale capital.
+        if account.get("positions") is None or (not capital_known and not
+                (versioned and target.weight is None and account["status"] == "AVAILABLE")):
             continue
         long, short = _position_legs(account, product)
         held = long - short
-        result.update(actual_quantity=str(held), long_quantity=str(long), short_quantity=str(short),
+        result.update(actual_quantity=plain_quantity(held) if versioned else str(held), long_quantity=str(long), short_quantity=str(short),
                       gross_quantity=str(long + short))
         if long and short:
             blockers.append("HEDGE_LEGS_NEED_RECONCILIATION")
+        if versioned and target.weight is None:
+            # A signed lot mismatch is conclusive even if pricing or protection is unavailable.
+            size = D(0) if target.intent == "close" else D(target.quantity)
+            if not record_effect(result, held, size):
+                blockers.append("INTENT_POSITION_MISMATCH")
+                continue
+        if not capital_known:
+            continue
         if (not bars or bars[-1].get("available_at") is None
                 or not bars[-1]["close_at"] <= bars[-1]["available_at"] <= snapshot["as_of"]
                 or not 0 <= now - bars[-1]["close_at"] <= scope["interval"] + 120):
@@ -247,7 +381,7 @@ def assess(snapshot, request):
         if equity <= 0:
             continue
         deadlines.extend((bars[-1]["close_at"] + scope["interval"] + 120, fx["observed_at"] + 120))
-        price = D(str(bars[-1]["c"]))
+        price = decimal(bars[-1]["c"])
         # A shared research bar cannot price an order on another venue.
         if bars[-1].get("source", product["venue"]) != product["venue"]:
             quote = item.get("quote") or {}
@@ -258,17 +392,39 @@ def assess(snapshot, request):
                     or not 0 <= now - ticker["t"] <= 120):
                 blockers.append("PRICE_MISSING_OR_STALE")
                 continue
-            price = D(str(ticker["last_price"]))
+            price = decimal(ticker["last_price"])
             deadlines.append(ticker["t"] + 120)
             result["price_source"] = quote["source"]
-        rate = D(str(fx["quote_to_usd"]))
-        multiplier = D(str(product.get("multiplier") or 0))
+        rate = decimal(fx["quote_to_usd"])
+        multiplier = decimal(product.get("multiplier") or 0)
         if product["kind"] != "PERPETUAL" or min(rate, multiplier, price) <= 0:
             blockers.append("PRODUCT_TERMS_UNCONFIRMED")
             continue
         unit = multiplier*rate
         quantity = getattr(target, "quantity", None)
-        if quantity is not None:
+        terms = item.get("trading_terms") or {}
+        if versioned:
+            if target.weight is not None:
+                basis = decimal(request.snapshot["portfolio"].get("venue_reported_equity") or 0)
+                if basis <= 0:
+                    blockers.append("EQUITY_UNAVAILABLE")
+                    continue
+                try:
+                    size = weight_quantity(target.weight, basis, price, rate, multiplier, terms.get("step_size"))
+                except ValueError as error:
+                    blockers.append(str(error))
+                    continue
+                result["weight_equity_usd"] = str(basis)
+                if not record_effect(result, held, size):
+                    blockers.append("INTENT_POSITION_MISMATCH")
+                    continue
+            if size and terms.get("tick_size") is not None:
+                tick = decimal(terms["tick_size"])
+                if tick <= 0 or any(decimal(value) % tick for value in (target.stop, target.take_profit) if value is not None):
+                    blockers.append("INTENT_PRICE_PRECISION")
+                    continue
+            notional = size * price * unit
+        elif quantity is not None:
             size = D(quantity)
             notional = size * price * unit
             result.update(target_quantity=quantity, weight=float(notional/equity))
@@ -282,13 +438,12 @@ def assess(snapshot, request):
         if size == 0:
             result.update(holding_cost_usd="0", holding_cost_basis="NO_TARGET_EXPOSURE")
         cap = limits.leverage_for(product)
-        terms = item.get("trading_terms") or {}
         observed = terms.get("venue_leverage")
         leverage = min(cap, observed) if isinstance(observed, int) and observed > 0 else cap
         proposed_margin = abs(notional)/leverage
         result.update(market_leverage_cap=cap, venue_leverage=observed,
                       margin_basis="VENUE" if observed == leverage else "CAP_ESTIMATE")
-        result.update(price=str(price), quote=product["currency"], estimate_quantity=str(size),
+        result.update(price=str(price), quote=product["currency"], estimate_quantity=plain_quantity(size) if versioned else str(size),
                       notional_usd=str(notional), estimated_margin_usd=str(proposed_margin),
                       stress_down_20_usd=str(-notional*D(".2")), stress_up_20_usd=str(notional*D(".2")))
         # 按已成交持仓估算，不假设挂单已成交。仍须核对目标的止损和保证金。
@@ -300,17 +455,21 @@ def assess(snapshot, request):
         added = abs(size) if size * held < 0 else max(D(0), abs(size) - abs(held))
         if added and observed is not None and not 0 < observed <= cap:
             blockers.append("VENUE_LEVERAGE_LIMIT")
-        if quantity is not None and terms.get("step_size"):
+        if (versioned or quantity is not None) and terms.get("step_size"):
+            step = decimal(terms["step_size"])
+            if versioned and (step <= 0 or held % step or size % step):
+                blockers.append("INTENT_LOT_MISMATCH")
             for leg in (abs(held), abs(size)) if held*size < 0 else (abs(delta),):
-                if leg and leg % D(terms["step_size"]):
+                if not versioned and leg and (step <= 0 or leg % step):
                     blockers.append("POSITION_PORTION_TOLERANCE")
-                if leg and leg < D(terms["min_qty"]):
+                if leg and leg < decimal(terms.get("min_qty") or 0):
                     blockers.append("VENUE_LOT_OR_NOTIONAL_LIMIT")
         incremental = added * price * unit / leverage
         if turnover and cost_rate is None:
             blockers.append("COSTS_INCOMPLETE")
         cost = D(0) if not turnover else turnover * cost_rate if cost_rate is not None else None
-        result.update(quantity_delta=str(delta), trade_side="BUY" if delta > 0 else "SELL" if delta < 0 else "NONE",
+        result.update(quantity_delta=plain_quantity(delta) if versioned else str(delta),
+                      trade_side="BUY" if delta > 0 else "SELL" if delta < 0 else "NONE",
                       turnover_usd=str(turnover), incremental_margin_usd=str(incremental),
                       estimated_trade_cost_usd=str(cost) if cost is not None else None)
         if added and (not target.stop or target.max_risk is None or not target.exit.strip()):
@@ -318,6 +477,14 @@ def assess(snapshot, request):
             continue
         held_row = next((p for p in account["positions"] if p["venue_symbol"] == product["symbol"]), None)
         protection = protected_stop(held_row, account.get("orders") or []) if held_row and held_row.get("mark_price") else None
+        if versioned and held * size > 0:
+            tightest = protected_stop(held_row, account["orders"], tightest=True) if held_row else None
+            issue = protection_error(target, held, protection, tightest, account["orders"], product["symbol"])
+            if issue:
+                blockers.append(issue)
+                continue
+            if protection:
+                protection = tightest
         stop = D(str(target.stop)) if target.stop else protection
         loss = abs(price-stop)*unit*abs(size) if stop else None
         if size and not stop:
@@ -367,5 +534,5 @@ def assess(snapshot, request):
         report["estimated_entry_cost_usd"] = str(expense)
         if expense + sum(D(row["incremental_margin_usd"]) for row in report["adjustments"]) > cash:
             blockers.append("CASH_AFTER_COSTS")
-    report["precision"] = "ESTIMATE_ONLY"
+    report["precision"] = "EXACT_TARGET" if versioned else "ESTIMATE_ONLY"
     return finish()

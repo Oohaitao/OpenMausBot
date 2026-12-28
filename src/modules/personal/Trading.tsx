@@ -1,4 +1,4 @@
-import { investmentMode, liveReadOnlyConflicts, riskLabel, styleNames } from "../../../shared/agency";
+import { executionSummary, investmentMode, liveReadOnlyConflicts, riskLabel, styleNames } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, RefreshCw, ScanLine } from "lucide-react";
 import type { Catalog, Desk, MarketContext, Observation, Pool, Product, Summary } from "../../../shared/agency";
@@ -235,7 +235,7 @@ function RiskPanel({active,pool}:{active?:Summary;pool:Pool}){
       <dt>单笔风险上限</dt><dd>保证金的 {num(limits.stop_risk!*100)}%</dd>
       <dt>最低现金</dt><dd>{p?.reserveUntil && p.reserveUntil<Date.now()?"已到期":num((p?.reserve??0)*100)+"% · "+usdReserve(p?.reserveUsd)}</dd>
     </dl>}
-    {v?.risk && <><h4>最近核算 · {stamp(v.at)}</h4><p>{riskLabel(v.risk)} · {v.risk.orders_sent} 笔</p>
+    {v?.risk && <><h4>最近核算 · {stamp(v.at)}</h4><p>{riskLabel(v.risk)} · {executionSummary(v).label}</p>
       <RiskReasons risk={v.risk}/><Raw value={v.risk} title="独立风控核算"/></>}
     {v?.execution && <a href={"#"+active?.id+"/"+v.id+"?tab=work"}>{executionLabels[v.execution.status]} · 查看执行回执</a>}
     {!item && <p>{error??"读取风控边界…"}</p>}

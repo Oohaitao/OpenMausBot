@@ -1,11 +1,12 @@
 import type { Topic } from "../../shared/agency.ts";
 import type { RepairHost } from "../agency/repair.ts";
+import { boundRole, repairTeam, ROLE_IDS } from "../agency/role-bindings.ts";
 import { setTimeout as wait } from "node:timers/promises";
-import { sameTelegramChat, type TelegramAction, type TelegramState, type TelegramStatus } from "../../shared/telegram.ts";
+import { repairScope, sameTelegramChat, type TelegramAction, type TelegramState, type TelegramStatus } from "../../shared/telegram.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
 import { telegramApi, telegramCanSend, TelegramError, telegramProblem, telegramToken, type TelegramApi, type TelegramUpdate } from "../telegram-api.ts";
-import { telegramOutbox, telegramThreadLink } from "../telegram-outbox.ts";
+import { liveParts, liveRow, telegramOutbox, telegramThreadLink } from "../telegram-outbox.ts";
 import { telegramStore, type Account } from "../telegram-store.ts";
 import { telegramInbox, type TelegramTasks } from "./telegram-inbox.ts";
 
@@ -33,7 +34,7 @@ export function createTelegramHost(deps: TelegramTasks & {
         if (account.deliveries.length > 1200) {
           const recent = account.deliveries.slice(-1000);
           account.deliveries = [...account.deliveries.slice(0, -1000).filter(row =>
-            row.status !== "sent" || row.recordRef?.startsWith("repair/")), ...recent];
+            row.status !== "sent" || liveRow(row) || row.repair || row.recordRef?.startsWith("repair/")), ...recent];
         }
       }
       if (accounts.length) disk.save(accounts);
@@ -59,19 +60,25 @@ export function createTelegramHost(deps: TelegramTasks & {
 
   function investmentAccount(account:Account) {
     if(!account.managedBy || !account.ownerId)return false;
-    const agent=deps.store.bot(account.agentId);
-    return !!agent && !agent.hidden && !agent.movedTo && !agent.home && agent.name==="投资负责人" &&
-      accounts.some(a=>a.id===account.managedBy && a.ownerId===account.ownerId && !a.managedBy && deps.store.bot(a.agentId)?.chiefOfStaff);
+    const chief=boundRole(deps.store.bots,"vp"), lead=boundRole(deps.store.bots,"investChief");
+    return !!chief && !!lead && lead.id===account.agentId && accounts.some(a=>a.id===account.managedBy &&
+      a.enabled && a.ownerId===account.ownerId && !a.managedBy && a.agentId===chief.id);
   }
 
   function canTrade(account: Account, chat: Account["chats"][number]) {
     if (!account.enabled || !account.ownerId || running.get(account)?.blocked.has(chat.chatId)) return false;
     if(account.managedBy)return investmentAccount(account) && !chat.group && !chat.topicId && chat.chatId===account.ownerId &&
       chat.target?.agentId===account.agentId;
+    if(!account.agentId || account.agentId!==boundRole(deps.store.bots,"vp")?.id)return false;
     return chat.group ? !!chat.trade || valid(chat) : chat.chatId === account.ownerId;
   }
 
+  function privateSender(a:Account,c:Account["chats"][number]) {
+    return !c.group && c.topicId==null && c.chatId>0 && c.chatId===a.ownerId && canTrade(a,c) &&
+      (a.managedBy?investmentAccount(a):!!a.agentId && a.agentId===boundRole(deps.store.bots,"vp")?.id);
+  }
   const out = telegramOutbox({
+    privateSender,
     store: deps.store, accounts, save, userName: deps.userName, valid, canTrade,
     api(a) {
       const live = running.get(a);
@@ -99,6 +106,8 @@ export function createTelegramHost(deps: TelegramTasks & {
     }
     const matches = inbox.targets().filter(t => !t.room && t.name === bot.first_name);
     const agentId = child?.agentId ?? (matches.length === 1 && matches[0]!.id);
+    // A Telegram display name cannot establish a new privileged link.
+    if (!child && (agentId === ROLE_IDS.investChief || agentId === ROLE_IDS.vp)) return;
     if (!agentId || agentId === manager.agentId || accounts.some(a => a !== child && a.managedBy === manager.id && a.agentId === agentId)) return;
     const token = await api.managedToken(bot.id);
     if (token === child?.token || running.get(manager)?.api !== api) return;
@@ -199,7 +208,7 @@ export function createTelegramHost(deps: TelegramTasks & {
           chats: a.chats.map(({ chatId, topicId, title, group, forum, trade, entryId, target, notify }) => ({ chatId, topicId, title, group, forum, trade, entryId, target, notify })),
           issues: a.deliveries.filter(r => r.status === "failed" || r.status === "unknown").map(r => ({
             key: r.key, chat: a.chats.find(c => sameTelegramChat(c, r))?.title ?? "会话已解除",
-            detail: r.error ?? "投递未完成", unknown: r.status === "unknown", retry: r.kind !== "progress",
+            detail: r.error ?? "投递未完成", unknown: r.status === "unknown", retry: r.kind !== "progress" && !liveRow(r),
           })),
         };
       }),
@@ -275,7 +284,7 @@ export function createTelegramHost(deps: TelegramTasks & {
       return;
     } else if (action.action === "retry") {
       const item = account.deliveries.find(r => r.key === action.key);
-      if (!item || !["unknown", "failed"].includes(item.status) || item.kind === "progress") throw new TelegramError("这条投递无法重试。");
+      if (!item || liveRow(item) || !["unknown", "failed"].includes(item.status) || item.kind === "progress") throw new TelegramError("这条投递无法重试。");
       item.status = "pending";
       delete item.error;
       out.wake(account);
@@ -331,39 +340,62 @@ export function createTelegramHost(deps: TelegramTasks & {
     }
     return delivery && {status:delivery.status,message:delivery.telegramId};
   }
-  function liveNotice(key:string,mandate:string,text:string|undefined,agent?:string) {
-    const {chief}=repairHost.team();
-    const manager=accounts.find(a=>chief && !a.managedBy && a.enabled && a.ownerId && a.agentId===chief);
-    if(!manager)return;
-    const investor=agent && accounts.find(a=>a.managedBy===manager.id && a.agentId===agent &&
-      a.chats.some(c=>canTrade(a,c)));
-    // Keep an in-flight receipt on its first sender even if the owner connects another bot.
-    const prior=accounts.find(a=>a.ownerId===manager.ownerId && a.deliveries.some(row=>row.messageId===key && row.chatId===a.ownerId));
-    const account=prior || investor || manager;
-    const chat=account.chats.find(c=>!c.group && !c.topicId && c.chatId===account.ownerId);
-    if(!account || !chat || storageError)return;
-    let row=account.deliveries.findLast(d=>d.messageId===key && sameTelegramChat(d,chat));
-    if(!row && text){
-      const link=new URL("/trade",account.web);
-      link.hash=mandate;
-      const buttons:import("../telegram-api.ts").TelegramButtons=account===manager?
-        [[{text:"暂停实盘",callback_data:"live:pause"}]]:[[{text:"联系大总管暂停实盘",url:"https://t.me/"+manager.username}]];
-      if(link.protocol==="https:")buttons.push([{text:"查看账本",url:link.href}]);
-      row=out.note(account,chat,key,text,buttons);
-      if(row){row.recordRef="live/"+mandate;row.threadId="";save();}
+  function liveNotice(key:string,mandate:string,text:string|undefined,agent?:string,original?:Topic) {
+    if(storageError || agent && agent!==ROLE_IDS.investChief)return;
+    const ref="live/"+mandate;
+    const existing=accounts.filter(a=>a.deliveries.some(d=>d.messageId===key));
+    if(existing.length>1)return;
+    const prior=existing[0];
+    if(prior){
+      const rows=prior.deliveries.filter(r=>r.messageId===key);
+      const proof=rows[0].live;
+      if(!proof){
+        if(!rows.some(row=>row.recordRef===ref) || rows.some(row=>row.recordRef && row.recordRef!==ref))return;
+        // Legacy rows cannot attest the original account or expected chunk count.
+        const status=(["unknown","failed","sending","pending","sent"] as const).find(s=>rows.some(r=>r.status===s));
+        return {status:status??"unknown",verified:false,channel:undefined,message:undefined};
+      }
+      if(rows[0].recordRef!==ref || prior.id!==proof.account || proof.owner!==prior.ownerId ||
+        prior.agentId!==proof.agent || proof.agent!==ROLE_IDS.vp && proof.agent!==agent ||
+        original && original.chat>0 && original.chat!==proof.owner)return;
+      const result=liveParts(rows);
+      if(!result)return;
+      return {...result,verified:true,channel:{account:prior.id,chat:proof.owner,title:"Telegram 私聊"}};
     }
-    return row && {status:row.status,message:row.telegramId,channel:channelOf(account,chat)};
+    if(!text || !original || original.topic!=null || original.chat<=0)return;
+    const chief=boundRole(deps.store.bots,"vp");
+    const managers=accounts.filter(a=>!!chief && !a.managedBy && a.enabled && a.ownerId && a.agentId===chief.id &&
+      original.chat===a.ownerId && (original.account===a.id || accounts.some(child=>child.id===original.account &&
+        child.managedBy===a.id && child.ownerId===a.ownerId && child.agentId===ROLE_IDS.investChief)));
+    if(managers.length!==1)return;
+    const manager=managers[0];
+    const investors=agent?accounts.filter(a=>a.managedBy===manager.id && a.agentId===agent &&
+      a.chats.some(c=>privateSender(a,c))):[];
+    if(investors.length>1)return;
+    const account=investors[0]??manager;
+    const chat=account.chats.find(c=>privateSender(account,c));
+    if(!chat || !account.ownerId || !account.agentId)return;
+    const link=new URL("/trade",account.web);
+    link.hash=mandate;
+    const buttons:import("../telegram-api.ts").TelegramButtons=account===manager?
+      [[{text:"暂停实盘",callback_data:"live:pause"}]]:[[{text:"联系大总管暂停实盘",url:"https://t.me/"+manager.username}]];
+    if(link.protocol==="https:")buttons.push([{text:"查看账本",url:link.href}]);
+    if(!out.note(account,chat,key,text,buttons))return;
+    const rows=account.deliveries.filter(d=>d.messageId===key);
+    for(const row of rows){
+      row.recordRef=ref;
+      row.threadId="";
+      row.live={account:account.id,owner:account.ownerId,agent:account.agentId,parts:rows.length};
+    }
+    save();
+    out.wake(account);
+    return {status:"pending",verified:true,channel:channelOf(account,chat)};
   }
   const repairHost: RepairHost = {
-    team() {
-      const active=deps.store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home);
-      const chief=active.filter(b=>b.chiefOfStaff);
-      const engineers=active.filter(b=>b.name==="研发运维工程师" || b.name==="研发运维智能体");
-      return {chief:chief.length===1?chief[0].id:undefined,engineer:engineers.length===1?engineers[0].id:undefined};
-    },
+    team:()=>repairTeam(deps.store.bots),
     checkDelivery(_since,topic) {
       const {chief}=repairHost.team();
-      const a=accounts.find(item=>item.enabled && item.ownerId && (topic?item.id===topic.account:!item.managedBy && item.agentId===chief));
+      const a=accounts.find(item=>item.enabled && item.ownerId && (topic?item.id===topic.account:!!chief && !item.managedBy && item.agentId===chief));
       const chat=a?.chats.find(c=>topic?c.chatId===topic.chat && c.topicId===topic.topic:!c.group && c.chatId===a.ownerId && !c.topicId);
       const online=!!a && running.get(a)?.state==="online";
       const target=!!a && !!chat && canTrade(a,chat);
@@ -375,11 +407,15 @@ export function createTelegramHost(deps: TelegramTasks & {
       // 只有大总管与本人的私聊承载正式变更。切换聊天对象不会把批准按钮带到另一个账号或群。
       const {chief}=repairHost.team();
       const bound=change.request?.channel;
-      const a=accounts.find(item=>item.enabled && item.ownerId && !item.managedBy && item.agentId===chief &&
+      const candidates=accounts.filter(item=>!!chief && item.enabled && item.ownerId && !item.managedBy && item.agentId===chief &&
         (!bound || item.id===bound.account && item.ownerId===change.request?.owner));
+      if(candidates.length!==1)return;
+      const [a]=candidates;
       const chat=a?.chats.find(c=>!c.group && c.chatId===a.ownerId && !c.topicId);
-      if(!a || !chat || storageError)return;
+      if(!a.ownerId || !a.agentId || !chat || !privateSender(a,chat) || storageError)return;
       const key="repair-"+kind+"-"+change.id;
+      if(accounts.some(account=>account.deliveries.some(r=>r.messageId===key && (account!==a || !sameTelegramChat(r,chat)))))return;
+      const ref=kind==="request"?"repair/"+change.id:"repair-result/"+change.id;
       let row=a.deliveries.findLast(d=>d.messageId===key && sameTelegramChat(d,chat));
       if(!row && text) {
         const details=new URL("/trade",a.web);
@@ -395,12 +431,20 @@ export function createTelegramHost(deps: TelegramTasks & {
         }
         row=out.note(a,chat,key,text,buttons.length?buttons:undefined);
         if(row){
-          row.recordRef=kind==="request"?"repair/"+change.id:"repair-result/"+change.id;
-          row.threadId="";
+          const parts=a.deliveries.filter(d=>d.messageId===key);
+          for(const part of parts){
+            part.recordRef=ref;
+            part.threadId="";
+            part.repair={owner:a.ownerId,account:a.id,agent:a.agentId,parts:parts.length,scopeProof:repairScope(change)};
+          }
           save();
+          out.wake(a);
         }
       }
-      return row && {status:row.status,owner:a.ownerId,channel:{account:a.id,chat:chat.chatId,title:chat.title},message:row.telegramId};
+      const marker=row?.repair;
+      if(!marker || row?.recordRef!==ref || marker.account!==a.id || marker.owner!==a.ownerId || marker.agent!==a.agentId)return;
+      const result=liveParts(a.deliveries.filter(d=>d.messageId===key));
+      return result && {...result,scopeProof:marker.scopeProof,owner:a.ownerId,channel:{account:a.id,chat:chat.chatId,title:chat.title}};
     },
   };
   return { start, stop, route, scrub, subscribed, runtime: out.runtime, notify: out.notify, channels, mandateNotice, liveNotice, repairHost };

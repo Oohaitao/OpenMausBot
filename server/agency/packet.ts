@@ -18,7 +18,9 @@ import { InferenceBreakerError, isRetryableInferenceError, type InferenceBreaker
 import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
 import { question } from "./recall.ts";
 import { englishCue, paperDomain } from "../shared-memory.ts";
+import { assertModelAllowed, assertModelRoute } from "./model-policy.ts";
 import { toolJob, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
+import { MAX_CONDITION_MONITORS_PER_PRODUCT, MIN_COMPARABLE_PRICE_DISTANCE, MONITOR_COOLDOWN_MS } from "./monitor-policy.ts";
 
 import type {ReachBot} from "../../shared/department-reach.ts";
 import type {DepartmentReach} from "../../shared/departments.ts";
@@ -793,6 +795,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const lastLiveResult=obs && executionFeedback(m,w,obs);
     if(lastLiveResult)shown.lastLiveResult=lastLiveResult;
     const packet={...context,monitors,access,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
+      monitorPolicy:{maxConditionPerProduct:MAX_CONDITION_MONITORS_PER_PRODUCT,
+        minComparablePriceDistance:MIN_COMPARABLE_PRICE_DISTANCE,
+        cooldownSeconds:MONITOR_COOLDOWN_MS/1000,
+        scope:"same mandate, revision, market pool, interval and read-only qualification"},
       remainingQuestions:later.length||undefined,privateCorrection:privateContext && ownerInput(m,w),
       ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
@@ -828,6 +834,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const saved=host.defaults();
     const selection=w.override ?? (saved?.agent===agent.id?saved.model:undefined) ?? agent.model;
     if(!selection)throw new Error("请为负责人配置推理 API，执行工具不提供推理");
+    assertModelAllowed(selection.model);
     const manualProbe=Boolean(w.manualRetry);
     const gate=breaker?.canAttempt(selection,manualProbe);
     if(gate && !gate.allowed){
@@ -889,7 +896,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value??null));
     const sections={guide:bytes(guide),tools:bytes(tools),facts:bytes(facts),results:bytes(packet.results),
       recall:bytes({items:memories,memory:packet.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
-    const r=receipt(m,w,{kind:"model",action:w.correction?"负责人自纠 "+w.correction.attempt:"负责人判断",
+    const r=receipt(m,w,{kind:"model",agent:agent.id,action:w.correction?"负责人自纠 "+w.correction.attempt:"负责人判断",
       ref:w.correction?.original,status:"requested",source:"api",trigger:triggerOf(w),sections,
       model:structuredClone(selection),identityVersion:identity?.version,promptBoundary:boundary,input:ledger.artifact(request)});
     if(Object.keys(originals).length)Object.assign(r,{originals});
@@ -943,6 +950,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
   async function recover(m:Mandate,w:Work) {
     const row=m.receipts.findLast(r=>r.work===w.id && r.kind==="model");
     if(!row?.input || !row.result || row.id!==w.savedReport || row.status!=="received")throw new Error("无法核对原始答复");
+    if(row.model){
+      assertModelAllowed(row.model.model);
+      assertModelRoute(row.model.model,row.actualModel);
+    } else if(row.actualModel)assertModelAllowed(row.actualModel);
     const packet=packetSnapshot(ledger.read<{messages:Turn[]}>(row.input).messages);
     if(packet.identity && host.identity){
       const currentIdentity=host.identity(current(m).profile.agent);

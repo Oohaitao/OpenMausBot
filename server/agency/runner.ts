@@ -22,10 +22,13 @@ import { fingerprint, interruptReads, ready, researchJobs, shortError } from "./
 import { AnswerIssue, checkRefs, conflictingExample, diagnose, queueCorrection, type FailureStage } from "./correction.ts";
 import { checkReportReferences } from "./references.ts";
 import { readDirectory, sameCutoff } from "./evidence-access.ts";
-import { executeProposal, formalWork, liveReceipts } from "./live.ts";
+import { executeProposal, formalWork, liveReceipts, recoverDispatch } from "./live.ts";
 import { marketWakes } from "./market-wakes.ts";
 import { signalWindow } from "./outcome.ts";
 import { observationService } from "./observation.ts";
+import { authorizedLead } from "./role-bindings.ts";
+import { INTENT_PROTOCOL, canonicalTargets } from "./intent.ts";
+import { linkPositionReview, reviewScopeValid } from "./position-review.ts";
 
 type IdleInput={
   trigger:string;hasOpenPosition:boolean;hasUnreadNews:boolean;hasDueReview:boolean;
@@ -112,6 +115,14 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
   const observations=observationService(ledger,host,jobs,memory);
   let timer:NodeJS.Timeout|undefined;
 
+  function requireLead(m:Mandate){
+    const agent=current(m).profile.agent;
+    const actor=host.agents().find(a=>a.id===agent);
+    const member=actor && departmentMember(actor,hooks);
+    if(!authorizedLead(host,agent) || !member || !hooks.canMutateInvestmentPortfolio?.(member))
+      throw new AnswerIssue("plan","Only the authorized investment lead can propose targets or change monitors.",[],"denied","agent");
+  }
+
   function effectiveSelection(m:Mandate,w?:Work){
     const p=current(m).profile;
     const saved=host.defaults?.();
@@ -140,14 +151,11 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         throw new AnswerIssue("reference","只能暂停已登记并可用的当前研究技能");
       return {...entry,item};
     });
-    if(obs && hooks.canMutateInvestmentPortfolio && (action==="propose" || decision.monitors.length ||
-       !["none","scan"].includes(decision.next.kind))){
-      const actor=host.agents().find(a=>a.id===current(m).profile.agent);
-      const member=actor && departmentMember(actor,hooks);
-      if(!member || !hooks.canMutateInvestmentPortfolio(member))
-        throw new AnswerIssue("plan","Only the authorized investment lead can propose targets or change monitors.",[],"denied","agent");
-    }
+    const mutates=!!obs && (action==="propose" || decision.monitors.length>0 || decision.topics.length>0 ||
+      decision.changes.length>0 || !["none","scan"].includes(decision.next.kind));
     const applyPlan=preparePlan(m,w,decision,known,obs,directory,memoryRefs);
+    const requiresLead=()=>mutates || m.domain==="investment" && applyPlan.changesWork();
+    if(requiresLead())requireLead(m);
     const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)).filter(o=>obs && sameCutoff(obs,o)),applyPlan.bindings);
     const view:Report={
       id:id(),previous:latest(m)?.id,reviewed:w.original,scenario:w.scenario,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
@@ -167,12 +175,23 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       if(action==="propose"){
         if(w.revisit)throw new Error("历史样本仅供复看，请用最新事实单独评估敞口");
         if(!decision.targets.length || !decision.expiresAt)throw new AnswerIssue("format","需给出具体目标和意图有效期");
-        view.intent={id:id(),pool:obs.scope.pool,targets:decision.targets,expiresAt:decision.expiresAt,
+        const basis=ledger.read<Observation>(jobs.riskInput(w,decision.targets));
+        const targets=canonicalTargets(basis,decision.targets).map(row=>row.target);
+        if(w.riskReview && (targets.length!==1 || targets[0].product!==w.riskReview.product ||
+          !["close","reduce","protect"].includes(targets[0].intent)))
+          throw new AnswerIssue("plan","Only reduce, close or protect the reviewed position.",[],"plan","targets");
+        view.intent={id:id(),pool:obs.scope.pool,targets,protocol:INTENT_PROTOCOL,expiresAt:decision.expiresAt,
           accounts:obs.portfolio.accounts.map(a=>a.id)};
       }
       enter("risk");
       view.risk=await jobs.assess(m,w,view.intent?.targets??[],view.intent?.expiresAt);
       if(!ready(m,w))return;
+      const conflict=view.intent && view.risk.conflicts?.find(code=>code.startsWith("INTENT_") &&
+        !["INTENT_EXPIRED","INTENT_OR_SNAPSHOT_STALE","INTENT_PROTOCOL_REQUIRED"].includes(code));
+      if(conflict && !m.receipts.some(r=>r.work===w.id && r.action==="实盘派单")){
+        enter("plan");
+        throw new AnswerIssue("plan","Quant rejected "+conflict+". Reconsider the original objective. Never renew the deadline.",[],"plan","targets");
+      }
       view.risk.modeState=investmentMode(current(m).profile,m.status,view.risk.accountGrant,w,host.settingsError?.());
       const checkMemory=()=>{
         const revoked=w.recall?.items.filter(i=>view.uses.some(u=>u.ref===i.ref) && !memory.visibleRef(m,i.ref,w));
@@ -190,6 +209,11 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       }
     } else if(decision.targets.length || ["propose","hold"].includes(action))throw new Error("个人事项没有投资授权");
     enter("commit");
+    if(requiresLead() && !authorizedLead(host,current(m).profile.agent)){
+      // Never lose the venue receipt even if the original role changed in flight.
+      if(view.execution){m.views.push(view);ledger.save(m);}
+      throw new AnswerIssue("plan","Investment lead binding changed. Recheck the owner.",[],"denied","agent");
+    }
     const p=current(m).profile;
     const previous=m.views.find(v=>v.id===w.original);
     const rejected=view.execution?.status==="REJECTED" && view.execution.reason;
@@ -219,12 +243,14 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       recordComparison(ledger,m,w,view,obs);
     }
     const simulation=paperWork(m,w.id);
+    const invalidation=!!obs && !simulation && linkPositionReview(m,w,view,obs,ledger,
+      host.investmentOwner?.()===m.owner && authorizedLead(host,p.agent));
     if(!simulation && host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
     if(!w.scenario && !w.revisit) {
       if(w.once) {
         // 长期委托的一次追问不接管主线，也不取消原先的唤醒。
         if(w.trigger!=="ask")m.status="paused";
-      } else if(newConflict && !w.event.startsWith("risk:")) {
+      } else if(newConflict && !invalidation && !w.event.startsWith("risk:")) {
         const retry=enqueue(m,"risk:"+view.id,"Proposal rejected. Recheck capital and market data, revise or wait. "+reasons.join(", "),
           {original:view.id,override:w.override,context:w.requestScope,replyTo:w.replyTo,trigger:"risk",observationOnly:!formal});
         question(m,retry,retry.task,view.id);
@@ -249,7 +275,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       const channel=w.replyTo??(w.once && w.trigger==="ask"?undefined:p.delivery);
       const assigned=w.once || w.replyTo || ["ask","revise","resume","owner"].includes(w.trigger??"") ||
         !w.trigger && !w.wake && !!w.question && !w.original;
-      const important=!!view.intent || !!w.hit && !!w.probeGap || newConflict || view.execution && view.execution.status!=="OBSERVATION" ||
+      const important=invalidation || !!view.assessments?.some(a=>a.positionInvalidated) ||
+        !!view.intent || !!w.hit && !!w.probeGap || newConflict || view.execution && view.execution.status!=="OBSERVATION" ||
         w.scanEvents?.some(e=>e.kind==="portfolio" || e.kind==="news" && e.severity==="HIGH" && !e.upcoming) || w.trigger==="risk";
       const notify=m.domain!=="investment"?decision.notify!==false:decision.notify===true || important;
       if(channel && (assigned || notify))schedule(m,{view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel});
@@ -362,6 +389,16 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       if(!w.savedReport && repair.requestHostRepair?.(m,w))return;
       const obs=await observations.obtain(m,w);
       if(!ready(m,w))return;
+      if(w.riskReview && !w.riskReview.verifiedAt){
+        const verified=!!obs && reviewScopeValid(m,w,obs) && m.owner===host.investmentOwner?.() &&
+          authorizedLead(host,current(m).profile.agent);
+        if(verified)w.riskReview.verifiedAt=Date.now();
+        if(!verified || !investmentMode(current(m).profile,m.status,obs?.accountGrant,w,host.settingsError?.()).eligible)
+          w.observationOnly=true;
+        receipt(m,w,{kind:"event",action:"Position review scope",ref:w.riskReview.discovery,
+          status:verified?"verified":"unverified",result:w.snapshot});
+        ledger.save(m);
+      }
       if(obs && w.evidenceProducts?.length && !m.work.some(a=>a.parent===w.id && a.stage==="evidence")) {
         return jobs.handoff(m,w,[{kind:"evidence",purpose:"Owner-requested related evidence",products:w.evidenceProducts}],{});
       }
@@ -413,6 +450,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         checkRefs(action.refs,known,"refs",available,access?.memory);
         repair.request(m,w,action);
       } else if(action.kind==="plan") {
+        if(obs)requireLead(m);
         preparePlan(m,w,action,known,obs,available,access?.memory)();
         receipt(m,w,{kind:"event",action:"计划变更",status:"recorded",ref:fingerprint(action),result:answer});
         w.state="ready";
@@ -437,8 +475,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
           if(error.shouldNotify){
             const key="inference-breaker-"+(w.override?.instanceId??"")+"-"+error.model+"-"+error.trippedAt;
             const alert="推理暂时中断 · "+w.problem+"。保留原问题和原模型，持仓保护继续运行。";
-            const delivery=current(m).profile.delivery;
-            if(!host.liveNotice?.(key,m.id,alert) && delivery)host.notify?.(delivery,key,m.id,alert);
+            const notice=host.liveNotice?.(key,m.id,alert,undefined,current(m).profile.delivery);
+            receipt(m,w,{kind:"message",action:"推理中断告警",ref:key,status:notice?.status??"absent",channel:notice?.channel});
           }
           return;
         }
@@ -488,8 +526,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
           await Promise.all(children.map(w=>step(m,w)));
           continue;
         }
-        const w=m.work.find(a=>a.state==="ready" && canRun(m,a) && !a.stage && !a.dependency && !a.dependencies?.length &&
+        const candidates=m.work.filter(a=>a.state==="ready" && canRun(m,a) && !a.stage && !a.dependency && !a.dependencies?.length &&
           (a.manualRetry || a.savedReport || (a.retryAfter??0)<=now && (breaker.deferUntil(effectiveSelection(m,a))??0)<=now));
+        const w=candidates.find(a=>a.riskReview)??candidates[0];
         if(!w)break;
         await step(m,w);
       }
@@ -605,6 +644,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     timer=setInterval(sweep,10_000);timer.unref();
     for(const m of ledger.all()) {
       for(const w of m.work.filter(w=>w.state==="running" && w.stage!=="repair" && !active.has(m.id))) {
+        if(recoverDispatch(m,w,ledger))continue;
         interruptReads(m,w);
         const pending=m.receipts.findLast(r=>r.work===w.id && r.kind==="model" && r.trigger!=="intake");
         // Native tasks have persistent send ids. Recover them by id. A paid

@@ -394,6 +394,16 @@ describe("who writes a small job", () => {
 });
 
 describe("the small model a bot's own engine writes on", () => {
+  it("does not use a denied bot, title override or helper for background work", () => {
+    const denied = { instanceId: "claude", model: "vendor::gpt-6-astra" };
+    const { state, jobs, claude } = setup({ helper: denied });
+    expect(jobs.text("memory", "pi")).toBeNull();
+    expect(jobs.text("thread-title", "claude", { titleModel: denied })).toBeNull();
+    state.bots.set("claude", { ...bot("claude", "claude"), modelSelection: denied });
+    expect(jobs.text("compaction", "claude")).toBeNull();
+    expect(jobs.text("memory", "claude")).toBeNull();
+    expect(claude.calls).toHaveLength(0);
+  });
   const refusals = () => {
     const refused = new Map<string, Set<string>>();
     return {
@@ -405,14 +415,14 @@ describe("the small model a bot's own engine writes on", () => {
   it("comes with the bot's own model and the small models its engine refused, read at every call", async () => {
     const smallModels = refusals();
     const { jobs, state, codex } = setup({ smallModels });
-    state.bots.set("codex", { ...bot("codex", "codex"), modelSelection: { instanceId: "codex", model: "gpt-6-astra" } });
+    state.bots.set("codex", { ...bot("codex", "codex"), modelSelection: { instanceId: "codex", model: "gpt-6.3-astra" } });
     const memory = jobs.text("memory", "codex")!;
     await memory.generateText("first");
     codex.calls[0]!.options!.fallback!.onRefused("gpt-5.4-mini");
     await memory.generateText("second");
     expect(codex.calls.map((call) => call.options?.fallback)).toEqual([
-      expect.objectContaining({ model: "gpt-6-astra", refused: new Set() }),
-      expect.objectContaining({ model: "gpt-6-astra", refused: new Set(["gpt-5.4-mini"]) }),
+      expect.objectContaining({ model: "gpt-6.3-astra", refused: new Set() }),
+      expect.objectContaining({ model: "gpt-6.3-astra", refused: new Set(["gpt-5.4-mini"]) }),
     ]);
     expect(smallModels.refused("codex")).toEqual(new Set(["gpt-5.4-mini"]));
     expect(state.logs).toContain("small model gpt-5.4-mini refused on codex: background text runs on the bot's own model");

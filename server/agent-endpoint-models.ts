@@ -1,4 +1,5 @@
 import type { InstanceConfig } from "./contracts.ts";
+import { modelAllowed } from "./agency/model-policy.ts";
 import { CLAUDE_MODEL_ID } from "./drivers/claude-model-extras.ts";
 import { STATIC_CODEX_MODELS } from "./drivers/codex-catalog.ts";
 import { advertisedContextWindow } from "./drivers/openai-compat.ts";
@@ -29,7 +30,7 @@ export function hasExplicitModel(entry: InstanceConfig): boolean {
 
 export function officialModels(codex: boolean): string[] {
   const catalog = codex ? STATIC_CODEX_MODELS : currentEngineCatalog("claude");
-  return [...new Set([catalog.default, ...catalog.options.map(option => option.id)])];
+  return [...new Set([catalog.default, ...catalog.options.map(option => option.id)])].filter(modelAllowed);
 }
 
 /** Reads at most `limit` bytes, so a gateway cannot make the server buffer an unbounded body. */
@@ -104,7 +105,7 @@ export async function discoverAgentEndpointModels(entry: InstanceConfig, fetchIm
     if (models.size >= MAX_MODELS) break;
     const id = item && typeof item === "object" ? (item as { id?: unknown }).id : undefined;
     // Claude Code reads `--model default` as its own default model, not a gateway model id.
-    if (typeof id !== "string" || id.length > 160 || !pattern.test(id) || (!codex && id === "default")) continue;
+    if (typeof id !== "string" || id.length > 160 || !pattern.test(id) || !modelAllowed(id) || (!codex && id === "default")) continue;
     models.add(id);
     const window = advertisedContextWindow(item as Record<string, unknown>);
     if (window) windows[id] = window;

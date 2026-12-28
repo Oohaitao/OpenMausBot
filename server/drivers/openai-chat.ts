@@ -12,6 +12,7 @@ import { noteToolBudget } from "../tool-budgets.ts";
 import { chatToolLimitFor, chatToolLimitKey } from "../tool-count-limit.ts";
 import { conversationServerRank } from "../tool-usage.ts";
 import { modelContextWindow } from "../model-context-window.ts";
+import { allowedCatalog, assertModelAllowed, assertModelRoute } from "../agency/model-policy.ts";
 import { assertImageTransport, chatImageBudget, chatToolImages, chatUserContent, type ChatContentPart } from "./chat-images.ts";
 import { promptHalves, volatileContextNote, withContextNote } from "./prompt-split.ts";
 import { createChatToolApproval, refusal } from "./chat-tool-approval.ts";
@@ -226,6 +227,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     tools: ChatToolDefinition[] = [],
     variant?: string, threadId?: string, { onUsage, maxOutputTokens, headerContext, budget }: Pick<TextGenerationOptions, "onUsage" | "maxOutputTokens"> & Dispatch = {},
   ): Promise<Completion> => {
+    assertModelAllowed(model);
     const release = options.localModel ? await localServerTurn(options.apiUrl, signal, options.localConcurrency) : undefined;
     let measured: { failed?: true } | undefined;
     const timeoutController = new AbortController();
@@ -250,6 +252,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         : timeoutController.signal;
 
       const served = options.servedModel ? await prepareChatModel(() => options.servedModel!(model), activeSignal) : model;
+      assertModelAllowed(served);
       const requestBody = options.requestBody(served, messages, stream, variant, threadId, model);
       const effort = selectedReasoningEffort(requestBody, route, variant, options.selectedReasoning?.(model, variant));
       const body: Record<string, unknown> = route === "responses"
@@ -260,6 +263,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           ...(maxOutputTokens === undefined ? {} : { [isOpenAIAddress(options.apiUrl) ? "max_completion_tokens" : "max_tokens"]: maxOutputTokens }),
           ...(tools.length ? { tools } : {}),
         };
+      const dispatched = typeof body.model === "string" ? body.model : served;
+      assertModelAllowed(dispatched);
       const payload = JSON.stringify(body);
       activeSignal.throwIfAborted();
       const customHeaders = options.customHeaders ? resolveCustomHeaders(options.customHeaders, headerContext ?? { threadId, providerInstanceId: input.instanceId }) : undefined;
@@ -374,7 +379,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       }
       noteKeyAccepted(options.apiUrl, options.apiKey);
       if (route === "responses") {
-        const reply = await readResponsesStream(response.body, { reasoning: Boolean(options.reasoning), onBytes: resetIdleTimer, onDelta: (text, kind) => onDelta?.(text, kind), fail: failure });
+        const reply = await readResponsesStream(response.body, { reasoning: Boolean(options.reasoning), onBytes: resetIdleTimer, onDelta: (text, kind) => onDelta?.(text, kind), fail: failure,
+          onModel: reported => assertModelRoute(dispatched, reported) });
         activeSignal.throwIfAborted();
         onUsage?.({ model, input: reply.usage?.input, output: reply.usage?.output, cachedInput: reply.usage?.cachedInput });
         return reply;
@@ -394,6 +400,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             costUsd: count(tokenUsage?.cost),
           });
         }
+        if (typeof json.model === "string") assertModelRoute(dispatched, json.model);
         const bodyError = completionError(json, "completion error");
         if (bodyError) throw bodyError;
         const message = json.choices?.[0]?.message;
@@ -446,7 +453,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           if (!atEof) malformedFrame = true;
           return false;
         }
-        if (typeof chunk.model === "string" && chunk.model.trim()) reportedModel = chunk.model.trim();
+        if (typeof chunk.model === "string" && chunk.model.trim()) {
+          assertModelRoute(dispatched, chunk.model);
+          reportedModel = chunk.model.trim();
+        }
         const chunkError = completionError(chunk, "streaming completion error");
         if (chunkError) throw chunkError;
         const choice = chunk.choices?.find((row) => row.index === undefined || row.index === 0);
@@ -1068,7 +1078,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     displayName: input.displayName,
     enabled: input.enabled,
     get models() {
-      return options.models();
+      return allowedCatalog(options.models());
     },
     ...(options.refreshModels ? { refreshModels: options.refreshModels } : {}),
     snapshot: async () => {

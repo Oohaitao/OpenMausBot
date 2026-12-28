@@ -14,6 +14,8 @@ import { createHash } from "node:crypto";
 import { PROVIDER_CREDENTIAL_ENV, stripControlPlaneEnv, stripCredentialEnv, WORKSPACE_CREDENTIAL_ENV } from "../../config.ts";
 import { openStartupModelCatalog, startupRefreshNow } from "../../startup-model-catalog.ts";
 import { acpModelCatalog } from "./model-catalog.ts";
+import { acpPromptModel, acpReportedModels, assertAcpReportedModels } from "./config-options.ts";
+import { assertModelAllowed } from "../../agency/model-policy.ts";
 import { acpDiscoveryProblem } from "./custom-model-catalog.ts";
 import { decodeInjectId } from "../local-inject.ts";
 import { DeviceAuthController, deviceAuthInstanceSurface, type DeviceSignIn } from "../device-auth.ts";
@@ -697,7 +699,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           session.commands = advertisedCommands(p.update) ?? session.commands;
           const updatedModeId = currentModeUpdateId(p.update); if (updatedModeId && (!p.sessionId || p.sessionId === session.sessionId)) { session.modeVersion += 1; session.sessionConfigResult = withSessionMode(session.sessionConfigResult, updatedModeId); return; }
           const current = session.current;
-          if (support.modelVariants && p.update?.sessionUpdate === "config_option_update") {
+          if (p.update?.sessionUpdate === "config_option_update") {
             if (current && !current.state.settled && session.sessionId && p.sessionId === session.sessionId) current.receiveModelVariants(p.update);
             else session.appliedConfig.clear(); // a change between turns is not read: the next turn sends its values again
             return;
@@ -920,6 +922,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           }
         }
         const resolvedModel = support.resolveTurnModel?.(turn.model, env, catalog.models);
+        if (resolvedModel) assertModelAllowed(resolvedModel);
         const toolLimitKey = JSON.stringify([instanceId, resolvedModel ?? null]);
         const textOnlyModel = learnedTextOnlyTools(toolLimitKey);
         const ownMcp = textOnlyModel ? "stdio" as const : acpOwnMcpTransport(support), mcpServers = acpMcpServers(turn, { http: loopbackUnproxied(env, ownMcp !== "stdio") && ownMcp === "http", engine: support.driverKind,
@@ -1063,6 +1066,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         });
         const receiveModelVariants = (result: any, replace = false) => { if (replace) session.appliedConfig.clear(); modelControls.receive(result, replace); };
         const requestedVariantOption = () => modelControls.variant(variant);
+        let selectedModel: string | null = null;
+        const requestedModel = () => modelControls.usesAgentDefault() ||
+          (cliTurn.model && support.selectModel?.unsetIds?.includes(cliTurn.model)) ? undefined : cliTurn.model;
+        const promptModel = () => acpPromptModel(session.sessionConfigResult, {
+          configId: support.selectModel?.configId, confirmed: selectedModel, requested: requestedModel(),
+          initial: session.initResult?._meta?.modelState?.currentModelId, configured: cliTurn.model,
+        });
 
         const flushAssistantText = () => {
           const raw = state.text;
@@ -1091,8 +1101,14 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             open: () => state.promptSent && !state.settled && !state.stopped && !session.closing,
             commands: () => session.commands,
             initializeResult: () => session.initResult, env,
-            prompt: (text) => request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text }] }, undefined, undefined, promptIdleTimeoutMs()),
-            extension: (method, text) => request(method, { sessionId: session.sessionId, prompt: [{ type: "text", text }] }, STEER_REQUEST_TIMEOUT_MS),
+            prompt: async (text) => {
+              promptModel();
+              return request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text }] }, undefined, undefined, promptIdleTimeoutMs());
+            },
+            extension: async (method, text) => {
+              promptModel();
+              return request(method, { sessionId: session.sessionId, prompt: [{ type: "text", text }] }, STEER_REQUEST_TIMEOUT_MS);
+            },
           }),
         };
 
@@ -1267,7 +1283,6 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             const sessionId = session.sessionId;
             if (trace && rebuiltFromReplay) trace.attempt.session = "replay";
             if (sessionId === null) throw new Error("session/new returned no sessionId"); bearers.opened(threadId, sessionId, mcpServers);
-            let selectedModel: string | null = null;
             let sessionStarted = false;
             const emitSessionStarted = () => {
               if (sessionStarted) return;
@@ -1293,6 +1308,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 staleProcess = pick.staleProcess;
                 if (pick.notice) emit({ ...base(threadId, turnId), type: "runtime.notice", message: pick.notice, text: pick.noticeText });
                 ({ turn: cliTurn, variant, reportedModel } = pick);
+                if (cliTurn.model) assertModelAllowed(cliTurn.model);
                 current.turn = cliTurn;
                 selectedModel = await modelControls.select((m, p, t, r) => (session.appliedConfig.clear(), request(m, p, t, r)), sessionId, INIT_TIMEOUT);
               }
@@ -1303,7 +1319,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                   request: async (method, params, timeoutMs) => {
                     const modeVersion = session.modeVersion;
                     const result = await request(method, params, timeoutMs ?? SESSION_CONFIG_TIMEOUT).catch((error) => { session.appliedConfig.clear(); throw error; });
-                    if (method === "session/set_model" && params && typeof params === "object" && "modelId" in params && typeof params.modelId === "string") session.sessionConfigResult = { ...session.sessionConfigResult, models: { ...session.sessionConfigResult?.models, currentModelId: params.modelId } };
+                    if (method === "session/set_model" && params && typeof params === "object" && "modelId" in params && typeof params.modelId === "string") {
+                      const currentModelId = acpPromptModel(result, { confirmed: params.modelId, requested: params.modelId });
+                      session.sessionConfigResult = { ...session.sessionConfigResult, models: { ...session.sessionConfigResult?.models, currentModelId } };
+                    }
                     if (method === "session/set_mode" && params && typeof params === "object" && "modeId" in params && session.modeVersion === modeVersion) session.sessionConfigResult = withSessionMode(session.sessionConfigResult, params.modeId);
                     if (method === "session/set_config_option" && Array.isArray(result?.configOptions)) session.sessionConfigResult = { ...session.sessionConfigResult, configOptions: result.configOptions };
                     return result;
@@ -1323,8 +1342,6 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                   },
                 });
                 approvalUnconfirmed = false;
-                // initialize's currentModelId is the CLI default, not this turn's model.
-                if (!selectedModel && cliTurn.model) selectedModel = cliTurn.model;
               }
               const option = variant === undefined ? null : requestedVariantOption();
               if (option && variant !== undefined && !session.appliedConfig.holds(option.configId, variant, option.currentValue)) {
@@ -1341,6 +1358,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               }
               throw error;
             }
+            selectedModel = promptModel() ?? null;
             emitSessionStarted();
             const { input: promptInput, note: contextNote, split } = turnPrompt(DRIVER_KIND, { threadId, sessionId }, turn, promptTurn, heldSystem(), ACP_PROMPT_RE_ANCHOR_TURNS);
             if (split) { state.usagePeak = split.previous?.peakUsed ?? split.previous?.lastUsed ?? null; pendingSplitReceipt = split; }
@@ -1360,6 +1378,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             } const promptOutcome = await support.promptOutcome?.(instanceId, sessionId), promptTokens = await support.promptTokens?.(session.env, sessionId);
             if (state.settled || state.stopped || session.closing) throw new Error("turn stopped");
             if (expectedModeId !== undefined && readSessionModes(session.sessionConfigResult)?.currentModeId !== expectedModeId) throw new Error(`${support.displayName} changed mode before the prompt`);
+            // The engine can publish a new config while media or context is prepared.
+            promptModel();
             state.promptSent = true; clock.promptSent(Date.now());
             if (!support.promptUnreachedModel) acknowledge();
             const promptIdleMs = promptIdleTimeoutMs();
@@ -1380,8 +1400,6 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             const steersOut = current.steering?.promptAnswered();
             if (steersOut && !state.stopped) { current.flushAssistantText(); await steersOut; }
             const failure = state.failedChunk?.failure;
-            // session/prompt resolving is the acceptance boundary: a rejected or reported-failed prompt leaves no receipt.
-            if (pendingSplitReceipt && !failure) commitPromptSplitReceipt(DRIVER_KIND, pendingSplitReceipt, { compacted: state.usageCompacted, last: state.usageLast, peak: state.usagePeak });
             const answers = turnAnswers(support.steer, result, current.steering?.replies);
             if (current.steering?.failure !== undefined && !state.stopped) throw current.steering.failure;
             const runOf = (answer: unknown) => support.steer && "run" in support.steer ? support.steer.run?.(answer) : undefined;
@@ -1402,7 +1420,16 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               trace?.received(state.usage);
               emit({ ...base(threadId, turnId), type: "thread.token-usage.updated", ...recorded, ...(state.usageLast === null ? {} : { contextTokens: undefined }) });
             }
+            // Keep billed usage, but never accept a contradictory reply or reuse its session.
+            try {
+              promptModel();
+              assertAcpReportedModels(requestedModel(), answers.flatMap(acpReportedModels));
+            } catch (error) {
+              state.text = "";
+              throw Object.assign(error as Error, { acpSessionFailure: true, acpSessionBroken: true });
+            }
             if (reported) throw reported;
+            if (pendingSplitReceipt && !failure) commitPromptSplitReceipt(DRIVER_KIND, pendingSplitReceipt, { compacted: state.usageCompacted, last: state.usageLast, peak: state.usagePeak });
             if (failure && reason === "end_turn") { flushAssistantText(); throw new Error(failure); }
             if (reason === "end_turn") settle(threadId, session, true, null);
             else if (reason === "cancelled" || state.stopped) settle(threadId, session, true, "cancelled");
@@ -1497,7 +1524,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         }
         const cwd = mkdtempSync(join(await support.oneShotFolder?.() ?? tmpdir(), "omb-acp-memory-"));
         try {
-          const turnModel = oneShotTurnModel(support, env, options, catalog.models);
+          const nativeDefault = !!options.model && (options.model === support.selectModel?.agentDefault ||
+            support.selectModel?.unsetIds?.includes(options.model) === true ||
+            (support.driverKind === "grokAgent" && options.model === "default"));
+          const turnModel = nativeDefault ? undefined : oneShotTurnModel(support, env, options, catalog.models);
           const turn = { threadId: `memory-text-${newId()}`, text: prompt, approvalMode: "ask", cwd, ...(turnModel ? { model: turnModel } : {}) } as SendTurnInput;
           const model = applyOneShotEnv(support, env, options, catalog.models, { fullAuto: false, cwd, threadId: turn.threadId, mcpServers: [], ...(turnModel ? { model: turnModel } : {}) });
           const launch: { command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] } = support.resolveCommand ? await support.resolveCommand(env, turnConfig, instanceId) : { command: turnConfig.cli };
@@ -1511,6 +1541,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             cwd,
             prompt,
             defaultModel: turnModel ?? catalog.models.default, model, ...(turnModel ? { configuredModel: turnModel } : {}),
+            nativeDefault,
             pickAuthMethod: (methods) => support.skipsAuthenticate?.(instanceId) ? null : support.pickAuthMethod(methods, spawnEnv),
             ...(support.authMeta && !support.skipsAuthenticate?.(instanceId) ? { authMeta: support.authMeta(spawnEnv, instanceId) } : {}),
             authRequired: turnModel && skipSubscriptionAuthForLocalInject(options.model ?? options.fallback?.model) ? false : !support.skipsAuthenticate?.(instanceId) && (support.authFailure === "fail-request" ? "if-requested" : support.authFailure === "fail"),

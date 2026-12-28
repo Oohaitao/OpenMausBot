@@ -4,19 +4,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { ROLE_IDS as BOT_IDS, INVESTMENT_DEPARTMENT, ENGINEERING_DEPARTMENT } from "../server/agency/role-bindings.ts";
 
 const DEFAULT_BOTS_FILE = "/var/lib/openmausbot/.openmausbot/bots.json";
-
-const INVESTMENT_DEPARTMENT = "投资部";
-const ENGINEERING_DEPARTMENT = "工程运维部";
-
-const BOT_IDS = {
-  vp: "1087aacb-f2fb-4fa4-aa98-2c50d286501b",
-  investChief: "4cdd601e-b9af-426f-8f15-46cef6ed1207",
-  intelSpecialist: "5b86b511-a653-526f-adb2-a28193a26f0b",
-  engChief: "c94f93c3-fd48-40cf-b304-e636346f8f06",
-  marketScout: "market-scout",
-};
 
 const LIGHTWEIGHT_SCOUT_MODELS = new Set(["gpt-6-luna", "gemini-4-hydrogen", "grok-4.7"]);
 const FORBIDDEN_MODELS = new Set(["gpt-6-astra", "gpt-6.2-astra", "gemini-4-carbon"]);

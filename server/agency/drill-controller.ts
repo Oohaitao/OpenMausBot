@@ -6,12 +6,13 @@ import { proofHash } from "./independence.ts";
 import {boundReview} from "./review-evidence.ts";
 import { runDrill } from "./drill-session.ts";
 import type { DrillExperience } from "./drill-research.ts";
+import { modelAllowed } from "./model-policy.ts";
 
 export function drillSelection(agent:Pick<AgentChoice,"id"|"model">|undefined,
     saved:InvestmentDefaults|undefined,canInfer:Host["canInfer"]) {
   if(!agent || saved?.agent!==agent.id)return;
   const selection=saved.model??agent.model;
-  if(selection && canInfer?.(agent.id,selection))return selection;
+  if(selection && modelAllowed(selection.model) && canInfer?.(agent.id,selection))return selection;
 }
 
 const duration=180_000;
@@ -29,7 +30,6 @@ export function manualDrills(ledger:Ledger,host:Host,owner:()=>number|undefined)
     if(owner()!==operator || m.owner!==operator || !host.available() || host.settingsError?.() ||
       !selection || !identity || identity.botId!==p.agent || saved?.agent!==p.agent ||
       !host.models().some(o=>o.instanceId===selection.instanceId && o.model===selection.model) ||
-      /^(?:gpt-6(?:\.2)?-astra|gemini-4-carbon)$/i.test(selection.model) ||
       m.work.some(w=>w.state==="running" || w.state==="ready" || w.repair?.status==="pending" ||
         w.repair?.status==="approved" || w.repair?.status==="running"))
       throw new Error("当前负责人、模型、授权或在途工作不允许演练");

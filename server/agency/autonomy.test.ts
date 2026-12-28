@@ -152,10 +152,16 @@ it("keeps native targets exact and separates each market cap from the shared bud
   const parse=(size:object,kind="report")=>parseAction(JSON.stringify({kind,action:"propose",claim:"test",
     next:{kind:"scan",reason:"review"},targets:[{product:"BTC",exit:"stop",...size}]}),"investment");
   for(const kind of ["report","measure"]){
-    for(const quantity of ["0","0.001","-0.003"])
-      expect(parse({quantity},kind)).toMatchObject({targets:[{quantity}]});
-    expect(parse({weight:0.1},kind)).toMatchObject({targets:[{weight:0.1}]});
-    for(const size of [{},{weight:0,quantity:"1"},{quantity:0.1},{quantity:"1e8"},{quantity:"NaN"}])
+    for(const quantity of ["0.001","-0.003"])
+      expect(parse({intent:"reduce",quantity},kind)).toMatchObject({targets:[{quantity}]});
+    expect(parse({intent:"close"},kind)).toMatchObject({targets:[{intent:"close"}]});
+    expect(parse({intent:"open",weight:"0.1"},kind)).toMatchObject({targets:[{weight:"0.1"}]});
+    expect(parse({intent:"protect",stop:5},kind)).toMatchObject({targets:[{intent:"protect"}]});
+    expect(parse({intent:"reverse",quantity:"-1",stages:["close","open"]},kind)).toMatchObject({targets:[{intent:"reverse"}]});
+    for(const size of [{},{weight:0,quantity:"1"},{quantity:"1"},{intent:"close",quantity:"1"},
+      {intent:"protect",quantity:"1"},{intent:"reverse",quantity:"1"},{intent:"reverse",quantity:"1",stages:["open","close"]},
+      {intent:"increase",weight:0.1},{intent:"close",weight:"0"},{intent:"reduce",weight:"0",quantity:"1"},
+      {intent:"open",quantity:"0"},{intent:"open",quantity:0.1},{intent:"open",quantity:"1e8"},{intent:"open",quantity:"NaN"}])
       expect(()=>parse(size,kind)).toThrow();
   }
 });
@@ -338,6 +344,39 @@ it("preserves the requested monitor interval and settles a frozen scan window wi
   expect(view.outcome).toEqual(frozen);
 });
 
+it("keeps risk-review follow-ups read-only and leaves pre-existing monitors intact",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  w.riskReview={product:"BTC"} as NonNullable<Work["riskReview"]>;
+  const plan=parseAction(JSON.stringify({kind:"report",action:"hold",claim:"Review the close",
+    next:{kind:"bar",reason:"Monitor residual risk"}}));
+  if(plan.kind!=="report")throw Error("expected report");
+  prepareMonitors(m,w,plan,obs)("review",1);
+  expect(m.work[1]).toMatchObject({observationOnly:true,state:"waiting"});
+  expect(()=>prepareMonitors(m,w,{...plan,monitors:[{id:m.work[1].id,cancel:true}]},obs)).toThrow();
+  w.question="current";
+  m.work[1].question="other";
+  m.questions.push({id:"other",state:"waiting",text:"Existing question",at:1,event:"scheduled"});
+  const refs=new Set(["other","current"]);
+  const change={question_id:"other",state:"abandoned" as const,reason:"No longer necessary",refs:[]};
+  expect(()=>preparePlan(m,w,{...plan,changes:[change]},refs,obs)).toThrow(/Position review/);
+  expect(()=>preparePlan(m,w,{kind:"plan",questions:[],reason:"Pause",changes:[],topics:[
+    {id:"existing",asset:"CRYPTO/BTC",question:"Existing topic",status:"paused",reviewAt:undefined,reason:"Pause",refs:[]}]},refs,obs))
+    .toThrow(/Position review/);
+  expect(m.work[1].state).toBe("waiting");
+});
+
+it("reports implicit question closure as a write even if no explicit monitors change",()=>{
+  const m=active(), w=m.work[0];
+  w.question="q";
+  m.questions.push({id:"q",event:w.event,at:1,text:"test"});
+  const plan={kind:"report",changes:[],topics:[],disposition:"answered"} as never;
+  const apply=preparePlan(m,w,plan,new Set(),observed());
+  expect(apply.changesWork()).toBe(false);
+  m.work.push({...w,id:"sibling",state:"waiting"});
+  expect(apply.changesWork()).toBe(true);
+  expect(m.work[1].state).toBe("waiting");
+});
+
 it("links a new topic, its conditions and an independent research-only review on the first turn",()=>{
   const m=active(),w=m.work[0],obs=observed(),reviewAt=Date.now()+60000;
   const plan={kind:"report",changes:[],topics:[{key:"basis",asset:"CRYPTO/BTC",question:"价差会收敛吗",
@@ -469,8 +508,7 @@ it("keeps research reminders across indicators, thresholds and urgency, merging 
   const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"观察",next:{kind:"scan",reason:"changes"},
     monitors:conditions.map(condition=>({condition}))}));
   if(plan.kind!=="report")throw Error("missing report");
-  prepareMonitors(m,w,plan,obs)("v",2701000);
-  expect(m.work.filter(a=>a.wake)).toHaveLength(4);
+  expect(()=>prepareMonitors(m,w,plan,obs)("v",2701000)).toThrow("cap");
   expect(()=>prepareMonitors(m,w,{...plan,next:{...plan.next,kind:"scan",reason:"Recheck at the next bar close"}},obs)).toThrow("promised");
 });
 
@@ -665,6 +703,9 @@ it("shares one decision for repeated native failures without opening an investme
   const [change]=service.hostChanges();
   expect(change.incident?.count).toBe(2);expect(change.refs).toHaveLength(2);
   expect(notice).toHaveBeenCalledOnce();expect(native).not.toHaveBeenCalled();
+  expect(()=>service.hostDecision(change.id,"approve","web-old","changed")).toThrow(/范围/);
+  expect(change.status).toBe("pending");
+  expect(native).not.toHaveBeenCalled();
   service.hostDecision(change.id,"defer","web");
   expect(service.hostIncident({...event,at:3})).toBe(true);
   expect(service.hostChanges()).toHaveLength(1);expect(notice).toHaveBeenCalledOnce();

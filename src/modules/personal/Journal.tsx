@@ -32,7 +32,7 @@ function PreviewEvidence({m,v}:{m:Mandate;v:Report}){
   </>;
 }
 
-type Decision={once?:boolean;exchange?:string;market?:string;period?:number;id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario"|"revisit";risk?:string;riskText?:string;warnings?:number;version:number;orders?:number;issues?:number;outcome?:string;next?:string};
+type Decision={once?:boolean;exchange?:string;market?:string;period?:number;id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario"|"revisit";risk?:string;riskText?:string;warnings?:number;version:number;orders?:number;executionText?:string;issues?:number;outcome?:string;next?:string};
 type Results={items:Decision[];total:number;hasMore:boolean};
 const actions={...verdicts,scenario:"现金情景",revisit:"按原行情重新核实"};
 
@@ -107,7 +107,7 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
             <span>{r.symbol||"全市场"}<small>{[r.market?.split(",").map(kind).join("、"),r.exchange,periodText(r.period)].filter(Boolean).join(" · ")}</small></span>
             <strong>{actions[r.status]}{r.once && <small>单次</small>}</strong>
             <span className="tx-clip">{r.claim}</span>
-            <span>{r.riskText??state(r.risk)}<small>{r.orders??0} 笔 · {r.warnings??0} 项提示 · {r.issues??0} 项待核实</small></span><ArrowUpRight/>
+            <span>{r.riskText??state(r.risk)}<small>{r.executionText??"执行待核实"} · {r.warnings??0} 项提示 · {r.issues??0} 项待核实</small></span><ArrowUpRight/>
           </button>)}
         </div>
         {selected && <Preview row={selected} from={from(selected.id)} close={()=>inspect()}/>}

@@ -2,7 +2,7 @@
 import json
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
@@ -21,8 +21,29 @@ def business_day():
     return datetime.now(SG).date().isoformat()
 
 
+def journal_path():
+    return Path(os.environ.get("INVESTMENT_STATE_DIR", Path.home() / ".local/state/openmausbot")) / "investment.sqlite"
+
+
+def historical_result(owner, pool, work):
+    """An older caller may look up its original key without creating a database or a reservation."""
+    path = journal_path()
+    if not path.exists():
+        return None
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+        db.row_factory = sqlite3.Row
+        return Journal(db, owner, pool).previous(work)
+
+
+def receipt(result, plans):
+    """Carry the reserved protocol through completion, restart and subsequent reconciliation."""
+    if plans and plans[0].get("intent_protocol"):
+        return dict(result, intent_protocol=plans[0]["intent_protocol"])
+    return result
+
+
 def database():
-    root = Path(os.environ.get("INVESTMENT_STATE_DIR", Path.home() / ".local/state/openmausbot"))
+    root = journal_path().parent
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(root / "investment.sqlite", timeout=10)
     db.row_factory = sqlite3.Row
@@ -33,6 +54,10 @@ def database():
       );
       CREATE TABLE IF NOT EXISTS intents (
         owner INTEGER, pool TEXT, work TEXT, mandate TEXT, created INTEGER, result TEXT,
+        PRIMARY KEY(owner,pool,work)
+      );
+      CREATE TABLE IF NOT EXISTS intent_bindings (
+        owner INTEGER, pool TEXT, work TEXT, binding TEXT NOT NULL,
         PRIMARY KEY(owner,pool,work)
       );
       CREATE TABLE IF NOT EXISTS orders (
@@ -93,10 +118,22 @@ class Journal:
                               (*self.key, work)).fetchone()
         return json.loads(row["result"]) if row else None
 
-    def reserve(self, work, mandate, plans):
+    def original_binding(self, work):
+        row = self.db.execute("SELECT binding FROM intent_bindings WHERE owner=? AND pool=? AND work=?",
+                              (*self.key, work)).fetchone()
+        return row["binding"] if row else None
+
+    def fees_pending(self):
+        return self.db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
+                                AND json_extract(detail,'$.feePending')=1 LIMIT 1""", self.key).fetchone() is not None
+
+    def reserve(self, work, mandate, plans, *, binding=None):
         day = business_day()
         self.db.execute("INSERT INTO intents VALUES (?,?,?,?,?,?)", (*self.key, work, mandate, now_ms(),
-                         json.dumps(dict(status="PENDING", orders=[]))))
+                         json.dumps(receipt(dict(status="PENDING", orders=[]), plans))))
+        if binding is not None:
+            # Keep the original account identity outside all public receipts and notices.
+            self.db.execute("INSERT INTO intent_bindings VALUES (?,?,?,?)", (*self.key, work, binding))
         for plan in plans:
             self.db.execute("INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?)", (*self.key, work, plan["client"],
                             day, plan["amount"], "RESERVED", json.dumps(plan), now_ms()))
@@ -119,13 +156,15 @@ class Journal:
         for p in self.entries(work):
             if p["state"] == "RESERVED":
                 self.mark(p, "SKIPPED")
-        result = dict(status=status, reason=reason, orders=self.entries(work), pool=self.pool)
+        orders = self.entries(work)
+        result = receipt(dict(status=status, reason=reason, orders=orders, pool=self.pool), orders)
         self.db.execute("UPDATE intents SET result=? WHERE owner=? AND pool=? AND work=?",
                         (json.dumps(result), *self.key, work))
         self.notify(work, row["mandate"], result)
         return result
 
     def notify(self, work, mandate, result):
+        result = receipt(result, result.get("orders", []))
         self.db.execute("INSERT INTO notices(owner,pool,work,mandate,at,body) VALUES (?,?,?,?,?,?)",
                         (*self.key, work, mandate, now_ms(), json.dumps(result)))
 

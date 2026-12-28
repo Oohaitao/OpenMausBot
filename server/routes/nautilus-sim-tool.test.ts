@@ -1,3 +1,4 @@
+import { ROLE_IDS } from "../agency/role-bindings.ts";
 import { describe, expect, it, vi } from "vitest";
 import { createNautilusSimToolRoute, requestNautilusSim, resolveLoopbackSimUrl, simRequestSchema, simTradeIssue } from "./nautilus-sim-tool.ts";
 
@@ -46,6 +47,11 @@ describe("nautilus_sim internal route", () => {
       { allowed: true, canWrite: false, callerId: "market-scout" },
       { action: "order", client_order_id: "ord-1", side: "BUY", order_type: "MARKET", quantity: "0.001", stop_price: "48000" },
     );
+    const fetchImpl = vi.fn();
+    const spoof = await callRoute({ canWrite: true, callerId: "market-scout", fetchImpl },
+      { action: "cancel", client_order_id: "ord-1" });
+    expect(spoof.status).toBe(403);
+    expect(fetchImpl).not.toHaveBeenCalled();
     expect(deniedWrite.status).toBe(403);
     expect(deniedWrite.payload).toMatchObject({ error: "sim_write_denied" });
   });
@@ -69,13 +75,13 @@ describe("nautilus_sim internal route", () => {
       if (init?.method === "GET") return Response.json(state);
       expect(String(url)).toBe(LOCAL_SIM + "/sim/sandbox/order");
       expect(init?.method).toBe("POST");
-      expect(init?.headers).toMatchObject({ "X-Sim-Caller-Role": "investment_chief", "X-Sim-Caller-Id": "chief" });
+      expect(init?.headers).toMatchObject({ "X-Sim-Caller-Role": "investment_chief", "X-Sim-Caller-Id": ROLE_IDS.investChief });
       const input = JSON.parse(String(init?.body));
       expect(input).toMatchObject({ limit_price: "49000", leverage: 7.5 });
       expect(input).not.toHaveProperty("price");
-      return Response.json({ order: { ...input, caller_id: "chief", status: "OPEN" } });
+      return Response.json({ order: { ...input, caller_id: ROLE_IDS.investChief, status: "OPEN" } });
     }) as unknown as typeof fetch;
-    const ok = await callRoute({ canWrite: true, callerId: "chief", fetchImpl: fetchMock },
+    const ok = await callRoute({ canWrite: true, callerId: ROLE_IDS.investChief, fetchImpl: fetchMock },
       { ...order, order_type: "LIMIT", price: "49000", leverage: 7.5 });
     expect(ok.status).toBe(200);
     expect(ok.payload).toMatchObject({ protection: "verified", order: { client_order_id: "ord-1" } });
@@ -102,10 +108,10 @@ describe("nautilus_sim internal route", () => {
   it("never resends an unconfirmed order, even if a different intent shares its id", async () => {
     const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
       expect(init?.method).toBe("GET");
-      if (String(url).includes("/fills")) return Response.json({ orders: [{ ...order, caller_id: "chief", quantity: "1" }] });
+      if (String(url).includes("/fills")) return Response.json({ orders: [{ ...order, caller_id: ROLE_IDS.investChief, quantity: "1" }] });
       return Response.json(state);
     }) as unknown as typeof fetch;
-    const result = await requestNautilusSim({ canWrite: () => true, allowed: () => true, callerId: () => "chief",
+    const result = await requestNautilusSim({ canWrite: () => true, allowed: () => true, callerId: () => ROLE_IDS.investChief,
       active: () => {}, signal: new AbortController().signal, fetchImpl: fetchMock }, order, true);
     expect(result.uncertain).toBe(true);
     expect(result.status).toBe(409);

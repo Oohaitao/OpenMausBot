@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { ModelCatalog, SmallModelFallback, TextGenerationOptions, TextGenerationUsage } from "../contracts.ts";
 import type { killCliTree, spawnCli } from "../procs.ts";
 import { refusesModel } from "../quick-model-fallback.ts";
+import { allowedCatalog, assertModelAllowed, modelAllowed } from "../agency/model-policy.ts";
 import { decodeCodexSelection, OFFICIAL_CODEX_PROVIDER } from "./codex-catalog.ts";
 import { codexConfigProviderArgs } from "./codex-config-provider.ts";
 import { codexToolSurfaceArgs } from "./codex-tool-surface.ts";
@@ -29,7 +30,7 @@ const providerOf = (id: string) => decodeCodexSelection(id).modelProvider ?? OFF
 /** A small model `provider` lists (OpenAI's in the documented order), or else for OpenAI the account's default. */
 export function codexBackgroundModel(catalog: ModelCatalog, refused: ReadonlySet<string> = new Set(), provider: string = OFFICIAL_CODEX_PROVIDER): string | null {
   const official = provider === OFFICIAL_CODEX_PROVIDER;
-  const listed = catalog.options.filter((option) => !(official && option.custom) && !refused.has(option.id) &&
+  const listed = catalog.options.filter((option) => modelAllowed(option.id) && !(official && option.custom) && !refused.has(option.id) &&
     decodeCodexSelection(option.id).modelProvider === provider);
   if (official) for (const id of CODEX_BACKGROUND_MODELS) if (listed.some((option) => option.id === id)) return id;
   const small = listed.find((option) => SMALL_MODEL.test(decodeCodexSelection(option.id).model ?? option.id))?.id;
@@ -37,6 +38,7 @@ export function codexBackgroundModel(catalog: ModelCatalog, refused: ReadonlySet
 }
 
 function accountDefault(catalog: ModelCatalog): string | null {
+  catalog = allowedCatalog(catalog);
   return catalog.default || catalog.options.find((option) => !option.custom)?.id || catalog.options[0]?.id || null;
 }
 
@@ -50,6 +52,7 @@ export interface CodexBackgroundRoute {
  * where they are). A sign-in that cannot use small models, or one OpenAI already turned away here, writes on the bot's
  * own model, or the account's default without one. */
 export function codexBackgroundRoute(catalog: ModelCatalog, smallModelsUsable: boolean, fallback?: SmallModelFallback, openaiUnreachable = false): CodexBackgroundRoute | null {
+  if (fallback?.model && !modelAllowed(fallback.model)) return null;
   const own = fallback?.model || accountDefault(catalog);
   const provider = own ? providerOf(own) : OFFICIAL_CODEX_PROVIDER;
   const small = smallModelsUsable && !(openaiUnreachable && provider === OFFICIAL_CODEX_PROVIDER);
@@ -68,6 +71,7 @@ export async function runCodexBackgroundRoute(
   /** Told once OpenAI is blocked or unreachable from here; the next routes then skip its small models. */
   onOpenaiUnreachable?: () => void,
 ): Promise<string> {
+  assertModelAllowed(route.model);
   try {
     return await run(route.model);
   } catch (error) {
@@ -76,6 +80,7 @@ export async function runCodexBackgroundRoute(
     if (refusesModel(message, route.model)) options.fallback?.onRefused(route.model);
     else if (onOpenaiUnreachable && providerOf(route.model) === OFFICIAL_CODEX_PROVIDER && OPENAI_UNREACHABLE.test(message)) onOpenaiUnreachable();
     else throw error;
+    assertModelAllowed(route.retry);
     return run(route.retry);
   }
 }

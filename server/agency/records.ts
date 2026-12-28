@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { riskLabel, type Mandate } from "../../shared/agency.ts";
+import { executionSummary, riskLabel, type Mandate } from "../../shared/agency.ts";
 import { current,topicFocus } from "./ledger.ts";
 import type {Observation,Work} from "../../shared/agency.ts";
 
@@ -160,7 +160,7 @@ const query=z.object({
 type Entry={
   id:string;at:number;mandate:string;work?:string;view?:string;title:string;status:string;symbol:string;
   detail:object; exchange?:string; period?:number; market?:string; reviewer?:string; risk?:string; riskText?:string; warnings?:number; claim?:string; pool?:string;
-  version?:number;once?:boolean;orders?:number; issues?:number; outcome?:string; next?:string;
+  version?:number;once?:boolean;orders?:number; executionText?:string; issues?:number; outcome?:string; next?:string;
 };
 function scopeInfo(context?:Mandate["work"][number]["context"]){
   const ids=context?.products??[];
@@ -209,10 +209,12 @@ export function searchInvestments(list:Mandate[],input:unknown) {
         const profile=m.revisions.find(c=>c.version===v.revision)?.profile;
         const original=work?.context ?? profile?.market;
         if(filter.kind==="outcomes" && !v.outcome)continue;
+        const execution=executionSummary(v);
         entries.push({id:v.id,at:filter.kind==="outcomes"?v.outcome!.assessedAt:v.at,mandate,view:v.id,
           title:profile?.goal??"投资判断",claim:v.claim,symbol:codes(original?.products??[]),...scopeInfo(original),pool:original?.pool,
           status:filter.kind==="outcomes"?v.outcome!.status:v.scenario?"scenario":work?.revisit?"revisit":v.action,
-          version:index+1,once:work?.once,risk:v.risk?.status,riskText:v.risk && riskLabel(v.risk),orders:v.risk?.orders_sent,
+          version:index+1,once:work?.once,risk:v.risk?.status,riskText:v.risk && riskLabel(v.risk),
+          orders:execution.orders,executionText:execution.label,
           issues:v.risk && v.risk.blockers.length-(v.risk.warnings?.length??0),warnings:v.risk?.warnings?.length,
           outcome:v.outcome?.status,next:v.next.reason,detail:filter.kind==="outcomes"?v.outcome!:v});
       }

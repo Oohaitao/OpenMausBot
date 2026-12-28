@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { modelAllowed } from "./agency/model-policy.ts";
 import { CLI_PLATFORMS, CLI_DIFFICULTIES, CLI_ENGINES, CLI_TASK_TYPES, cliEngineForDriver, type CliDifficulty, type CliEngine, type CliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { offeredEffortLevels } from "../shared/wire.ts";
 import { listWorkflowSkills, findWorkflowSkill } from "./skill-burger/store.ts";
@@ -58,6 +59,7 @@ type RouterDeps = {
 
 function cliUnavailable(engine: CliEngine, selection: ModelSelection | null, deps: RouterDeps): string | undefined {
   if (!selection) return "cli_tier_not_configured";
+  if (!modelAllowed(selection.model)) return "forbidden_model";
   const instance = deps.instance(selection.instanceId);
   if (!instance?.enabled || cliEngineForDriver(instance.driverKind) !== engine) return "cli_instance_unavailable";
   if (instance.modelsUnconfirmed || instance.modelsUnreadable) return "cli_catalog_unconfirmed";
@@ -84,6 +86,7 @@ export function resolveExecutionPlan(agentSelection: ModelSelection, intent: Exe
     return { ...base, level: "L0", reason: "verified_capability_reuse", capability: { name: reusable.name, version: reusable.version } };
   }
   if (!code) {
+    if (!modelAllowed(agentSelection.model)) return { ...base, level: "L1", reason: "agent_judgment", blocked: "forbidden_model" };
     return { ...base, level: "L1", reason: reusable ? "select_capability_parameters" : "agent_judgment", selection: structuredClone(agentSelection),
       ...(reusable ? { capability: { name: reusable.name, version: reusable.version } } : {}) };
   }

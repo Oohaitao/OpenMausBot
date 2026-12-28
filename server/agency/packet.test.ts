@@ -203,6 +203,8 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
     expect(m.receipts.at(-1)).toMatchObject({ref:"read",status:"returned"});
     expect(connected.simulationAccess(m,w)).toBe("trade");
     expect(connected.simulationAccess(m,{...w,once:true})).toBe("read");
+    for(const trigger of ["review","research","paper"])
+      expect(connected.simulationAccess(m,{...w,trigger})).toBe("read");
     expect(connected.simulationAccess(m,{...w,revisit:true})).toBeUndefined();
     expect(connected.simulationAccess({...m,status:"paused"},w)).toBeUndefined();
     const ongoing={...w,trigger:"ask" as const,once:false};

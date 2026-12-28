@@ -713,13 +713,13 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       type: "result", result: "  captured memory  ", is_error: false,
       usage: { input_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 3, output_tokens: 5 },
       total_cost_usd: 0.004,
-      modelUsage: { "claude-haiku-4-5-20251001": { costUSD: 0.004 } },
+      modelUsage: { "claude-haiku-5-5-20261221": { costUSD: 0.004 } },
     }) });
     const dump = join(fx.scratch, "text-usage.json");
     process.env.FAKE_CLAUDE_DUMP = dump;
     const onUsage = vi.fn();
     await expect(fx.instance.generateText!("capture memory", { onUsage })).resolves.toBe("captured memory");
-    expect(onUsage.mock.calls).toEqual([[{ model: "claude-haiku-4-5-20251001", input: 33, output: 5, cachedInput: 20, costUsd: 0.004 }]]);
+    expect(onUsage.mock.calls).toEqual([[{ model: "claude-haiku-5-5-20261221", input: 33, output: 5, cachedInput: 20, costUsd: 0.004 }]]);
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.argv[seen.argv.indexOf("--model") + 1]).toBe("claude-haiku-5-5");
     expect(fx.recorder.events).toEqual([]);
@@ -746,6 +746,23 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const onUsage = vi.fn();
     await expect(fx.instance.generateText!("summarize", { onUsage })).rejects.toThrow("synthetic billed failure");
     expect(onUsage.mock.calls).toEqual([[{ model: "claude-haiku-5-5", input: undefined, output: undefined, cachedInput: undefined, costUsd: 0.01 }]]);
+  });
+
+  it.each(["gpt-6-astra", "claude-haiku-4-5-20251001"])("quarantines a mismatched background result from %s even without a usage listener", async actual => {
+    await fx.create(undefined, { FAKE_CLAUDE_TEXT_RESULT: JSON.stringify({
+      type: "result", result: "unsafe", total_cost_usd: 0.004,
+      modelUsage: { "claude-haiku-5-5": {}, [actual]: {} },
+    }) });
+    const onUsage = vi.fn();
+    await expect(fx.instance.generateText!("memory", { onUsage })).rejects.toThrow(/路由异常/);
+    expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({ model: actual, costUsd: 0.004 }));
+    await expect(fx.instance.reviewPermission!("review")).rejects.toThrow(/路由异常/);
+  });
+
+  it("blocks denied named and managed defaults before starting a background request", async () => {
+    await fx.create(undefined, {}, { managedModels: ["gemini-4-carbon"] });
+    await expect(fx.instance.generateText!("memory", { model: "openai/gpt-latest" })).rejects.toThrow(/禁用/);
+    await expect(fx.instance.reviewPermission!("review")).rejects.toThrow(/禁用/);
   });
 
   it("writes a one-shot with the model a caller names, while permission review keeps its own", async () => {

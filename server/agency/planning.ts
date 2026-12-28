@@ -3,6 +3,8 @@ import { assetKey, listedProduct } from "../../shared/investment-scope.ts";
 import { enqueue, id, receipt } from "./ledger.ts";
 import { AnswerIssue, checkRefs } from "./correction.ts";
 import { validWake, type Action, type Judgment } from "./reasoning.ts";
+import { evaluateMonitorPolicy, type MonitorCandidate } from "./monitor-policy.ts";
+import { questionDisposition } from "./outcome.ts";
 
 type Plan=Extract<Action,{kind:"plan"|"report"}>;
 export const activeWork=(w:Work)=>!["cancelled","done","unknown"].includes(w.state);
@@ -92,13 +94,24 @@ export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unk
 // Validate the whole change set first. An unrelated pending question is never
 // implicitly answered just because the model saw it in the same context.
 export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation,available:readonly string[]=[],memory:readonly string[]=[]) {
+  if(w.riskReview && (plan.topics.length || plan.changes.some(c=>c.question_id!==w.question || c.state==="merged") ||
+    (plan.kind==="plan"?plan.questions.length:plan.followup || plan.retireSkills?.length)))
+    throw new AnswerIssue("plan","Position reviews may resolve only their own question. Use next for a read-only check.",[],"denied","changes");
   const changes=new Map<string,Question>(), additions:Question[]=[], topics:ResearchTopic[]=[];
   const bindings=new Map<string,string>();
   const revisions=new Map<string,"progress"|"changed"|undefined>();
   const historical=w.scenario || w.revisit || w.once;
+  const ensureQuestionCanClose=(q:Question,index:string)=>{
+    if(!q.event.startsWith("outcome:"))return;
+    const assessment=plan.kind==="report" && plan.assessments?.find(a=>(a.ref===q.id || a.ref===q.view) && a.result!=="inconclusive");
+    const status=questionDisposition(m,q);
+    if(!status.canClose && !assessment)
+      throw new AnswerIssue("plan",status.reason+" Keep the question open until the original evidence and assessment are complete.",[],"plan",index);
+  };
   for(const [index,row] of plan.changes.entries()) {
     const q=m.questions.find(item=>item.id===row.question_id && !item.disposition);
     if(!q || !known.has(q.id) || (historical && q.id!==w.question))throw new AnswerIssue("plan","Use pending.id in changes. Set topic status only in topics.",[],"plan","changes.question_id");
+    if(["answered","abandoned","merged"].includes(row.state))ensureQuestionCanClose(q,"changes["+index+"].state");
     checkRefs(row.refs,known,"changes["+index+"].refs",available,memory);
     if(row.state==="merged" && (historical || !row.into || !known.has(row.into) || row.into===q.id || !m.questions.some(item=>item.id===row.into && !item.disposition)
         || plan.changes.some(item=>item.question_id===row.into && item.state==="merged")))throw new AnswerIssue("plan","Specify an open target question for the merge.",[],"plan","changes.into");
@@ -108,6 +121,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   }
   if(plan.kind==="report" && (plan.disposition || w.once) && w.question && !changes.has(w.question)) {
     const q=m.questions.find(item=>item.id===w.question && !item.disposition);
+    if(q && plan.disposition)ensureQuestionCanClose(q,"disposition");
     const reason=plan.disposition??"本次观察已交付，未新增监控";
     if(q)changes.set(q.id,{...q,state:"answered",disposition:reason,reason});
   }
@@ -151,7 +165,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
     for(const [key,q] of changes) {
       if(q.disposition) {
         q.answer=q.state==="answered"?view:undefined;
-        for(const row of m.work)if(row!==w && row.question===key)stopBranch(m,row,q.reason!);
+        if(!w.riskReview)for(const row of m.work)if(row!==w && row.question===key)stopBranch(m,row,q.reason!);
       }
       Object.assign(m.questions.find(x=>x.id===key)!,q);
     }
@@ -204,7 +218,11 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       receipt(m,w,{kind:"event",action:plan.kind==="plan"?plan.reason:"按问题更新进度与关注范围",
         status:"recorded",ref:view});
   };
-  return Object.assign(apply,{bindings,additions});
+  // Resolve implicit closures again at commit. New sibling work may have
+  // arrived while the risk check was pending.
+  const changesWork=()=>topics.length>0 || m.work.some(row=>row!==w && row.question &&
+    changes.get(row.question)?.disposition && activeWork(row) && row.stage!=="repair");
+  return Object.assign(apply,{bindings,additions,changesWork});
 }
 
 // 同一课题的触发条件按数值与窗口比较，说明文案留在各自判断。不同问题或未补齐的历史窗口不能合并。
@@ -222,7 +240,11 @@ function sameWatch(prior:Work,topic:string|undefined,question:string|undefined,c
 }
 
 export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,supplements:Observation[]=[],bindings=new Map<string,string>()) {
+  if(w.riskReview && plan.monitors.length)
+    throw new AnswerIssue("plan","Position reviews cannot edit monitors. Use next for a read-only check.",[],"denied","monitors");
+  const observationOnly=w.riskReview?true:w.observationOnly;
   const watches:{id?:string;topic?:string;condition?:Condition;scope?:MarketContext}[]=[];
+  const policyCandidates:MonitorCandidate[]=[];
   function scopeFor(c:Condition) {
     const matches=(s:Observation)=>(!c.product || s.scope.products.includes(c.product)) &&
       (c.interval??obs?.scope.interval)===s.scope.interval;
@@ -248,7 +270,12 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
     const topic=row.topic?(bindings.get(row.topic)??row.topic):prior?.topic??w.topic;
     if(condition && topic && !m.topics?.some(t=>t.id===topic) && ![...bindings.values()].includes(topic))
       throw new AnswerIssue("plan","Link an existing topic id or a new topic key.",[],"plan","monitors.topic");
-    watches.push({id:prior?.id,topic,condition,scope:condition && scopeFor(condition)});
+    const scope=condition && scopeFor(condition);
+    watches.push({id:prior?.id,topic,condition,scope});
+    if(condition)policyCandidates.push({id:prior?.id,topic,condition,scope,observationOnly,revision:w.revision});
+    else if(row.cancel && prior?.wake)
+      policyCandidates.push({id:prior.id,topic:prior.topic,condition:prior.wake,scope:prior.wakeScope,
+        observationOnly:!!prior.observationOnly,revision:prior.revision,cancel:true});
   }
   // 现有巡查只在新事实到达时唤醒。这里不额外排队，也不产生等本人补件的工作。
   if(plan.next.kind==="scan"){
@@ -260,8 +287,17 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
         [],"monitor_shape","next.kind");
     if(!obs || !reason.trim() || plan.next.interval || at || deadline || price || rule || and?.length || direction || product)
       throw new AnswerIssue("plan","沿用投资巡查时仅填写 kind=scan 和 reason。指定时点或条件请另设监控");
-  }else if(plan.next.kind!=="none")watches.push({topic:w.topic,condition:plan.next,scope:scopeFor(plan.next)});
+  }else if(plan.next.kind!=="none") {
+    const scope=scopeFor(plan.next);
+    watches.push({topic:w.topic,condition:plan.next,scope});
+    policyCandidates.push({topic:w.topic,condition:plan.next,scope,observationOnly,revision:w.revision});
+  }
   return (view:string,at:number)=>{
+    const policy=evaluateMonitorPolicy({mandate:m,work:w,candidates:policyCandidates,nowMs:at});
+    if(!policy.allowed){
+      const cooldown=policy.reasons.find(reason=>reason.includes("cooldown"));
+      throw new AnswerIssue("plan",policy.reasons.join("; "),[],cooldown?"monitor_cooldown":"monitor_policy","monitors");
+    }
     for(const [index,item] of watches.entries()) {
       if(item.id)stopBranch(m,m.work.find(a=>a.id===item.id)!,"负责人调整了关注条件");
       const c=item.condition;
@@ -277,7 +313,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
       const subject=item.topic?m.topics?.find(t=>t.id===item.topic):undefined;
       const question=subject?.questionId;
       const topicVersion=subject?.version;
-      const existing=m.work.find(a=>a.revision===w.revision && !!a.observationOnly===!!w.observationOnly &&
+      const existing=m.work.find(a=>a.revision===w.revision && !!a.observationOnly===!!observationOnly &&
         a.topicVersion===topicVersion && sameWatch(a,item.topic,question,c,item.scope,at));
       if(existing){
         if(c===plan.next && existing.original!==view)(existing.linkedViews??=[]).push(view);
@@ -285,7 +321,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
         continue;
       }
       const watch=enqueue(m,"follow:"+view+":"+index,(c.kind==="input"?"等待补充 · ":"")+c.reason,
-        {state:"waiting",wake:c,original:view,wakeScope:item.scope,wakeAfter:at,topic:item.topic,observationOnly:w.observationOnly,
+        {state:"waiting",wake:c,original:view,wakeScope:item.scope,wakeAfter:at,topic:item.topic,observationOnly,
           question,topicVersion,tradeListRevision:w.tradeListRevision});
       const window=item.scope && ["bar","price","condition"].includes(c.kind)?
         (c.product??item.scope.products.join("、"))+" · "+item.scope.interval+" 秒收盘 · ":"";

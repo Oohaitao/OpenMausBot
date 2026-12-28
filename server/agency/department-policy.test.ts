@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { departmentWall, type ReachBot } from "../../shared/department-reach.ts";
+import { authorizedLead, boundRole, repairTeam, type RoleBot } from "./role-bindings.ts";
 import {
   ENGINEERING_DEPARTMENT,
   INVESTMENT_DEPARTMENT,
@@ -120,13 +121,49 @@ describe("department-policy", () => {
 
   it("restricts investment portfolio mutations strictly to the Investment Chief", () => {
     expect(canMutateInvestmentPortfolio(investChief)).toBe(true);
-    expect(canMutateInvestmentPortfolio({ id: "en-chief", section: "Investment", chiefOfStaff: true })).toBe(true);
-    expect(canMutateInvestmentPortfolio({ id: "en-dept", section: "Investment Department", chiefOfStaff: true })).toBe(true);
+    for (const section of ["Investment", "Investment Department", " 投资部 "]) {
+      expect(canMutateInvestmentPortfolio({ ...investChief, section })).toBe(true);
+      expect(canMutateInvestmentPortfolio({ ...investChief, section, id: "en-chief" })).toBe(false);
+    }
+    for (const patch of [{ hidden: true }, { movedTo: {} }, { home: {} }, { reportsTo: "member" },
+      { chiefOfStaff: false }, { section: ENGINEERING_DEPARTMENT }, { id: "4cdd601e" }, { id: vp.id }]) {
+      expect(canMutateInvestmentPortfolio({ ...investChief, ...patch })).toBe(false);
+    }
 
     expect(canMutateInvestmentPortfolio(vp)).toBe(false);
     expect(canMutateInvestmentPortfolio(engChief)).toBe(false);
     expect(canMutateInvestmentPortfolio(intelSpecialist)).toBe(false);
     expect(canMutateInvestmentPortfolio(marketScout)).toBe(false);
     expect(canMutateInvestmentPortfolio({ id: "no-sec", chiefOfStaff: true })).toBe(false);
+  });
+
+  it("binds three chiefs independently, ignoring display names and rejecting stale or ambiguous records", () => {
+    const renamed = org.map((b, i) => ({ ...b, name: "role " + i })).reverse();
+    expect(repairTeam(renamed)).toEqual({ chief: vp.id, engineer: engChief.id });
+    expect(boundRole(renamed, "investChief")?.id).toBe(investChief.id);
+    expect(boundRole(renamed, "intelSpecialist")?.id).toBe(intelSpecialist.id);
+    expect(boundRole(renamed, "marketScout")?.id).toBe(marketScout.id);
+    expect(boundRole([...org, investChief], "investChief")).toBeUndefined();
+    const duplicate = { ...investChief, id: "unbound", name: " 投资负责人 " };
+    expect(boundRole([...org, duplicate], "investChief")).toBeUndefined();
+    expect(boundRole([...org, { ...duplicate, hidden: true }], "investChief")).toBe(investChief);
+    expect(repairTeam(org.map(b => ({ ...b, name: "same" })))).toEqual({ chief: undefined, engineer: undefined });
+    for (const patch of [{ managedSections: [INVESTMENT_DEPARTMENT] }, { hidden: true }, { home: {} },
+      { movedTo: {} }, { createdBy: "member" }, { id: "1087aacb" }, { chiefOfStaff: false }]) {
+      const roster: RoleBot[] = org.map(b => b === vp ? { ...b, ...patch } : b);
+      expect(repairTeam(roster).chief).toBeUndefined();
+    }
+    expect(repairTeam(org.map(b => b === engChief ? { ...b, section: INVESTMENT_DEPARTMENT } : b)).engineer).toBeUndefined();
+    expect(repairTeam([engChief, { ...vp, id: "lookalike" }]).chief).toBeUndefined();
+  });
+  it("rechecks the saved assignment and configuration health on each write", () => {
+    let agent = investChief.id, problem: string | undefined;
+    const host = { investmentLead: () => investChief.id, defaults: () => ({ agent }), settingsError: () => problem };
+    expect(authorizedLead(host, agent)).toBe(true);
+    agent = engChief.id;
+    expect(authorizedLead(host, investChief.id)).toBe(false);
+    agent = investChief.id;
+    problem = "unreadable";
+    expect(authorizedLead(host, agent)).toBe(false);
   });
 });

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { faultKey, hostScope, incidentKey, noteIncident, repairOutcome, threadIssue, threadOutcome,
   type HostIncident, type HostIssues } from "../host/repair-coordination.ts";
 import { canRun, sources, type Topic, type Mandate, type Observation, type Work } from "../../shared/agency.ts";
-import { componentChecks, type RepairChange, type RepairNotice, type RepairReply, type WebDecision } from "../../shared/telegram.ts";
+import { repairScope, componentChecks, type RepairChange, type RepairNotice, type RepairReply, type WebDecision } from "../../shared/telegram.ts";
 import type { Host, NativeRequest } from "./host.ts";
 import { current, enqueue, receipt, type Ledger } from "./ledger.ts";
 import { deploymentNote, engineeringReport, interruptedReport, readRecovery, repairServices, runningRelease } from "./repair-runtime.ts";
@@ -29,8 +29,8 @@ const states:Record<RepairChange["status"],string>={
 };
 const summary=(c:RepairChange)=>"变更 "+c.id.slice(0,8)+" · "+states[c.status];
 const brief=(c:RepairChange)=>[summary(c),c.problem,"影响 · "+c.impact,"服务 · "+c.service,
-  "修复范围 · "+c.scope,"可能中断 · "+c.interruption].join("\n");
-const equivalent=(a:RepairChange,b:Spec)=>a.service===b.service && a.scope===b.scope &&
+  "修复范围 · "+c.scope,"验收 · "+[c.check.source,c.check.product,c.check.field].filter(Boolean).join(" / "),"可能中断 · "+c.interruption].join("\n");
+const equivalent=(a:RepairChange,b:Spec)=>a.service===b.service && a.scope===b.scope && a.interruption===b.interruption &&
   a.check.source===b.check.source && a.check.product===b.check.product && a.check.field===b.check.field;
 function isAffected({m,w,change}:Link,host:Host){
   if(m.domain==="host"){
@@ -262,11 +262,17 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
         m.domain==="host" && result?.restored?"将核对原会话，仅接续仍有效且尚未完成的请求。":
         !parent?"未唤醒原工作。":parent.state==="ready"?"结果已交回原工作，等待接续。":
           parent.state==="blocked"?"原工作仍有其他阻碍。":"原工作已接续。"].filter(Boolean).join("\n");
+    if(kind==="request" && old?.scopeProof && old.scopeProof!==repairScope(c)){
+      issue(link,"pending","原请示范围已变化，请在本人网页核对");return;
+    }
     const sent=host.repairHost?.()?.notice(c,kind,m.id,queryOnly?undefined:text);
     if(!sent) {
       if(kind==="request" && !queryOnly)issue(link,"pending","大总管私聊未连接，保留待决定事项");
       if(kind==="notification" && !old){c.notification={status:"pending"};save(c);}
       return;
+    }
+    if(kind==="request" && sent.scopeProof && sent.scopeProof!==repairScope(c)){
+      issue(link,"pending","原请示范围已变化，请在本人网页核对");return;
     }
     if(sent.status===old?.status && sent.message===old.message)return;
     c[kind]=sent;
@@ -285,23 +291,26 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
     if(r?.status!=="sent" || event.owner!==r.owner || event.message!==r.message || r.channel?.account!==event.channel.account ||
       r.channel.chat!==event.channel.chat || r.channel.topic!==event.channel.topic)return "原请示已失效，未进行变更。";
     if(event.action==="details")return [brief(c),c.issue,c.result?.evidence,c.result?.remaining,"原件 · "+c.refs.join("、")].filter(Boolean).join("\n");
-    return decide(link,event);
+    if(event.action==="approve" && (r.scopeProof!==repairScope(c) || event.scopeProof!==r.scopeProof))
+      return "原请示范围未核实，未进行变更。请在本人网页核对。";
+    return decide(link,{...event,scopeProof:r.scopeProof});
   }
 
   function hostChanges(){
     const book=threadBook();
     return book?.work.flatMap(w=>w.repair && w.id===w.repair.id?[w.repair]:[])??[];
   }
-  function hostDecision(id:string,decision:WebDecision["action"],event:string){
+  function hostDecision(id:string,decision:WebDecision["action"],event:string,scopeProof?:string){
     const book=threadBook();
     if(!book || !hostChanges().some(c=>c.id===id))throw new Error("没有对应的宿主请示");
-    return webDecision(book,id,decision,event);
+    return webDecision(book,id,decision,event,scopeProof);
   }
 
-  function webDecision(m:Link["m"],id:string,action:WebDecision["action"],event:string) {
+  function webDecision(m:Link["m"],id:string,action:WebDecision["action"],event:string,scopeProof?:string) {
     const link=primary().find(row=>row.change.id===id && row.m.owner===m.owner);
     if(!m.owner || !link || !m.work.some(w=>w.repair?.id===id))throw new Error("未找到本人的原始修复事项");
-    return decide(link,{id,action,owner:m.owner,via:"web",event,at:Date.now()});
+    if(action==="approve" && scopeProof!==repairScope(link.change))throw new Error("变更范围已经变化，请刷新后核对");
+    return decide(link,{id,action,owner:m.owner,via:"web",event,at:Date.now(),scopeProof});
   }
 
   function decide(link:Link,event:RepairReply|WebDecision) {
@@ -393,6 +402,11 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
       authorized.owner!==c.decision.owner || (authorized.via==="web"?authorized.owner!==m.owner:
         authorized.owner!==c.request?.owner || authorized.message!==c.request.message || c.request.status!=="sent"))
       return issue(link,"unknown","原批准回执未核实，未发起或重复交办");
+    const scopeValid=()=>authorized.scopeProof===repairScope(c) && authorized.scopeProof===c.decision?.scopeProof &&
+      (authorized.via==="web" || (!!c.request?.channel && authorized.scopeProof===c.request.scopeProof &&
+        authorized.channel.account===c.request.channel.account && authorized.channel.chat===c.request.channel.chat &&
+        authorized.channel.chat===c.request.owner && authorized.channel.topic==null && c.request.channel.topic==null));
+    if(!c.task && !scopeValid())return issue(link,"unknown","批准范围与原件不一致，未发起交办");
     const team=host.repairHost?.()?.team();
     const lookupOnly=!!c.task;
     if(!c.task){
@@ -400,6 +414,9 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
       try { c.before=await runningRelease(c.service,true,c.check.source); }
       catch { return issue(link,"approved","未确认原运行版本和恢复位置，保留本次授权"); }
       if(!related(c).some(affected))return issue(link,"expired","原工作已失效，未发起部署");
+      const verifiedTeam=host.repairHost?.()?.team();
+      if(!scopeValid() || verifiedTeam?.engineer!==team.engineer || verifiedTeam?.chief!==team.chief)
+        return issue(link,"unknown","请示或负责人已变化，未发起部署");
       c.task={agent:team.engineer,chief:team.chief,thread:"",sendId:"repair-"+c.id,submitted:Date.now()};
       c.status="running";delete c.issue;
       const call=receipt(m,w,{kind:"model",action:"交办研发运维工程师",request:c.task.sendId,ref:c.id,status:"requested",

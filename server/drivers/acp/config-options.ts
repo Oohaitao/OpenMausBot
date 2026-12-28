@@ -1,4 +1,5 @@
 import type { ModelCatalog, ModelVariantOption } from "../../contracts.ts";
+import { assertModelAllowed, assertModelRoute, modelAllowed } from "../../agency/model-policy.ts";
 
 type SelectValue = { id: string; label: string; provider?: string };
 
@@ -83,6 +84,45 @@ export function offeredModels(result: unknown, configId: string): string[] {
   return acpModelOption(result, configId)?.options.map(({ id }) => id) ?? [];
 }
 
+/** A session can report a current model without exposing a setter or a list. */
+export function acpCurrentModel(session: unknown, configId = "model"): string | undefined {
+  const configs = configOptions(session);
+  const selected = configs.find(entry => entry.id === configId)
+    ?? configs.find(entry => entry.category === "model");
+  return nonempty(selected?.currentValue) ?? nonempty(record(record(session)?.models)?.currentModelId)
+    ?? acpReportedModels(session)[0];
+}
+
+export function acpPromptModel(session: unknown, input: {
+  configId?: string; confirmed?: string | null; initial?: unknown; configured?: string; requested?: string;
+}): string | undefined {
+  const current = acpCurrentModel(session, input.configId) ?? nonempty(input.confirmed);
+  // initialize describes the process default before an argv or session override.
+  // It still matters for the deny list when the session supplies no new state.
+  const observed = current ?? nonempty(input.initial);
+  if (observed !== undefined) assertModelAllowed(observed);
+  if (input.requested) {
+    assertModelAllowed(input.requested);
+    assertModelRoute(input.requested, current);
+  }
+  if (!observed && !input.requested && input.configured !== undefined) assertModelAllowed(input.configured);
+  return current ?? input.requested ?? observed ?? input.configured;
+}
+
+/** Check all receipt fields independently. An allowed usage label cannot mask a
+ * contradictory provider id in metadata, even on an unmetered reply. */
+export function acpReportedModels(result: unknown): string[] {
+  const reply = record(result), usage = record(reply?.usage), meta = record(reply?._meta);
+  const nested = record(meta?.usage);
+  return [usage?.model, usage?.modelId, meta?.model, meta?.modelId, nested?.model, nested?.modelId,
+    record(meta?.modelState)?.currentModelId, reply?.model, reply?.modelId]
+    .map(nonempty).filter((model): model is string => model !== undefined);
+}
+
+export function assertAcpReportedModels(requested: string | undefined, reported: readonly string[]): void {
+  for (const model of reported) assertModelRoute(requested ?? model, model);
+}
+
 const UNANSWERED = Symbol("unanswered");
 
 function answerWithin(answer: Promise<unknown>, ms: number): Promise<unknown> {
@@ -107,6 +147,7 @@ export async function surveyModelVariants(
   if (typeof sessionId !== "string") return efforts;
   const deadline = Date.now() + budgetMs;
   for (const id of new Set(offeredModels(session, "model"))) {
+    if (!modelAllowed(id)) continue;
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     const selected = await answerWithin(

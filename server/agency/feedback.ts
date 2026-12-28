@@ -27,6 +27,9 @@ export function checkReviewWindows(m:Mandate,assessments:Report["assessments"],o
   for(const [index,a] of (assessments??[]).entries()){
     const target=reviewTarget(m,a.ref);
     const key="assessments["+index+"]";
+    if(a.positionInvalidated && (a.result!=="refuted" || !a.refs.includes("capital") ||
+      !obs.scope.products.includes(a.positionInvalidated)))throw new AnswerIssue("reference",
+        "Only flag a refuted position with capital evidence and an exact product ID.",[a.ref],"review_target",key+".positionInvalidated");
     if(!target || seen.has(target.id) || a.refs.includes("reviewResult") &&
       (!question || reviewTarget(m,question)?.id!==target.id))throw new AnswerIssue("reference",
       "Use reviewResult only for its visible question. Assess each original decision once.",[a.ref],"review_target",key+".ref");

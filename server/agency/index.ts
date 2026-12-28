@@ -1,4 +1,5 @@
 import { manualDrills } from "./drill-controller.ts";
+import { assertModelAllowed, modelAllowed } from "./model-policy.ts";
 import { consumeDrillPermit, drillCommand } from "./runtime-drill.ts";
 import {reviewWork,businessOrigin,reflectBusiness} from "./work-review.ts";
 import {jsonPayload} from "../memory-capture.ts";
@@ -29,6 +30,8 @@ import { searchInvestments } from "./records.ts";
 import { telegramQuote } from "./telegram-quote.ts";
 import { historicalEvidence } from "./telegram-evidence.ts";
 import { digest } from "../life/commitments.ts";
+import { authorizedLead } from "./role-bindings.ts";
+import { liveDeliveryView, poolNoticeRecipient } from "./delivery-proof.ts";
 
 export type Incoming = {
   channel: Topic; event: string; text: string; pauseLive?:boolean; reference?: string; quoted?: number;
@@ -36,7 +39,7 @@ export type Incoming = {
 };
 const defaultsSchema=z.object({style:z.enum(styles).optional(),agent:z.string(),model:selection.optional(),tradeListRevision:z.number().int().nonnegative().optional(),
   tradeList:z.array(z.string().min(1)).transform(ids=>[...new Set(ids)]).optional()});
-const command=z.object({event:z.string().min(1),decision:z.enum(["approve","defer","reject"]).optional(),action:z.enum(["repair","ask","revise","pause","resume","close","retry","recall","ignore","publish","withdraw","correct","notify"]),
+const command=z.object({scopeProof:z.string().optional(),event:z.string().min(1),decision:z.enum(["approve","defer","reject"]).optional(),action:z.enum(["repair","ask","revise","pause","resume","close","retry","recall","ignore","publish","withdraw","correct","notify"]),
   once:z.boolean().optional(), assessmentScope:profileSchema.shape.assessmentScope, replay:z.string().optional(),channel:topic.optional(),revisit:z.boolean().optional(),
   scenario:z.object({reserve:z.number().min(0).max(1)}).optional(),
   useAccount:z.boolean().optional(),version:z.number().int().optional(),text:z.string().default(""),view:z.string().optional(),work:z.string().optional(),knowledge:z.string().optional(),
@@ -117,7 +120,11 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     }
     return lastKnown;
   }
-  const host: Host={...api, defaults,settingsError:()=>settingsProblem};
+  const identityError="投资负责人绑定无效，请核对原身份、重名、可见性、部门、主管资格及当前配置。";
+  const host: Host={...api, defaults,investmentOwner:owner,settingsError:()=>{
+    const saved=defaults();
+    return settingsProblem ?? (saved && saved.agent!==api.investmentLead?.()?identityError:undefined);
+  }};
   const drills=manualDrills(ledger,host,owner);
   const knowledge=knowledgeBase(ledger,client,host);
   host.checkMemory=knowledge.checkMemory;
@@ -140,10 +147,19 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     } catch {console.warn("信号系统暂未取得最新交易名单");}
   }
   const investments=()=>list().filter(m=>m.domain==="investment");
+  function paperAuthorized(agent:string) {
+    return authorizedLead(host,agent) && investments().some(m=>{
+      const {profile,version}=current(m);
+      return !!m.owner && m.status==="active" && !!profile.market && profile.agent===agent &&
+        (!profile.until || profile.until>Date.now()) && host.simulation?.(agent,m.id,version,m.owner)==="trade";
+    });
+  }
   const desk=(trading=false)=>{
     const saved=defaults();
     const team=host.agents();
-    const agents=trading?team.filter(a=>saved?saved.agent===a.id:a.name==="投资负责人"):team;
+    const agents=trading?team.filter(a=>authorizedLead(api,a.id)):team;
+    const bindingProblem=trading && (agents.length!==1 || saved && saved.agent!==agents[0].id)
+      ?identityError:undefined;
     const collaborators=trading?team.filter(a=>!agents.includes(a)):undefined;
     const channels=host.channels();
     const summaries=(trading?investments():list()).map(ledger.summary);
@@ -153,8 +169,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const delivery=investmentDestination(channels,p.agent,p.delivery);
       if(delivery!==p.delivery)row.current={...row.current,profile:{...p,delivery}};
     }
-    return {agents,collaborators,models:host.models(),
-      channels,defaults:saved,settingsError:settingsProblem,
+    return {agents,collaborators,models:host.models().filter(option=>modelAllowed(option.model)),
+      channels,defaults:saved,settingsError:settingsProblem??bindingProblem,
       memory:knowledge.state(),mandates:summaries,hostRepairs:repair.hostChanges()};
   };
   async function checkScope(scope?:Profile["market"]) {
@@ -164,11 +180,13 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if (ids.length || scope.products.length) researchScope(await tool<Catalog>("catalog"),scope.pool,ids,scope.products);
   }
   function validateSelection(pick?:ModelSelection) {
+    if(pick)assertModelAllowed(pick.model);
     if (pick && !host.models().some(x=>x.instanceId===pick.instanceId && x.model===pick.model))
       throw new Error("推理服务未配置此模型");
   }
   function validate(profile:Profile,except?:Mandate) {
     if(!host.agents().some(a=>a.id===profile.agent))throw new Error("请选择可用的负责人");
+    if(profile.market && !authorizedLead(host,profile.agent))throw new Error("投资委托只能交给已核实的投资负责人");
     if(profile.delivery && !host.channels().some(c=>sameTopic(profile.delivery,c)))throw new Error("原 Telegram 会话已失效");
     if(profile.market && list().some(m=>m!==except && m.status!=="closed" && current(m).profile.market?.pool===profile.market!.pool))
       throw new Error("资金池已有负责人，请在原委托追加问题或修订范围");
@@ -218,7 +236,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(cmd.view && !view)throw new Error("原观点已失效，请从历史重新选择");
     if(cmd.action==="repair"){
       if(!cmd.work || !cmd.decision)throw new Error("请指定原修复事项和处理方式");
-      return {id:m.id,result:repair.webDecision(m,cmd.work,cmd.decision,cmd.event)};
+      return {id:m.id,result:repair.webDecision(m,cmd.work,cmd.decision,cmd.event,cmd.scopeProof)};
     }
     if(cmd.action==="ignore"){
       knowledge.ignore(m,cmd.knowledge??"");
@@ -574,15 +592,19 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(!allowed(auth))return json(res,403,{error:"请使用本人的助手会话"});
     res.setHeader("Cache-Control","no-store");
     const [, , ,kind,key,sub,ref]=path.split("/");
-    if(kind==="live" || kind==="live-audit"){
+    if(kind==="live" || kind==="live-audit" || kind==="live-notices" || kind==="repairs"){
       const binding=accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
       if(!binding || binding!==owner())return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
+      if(kind==="live-notices" && method==="GET"){
+        try{return json(res,200,liveDeliveryView(investments(),binding,ledger.noticeCursor(binding)));}
+        catch{return json(res,200,liveDeliveryView(investments(),binding));}
+      }
     }
     try {
       if(kind==="requests" && method==="POST")return json(res,201,await submit(await readBody(req)));
       if(kind==="repairs" && method==="POST" && key){
-        const {decision,event}=z.object({decision:z.enum(["approve","defer","reject"]),event:z.string().min(1)}).parse(await readBody(req));
-        return json(res,200,{result:repair.hostDecision(key,decision,event)});
+        const {decision,event,scopeProof}=z.object({scopeProof:z.string().optional(),decision:z.enum(["approve","defer","reject"]),event:z.string().min(1)}).parse(await readBody(req));
+        return json(res,200,{result:repair.hostDecision(key,decision,event,scopeProof)});
       }
       if(kind==="efficiency" && method==="GET")return json(res,200,efficiency(investments()));
       if(kind==="trading" && method==="GET")return json(res,200,desk(true));
@@ -622,8 +644,14 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         const result=await tool<{error?:string;warnings?:string[]}>("live",input);
         let warnings:string[]=[];
         if(!result.error && input.action==="save" && input.enabled && input.pool){
-          host.liveNotice?.("live-enable-"+input.pool+"-"+input.revision,"home",
-            (input.account_id?"币安 U 本位账户 #"+input.account_id:"账户 "+input.pool.slice(0,8))+" 已开启实盘。暂停后现有保护单保留。");
+          const user=owner();
+          const destination=user && poolNoticeRecipient(investments(),user,input.pool);
+          try{
+            const notice=destination && host.liveNotice?.("live-enable-"+input.pool+"-"+input.revision,"home",
+              "本资金池已开启实盘。暂停后现有保护单保留。",undefined,destination);
+            if(!notice || !notice.verified || !["sent","pending","sending"].includes(notice.status))
+              warnings.push("本人私聊通知路径未核实，请以本页的账户状态为准。");
+          }catch{warnings.push("私聊通知未确认，请以本页的账户状态为准。");}
 
           for(const m of investments()){
             if(m.status==="closed")continue;
@@ -654,6 +682,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(kind==="defaults" && method==="POST") {
         const d=defaultsSchema.parse(await readBody(req));
         if(!host.agents().some(a=>a.id===d.agent))throw new Error("未找到负责人");
+        if(!authorizedLead(api,d.agent))throw new Error(identityError);
         validateSelection(d.model);
         const old=defaults();
         if(settingsProblem)throw new Error(settingsProblem);
@@ -676,6 +705,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         d.tradeList=ids;
         const modelChanged=JSON.stringify(old?.model??null)!==JSON.stringify(d.model??null) || old?.agent!==d.agent;
         d.tradeListRevision=(old?.tradeListRevision??0)+(changed?1:0);
+        if(!authorizedLead(api,d.agent))throw new Error(identityError);
         writeFileAtomic(settings,JSON.stringify(d),{mode:0o600});
         lastKnown=d;
         if(modelChanged){
@@ -718,7 +748,13 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       }
       if(!sub && method==="GET")return json(res,200,m);
       if(sub==="brief" && method==="GET")return json(res,200,ledger.summary(m));
-      if(sub==="action" && method==="POST")return json(res,200,await change(m,await readBody(req,2_000_000)));
+      if(sub==="action" && method==="POST"){
+        const body=await readBody(req,2_000_000);
+        if((body as {action?:string}|null)?.action==="repair" &&
+          (!m.owner || m.owner!==owner() || m.owner!==accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS)))
+          return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
+        return json(res,200,await change(m,body));
+      }
       if(sub==="artifacts" && ref && method==="GET"){
         const known=m.work.some(w=>w.artifact===ref || w.snapshot===ref || w.evidence?.includes(ref)) || m.skills?.some(s=>s.sample===ref) ||
           m.receipts.some(r=>r.input===ref || r.result===ref) || m.views.some(v=>v.outcome?.evidence===ref) || m.studies.some(s=>s.review===ref);
@@ -754,5 +790,5 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       await reviewWork(list(),ledger,host.experiences,bot,now,ask);
     }
   };
-  return {route,incoming,repair,openWork,consumption,originalRequest,decision,business,reflect,start(){syncSignalList(); runtime.start();},stop:runtime.stop};
+  return {route,incoming,repair,openWork,paperAuthorized,consumption,originalRequest,decision,business,reflect,start(){syncSignalList(); runtime.start();},stop:runtime.stop};
 }

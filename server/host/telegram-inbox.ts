@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import type { Incoming } from "../agency/index.ts";
 import type { Topic } from "../../shared/agency.ts";
 import type { Repairs } from "../agency/repair.ts";
+import { boundRole } from "../agency/role-bindings.ts";
 import { deleteAttachment } from "../attachments.ts";
 import { queuedChannelMessage } from "../channel-queue.ts";
 import type { DirectSendInput, DirectSendReceipt } from "../direct-send.ts";
@@ -16,7 +17,7 @@ import { queuedSteeredMessage } from "../steer-queue.ts";
 import type { Store, Message } from "../store.ts";
 import { TelegramError, telegramProblem, type TelegramApi, type TelegramButtons, type TelegramMessage, type TelegramUpdate } from "../telegram-api.ts";
 import { telegramInput } from "../telegram-media.ts";
-import { deliveredTo, fingerprint, telegramFailure, telegramRequest, telegramThreadLink, type telegramOutbox } from "../telegram-outbox.ts";
+import { deliveredTo, liveRow, fingerprint, telegramFailure, telegramRequest, telegramThreadLink, type telegramOutbox } from "../telegram-outbox.ts";
 import type { Account, Delivery } from "../telegram-store.ts";
 
 type Chat = Account["chats"][number];
@@ -114,7 +115,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       chat.entryId = account.deliveries.find(r => sameTelegramChat(chat, r) && r.kind === "notice" && r.telegramId)?.telegramId;
     }
     if (!target || target.threadId !== chat.target?.threadId) {
-      account.deliveries = account.deliveries.filter(row => !sameTelegramChat(chat, row) ||
+      account.deliveries = account.deliveries.filter(row => !sameTelegramChat(chat, row) || liveRow(row) ||
         row.recordRef?.startsWith("repair/") || row.recordRef?.startsWith("repair-result/"));
       chat.since = Date.now();
       delete chat.latestAt;
@@ -193,7 +194,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       return [label, state].join("\n");
     };
     if(["start","help","status"].includes(cmd) && !chat.group && account.agentId && !account.managedBy &&
-      store.bot(account.agentId)?.chiefOfStaff && chat.chatId===account.ownerId)
+      boundRole(store.bots,"vp")?.id===account.agentId && chat.chatId===account.ownerId)
       buttons.push([{text:"暂停实盘",callback_data:"live:pause"}]);
     if (cmd === "start" || cmd === "help") return current() + "\n" + help(chat.group, canTrade(account, chat));
     if (cmd === "records") return records(account, chat, sendId, args.join(" "), buttons);
@@ -370,7 +371,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     // 群中只有主 Bot 接收指令，成员 Bot 负责自己的私聊和团队内发言。
     if (group && account.managedBy) return;
     if(query?.data==="live:pause" || !query && /^(?:暂停实盘|\/pause_live(?:@\w+)?|\/trade\s+暂停实盘)$/i.test(message.text?.trim()??"")) {
-      if(group || !account.enabled || account.managedBy || !account.agentId || !store.bot(account.agentId)?.chiefOfStaff ||
+      if(group || !account.enabled || account.managedBy || !account.agentId || boundRole(store.bots,"vp")?.id!==account.agentId ||
         message.from.id!==account.ownerId || message.chat.id!==account.ownerId || update.edited_message ||
         query && query.message.from?.id!==account.id)return;
       const chat=account.chats.find(c=>!c.group && !c.topicId && c.chatId===message.chat.id);
@@ -392,8 +393,8 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       const line=message.text?.trim();
       const choice=query?query.data.split(":")[2]:line==="修复" || line==="同意" || line==="修复并部署"?"approve":
         line==="暂缓"?"defer":line==="拒绝"?"reject":"details";
-      if(!deps.repair || !chat || !id || !original || account.managedBy || !account.enabled || update.edited_message ||
-        !store.bot(account.agentId)?.chiefOfStaff ||
+      if(!deps.repair || !chat || !id || !repairRow || !original || account.managedBy || !account.enabled || update.edited_message ||
+        !account.agentId || boundRole(store.bots,"vp")?.id!==account.agentId ||
         message.from.id!==account.ownerId || message.chat.id!==account.ownerId || original.from?.id!==account.id ||
         query && query.data!=="repair:"+id+":"+choice ||
         (choice!=="approve" && choice!=="defer" && choice!=="details" && choice!=="reject")){
@@ -402,7 +403,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       }
       const release=deps.claim();
       try {
-        const response=deps.repair.receive({id,action:choice,owner:message.from.id,message:original.message_id,
+        const response=deps.repair.receive({id,action:choice,owner:message.from.id,message:original.message_id,scopeProof:repairRow.repair?.scopeProof,
           via:query?"button":"reply",replyMessage:query?undefined:message.message_id,answer:query?choice:line,
           channel:{account:account.id,chat:chat.chatId,title:chat.title},event:"tg-repair:"+account.id+":"+update.update_id,at:Date.now()});
         if(query)await api.answer(query.id,choice==="details"?undefined:response.slice(0,180)).catch(()=>{});

@@ -19,6 +19,21 @@ export type Product = { id: string; series?: string; multiplier?: number; market
 export type Pool = { id: string; markets: string[]; bound: boolean; venue?: string; accounts: { id: number; market: string; mode: string }[] };
 export type Catalog = { pools: Pool[]; products: Product[]; collection_products?: string[] | null };
 export type Topic = { account: number; chat: number; topic?: number; title: string; investmentAgent?:string; manager?:number };
+export type LiveDelivery = {
+  status:"absent"|"pending"|"sending"|"sent"|"failed"|"unknown";
+  outboxStatus?:"pending"|"sending"|"sent"|"failed"|"unknown";
+  reason?:"historical"|"no_route"|"unverified"|"source_mismatch"|"outbox_missing"|"pending"|"failed"|"unknown";
+  checkedAt?:number;
+  channel?:Topic;
+  message?:number;
+};
+export type LiveNoticeItem = Pick<LiveDelivery,"status"|"outboxStatus"|"reason"|"checkedAt"> & {
+  pool:string; mandate:string; work:string; event:number; at:number; business:Execution["status"]; protectionConfirmed:boolean;
+};
+export type LiveDeliveryView = {
+  items:LiveNoticeItem[]; unresolved:number; checkedAt?:number; reconciledAt?:number; incomplete?:boolean;
+  dispatches?:{mandate:string;work:string;at:number;pauseConfirmed:boolean;delivery:LiveDelivery["status"]}[];
+};
 
 // Only the same owner's private manager chat can hand its investment briefings
 // to the dedicated bot. Keep web-only, groups, explicit topics and old receipts intact.
@@ -57,9 +72,14 @@ export type Profile = {
 };
 export type Change = { version: number; at: number; reason: string; profile: Profile };
 export type EvidenceUse = { ref: string; use: "adopt" | "reject" | "cite"; reason: string };
-/** Signed target position, either an equity fraction or an exact native decimal quantity. */
-export type Holding = { product: string; stop: number | null; take_profit?: number | null; max_risk: number | null; exit: string } &
-  ({weight:number;quantity?:never} | {quantity:string;weight?:never});
+export const positionIntents=["open","increase","reduce","close","protect","reverse"] as const;
+export type PositionIntent=typeof positionIntents[number];
+export const positionIntentLabels:Record<PositionIntent,string>={
+  open:"开仓",increase:"加仓",reduce:"减仓",close:"平仓",protect:"调整保护",reverse:"先平仓，复核后反向开仓",
+};
+/** Legacy reports can carry numeric weights. Only the validated position_v2 representation is writable. */
+export type Holding = { product:string; stop:number|null; take_profit?:number|null; max_risk:number|null; exit:string;
+  intent?:PositionIntent; stages?:["close","open"]; quantity?:string; weight?:number|string };
 export type MarketRule = {
   metric: "return_pct" | "range_pct" | "volume_ratio" | "taker_buy_ratio" | "distance_sma_pct" | "volatility_pct" | "close" | "funding_pct" | "oi_change_pct";
   window: number;
@@ -89,6 +109,17 @@ export const riskLabels = {
 export type LivePool = {pool:string; accounts:number[]; account_id?:number|null; eligible_accounts?:number[]; enabled:boolean; supported:boolean; revision:number; updated:number; reason?:string;
   risk:Record<string,number>; market_leverage_caps?:Record<string,number>; day:string; count:number; used:string};
 export const executionReasons:Record<string,string>={
+  INTENT_REQUIRED:"缺少明确的仓位意图",INTENT_STAGES_INVALID:"反手必须先平仓再重新核验开仓",
+  INTENT_DECIMAL_REQUIRED:"目标必须是精确十进制字符串",INTENT_CLOSE_NONZERO:"平仓的最终数量必须为零",
+  INTENT_ONE_SIZE_REQUIRED:"手数和权重只能指定一项",INTENT_PROTECTION_QUANTITY_REQUIRED:"调整保护必须维持原持仓",
+  INTENT_PROTECTION_REQUIRED:"缺少明确的保护措施",INTENT_WEIGHT_STEP_REQUIRED:"权重换算缺少交易步长",
+  INTENT_WEIGHT_INEXACT:"权重无法精确换算为手数",INTENT_LOT_MISMATCH:"手数不符合交易步长",
+  INTENT_STOP_WIDENED:"禁止放宽原止损",INTENT_PROTECTION_UNCHANGED:"保护条件没有变化",
+  INTENT_PROTOCOL_REQUIRED:"仓位意图协议不一致，禁止派单",INTENT_POSITION_MISMATCH:"仓位变化与声明的意图不一致",
+  INTENT_PRICE_PRECISION:"价格不符合交易精度",INTENT_REVERSE_CLOSE_UNCONFIRMED:"反手前原方向尚未确认平仓",
+  INTENT_REVERSE_NOT_FLAT:"反手前仍有持仓",INTENT_REVERSE_RESIDUAL_ORDER:"反手前仍有挂单",
+  INTENT_OPEN_RESIDUAL_ORDER:"开仓前仍有挂单",INTENT_POSITION_AMBIGUOUS:"持仓方向或归属不明确",
+  FILL_FEES_UNCONFIRMED:"费用未核对，暂停增险",POSITION_UNCONFIRMED:"剩余持仓尚未核实",
   SINGLE_NOTIONAL_LIMIT:"超过单笔名义金额上限",DAILY_NOTIONAL_LIMIT:"超过今日剩余名义额度",DAILY_ORDER_LIMIT:"超过今日剩余下单笔数",
   VENUE_LEVERAGE_LIMIT:"交易所当前杠杆高于授权上限或未核实",VENUE_LOT_OR_NOTIONAL_LIMIT:"数量或名义金额不符合交易所最小下单要求",
   POSITION_PORTION_TOLERANCE:"按交易所精度取整后超出仓位比例容差",ENTRY_DEVIATION_LIMIT:"实时价格偏离超过上限",
@@ -108,11 +139,15 @@ export const executionReasons:Record<string,string>={
 };
 export type Fill = {order:string; quantity:string; average:string; fees?:Record<string,string>; realized?:string};
 export type LiveOrder = Partial<Fill> & {client:string; symbol:string; side?:string; reduce:boolean; state:string;
+  intent?:PositionIntent;product?:string;phase?:string;
   stopOrder?:string; stopSide?:string; stop?:string; stopFill?:Fill;
   takeProfit?:string; takeOrder?:string; takeFill?:Fill; remainingProtection?:"stop"|"take"; protection_only?:boolean; requested?:string; reference?:string; amount:string; feePending?:boolean};
 export type Execution = {status:"OBSERVATION"|"REJECTED"|"EXECUTED"|"PARTIAL"|"TRIPPED"|"PENDING"|"STOPPED"|"TAKE_PROFIT"|"RECONCILED";
+  intent_protocol?:string;
   orders:LiveOrder[]; reason?:string; pool?:string};
 export type Risk = {
+  intent_protocol?:string;
+  pool?:string; expires_at?:number|null;
   modeState?:InvestmentMode; accountGrant?:AccountGrant;
   risk_parameters?:Record<string,number>;
   market_leverage_caps?:Record<string,number>;
@@ -132,10 +167,53 @@ export type Risk = {
   headroom_usd?: string;
 };
 export function riskLabel(risk:Risk) {
+  if(risk.intent_protocol==="position_v2" && risk.status.startsWith("OBSERVATION_"))
+    return risk.warnings?.length?"风险预评估通过，含提示":"风险预评估通过";
   if(risk.orders_sent>0 && risk.status.startsWith("OBSERVATION_"))return risk.warnings?.length?"派单前风控通过，含提示":"派单前风控通过";
   if(risk.status==="RECONSIDER" && risk.version!=="portfolio/3" && risk.version!=="portfolio/4" && !risk.conflicts?.length)
     return "历史核算退回，未确认硬性冲突";
   return riskLabels[risk.status];
+}
+
+// Reconciliation updates can cover one order in a multi-leg work item. Only
+// the complete work receipt resolves a previously ambiguous submission.
+export function confirmedDispatch(v:Pick<Report,"intent"|"executions">) {
+  const intent=v.intent;
+  if(intent?.protocol!=="position_v2" || !intent.targets.length)return false;
+  const phases=intent.targets.flatMap(t=>(t.intent==="reverse"?["close","open"]:[t.intent])
+    .map(phase=>({phase,product:t.product,intent:t.intent})));
+  return !!v.executions?.some(({result:r})=>{
+    if(r.intent_protocol!==intent.protocol || r.pool!==intent.pool)return false;
+    if(r.status==="REJECTED")return r.orders.every(o=>!o.order && !o.stopOrder && ["SKIPPED","UNFILLED"].includes(o.state));
+    return r.status==="EXECUTED" && r.orders.length===phases.length &&
+      new Set(r.orders.map(o=>o.client)).size===phases.length && phases.every(p=>r.orders.some(o=>
+        o.client && p.phase && o.phase===p.phase && o.product===p.product && o.intent===p.intent && !o.remainingProtection &&
+        (p.phase==="close"?o.state==="CLOSED" && o.reduce && !!o.order:
+          p.phase==="protect"?o.state==="REPLACEMENT" && o.protection_only && !!o.stopOrder:
+            o.state==="PROTECTED" && !!o.order && !!o.stopOrder && o.reduce===(p.phase==="reduce"))));
+  });
+}
+
+/** Count a venue main-order receipt once. Reconciliation can resolve fees later. */
+export function executionSummary(v:Pick<Report,"execution"|"executions"|"risk"|"intent">){
+  const events=[...v.executions??[]].sort((a,b)=>a.event-b.event);
+  const latest=events.at(-1)?.result??v.execution;
+  const rows=new Map<string,LiveOrder>();
+  for(const result of [v.execution,...events.map(e=>e.result)])
+    for(const order of result?.orders??[])if(order.order)
+      rows.set(JSON.stringify([order.symbol,order.order]),order);
+  const feesPending=[...rows.values()].some(o=>o.feePending);
+  const unknown=latest?.status==="PENDING" || latest?.status==="TRIPPED" ||
+    (v.execution?.status==="PENDING" || ["DISPATCH_UNKNOWN","PAUSE_UNCONFIRMED"].includes(v.execution?.reason??"")) &&
+      !confirmedDispatch(v) ||
+    latest?.orders.some(o=>["UNKNOWN","SENDING","RESERVED"].includes(o.state));
+  const legacy=!latest && v.risk?.intent_protocol!=="position_v2" && !!v.risk?.orders_sent;
+  const orders=rows.size || (unknown?undefined:legacy?v.risk!.orders_sent:
+    latest || v.risk?.orders_sent===0?0:undefined);
+  const label=legacy?"历史记录提交 "+orders+" 笔，待核实回执":
+    (orders==null?"主单回执待核实":orders?"主单回执 "+orders+" 笔":latest?.orders.some(o=>o.protection_only)?
+      "仅调整保护":"无主单回执")+(unknown && orders?"，执行待核实":"")+(feesPending?"，费用待核对":"");
+  return {orders,label,feesPending,unknown:!!unknown};
 }
 export type SignalComparison = {
   trigger:string;product:string;adopted:number;rejected:number;joint:number;pending:number;missing:number;
@@ -169,14 +247,14 @@ export type Report = {
   subjects?:Pick<ResearchTopic,"id"|"version"|"work"|"owner"|"questionId">[];
   reviewWindow?: {pool:string;products:string[];interval:number;bars:number;until:number;retryAt?:number;gap?:string};
   snapshot?: string;
-  intent?: { id: string; pool: string; expiresAt: number; targets: Holding[]; accounts: number[] };
+  intent?: { id: string; pool: string; expiresAt: number; targets: Holding[]; accounts: number[]; protocol?:string };
   risk?: Risk;
-  preflight?: {original:Risk; snapshot?:string; difference?:string};
+  preflight?: {original:Risk; refreshed?:Risk; snapshot?:string; difference?:string};
   execution?: Execution;
-  executions?: {at:number; event:number; result:Execution; reviewPending?:boolean}[];
+  executions?: {at:number; event:number; result:Execution; reviewPending?:boolean; delivery?:LiveDelivery}[];
   outcome?: Outcome;
   corrections?: {product:string;close:number;at:number;evidence:string;effect:"changed"|"same"|"unknown"}[];
-  assessments?: {ref:string;result:"supported"|"refuted"|"inconclusive";reason:string;lesson?:string;refs:string[];
+  assessments?: {ref:string;result:"supported"|"refuted"|"inconclusive";reason:string;lesson?:string;refs:string[];positionInvalidated?:string;
     gap?:"missing_evidence"|"immature"|"untestable"|"other"}[];
   signalReview?: SignalReview;
   knowledge?: string;
@@ -291,6 +369,16 @@ export type NativeJob = {
   threadId:string; botId:string; taskId:string; selection:ModelSelection; engine?:string; runId?:string;
   status:"accepted"|"running"|"done"|"failed"|"unknown"; outputs?:string[]; startedAt:number;
 };
+export type PositionReview = {
+  scope:string; prior:string; position:string; product:string; actual:string;
+  grantRevision?:number;
+  discovery:string; observation:string; evidence:string; trigger?:string; observedAt:number; discoveredAt:number; verifiedAt?:number; confirmedAt?:number;
+};
+export function reviewTiming(link:PositionReview){
+  return {discoveryMs:link.discoveredAt-link.observedAt,
+    verificationMs:link.verifiedAt==null?undefined:link.verifiedAt-link.discoveredAt,
+    confirmationMs:link.confirmedAt==null || link.verifiedAt==null?undefined:link.confirmedAt-link.verifiedAt};
+}
 export type Work = {
   id: string;
   parent?: string;
@@ -311,6 +399,7 @@ export type Work = {
   anchors?: string[];
   alsoTriggered?:{work:string;topic?:string;topicVersion?:number;question?:string;reason:string;condition?:Condition;hit?:MarketHit}[];
   trigger?: string;
+  riskReview?:PositionReview;
   observationOnly?:boolean;
   requestScope?:MarketContext;
   assessmentScope?:Profile["assessmentScope"];
@@ -366,6 +455,8 @@ export type Work = {
 };
 export type Receipt = {
   id: string;
+  dispatchAlert?:LiveDelivery;
+  agent?: string;
   at: number;
   work: string;
   kind: "model" | "tool" | "message" | "memory" | "input" | "event";
@@ -560,7 +651,7 @@ export function investmentMode(profile:Profile, tracking:Mandate["status"], gran
   const restricted=observationMandate(profile);
   const reason=work?.revisit?"历史复看":work?.scenario?"现金情景":
     work?.once || work?.trigger==="ask"?"单次提问或观察":
-    work?.stage || work?.parent || work?.observationOnly || work?.trigger==="paper"?"仅供研究":
+    work?.stage || work?.parent || work?.observationOnly || ["paper","research","review"].includes(work?.trigger??"")?"仅供研究":
     tracking!=="active"?tracking==="closed"?"委托已结束":"跟踪已暂停":
     profile.until && profile.until<=now?"委托已到期":
     restricted?"本人委托限制为观察":settingsError?"交易名单暂不可用":

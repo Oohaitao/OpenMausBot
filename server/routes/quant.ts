@@ -510,7 +510,7 @@ export async function requestQuantEngine(env: NodeJS.ProcessEnv, path: string, q
   const headers = new Headers({ Authorization: `Bearer ${connection.token}` });
   if (owner !== undefined) headers.set("X-Quant-User-Id", String(owner));
   if (body) headers.set("Content-Type", "application/json");
-  const timeout = AbortSignal.timeout(path === "/investment/memory" || path === "/investment/execute" || path === "/investment/live-events" ||
+  const timeout = AbortSignal.timeout(path === "/investment/memory" || path === "/investment/execute" || path === "/investment/live-events" || path === "/investment/live-reconcile" ||
     path.startsWith("/memory/") && path.endsWith("recall") ? 180_000 : 35_000);
   let status = 502;
   try {

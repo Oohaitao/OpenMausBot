@@ -2,12 +2,27 @@
 // folder. It fails closed: any agent request, or any tool call it reports, ends the call.
 import type { ModelCatalog, TextGenerationOptions, TextGenerationUsage } from "../../contracts.ts";
 import type { BoxSpawnOptions, killCliTree, spawnCli } from "../../procs.ts";
-import { acpModelOption } from "./config-options.ts";
+import { acpCurrentModel, acpModelOption, acpPromptModel, acpReportedModels, assertAcpReportedModels } from "./config-options.ts";
+import { assertModelAllowed, modelMismatch } from "../../agency/model-policy.ts";
 import type { AcpSupport } from "./core.ts";
 
 export const BACKGROUND_TEXT_TIMEOUT_MS = 120_000;
 export const BACKGROUND_TEXT_MAX_CHARS = 200_000;
 const MAX_STDOUT_BYTES = 4_000_000;
+
+/** Only an unpinned fallback may lose its route and continue on the session default. */
+function resolveOneShotModel(resolve: () => string | undefined, pinned: boolean): string | undefined {
+  let resolved: string | undefined;
+  try {
+    resolved = resolve();
+  } catch {
+    // A resolver may include local configuration in its error. Report only the routing failure.
+  }
+  if (resolved?.trim()) return resolved;
+  if (pinned) throw Object.assign(new Error("模型路由异常，无法解析指定型号，未发送请求。"),
+    { code: "provider_model_mismatch", status: 409 });
+  return undefined;
+}
 
 /** Resolves a one-shot turn model for drivers that accept it outside `selectModel` (for example `-m` and `session/set_model`). */
 export function oneShotTurnModel(
@@ -18,11 +33,7 @@ export function oneShotTurnModel(
 ): string | undefined {
   const requested = options.model ?? options.fallback?.model;
   if (!support.oneShotModel || support.selectModel || !requested) return undefined;
-  try {
-    return support.oneShotModel(requested, env, models) || undefined;
-  } catch {
-    return undefined;
-  }
+  return resolveOneShotModel(() => support.oneShotModel?.(requested, env, models), !!options.model);
 }
 
 /** Sets a one-shot's env for the bot's own model, not the engine's default (a local model server may hold only the
@@ -38,26 +49,13 @@ export function applyOneShotEnv(
   const requestedModel = selection || ctx.model ? options.model ?? options.fallback?.model : undefined;
   const model = selection
     ? (requestedModel && requestedModel !== selection.agentDefault
-      ? resolveOneShotModel(support, requestedModel, env, models)
+      ? resolveOneShotModel(() => support.resolveTurnModel
+        ? support.resolveTurnModel(requestedModel, env, models) : requestedModel, !!options.model)
       : undefined)
     : ctx.model;
+  if (model) assertModelAllowed(model);
   support.applyTurnEnv?.(env, { ...ctx, noEngineImages: true, ...(model ? { model, requestedModel } : {}) });
   return model && selection ? { configId: selection.configId, id: model } : undefined;
-}
-
-/** A model the engine can no longer route (e.g. a deleted Qwen provider entry) leaves the session's default to run, as an
- * unoffered one does. */
-function resolveOneShotModel(
-  support: Pick<AcpSupport, "resolveTurnModel">,
-  requestedModel: string,
-  env: Record<string, string | undefined>,
-  models: ModelCatalog,
-): string | undefined {
-  try {
-    return support.resolveTurnModel?.(requestedModel, env, models) ?? requestedModel;
-  } catch {
-    return undefined;
-  }
 }
 
 export interface AcpOneShotInput {
@@ -74,10 +72,12 @@ export interface AcpOneShotInput {
   prompt: string;
   /** The model usage is booked to when the session names none. */
   defaultModel: string;
-  /** Picked through this session config option when the session offers it; otherwise the session's own model runs. */
+  /** A session option. Only an unpinned fallback may use a different session default. */
   model?: { configId: string; id: string } | undefined;
   /** Model applied outside `selectModel` (e.g. via argv or `configure`), used for usage attribution once configured. */
   configuredModel?: string;
+  /** The driver interpreted the picker value as a request to leave model choice to the agent. */
+  nativeDefault?: boolean;
   pickAuthMethod: (methods: Array<{ id?: string }>) => string | null;
   authMeta?: Record<string, unknown>;
   authRequired: boolean | "if-requested";
@@ -103,10 +103,11 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
     let received = 0;
     let output = "";
     let sessionId: string | null = null;
+    let modelUpdate: unknown;
     let model: string | undefined;
     let usage: TextGenerationUsage | undefined;
     let nextId = 1;
-    const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
+    const pending = new Map<number, { method: string; resolve: (value: any) => void; reject: (error: Error) => void }>();
 
     const finish = async (error?: Error) => {
       if (settled) return;
@@ -117,11 +118,11 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       pending.clear();
       // Windows keeps the session folder locked until the process exits.
       await input.kill(child).catch(() => undefined);
-      if (!error && usage) {
+      if (usage) {
         try {
           onUsage?.(usage);
         } catch {
-          error = new Error(`${name} usage callback failed`);
+          error ??= new Error(`${name} usage callback failed`);
         }
       }
       if (error) reject(error);
@@ -141,7 +142,7 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
     const request = (method: string, params: unknown): Promise<any> => new Promise((ok, fail) => {
       if (settled) return fail(new Error(`${name} background call closed`));
       const id = nextId++;
-      pending.set(id, { resolve: ok, reject: fail });
+      pending.set(id, { method, resolve: ok, reject: fail });
       send({ jsonrpc: "2.0", id, method, params });
     });
 
@@ -151,7 +152,12 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
         pending.delete(msg.id);
         if (!waiter) return;
         if (msg.error) waiter.reject(Object.assign(new Error(`${name} background ${typeof msg.error?.message === "string" ? msg.error.message.slice(0, 200) : "request failed"}`), { code: msg.error?.code, data: msg.error?.data }));
-        else waiter.resolve(msg.result);
+        else {
+          // A response and a newer notification can arrive before the awaiting code resumes.
+          if (waiter.method === "session/new" && typeof msg.result?.sessionId === "string") sessionId = msg.result.sessionId;
+          if (waiter.method.startsWith("session/set_") && acpCurrentModel(msg.result, input.model?.configId)) modelUpdate = undefined;
+          waiter.resolve(msg.result);
+        }
         return;
       }
       if (msg?.id !== undefined && typeof msg.method === "string") {
@@ -165,6 +171,8 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       if (sessionId !== null && msg.params?.sessionId !== undefined && msg.params.sessionId !== sessionId) return;
       const update = msg.params?.update;
       const kind = update?.sessionUpdate;
+      if (kind === "config_option_update" && sessionId !== null && msg.params?.sessionId === sessionId &&
+        msg.params?._meta?.isReplay !== true && acpCurrentModel(update, input.model?.configId)) modelUpdate = update;
       if (kind === "tool_call" || kind === "tool_call_update") {
         finish(new Error(`${name} background call tried to use a tool`));
         return;
@@ -227,27 +235,47 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       const session = await request("session/new", { cwd: input.cwd, mcpServers: [] }).catch((error: unknown) => { throw input.signInRefused?.(error) ? new Error(input.loginNote) : error; });
       if (typeof session?.sessionId !== "string") throw new Error(`${name} background session/new returned no sessionId`);
       sessionId = session.sessionId;
-      model = typeof session?.models?.currentModelId === "string" ? session.models.currentModelId
-        : typeof init?._meta?.modelState?.currentModelId === "string" ? init._meta.modelState.currentModelId : undefined;
       const wanted = input.model;
+      const fallbackOnly = !input.options?.model && !!input.options?.fallback?.model;
+      const requested = input.configuredModel ?? (fallbackOnly ? undefined : wanted?.id ?? (input.options?.model || undefined));
       const offered = wanted ? acpModelOption(session, wanted.configId) : undefined;
+      let current = session;
       if (wanted && offered?.configId && offered.options.some(({ id }) => id === wanted.id)) {
-        if (offered.currentValue !== wanted.id) {
+        assertModelAllowed(wanted.id);
+        const active = acpCurrentModel(modelUpdate ?? session, offered.configId);
+        if (!active || modelMismatch(wanted.id, active)) {
+          modelUpdate = undefined;
           const reply = await request("session/set_config_option", { sessionId, configId: offered.configId, value: wanted.id });
           // Some engines confirm a switch with an empty reply; one that names another model did not switch.
-          const now = acpModelOption(reply, offered.configId)?.currentValue;
-          if (now !== undefined && now !== wanted.id) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);
+          const now = acpPromptModel(reply, { configId: offered.configId });
+          if (modelMismatch(wanted.id, now)) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);
+          current = reply;
         }
         model = wanted.id;
       }
-      await input.configure?.({ request: (method, params) => request(method, params), sessionId: session.sessionId, session });
-      if (!input.model && input.configuredModel) model = input.configuredModel;
+      await input.configure?.({ request: async (method, params) => {
+        if (method === "session/set_model") modelUpdate = undefined;
+        const reply = await request(method, params);
+        if (method === "session/set_model" && params && typeof params === "object" && "modelId" in params && typeof params.modelId === "string") {
+          current = reply;
+          model = params.modelId;
+        } else if (acpPromptModel(reply, { configId: wanted?.configId })) current = reply;
+        return reply;
+      }, sessionId: session.sessionId, session });
+      const expected = input.nativeDefault ? undefined : requested ?? model;
+      model = acpPromptModel(modelUpdate ?? current, { configId: wanted?.configId, confirmed: model, requested: expected,
+        initial: init?._meta?.modelState?.currentModelId, configured: input.configuredModel ?? input.defaultModel });
       const result = await request("session/prompt", { sessionId, prompt: [{ type: "text", text: input.prompt }] });
-      const reported = result?.usage ?? result?._meta ?? {};
+      const receipts = acpReportedModels(result);
+      const live = acpCurrentModel(modelUpdate, wanted?.configId);
+      if (live) receipts.push(live);
       const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);
-      if (count(reported.inputTokens) !== undefined || count(reported.outputTokens) !== undefined) {
-        usage = { model: model ?? input.defaultModel, input: count(reported.inputTokens), output: count(reported.outputTokens) };
+      const tokens = (key: string) => count(result?.usage?.[key]) ?? count(result?._meta?.usage?.[key]) ?? count(result?._meta?.[key]);
+      const inputTokens = tokens("inputTokens"), outputTokens = tokens("outputTokens");
+      if (inputTokens !== undefined || outputTokens !== undefined) {
+        usage = { model: receipts[0] ?? model ?? input.defaultModel, input: inputTokens, output: outputTokens };
       }
+      assertAcpReportedModels(expected, receipts);
       if (result?.stopReason !== "end_turn") throw new Error(`${name} background call stopped: ${String(result?.stopReason ?? "unknown")}`);
       finish();
     })().catch((error: unknown) => finish(error instanceof Error ? error : new Error(String(error))));

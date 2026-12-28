@@ -9,6 +9,7 @@ import { canRun, currentDecision, revisionPolicy, restrictionText, disciplines, 
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { HostIssues } from "../host/repair-coordination.ts";
+import type { NoticeCursor } from "./delivery-proof.ts";
 
 export const id = () => randomUUID();
 export const selection = z.object({
@@ -175,6 +176,22 @@ export function newLedger(dataDir: string) {
   }
 
   let host:HostIssues|undefined;
+  const cursorPath=(owner:number)=>{
+    if(!Number.isSafeInteger(owner) || owner<=0)throw new Error("Invalid notice owner");
+    return join(dataDir,"live-notice-cursor-"+owner+".json");
+  };
+  function noticeCursor(owner:number):NoticeCursor|undefined {
+    const path=cursorPath(owner);
+    if(!existsSync(path))return;
+    const value=JSON.parse(readFileSync(path,"utf8")) as NoticeCursor;
+    if(value.owner!==owner || ![value.after,value.historicalThrough,value.retryAfter,value.checkedAt].every(n=>Number.isSafeInteger(n) && n>=0) ||
+      value.after<value.historicalThrough || value.retryAfter>value.after || !Array.isArray(value.gaps))
+      throw new Error("Invalid notice cursor");
+    return value;
+  }
+  function saveNoticeCursor(state:NoticeCursor){
+    writeFileAtomic(cursorPath(state.owner),JSON.stringify(state),{mode:0o600});
+  }
   const hostPath=(owner:number)=>join(dataDir,"host-repairs-"+owner+".json");
   function hostIssues(owner:number):HostIssues{
     if(host?.owner===owner)return host;
@@ -252,7 +269,7 @@ export function newLedger(dataDir: string) {
     return db.compatibilitySnapshot();
   }
   function close(){for(const db of databases.values())db.close();}
-  return { all, save, summary, artifact, read, persisted, hostIssues, compatibilitySnapshot, close,
+  return { all, save, summary, artifact, read, persisted, hostIssues, compatibilitySnapshot, close,noticeCursor,saveNoticeCursor,
     get: (key: string) => entries.get(key) };
 }
 export type Ledger = ReturnType<typeof newLedger>;

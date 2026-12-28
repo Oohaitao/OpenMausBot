@@ -1,3 +1,4 @@
+import { repairScope } from "../../../shared/telegram";
 import { canRun } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import { Clock3 } from "lucide-react";
@@ -75,6 +76,7 @@ export function Repair({change:r,busy,decide}:{change:RepairChange;busy?:boolean
   return <section className="tx-costs">
     <strong>{r.service} · {r.decision?.action==="reject"?"已拒绝，未部署":r.status==="pending"?"等待批准":r.status==="unknown"?"操作或回执待核实":state(r.status)}</strong>
     <p>{r.problem}</p><p>影响 · {r.impact}</p><p>拟改范围 · {r.scope}　中断 · {r.interruption}</p>
+    <p>验收项目 · {[r.check.source,r.check.product,r.check.field].filter(Boolean).join(" / ")}</p>
     {r.incident && <p>关联 {r.incident.count} 次 · 首次 {stamp(r.incident.first)} · 最近 {stamp(r.incident.last)}</p>}
     {r.request && <p>请求 · {state(r.request.status)} {r.request.message && " #"+r.request.message}</p>}
     {r.decision && <p>{r.decision.via==="web"?"Web":"Telegram"} · {({approve:"批准",defer:"暂缓",reject:"已拒绝",details:"查看详情"})[r.decision.action]} · {stamp(r.decision.at)}</p>}
@@ -143,7 +145,7 @@ export function Progress({m,work:w,act,busy}:{m:Mandate;work:Work;act:(data:Reco
     </details>}
     {w.native && <a href={thread(w.native.botId,w.native.threadId)}>{w.native.engine?"CLI 任务":"智能体任务"} · {w.native.selection.model} · {state(w.native.status)}</a>}
     {w.repair && <Repair change={w.repair} busy={busy} decide={m.status==="closed"?undefined:
-      decision=>act({action:"repair",work:w.repair!.id,decision})}/>}
+      decision=>act({action:"repair",work:w.repair!.id,scopeProof:repairScope(w.repair!),decision})}/>}
     <div className="om-actions">
       {w.stage && ["program","skill","intelligence"].includes(w.stage) && <a href={"#lab?kind="+w.stage+"&row="+w.id}>研究室 · 查看{task}</a>}
       {w.parent && <a href={workLink(w.parent)}>上级工作</a>}

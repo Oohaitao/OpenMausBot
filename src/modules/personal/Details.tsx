@@ -1,4 +1,4 @@
-import { executionReasons, riskLabel } from "../../../shared/agency";
+import { executionReasons, executionSummary, modeText, reviewTiming, riskLabel } from "../../../shared/agency";
 import { useState,useEffect } from "react";
 import { ArrowLeft, Paperclip, Send, SlidersHorizontal } from "lucide-react";
 import { currentDecision, investmentDestination } from "../../../shared/agency";
@@ -31,6 +31,9 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const live=currentDecision(m);
   const onceCompleted=m.status==="paused" && m.work.some(w=>w.id===live?.work && w.once && w.state==="done");
   const v=viewId?m.views.find(x=>x.id===viewId):live;
+  const review=m.work.find(w=>w.id===v?.work)?.riskReview;
+  const timing=review && reviewTiming(review);
+  const elapsed=(ms?:number)=>ms==null?"待核实":(ms/1000).toFixed(1)+" 秒";
   const waitingRepair=m.work.find(w=>w.repair?.status==="pending");
   const row=m.work.findLast(x=>x.state==="running" || x.state==="blocked" || x.state==="ready")??m.work.findLast(x=>x.state==="waiting");
   const history=!!v && (live?.id!==v.id || v.revision!==revision.version);
@@ -100,10 +103,15 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
         {v.counter && <><h4>相反证据与缺口</h4><p>{v.counter}</p></>}
         {v.invalidation && <><h4>什么时候需要改判</h4><p>{v.invalidation}</p></>}
         {!!v.uses.length && <><h4>实际取舍</h4>{v.uses.map((u,i)=><p key={i}><b>{useName[u.use]} · {evidenceName(m,u.ref)}</b>　{u.reason}</p>)}</>}
-        {v.risk && <div className="om-band"><strong>{riskLabel(v.risk)} · 提交 {v.risk.orders_sent} 笔</strong>
+        {v.risk?.modeState && <p>当时授权与工作资格 · {modeText(v.risk.modeState)}</p>}
+        {review && timing && <p>持仓失效复核 · {review.product} · {review.trigger?"条件命中":"窗口结束"}到发现 {elapsed(timing.discoveryMs)}
+          {" · "}发现到核实 {elapsed(timing.verificationMs)} · 核实到执行确认 {elapsed(timing.confirmationMs)}
+          {" · "}<a href={detailHref(m.id,review.prior)}>原判断</a> · <a href={detailHref(m.id,review.discovery)}>失效依据</a></p>}
+        {v.risk && <div className="om-band"><strong>{riskLabel(v.risk)} · {executionSummary(v).label}</strong>
           <button onClick={()=>select("evidence")}>看行情与核算</button></div>}
         {v.preflight && <p>执行前复核 · 原测算 {riskLabel(v.preflight.original)} · {v.preflight.difference?
-          executionReasons[v.preflight.difference]??v.preflight.difference:"沿用原目标，以新事实重算"}</p>}
+          executionReasons[v.preflight.difference]??v.preflight.difference:v.preflight.refreshed?
+          "复核结果 "+riskLabel(v.preflight.refreshed):"沿用原目标，以新事实重算"}</p>}
         {v.outcome && <OutcomeDetails value={v.outcome}/>}
         {v.corrections?.map(c=><p key={c.evidence}>后到行情 · {c.product} · {stamp(c.close*1000)} 收盘 ·
           {c.effect==="changed"?"原条件不再成立":c.effect==="same"?"原条件仍成立":"需复查原条件"} · 保留当时判断</p>)}

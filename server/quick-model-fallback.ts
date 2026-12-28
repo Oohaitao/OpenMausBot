@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 
 import type { EffortLevel } from "../shared/wire.ts";
 import { writeFileAtomic } from "./atomic.ts";
+import { modelAllowed } from "./agency/model-policy.ts";
 import type { ProviderAdapter, RuntimeEvent, SendTurnInput, TurnStartResult } from "./contracts.ts";
 
 const MODEL_REFUSED = /\b(?:400|404)\b|invalid_request_error|model_not_found|not supported|unsupported|not available|does not exist|may not exist|not have access|unknown model|invalid model|no such model|not found/i;
@@ -151,7 +152,7 @@ export class QuickModelFallback {
 
   private retry(armed: Armed, interrupted: boolean): void {
     const { threadId } = armed.input;
-    if (interrupted || this.deps.stopped(threadId)) return this.giveUp(armed);
+    if (interrupted || this.deps.stopped(threadId) || !modelAllowed(armed.quick.own.model)) return this.giveUp(armed);
     this.remember(armed.engine.instanceId, armed.quick.model);
     console.warn(`quick model ${armed.quick.model} refused on ${armed.engine.instanceId}: ${threadId} runs again on ${armed.quick.own.model}`);
     armed.phase = "retrying";

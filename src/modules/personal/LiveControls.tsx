@@ -1,16 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Activity, CirclePause } from "lucide-react";
-import { executionReasons, type LivePool, type Execution } from "../../../shared/agency";
-import {get} from "./common";
+import { executionReasons, type LivePool, type Execution, type LiveDeliveryView, type LiveDelivery } from "../../../shared/agency";
+import {detailHref,get,PageList,stamp} from "./common";
 
-type Controls={items?:LivePool[]; refresh:()=>void; error?:string};
+type Controls={items?:LivePool[]; refresh:()=>void; error?:string; notices?:LiveDeliveryView; noticeError?:boolean};
 const Live=createContext<Controls>({refresh:()=>{}});
 export const useLive=()=>useContext(Live);
 export function LiveProvider({children}:{children:ReactNode}){
   const [items,set]=useState<LivePool[]>(),[error,fail]=useState<string>();
+  const [notices,setNotices]=useState<LiveDeliveryView>(),[noticeError,noticeFailed]=useState(false);
   const ticket=useRef(0);
   const refresh=useCallback(()=>{
     const seq=++ticket.current;
+    void get<LiveDeliveryView>("live-notices").then(data=>{
+      if(seq===ticket.current){setNotices(data);noticeFailed(false);}
+    }).catch(()=>{if(seq===ticket.current){setNotices(undefined);noticeFailed(true);}});
     void get<{items:LivePool[]}>("live",{action:"list"}).then(data=>{
       if(seq===ticket.current){set(data.items);fail(undefined);}
     }).catch((e)=>{if(seq===ticket.current){fail(e?.status===403?"请使用已绑定交易账户的本人邮箱登录":"实盘状态未确认");set(undefined);}});
@@ -18,10 +22,59 @@ export function LiveProvider({children}:{children:ReactNode}){
   useEffect(()=>{
     refresh();
     const timer=setInterval(()=>{if(!document.hidden)refresh();},15000);
+    const visible=()=>{if(!document.hidden)refresh();};
+    document.addEventListener("visibilitychange",visible);
     window.addEventListener("focus",refresh);
-    return ()=>{clearInterval(timer);window.removeEventListener("focus",refresh);};
+    return ()=>{clearInterval(timer);document.removeEventListener("visibilitychange",visible);window.removeEventListener("focus",refresh);};
   },[refresh]);
-  return <Live.Provider value={{items,refresh,error}}>{children}</Live.Provider>;
+  return <Live.Provider value={{items,refresh,error,notices,noticeError}}>{children}</Live.Provider>;
+}
+
+const noticeReason:Record<NonNullable<LiveDelivery["reason"]>,string>={
+  historical:"历史事件缺少专用回执，未补发",no_route:"没有可核实的本人私聊路径",
+  unverified:"投递证明不完整",source_mismatch:"原工作或接收人不匹配",outbox_missing:"原发件箱回执缺失",
+  pending:"等待投递回执",failed:"投递失败",unknown:"送达未知，未重发",
+};
+const legacyState={pending:"待发",sending:"发送中",sent:"标记已发",failed:"失败",unknown:"未知"};
+
+export function LiveNotices(){
+  return <NoticeSummary {...useLive()}/>;
+}
+
+export function NoticeSummary({notices,items,noticeError}:Pick<Controls,"notices"|"items"|"noticeError">){
+  if(noticeError)return <p className="om-alert" role="alert">专用交易通知的送达状态暂时无法核实。</p>;
+  if(!notices)return null;
+  const stale=notices.incomplete || !notices.checkedAt || Date.now()-notices.checkedAt>90_000;
+  const delayed=!notices.reconciledAt || Date.now()-notices.reconciledAt>90_000;
+  if(!notices.items.length && !notices.dispatches?.length && !stale && !delayed)return null;
+  const pools=[...new Set(notices.items.map(n=>n.pool))];
+  return <section aria-label="交易所回执与专用通知">
+    {notices.dispatches?.map(d=><p className="om-alert" role="alert" key={d.mandate+"/"+d.work}>
+      {stamp(d.at)} · 派单结果待核实，{d.pauseConfirmed?"已确认暂停该资金池":"暂停未确认"}。
+      {d.delivery==="sent"?"本人私聊告警已送达。":"本人私聊告警未核实。"}请核对交易所，勿重复操作。
+      <a href={detailHref(d.mandate,undefined,"work",d.work)}>查看原工作</a>
+    </p>)}
+    {stale && <p className="om-alert" role="alert">专用通知尚未完成核对，请留意原账本。</p>}
+    {delayed && <p className="om-alert" role="alert">近期保护对账未确认，历史回执不能证明当前持仓受保护。</p>}
+    {pools.map(pool=>{
+      const rows=notices.items.filter(n=>n.pool===pool);
+      const unresolved=rows.filter(n=>n.status!=="sent");
+      const last=rows[0],grant=items?.find(i=>i.pool===pool);
+      return <details key={pool}>
+        <summary className={unresolved.length?"tx-request":undefined}>
+          {pools.length>1?"资金池 "+pool.slice(0,8)+" · ":""}
+          {grant?grant.enabled?"账户实盘已开":"账户实盘已关":"实盘授权待核实"} · {stamp(last.at)} {executionLabels[last.business]}
+          {last.protectionConfirmed?"，该回执含止损确认":""} · {unresolved.length?unresolved.length+" 条专用通知未核实":"专用通知已送达"}
+        </summary>
+        <p>最近通知核对 {stamp(notices.checkedAt)} · 最近对账运行 {stamp(notices.reconciledAt)}。保护状态以每笔最新回执为准。</p>
+        <PageList items={rows} render={n=><div className="om-mini" key={n.event}>
+          <b>{stamp(n.at)} · {executionLabels[n.business]}</b>
+          <span>{n.outboxStatus && "原发件箱"+legacyState[n.outboxStatus]+" · "}{n.reason?noticeReason[n.reason]:"本人私聊已送达"} · {n.checkedAt?"核对于 "+stamp(n.checkedAt):"尚未核实"}</span>
+          {n.reason!=="source_mismatch" && <a href={detailHref(n.mandate,undefined,"work",n.work)}>查看原工作</a>}
+        </div>}/>
+      </details>;
+    })}
+  </section>;
 }
 
 export function PauseLive({pool}:{pool?:string}){

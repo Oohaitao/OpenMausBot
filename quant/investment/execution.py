@@ -12,8 +12,9 @@ from services.trading_market_capital import binance_other_exposure
 from services.trading_risk_policy import runtime_policy
 from .authorization import binding, client_for, grant_group
 from .facts import _group, account_limits, capital, products
-from .live_ledger import Journal, client_id, database
-from .risk import PortfolioLimits, assess, executable_contract, protected_stop, remaining_positions
+from .live_ledger import Journal, client_id, database, historical_result
+from .risk import (INTENT_PROTOCOL, PortfolioLimits, assess, executable_contract, intent_error, position_effect,
+                   one_way_positions, protected_stop, remaining_positions)
 
 # Single Home API process. The transaction also rejects an in-flight intent after a restart.
 _locks = {}
@@ -38,6 +39,62 @@ def dec(value):
     return n
 
 
+def signed_position(client, symbol):
+    """Use the same bound wallet as the IOC. A hedge row or wrong instrument cannot prove a net position."""
+    try:
+        rows = client._request("GET", "/papi/v1/um/positionRisk", {"symbol": symbol}, signed=True)
+        if rows == []:
+            # PAPI can omit flat symbols. Confirm absence against the complete one-way account response.
+            all_rows = client._request("GET", "/papi/v1/um/positionRisk", {}, signed=True)
+            require(isinstance(all_rows, list) and all(r["symbol"] and r["positionSide"] == "BOTH"
+                    and isinstance(r["positionAmt"], str) and dec(r["positionAmt"]).is_finite() for r in all_rows)
+                    and len({r["symbol"] for r in all_rows}) == len(all_rows), "POSITION_UNCONFIRMED")
+            require(not any(r["symbol"] == symbol and dec(r["positionAmt"]) for r in all_rows),
+                    "POSITION_UNCONFIRMED")
+            return D(0)
+        require(isinstance(rows, list) and len(rows) == 1 and rows[0]["symbol"] == symbol
+                and rows[0]["positionSide"] == "BOTH" and isinstance(rows[0]["positionAmt"], str), "POSITION_UNCONFIRMED")
+        return dec(rows[0]["positionAmt"])
+    except Exception:
+        raise Refused("POSITION_UNCONFIRMED") from None
+
+
+def confirm_position(client, symbol, expected):
+    require(signed_position(client, symbol) == expected, "POSITION_UNCONFIRMED")
+
+
+def expected_position(plan):
+    before = dec(plan["before"])
+    if plan.get("protection_only"):
+        return before
+    require(plan["side"] in ("BUY", "SELL"), "POSITION_UNCONFIRMED")
+    filled = dec(plan["quantity"])
+    return before + (filled if plan["side"] == "BUY" else -filled)
+
+
+def verify_protected_position(plan, actual):
+    require(actual and actual == expected_position(plan) and abs(actual) == dec(plan["stopQuantity"])
+            and plan["stopSide"] == ("SELL" if actual > 0 else "BUY"), "POSITION_UNCONFIRMED")
+
+
+def confirm_binding(j, work, plan, binding):
+    original = j.original_binding(work)
+    if original is not None or plan.get("intent_protocol"):
+        require(original and original == binding, "BINDING_CHANGED")
+
+
+def check_open_residuals(j, symbol, orders):
+    """The only removable residual is a recorded sibling. Venue confirmation still needs both IDs."""
+    residuals = [o for o in orders if o["venue_symbol"] == symbol]
+    if not residuals:
+        return
+    siblings = j.db.execute("""SELECT detail FROM orders WHERE owner=? AND pool=?
+        AND json_extract(detail,'$.symbol')=? AND json_extract(detail,'$.remainingProtection') IS NOT NULL""",
+        (*j.key, symbol))
+    owned = {p[p["remainingProtection"] + "Order"] for p in (json.loads(r["detail"]) for r in siblings)}
+    require(all(o.get("order_scope") == "ALGO" and str(o.get("order_id")) in owned for o in residuals),
+            "INTENT_OPEN_RESIDUAL_ORDER")
+
 
 def venue_terms(client, symbol):
     cfg = client._request("GET", "/papi/v1/um/symbolConfig", {"symbol": symbol}, signed=True)
@@ -56,8 +113,9 @@ def verify_exit_prices(target, stop, take, upper, lower, limits):
     return worst
 
 
-def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=None):
+def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversals=()):
     """Validate the whole basket before reserving the first leg. Never scale to a risk limit."""
+    require(report.get("intent_protocol") == INTENT_PROTOCOL, "INTENT_PROTOCOL_REQUIRED")
     account = snapshot["portfolio"]
     limits = PortfolioLimits.model_validate(account["limits"])
     policy = runtime_policy(limits, limits.max_leverage)
@@ -66,7 +124,7 @@ def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=N
     cash = dec(account["venue_reported_available"]) - dec(report["reserve_usd"])
     require("BINANCE_UM_ALGO_ORDERS_UNAVAILABLE" not in account["blockers"], "PROTECTION_READ_FAILED")
     require(all(o["reduce_only"] or o["close_position"] for o in account["orders"]), "PENDING_OPEN_ORDER")
-    require(all(p.get("position_side") in (None, "BOTH") for p in account["positions"]), "HEDGE_MODE")
+    require(one_way_positions(account), "INTENT_POSITION_AMBIGUOUS")
     assets = {i["product"]["id"]: i for i in snapshot["instruments"]}
     held = {p["venue_symbol"]: p for p in account["positions"]}
     targeted = set()
@@ -84,6 +142,17 @@ def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=N
         target = dec(row["estimate_quantity"])
         position = held.get(symbol)
         require(previous == dec(position["quantity"] if position else 0), "POSITION_CHANGED")
+        intent = row.get("intent")
+        effect = position_effect(previous, target)
+        require(intent and intent == row.get("effect") and effect != "noop", "INTENT_POSITION_MISMATCH")
+        if symbol in verified_reversals:
+            require(intent == "reverse" and effect == "open", "INTENT_POSITION_MISMATCH")
+        else:
+            require(intent == effect, "INTENT_POSITION_MISMATCH")
+        if effect == "open":
+            check_open_residuals(j, symbol, account["orders"])
+        require(row.get("stages") == (["close", "open"] if intent == "reverse" else None), "INTENT_STAGES_INVALID")
+        require(row.get("target_quantity") is not None and target == dec(row["target_quantity"]), "ORDER_TERMS_CHANGED")
         added = abs(target) if previous*target < 0 else max(D(0), abs(target)-abs(previous))
         reduction = abs(previous) if previous*target < 0 else max(D(0), abs(previous)-abs(target))
         price = dec(row["price"])
@@ -94,15 +163,8 @@ def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=N
         usdt_usd = max(usdt_usd or rate, rate)
         require(mark > 0 and abs(mark-price) <= price*deviation, "ENTRY_DEVIATION_LIMIT")
         precision = client._get_precision(symbol)
-        exact = row.get("target_quantity") is not None
-        if exact:
-            require(target == dec(row["target_quantity"]), "ORDER_TERMS_CHANGED")
-        if not exact and original_equity is not None and original_equity != equity and target:
-            # A mark-to-market tick is harmless only when it leaves the side and venue lot unchanged.
-            original = original_equity * dec(row["weight"]) / (price * rate)
-            step = dec(precision["step_size"])
-            require((original-previous) * (target-previous) > 0 and
-                    (original-previous) // step == (target-previous) // step, "CAPITAL_CHANGED")
+        step = dec(precision["step_size"])
+        require(step > 0 and not any(q % step for q in (abs(previous), abs(target))), "INTENT_LOT_MISMATCH")
         leverage, fee = venue_terms(client, symbol)
         require(leverage > 0 and (not added or leverage <= limits.leverage_for(product)), "VENUE_LEVERAGE_LIMIT")
         if added and row.get("venue_leverage") is not None:
@@ -115,25 +177,34 @@ def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=N
         need = added*unit/leverage
         require(need <= equity*dec(limits.margin_per_entry), "ENTRY_MARGIN_LIMIT")
         stop = take = old_take = None
-        old_stop = protected_stop(position, account["orders"]) if position else None
+        coverage = protected_stop(position, account["orders"]) if position else None
+        old_stop = protected_stop(position, account["orders"], tightest=True) if position else None
         if previous:
-            managed = j.db.execute("""SELECT json_extract(detail,'$.takeProfit') FROM orders
+            managed = j.db.execute("""SELECT work,detail FROM orders
                                    WHERE owner=? AND pool=? AND state IN ('PROTECTED','REPLACEMENT')
                                    AND json_extract(detail,'$.symbol')=?""", (*j.key, symbol)).fetchall()
             require(len(managed) <= 1, "PRIOR_ORDER_UNCONFIRMED")
-            if managed and managed[0][0]:
-                old_take = dec(managed[0][0])
+            if managed:
+                prior = json.loads(managed[0]["detail"])
+                confirm_binding(j, managed[0]["work"], prior, j.grant()["binding"])
+                require(prior["stopSide"] == ("SELL" if previous > 0 else "BUY"), "POSITION_UNCONFIRMED")
+                old_take = dec(prior["takeProfit"]) if prior.get("takeProfit") else None
+                constraint = dec(prior["stop"])
+                old_stop = (max if previous > 0 else min)(old_stop or constraint, constraint)
         if target:
             stop = dec(row["stop_price"]) if row["stop_price"] else old_stop
             require(stop and stop > 0, "LOSS_BOUND_OR_EXIT_MISSING")
-            stop = client._round_price(stop, precision["tick_size"])
+            require(stop == client._round_price(stop, precision["tick_size"]), "INTENT_PRICE_PRECISION")
+            if previous*target > 0 and old_stop:
+                require((stop-old_stop)*target >= 0, "INTENT_STOP_WIDENED")
             take = row.get("take_profit")
             if take is None and previous*target > 0:
                 take = old_take
             if take is not None:
-                take = client._round_price(dec(take), precision["tick_size"])
+                take = dec(take)
+                require(take == client._round_price(take, precision["tick_size"]), "INTENT_PRICE_PRECISION")
             worst = verify_exit_prices(target, stop, take, upper, lower, limits)
-            require(not added or not previous or previous*target < 0 or old_stop, "POSITION_PROTECTION_UNVERIFIED")
+            require(not added or not previous or previous*target < 0 or coverage, "POSITION_PROTECTION_UNVERIFIED")
             loss = (abs(worst-stop)+fee*(worst+stop))*rate*abs(target)
             require(not added or row["max_risk_fraction"] is not None, "LOSS_BOUND_OR_EXIT_MISSING")
             if row["max_risk_fraction"] is not None:
@@ -147,28 +218,31 @@ def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=N
                 continue
             key = client_id(*j.key, work, len(plans))
             side = "BUY" if direction > 0 else "SELL"
-            # Exact venue lot normalization is visible in the receipt. A larger discrepancy rejects the basket.
+            # A venue helper may normalize an IOC, but it must never change the requested lot.
             try:
                 native = BinanceTradingClient.ioc_parameters(symbol, side, quantity,
                     upper if side == "BUY" else lower, precision, closing, key)
             except ValueError as exc:
                 raise Refused("VENUE_LOT_OR_NOTIONAL_LIMIT") from exc
             actual = dec(native["quantity"])
-            require(abs(quantity-actual) <= quantity*(D(0) if exact else dec(limits.position_portion_tolerance)),
-                    "POSITION_PORTION_TOLERANCE")
-            require(not closing or target*previous > 0 or quantity == actual, "CANNOT_CLOSE_EXACTLY")
+            require(quantity == actual, "INTENT_LOT_MISMATCH")
             amount = quantity*unit
             costs += amount*fee
+            phase = ("close" if closing else "open") if intent == "reverse" else intent
             plans.append(dict(client=key, symbol=symbol, side=side, reduce=closing, amount=str(amount),
+                              intent_protocol=INTENT_PROTOCOL, intent=intent, phase=phase,
+                              product=row["product"], target_quantity=row["target_quantity"],
                               requested=str(quantity), params=native, mark=str(mark), reference=str(price),
                               stop=str(stop) if stop and (not closing or previous*target > 0) else None,
                               before=str(previous if closing or previous*target >= 0 else D(0)),
                               takeProfit=str(take) if take and (not closing or previous*target > 0) else None,
                               old_stop=str(old_stop) if old_stop else None,
                               oldTakeProfit=str(old_take) if old_take else None, leverage=leverage))
-        if target == previous and target and (stop != old_stop or take != old_take):
-            require(not old_stop or (stop-old_stop)*target >= 0, "STOP_MAY_ONLY_TIGHTEN")
+        if intent == "protect":
+            require(stop != coverage or take != old_take, "INTENT_PROTECTION_UNCHANGED")
             plans.append(dict(client=client_id(*j.key, work, len(plans)), symbol=symbol, protection_only=True,
+                              intent_protocol=INTENT_PROTOCOL, intent=intent, phase="protect",
+                              product=row["product"], target_quantity=row["target_quantity"],
                               reduce=True, before=str(previous), stop=str(stop), takeProfit=str(take) if take else None,
                               amount="0", reference=str(price)))
     remaining, gaps = remaining_positions(account, targeted, {"USDT": usdt_usd}, strict=True)
@@ -194,17 +268,40 @@ def build_orders(j, work, snapshot, report, client, *, wallet, original_equity=N
     return sorted(plans, key=lambda p: not p["reduce"])
 
 
+def compatible_order(row, *, reduce, quantity, ioc=False):
+    """Missing optional venue echoes are harmless. An explicit contradiction is never a fill."""
+    if "positionSide" in row and row["positionSide"] != "BOTH":
+        return False
+    if "reduceOnly" in row and str(row["reduceOnly"]).lower() != str(reduce).lower():
+        return False
+    if "origQty" in row and dec(row["origQty"]) != dec(quantity):
+        return False
+    if ioc and (row.get("type", "LIMIT") != "LIMIT" or row.get("timeInForce", "IOC") != "IOC"
+                or str(row.get("closePosition", False)).lower() != "false"):
+        return False
+    return True
+
+
 def confirm_order(client, plan, response=None):
     def confirmed(row):
         return (row.get("orderId") and row.get("clientOrderId") == plan["client"] and
                 row.get("symbol") == plan["symbol"] and row.get("side") == plan["side"] and
                 row.get("status") in {"FILLED", "EXPIRED", "CANCELED", "REJECTED", "EXPIRED_IN_MATCH"} and
                 row.get("executedQty") is not None)
+    def consistent(row):
+        return (row.get("clientOrderId", plan["client"]) == plan["client"]
+                and row.get("symbol", plan["symbol"]) == plan["symbol"]
+                and row.get("side", plan["side"]) == plan["side"]
+                and compatible_order(row, reduce=plan["reduce"], quantity=plan["params"]["quantity"], ioc=True))
+    if response:
+        require(consistent(response), "ORDER_UNKNOWN")
     if not response or not confirmed(response):
         response = client.get_order(plan["symbol"], client_order_id=plan["client"])
-    require(confirmed(response), "ORDER_UNKNOWN")
+    require(confirmed(response) and consistent(response), "ORDER_UNKNOWN")
     filled = dec(response["executedQty"])
     require(0 <= filled <= dec(plan["params"]["quantity"]), "FILL_QUANTITY_UNCONFIRMED")
+    require(not filled or response["status"] != "REJECTED", "FILL_QUANTITY_UNCONFIRMED")
+    require(response["status"] != "FILLED" or filled == dec(plan["params"]["quantity"]), "FILL_QUANTITY_UNCONFIRMED")
     plan.update(order=str(response["orderId"]), quantity=str(filled), average=str(response.get("avgPrice") or "0"),
                 venueStatus=response["status"], filledAt=response.get("updateTime"))
     return filled
@@ -213,7 +310,9 @@ def confirm_order(client, plan, response=None):
 def commission(client, symbol, order, quantity):
     trades = client._request("GET", "/papi/v1/um/userTrades", {"symbol": symbol, "orderId": order}, signed=True)
     fills = [t for t in trades if str(t["orderId"]) == str(order) and t["symbol"] == symbol]
-    require(sum(dec(t["qty"]) for t in fills) == dec(quantity), "FILL_FEES_UNCONFIRMED")
+    require(fills and len({str(t["id"]) for t in fills}) == len(fills)
+            and all(t["commissionAsset"] and dec(t["qty"]) > 0 and dec(t["price"]) > 0 for t in fills)
+            and sum(dec(t["qty"]) for t in fills) == dec(quantity), "FILL_FEES_UNCONFIRMED")
     fees = {}
     for t in fills:
         currency = t["commissionAsset"]
@@ -228,6 +327,7 @@ def protection_matches(row, plan, leg):
     return (plan.get(leg + "Client") and row.get("clientAlgoId") == plan[leg + "Client"] and row.get("algoId") and
             (not expected or str(row["algoId"]) == expected) and
             row.get("symbol") == plan["symbol"] and row.get("side") == plan["stopSide"] and
+            row.get("positionSide", "BOTH") == "BOTH" and
             row.get("algoStatus") in ("NEW", "WORKING") and row.get("reduceOnly") in (True, "true") and
             (row.get("orderType") or row.get("type")) == ("TAKE_PROFIT_MARKET" if profit else "STOP_MARKET") and
             dec(row.get("quantity") or 0) == dec(plan["stopQuantity"]) and
@@ -256,10 +356,12 @@ def query_protection(client, plan, leg):
     return order
 
 
-def update_protection(j, client, p, residual):
+def update_protection(j, client, p, residual, guard):
     # Keep old protection until the exchange confirms every replacement on the actual remaining size.
     symbol = p["symbol"]
-    previous = j.db.execute("""SELECT detail FROM orders WHERE owner=? AND pool=?
+    guard(closing=True)
+    confirm_position(client, symbol, residual)
+    previous = j.db.execute("""SELECT work,detail FROM orders WHERE owner=? AND pool=?
                               AND state IN ('PROTECTED','REPLACEMENT') AND json_extract(detail,'$.symbol')=?""",
                             (*j.key, symbol)).fetchall()
     if residual:
@@ -286,22 +388,29 @@ def update_protection(j, client, p, residual):
         old = json.loads(row["detail"])
         if old["client"] == p["client"]:
             continue
+        confirm_binding(j, row["work"], old, j.grant()["binding"])
         for leg in reversed(protection_legs(old)):
             # Both IDs must belong to this journal. Never cancel an owner's manual order.
             if old.get(leg+"Order") and any(protection_matches(o, old, leg) for o in current):
-                cancel.append(int(old[leg+"Order"]))
+                cancel.append((old, leg))
                 continue
             result = query_protection(client, old, leg)
             require(result.get("algoStatus") in ("CANCELED", "EXPIRED") and
                     str(result.get("actualOrderId") or 0) == "0", "PROTECTION_UNCONFIRMED")
         replaced.append(old)
-    for order_id in cancel:
-        client.cancel_algo_order(symbol, order_id)
+    for old, leg in cancel:
+        guard()
+        current = client.get_open_algo_orders(symbol)
+        require(any(protection_matches(o, old, leg) for o in current), "PROTECTION_UNCONFIRMED")
+        require(not residual or confirm_protection(p, current), "PROTECTION_UNCONFIRMED")
+        confirm_position(client, symbol, residual)
+        client.cancel_algo_order(symbol, int(old[leg+"Order"]))
     if replaced:
         final = client.get_open_algo_orders(symbol)
         retired = {old[k+"Order"] for old in replaced for k in protection_legs(old)}
         require(not any(str(o.get("algoId")) in retired for o in final), "PROTECTION_UNCONFIRMED")
         require(not residual or confirm_protection(p, final), "PROTECTION_UNCONFIRMED")
+    confirm_position(client, symbol, residual)
     with j.locked():
         for old in replaced:
             j.mark(old, "REPLACEMENT_DONE" if old.get("protection_only") else "REPLACED")
@@ -322,14 +431,14 @@ def protection_outcome(client, p, current):
             require(order.get("algoStatus") in ("CANCELED", "EXPIRED"), "STOP_QUERY_UNKNOWN")
             continue
         close = client.get_order(symbol, order_id=actual)
-        require(close.get("status") == "FILLED" and str(close.get("orderId")) == str(actual) and
+        require(compatible_order(close, reduce=True, quantity=p["stopQuantity"])
+                and close.get("status") == "FILLED" and str(close.get("orderId")) == str(actual) and
                 close.get("symbol") == symbol and close.get("side") == p["stopSide"] and
                 0 < dec(close["executedQty"]) <= dec(p["stopQuantity"]), "STOP_FILL_UNKNOWN")
         fills.append((leg, dict(order=str(actual), quantity=str(close["executedQty"]),
                                 **commission(client, symbol, actual, close["executedQty"]))))
     require(len(fills) <= 1, "STOP_FILL_UNKNOWN")
-    positions = client._request("GET", "/papi/v1/um/positionRisk", {"symbol": symbol}, signed=True)
-    require(not any(dec(r["positionAmt"]) for r in positions if r["symbol"] == symbol), "MISSING_PROTECTION")
+    confirm_position(client, symbol, D(0))
     if open_legs:
         p["remainingProtection"] = open_legs[0]
     if not fills:
@@ -346,22 +455,38 @@ def clear_flat_protection(j, client, plan, guard):
     require(not j.db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
             AND json_extract(detail,'$.symbol')=? AND state IN ('PROTECTED','REPLACEMENT')""",
             (*j.key, plan["symbol"])).fetchone(), "PRIOR_ORDER_UNCONFIRMED")
-    rows = j.db.execute("""SELECT detail,state FROM orders WHERE owner=? AND pool=?
+    symbol = plan["symbol"]
+    rows = j.db.execute("""SELECT work,detail,state FROM orders WHERE owner=? AND pool=?
                         AND json_extract(detail,'$.symbol')=? AND json_extract(detail,'$.remainingProtection') IS NOT NULL""",
                         (*j.key, plan["symbol"])).fetchall()
+    def no_regular_orders():
+        regular = client._request("GET", "/papi/v1/um/openOrders", {"symbol": symbol}, signed=True)
+        require(isinstance(regular, list) and not regular, "INTENT_OPEN_RESIDUAL_ORDER")
+
+    no_regular_orders()
+    current = client.get_open_algo_orders(symbol)
+    siblings = []
     for row in rows:
         prior = json.loads(row["detail"])
+        confirm_binding(j, row["work"], prior, j.grant()["binding"])
         leg = prior["remainingProtection"]
-        current = client.get_open_algo_orders(plan["symbol"])
-        if any(str(o.get("algoId")) == prior[leg+"Order"] for o in current):
-            require(any(protection_matches(o, prior, leg) for o in current), "PROTECTION_UNCONFIRMED")
+        siblings.append((prior, leg, row["state"]))
+    require(isinstance(current, list) and all(any(protection_matches(o, prior, leg) for prior, leg, _ in siblings)
+            for o in current), "INTENT_OPEN_RESIDUAL_ORDER")
+    for prior, leg, state in siblings:
+        if any(protection_matches(o, prior, leg) for o in current):
             guard()
-            client.cancel_algo_order(plan["symbol"], int(prior[leg+"Order"]))
-            require(not any(str(o.get("algoId")) == prior[leg+"Order"] for o in client.get_open_algo_orders(plan["symbol"])),
+            confirm_position(client, symbol, D(0))
+            client.cancel_algo_order(symbol, int(prior[leg+"Order"]))
+            current = client.get_open_algo_orders(symbol)
+            require(not any(str(o.get("algoId")) == prior[leg+"Order"] for o in current),
                     "PROTECTION_UNCONFIRMED")
         del prior["remainingProtection"]
         with j.locked():
-            j.mark(prior, row["state"])
+            j.mark(prior, state)
+    if siblings:
+        no_regular_orders()
+        require(client.get_open_algo_orders(symbol) == [], "INTENT_OPEN_RESIDUAL_ORDER")
 
 
 def send(j, client, p, guard, gate):
@@ -369,12 +494,14 @@ def send(j, client, p, guard, gate):
     clear_flat_protection(j, client, p, guard)
     if p.get("protection_only"):
         try:
-            update_protection(j, client, p, dec(p["before"]))
+            update_protection(j, client, p, dec(p["before"]), guard)
         except Exception:
             with j.locked():
                 j.mark(p, "UNPROTECTED" if not p.get("stopOrder") else "PROTECTION_UNKNOWN")
             raise Refused("PROTECTION_UNCONFIRMED") from None
         return True
+    confirm_position(client, p["symbol"], dec(p["before"]))
+    guard()
     with j.locked():
         j.mark(p, "SENDING")
     try:
@@ -397,7 +524,7 @@ def send(j, client, p, guard, gate):
         j.mark(p, "FILLED" if filled else "UNFILLED")
     if not filled:
         return False
-    after = dec(p["before"]) + (filled if p["side"] == "BUY" else -filled)
+    after = expected_position(p)
     # A pause between fill and protection may only permit reducing protection on this fill.
     gate["protecting"] = True
     try:
@@ -405,7 +532,7 @@ def send(j, client, p, guard, gate):
             p["stop"] = p.get("old_stop")
             p["takeProfit"] = p.get("oldTakeProfit")
             require(p["stop"], "RESIDUAL_UNPROTECTED")
-        update_protection(j, client, p, after)
+        update_protection(j, client, p, after, guard)
     except Exception:
         with j.locked():
             j.mark(p, "UNPROTECTED" if not p.get("stopOrder") else "PROTECTION_UNKNOWN")
@@ -424,6 +551,9 @@ def send(j, client, p, guard, gate):
 
 def execute(owner, request):
     pool = request.snapshot["scope"]["pool"]
+    if getattr(request, "intent_protocol", None) != INTENT_PROTOCOL:
+        return historical_result(owner, pool, request.work) or dict(
+            status="REJECTED", reason="INTENT_PROTOCOL_REQUIRED", orders=[])
     with closing(database()) as db:
         j = Journal(db, owner, pool)
         with pool_lock(j.key):
@@ -432,17 +562,18 @@ def execute(owner, request):
                 return previous
             grant = j.grant()
             if not grant["enabled"] or request.revision != grant["revision"] or request.started < grant["updated"]:
-                return dict(status="OBSERVATION", orders=[])
+                return dict(status="OBSERVATION", orders=[], intent_protocol=INTENT_PROTOCOL)
             try:
                 return dispatch(j, grant, request)
             except Exception as exc:
                 reason = str(exc) if isinstance(exc, Refused) else "VENUE_CHECK_UNAVAILABLE"
                 with j.locked():
                     if j.previous(request.work):
-                        tripped = reason in {"ORDER_UNKNOWN", "PROTECTION_UNCONFIRMED"} or not isinstance(exc, Refused)
+                        tripped = reason in {"ORDER_UNKNOWN", "PROTECTION_UNCONFIRMED", "POSITION_UNCONFIRMED",
+                                             "INTENT_REVERSE_NOT_FLAT"} or not isinstance(exc, Refused)
                         completed = any(p.get("order") or p.get("stopOrder") for p in j.entries(request.work))
                         return j.finish(request.work, "TRIPPED" if tripped else "PARTIAL" if completed else "REJECTED", reason)
-                return dict(status="REJECTED", reason=reason, orders=[])
+                return dict(status="REJECTED", reason=reason, orders=[], intent_protocol=INTENT_PROTOCOL)
 
 
 def order_terms(account):
@@ -457,17 +588,53 @@ def verify_next_leg(j, request, client, snapshot, report, plans, group, wallet):
         account = capital(conn, j.key[0], group)
     require(account.get("status") == "AVAILABLE" and account.get("balance_observed_at")
             and 0 <= time() - account["balance_observed_at"] <= 120, "CAPITAL_UNAVAILABLE")
-    require(account["limits"] == snapshot["portfolio"]["limits"], "RISK_OR_BINDING_CHANGED")
+    prior = snapshot["portfolio"]
+    require(all(account.get(k) == prior.get(k) for k in ("pool", "venue", "position_scope", "execution_account_id", "limits")),
+            "RISK_OR_BINDING_CHANGED")
     require(account.get("positions") is not None and account.get("orders") is not None, "EXPOSURE_READ_INCOMPLETE")
-    symbols = {item["product"]["id"]: item["product"]["symbol"] for item in snapshot["instruments"]}
-    pending = {p["symbol"]: p for p in plans}
-    remaining = [dict(row, actual_quantity=pending[symbols[row["product"]]]["before"])
-                 for row in report["adjustments"] if symbols[row["product"]] in pending]
+    require(request.intent_protocol == INTENT_PROTOCOL, "INTENT_PROTOCOL_REQUIRED")
+    require(request.expires_at == report["expires_at"] and time() <= report["valid_until"], "INTENT_EXPIRED")
+    require(request.reserve == report["reserve_fraction"] and request.reserve_usd == report["reserve_min_usd"],
+            "ORDER_TERMS_CHANGED")
+    require(not set(account.get("blockers", [])) - {"SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED"},
+            "EXPOSURE_READ_INCOMPLETE")
+    pending = {p["product"]: p for p in plans}
+    targets = {target.product: target for target in request.targets}
+    require(len(targets) == len(request.targets) == len(report["adjustments"]), "INTENT_POSITION_MISMATCH")
+    remaining, verified_reversals = [], set()
+    for row in report["adjustments"]:
+        p = pending.get(row["product"])
+        if not p:
+            continue
+        target = targets.get(row["product"])
+        require(target and target.intent == p["intent"] and not intent_error(target)
+                and target.stages == row["stages"], "INTENT_POSITION_MISMATCH")
+        require(target.weight == row["weight"] and (target.weight is not None or dec(target.quantity) == dec(p["target_quantity"]))
+                and target.stop == row["stop_price"] and target.take_profit == row["take_profit"]
+                and target.max_risk == row["max_risk_fraction"] and target.exit == row["exit"], "ORDER_TERMS_CHANGED")
+        if p["intent"] == "reverse":
+            symbol = p["symbol"]
+            closed = [c for c in j.entries(request.work) if c.get("product") == p["product"]
+                      and c.get("intent_protocol") == INTENT_PROTOCOL and c.get("intent") == "reverse"
+                      and c.get("phase") == "close" and c["symbol"] == symbol]
+            require(len(closed) == 1 and p["phase"] == "open" and not p["reduce"]
+                    and closed[0]["state"] == "CLOSED" and closed[0].get("venueStatus") == "FILLED"
+                    and closed[0].get("order") and closed[0]["reduce"]
+                    and not closed[0].get("feePending") and closed[0].get("fees") is not None
+                    and dec(closed[0]["quantity"]) == abs(dec(row["actual_quantity"])) == dec(closed[0]["requested"]),
+                    "INTENT_REVERSE_CLOSE_UNCONFIRMED")
+            require(not any(dec(pos["quantity"]) for pos in account["positions"] if pos["venue_symbol"] == symbol),
+                    "INTENT_REVERSE_NOT_FLAT")
+            require(not any(o["venue_symbol"] == symbol for o in account["orders"]), "INTENT_REVERSE_RESIDUAL_ORDER")
+            verified_reversals.add(symbol)
+        remaining.append(dict(row, actual_quantity=p["before"]))
     reserve = max(dec(account["venue_reported_equity"]) * dec(request.reserve), dec(request.reserve_usd))
     recalculated = build_orders(j, request.work, dict(snapshot, portfolio=account),
-                                dict(report, adjustments=remaining, reserve_usd=str(reserve)), client, wallet=wallet)
+                                dict(report, adjustments=remaining, reserve_usd=str(reserve)), client, wallet=wallet,
+                                verified_reversals=verified_reversals)
     def terms(p):
-        return (p["symbol"], p.get("side"), p["reduce"], p.get("stop"), p.get("takeProfit"), p.get("leverage"),
+        return (p["symbol"], p["product"], p["intent"], p["phase"], p["target_quantity"],
+                p.get("side"), p["reduce"], p.get("stop"), p.get("takeProfit"), p.get("leverage"),
                 p.get("params", {}).get("quantity"), p.get("params", {}).get("price"))
     require([terms(p) for p in recalculated] == [terms(p) for p in plans], "ORDER_TERMS_CHANGED")
 
@@ -475,9 +642,12 @@ def verify_next_leg(j, request, client, snapshot, report, plans, group, wallet):
 def dispatch(j, grant, request):
     owner, pool = j.key
     frozen = request.snapshot
-    require(not frozen.get("origin") and frozen["portfolio"]["pool"] == pool and request.targets,
+    require(request.intent_protocol == INTENT_PROTOCOL, "INTENT_PROTOCOL_REQUIRED")
+    require(request.mode == "formal" and not frozen.get("origin") and frozen["portfolio"]["pool"] == pool and request.targets,
             "INVALID_FORMAL_SNAPSHOT")
     require(request.expires_at and 0 <= time()-frozen["as_of"] <= 120, "INTENT_OR_SNAPSHOT_STALE")
+    require(frozen["portfolio"].get("status") == "AVAILABLE" and frozen["portfolio"].get("balance_observed_at")
+            and 0 <= time()-frozen["portfolio"]["balance_observed_at"] <= 120, "CAPITAL_STALE")
     gate = {"protecting": False}
     with read_engine().connect() as conn:
         group = grant_group(_group(conn, owner, pool), grant)
@@ -488,12 +658,17 @@ def dispatch(j, grant, request):
         selected = group.get("execution_account", {}).get("id")
         require(account.get("execution_account_id") == frozen["portfolio"].get("execution_account_id") == selected,
                 "RISK_OR_BINDING_CHANGED")
+        require(all(account.get(k) == frozen["portfolio"].get(k) for k in ("pool", "venue", "position_scope")),
+                "RISK_OR_BINDING_CHANGED")
         def positions(snapshot):
             return sorted((p["venue_symbol"], p.get("position_side") or "BOTH", dec(p["quantity"]))
                           for p in snapshot["positions"])
         require(positions(account) == positions(frozen["portfolio"]), "POSITION_CHANGED")
         require(order_terms(account) == order_terms(frozen["portfolio"]), "ORDERS_CHANGED")
         require(account["limits"] == frozen["portfolio"]["limits"], "RISK_OR_BINDING_CHANGED")
+        if any(t.weight is not None for t in request.targets):
+            require(dec(account["venue_reported_equity"]) == dec(frozen["portfolio"]["venue_reported_equity"]),
+                    "CAPITAL_CHANGED")
         instruments = products(conn)
         for i in frozen["instruments"]:
             if i["product"]["id"] in {t.product for t in request.targets}:
@@ -501,36 +676,38 @@ def dispatch(j, grant, request):
                 require(native and all(native.get(k) == i["product"].get(k)
                         for k in ("venue", "symbol", "market", "kind", "currency", "settlement", "multiplier")),
                         "INSTRUMENT_CHANGED")
-                i["product"] = native
     fresh = dict(frozen, portfolio=account)
     report = assess(fresh, request)
     require(not report["conflicts"] and not report["missing"],
             next(iter(report["conflicts"]+report["missing"]), "RISK_REJECTED"))
     require(report["valid_until"], "STALE_EVIDENCE")
+    valid_until = min(report["valid_until"], frozen["as_of"] + 120, frozen["portfolio"]["balance_observed_at"] + 120)
 
     def guard(*, closing=False):
-        if closing and gate["protecting"]:
-            return
         live = j.grant()
-        require(live["enabled"] and live["revision"] == grant["revision"], "GRANT_CHANGED")
-        require(time() <= report["valid_until"], "INTENT_EXPIRED")
+        require(live["binding"] == version, "BINDING_CHANGED")
+        if not (closing and gate["protecting"]):
+            require(live["enabled"] and live["revision"] == grant["revision"], "GRANT_CHANGED")
+            require(request.expires_at == report["expires_at"] and time() <= valid_until, "INTENT_EXPIRED")
         with read_engine().connect() as conn:
             group_now = grant_group(_group(conn, owner, pool), live)
             require(binding(conn, owner, group_now)[1] == version and
                     account_limits(conn, group_now) == account["limits"], "RISK_OR_BINDING_CHANGED")
 
     client = client_for(group, wallet, guard)
-    plans = build_orders(j, request.work, fresh, report, client, wallet=wallet,
-                         original_equity=dec(frozen["portfolio"]["venue_reported_equity"]))
+    plans = build_orders(j, request.work, fresh, report, client, wallet=wallet)
     with j.locked():
         guard()
         pending = j.db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
             AND state IN ('RESERVED','SENDING','UNKNOWN','UNPROTECTED','PROTECTION_UNKNOWN','PROTECTING','FILLED') LIMIT 1""", j.key).fetchone()
         require(not pending, "PRIOR_ORDER_UNCONFIRMED")
-        j.reserve(request.work, request.mandate, plans)
+        require(plans[0]["reduce"] or not j.fees_pending(), "FILL_FEES_UNCONFIRMED")
+        j.reserve(request.work, request.mandate, plans, binding=version)
     for index, plan in enumerate(plans):
         if index and not plan["reduce"]:
             guard()
+            require(not j.fees_pending(), "INTENT_REVERSE_CLOSE_UNCONFIRMED"
+                    if plan["intent"] == "reverse" else "FILL_FEES_UNCONFIRMED")
             verify_next_leg(j, request, client, fresh, report, plans[index:], group, wallet)
         if not send(j, client, plan, guard, gate):
             with j.locked():
@@ -580,6 +757,7 @@ def reconcile(owner):
                     group = grant_group(_group(conn, owner, row["pool"]), j.grant())
                     wallet, version = binding(conn, owner, group)
                     require(j.grant()["binding"] == version, "BINDING_CHANGED")
+                    confirm_binding(j, row["work"], json.loads(row["detail"]), version)
                 client = client_for(group, wallet)
                 reconcile_one(j, row, client)
             except Exception:
@@ -619,13 +797,13 @@ def reconcile_one(j, row, client):
             pass
     if state == "UNPROTECTED":
         # Only a confirmed exchange stop or verified absence of a residual exposure can resolve an interruption.
-        positions = client._request("GET", "/papi/v1/um/positionRisk", {"symbol": symbol}, signed=True)
-        open_qty = sum(abs(dec(r["positionAmt"])) for r in positions if r["symbol"] == symbol)
+        actual = signed_position(client, symbol)
         if p.get("stopClient"):
             current = client.get_open_algo_orders(symbol)
-            if open_qty and open_qty == dec(p["stopQuantity"]) and confirm_protection(p, current):
+            if actual and confirm_protection(p, current):
+                verify_protected_position(p, actual)
                 state, changed = ("REPLACEMENT" if p.get("protection_only") else "PROTECTED"), True
-            elif not open_qty:
+            elif not actual:
                 # A flat account alone cannot prove a stop or a take-profit fill.
                 for leg in protection_legs(p):
                     match = next((o for o in current if protection_matches(o, p, leg)), None)
@@ -633,21 +811,24 @@ def reconcile_one(j, row, client):
                         p[leg+"Order"] = str(match["algoId"])
                 if all(p.get(leg+"Order") for leg in protection_legs(p)) and not confirm_protection(p, current):
                     state, changed = protection_outcome(client, p, current), True
-                elif not current and not p.get("stopOrder") and not p.get("takeOrder"):
+                elif not current and not p.get("stopOrder") and not p.get("takeOrder") and not expected_position(p):
                     state, changed = "CLOSED", True
-        elif not open_qty:
+        elif not actual and not expected_position(p):
             state, changed = "CLOSED", True
-    if state in ("PROTECTED", "REPLACEMENT", "PROTECTION_UNKNOWN") and not changed:
+    elif state in ("PROTECTED", "REPLACEMENT", "PROTECTION_UNKNOWN"):
         current = client.get_open_algo_orders(symbol)
         if confirm_protection(p, current):
+            verify_protected_position(p, signed_position(client, symbol))
             if state == "PROTECTION_UNKNOWN":
-                with j.locked():
-                    j.mark(p, "REPLACEMENT" if p.get("protection_only") else "PROTECTED")
-                    j.notify(row["work"], row["mandate"], dict(status="RECONCILED", orders=[p], pool=j.pool))
-            return
-        state, changed = protection_outcome(client, p, current), True
+                state, changed = ("REPLACEMENT" if p.get("protection_only") else "PROTECTED"), True
+        else:
+            state, changed = protection_outcome(client, p, current), True
     if changed:
         with j.locked():
             j.mark(p, state)
-            j.notify(row["work"], row["mandate"], dict(status=state if state in ("STOPPED", "TAKE_PROFIT") else "RECONCILED",
-                     orders=[p], pool=j.pool))
+            if state in ("UNPROTECTED", "PROTECTION_UNKNOWN"):
+                j.notify(row["work"], row["mandate"], dict(status="TRIPPED", reason="PROTECTION_UNCONFIRMED",
+                         orders=[p], pool=j.pool))
+            else:
+                j.notify(row["work"], row["mandate"], dict(status=state if state in ("STOPPED", "TAKE_PROFIT") else "RECONCILED",
+                         orders=[p], pool=j.pool))

@@ -383,6 +383,15 @@ describe("new bot effort default", () => {
 });
 
 describe("a hidden provider", () => {
+  it("keeps missing catalogs empty and filters forbidden options without mutating providers", () => {
+    const partial = { instanceId: "partial" };
+    const denied = { instanceId: "denied", models: { default: "gemini-4-carbon", options: [{ id: "gemini-4-carbon", label: "Carbon" }] } };
+    const instances = [partial, denied] as unknown as SelectableInstance[];
+    const visible = withInstanceConfig(instances, {});
+    expect(visible.map(instance => instance.models)).toEqual([{ default: "", options: [] }, { default: "", options: [] }]);
+    expect(partial).not.toHaveProperty("models");
+    expect(denied.models.options).toHaveLength(1);
+  });
   it("drops out of every selectable list, and an unhidden one comes back", () => {
     const instances = [{ instanceId: "claude" }, { instanceId: "hermes" }] as unknown as SelectableInstance[];
     expect(withInstanceConfig(instances, { hermes: { driver: "fake", hidden: true } }).map((instance) => instance.instanceId)).toEqual(["claude"]);

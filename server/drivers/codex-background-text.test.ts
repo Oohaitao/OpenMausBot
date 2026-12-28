@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { ensureExecutable } from "../testing/ensure-executable.ts";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,44 +35,44 @@ describe("codexBackgroundModel", () => {
   const row = (id: string, custom = false) => ({ id, label: id, ...(custom ? { custom } : {}) });
 
   it("picks the smallest model the account lists, in the documented order", () => {
-    expect(codexBackgroundModel({ default: "gpt-6-astra", options: [row("gpt-6-astra"), row("gpt-5.6-luna"), row("gpt-6-luna")] })).toBe("gpt-6-luna");
-    expect(codexBackgroundModel({ default: "gpt-6-astra", options: [row("gpt-6-astra"), row("gpt-5.4-mini"), row("gpt-5.6-luna")] })).toBe("gpt-5.6-luna");
+    expect(codexBackgroundModel({ default: "gpt-6.3-astra", options: [row("gpt-6.3-astra"), row("gpt-5.6-luna"), row("gpt-6-luna")] })).toBe("gpt-6-luna");
+    expect(codexBackgroundModel({ default: "gpt-6.3-astra", options: [row("gpt-6.3-astra"), row("gpt-5.4-mini"), row("gpt-5.6-luna")] })).toBe("gpt-5.6-luna");
     expect(codexBackgroundModel({ default: "gpt-7-sol", options: [row("gpt-7-sol"), row("gpt-7-luna")] })).toBe("gpt-7-luna");
   });
 
   it("never picks a model from the person's own providers, and falls back to the default", () => {
-    expect(codexBackgroundModel({ default: "gpt-6-astra", options: [row("gpt-6-astra"), row("omlx::gpt-6-luna", true), row("omlx::tiny-mini", true)] })).toBe("gpt-6-astra");
+    expect(codexBackgroundModel({ default: "gpt-6.3-astra", options: [row("gpt-6.3-astra"), row("omlx::gpt-6-luna", true), row("omlx::tiny-mini", true)] })).toBe("gpt-6.3-astra");
     expect(codexBackgroundModel({ default: "company-large", options: [row("company-large"), row("company-small")] })).toBe("company-large");
     expect(codexBackgroundModel({ default: "", options: [] })).toBeNull();
   });
 
   it("never picks a small model this instance refused before", () => {
-    const catalog = { default: "gpt-6-astra", options: [row("gpt-6-astra"), row("gpt-6-luna"), row("gpt-5.6-luna"), row("gpt-5.4-mini")] };
+    const catalog = { default: "gpt-6.3-astra", options: [row("gpt-6.3-astra"), row("gpt-6-luna"), row("gpt-5.6-luna"), row("gpt-5.4-mini")] };
     expect(codexBackgroundModel(catalog, new Set(["gpt-6-luna"]))).toBe("gpt-5.6-luna");
-    expect(codexBackgroundModel(catalog, new Set(["gpt-6-luna", "gpt-5.6-luna", "gpt-5.4-mini"]))).toBe("gpt-6-astra");
+    expect(codexBackgroundModel(catalog, new Set(["gpt-6-luna", "gpt-5.6-luna", "gpt-5.4-mini"]))).toBe("gpt-6.3-astra");
   });
 });
 
 describe("codexBackgroundRoute", () => {
   const row = (id: string) => ({ id, label: id });
-  const catalog = { default: "gpt-6-astra", options: [row("gpt-6-astra"), row("gpt-6-sol"), row("gpt-5.4-mini")] };
+  const catalog = { default: "gpt-6.3-astra", options: [row("gpt-6.3-astra"), row("gpt-6-sol"), row("gpt-5.4-mini")] };
   const fallback = (model?: string, refused: string[] = []): SmallModelFallback => ({ ...(model ? { model } : {}), refused: new Set(refused), onRefused: () => {} });
 
   it("writes on the bot's own model, or the account's default, for a sign-in that cannot use small models", () => {
     expect(codexBackgroundRoute(catalog, false, fallback("gpt-6-sol"))).toEqual({ model: "gpt-6-sol" });
-    expect(codexBackgroundRoute(catalog, false)).toEqual({ model: "gpt-6-astra" });
+    expect(codexBackgroundRoute(catalog, false)).toEqual({ model: "gpt-6.3-astra" });
     expect(codexBackgroundRoute({ default: "", options: [] }, false)).toBeNull();
   });
 
   it("keeps the small model otherwise, with the bot's own model to run once more on", () => {
     expect(codexBackgroundRoute(catalog, true, fallback("gpt-6-sol"))).toEqual({ model: "gpt-5.4-mini", retry: "gpt-6-sol" });
-    expect(codexBackgroundRoute(catalog, true)).toEqual({ model: "gpt-5.4-mini", retry: "gpt-6-astra" });
-    expect(codexBackgroundRoute(catalog, true, fallback("gpt-6-sol", ["gpt-5.4-mini"]))).toEqual({ model: "gpt-6-astra", retry: "gpt-6-sol" });
-    expect(codexBackgroundRoute(catalog, true, fallback("gpt-6-astra", ["gpt-5.4-mini"]))).toEqual({ model: "gpt-6-astra" });
+    expect(codexBackgroundRoute(catalog, true)).toEqual({ model: "gpt-5.4-mini", retry: "gpt-6.3-astra" });
+    expect(codexBackgroundRoute(catalog, true, fallback("gpt-6-sol", ["gpt-5.4-mini"]))).toEqual({ model: "gpt-6.3-astra", retry: "gpt-6-sol" });
+    expect(codexBackgroundRoute(catalog, true, fallback("gpt-6.3-astra", ["gpt-5.4-mini"]))).toEqual({ model: "gpt-6.3-astra" });
   });
 
   it("stays on the provider the bot's own model runs on, never OpenAI's small models", () => {
-    const gateway = { default: "gpt-6-astra", options: [...catalog.options, { id: "mygw::glm-5", label: "GLM 5", custom: true }] };
+    const gateway = { default: "gpt-6.3-astra", options: [...catalog.options, { id: "mygw::glm-5", label: "GLM 5", custom: true }] };
     expect(codexBackgroundRoute(gateway, true, fallback("mygw::glm-5"))).toEqual({ model: "mygw::glm-5" });
     expect(codexBackgroundRoute(gateway, false, fallback("mygw::glm-5"))).toEqual({ model: "mygw::glm-5" });
     expect(codexBackgroundRoute({ ...gateway, default: "mygw::glm-5" }, true)).toEqual({ model: "mygw::glm-5" });
@@ -82,7 +83,7 @@ describe("codexBackgroundRoute", () => {
 
   it("goes straight to the bot's own model once OpenAI turned a background call away", () => {
     expect(codexBackgroundRoute(catalog, true, fallback("gpt-6-sol"), true)).toEqual({ model: "gpt-6-sol" });
-    expect(codexBackgroundRoute(catalog, true, undefined, true)).toEqual({ model: "gpt-6-astra" });
+    expect(codexBackgroundRoute(catalog, true, undefined, true)).toEqual({ model: "gpt-6.3-astra" });
   });
 });
 
@@ -263,7 +264,7 @@ describe("Codex generateMemoryText (fake CLI)", () => {
   };
 
   beforeEach(() => {
-    chmodSync(FAKE_CLI, 0o755);
+    ensureExecutable(FAKE_CLI);
     scratch = mkdtempSync(join(tmpdir(), "omb-codex-bg-test-"));
     log = join(scratch, "exec.jsonl");
     mkdirSync(join(scratch, ".codex"), { recursive: true });
@@ -381,14 +382,14 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     const usage: TextGenerationUsage[] = [];
     await expect(codex.generateMemoryText!("hello", { fallback: ownModel("gpt-fake-default").fallback, onUsage: (entry) => usage.push(entry) })).resolves.toBe("fake background answer");
     await expect(codex.generateMemoryText!("hello")).resolves.toBe("fake background answer");
-    expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-6-astra"]);
+    expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default"]);
     expect(usage).toEqual([expect.objectContaining({ model: "gpt-fake-default" })]);
   });
 
   it("keeps the small model for an API-key sign-in", async () => {
     apiKeyLogin();
     const codex = await create({ FAKE_CODEX_LUNA: "1", FAKE_CODEX_ASTRA: "1" });
-    const { fallback, onRefused } = ownModel("gpt-6-astra");
+    const { fallback, onRefused } = ownModel("gpt-fake-default");
     await codex.generateMemoryText!("hello", { fallback });
     expect(modelsRun()).toEqual(["gpt-6-luna"]);
     expect(onRefused).not.toHaveBeenCalled();
@@ -399,7 +400,7 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     const codex = await create({ FAKE_CODEX_LUNA: "1", FAKE_CODEX_ASTRA: "1", FAKE_CODEX_TEXT_REFUSE: "gpt-6-luna" });
     const { fallback, onRefused } = ownModel("gpt-fake-default", ["gpt-6-luna"]);
     await codex.generateMemoryText!("hello", { fallback });
-    expect(modelsRun()).toEqual(["gpt-6-astra"]);
+    expect(modelsRun()).toEqual(["gpt-fake-default"]);
     expect(onRefused).not.toHaveBeenCalled();
   });
 
@@ -444,7 +445,7 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     await memory.generateText("first");
     await memory.generateText("second");
     await jobs(new QuickModelFallback({ file, publish: () => {}, stopped: () => false })).text("skill-review", "b1")!.generateText("after a restart");
-    expect(modelsRun()).toEqual(["gpt-6-luna", "gpt-fake-default", "gpt-6-astra", "gpt-6-astra"]);
+    expect(modelsRun()).toEqual(["gpt-6-luna", "gpt-fake-default", "gpt-fake-default", "gpt-fake-default"]);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ [codex.instanceId]: ["gpt-6-luna"] });
   });
 

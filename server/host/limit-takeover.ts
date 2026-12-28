@@ -6,6 +6,7 @@ import { type ServerToolText } from "../../shared/server-text.ts";
 import { readFileSync } from "node:fs";
 
 import { approvalModeFor, modelSwitchNeedsAsk, type ApprovalMode } from "../../shared/approval-mode.ts";
+import { modelAllowed } from "../agency/model-policy.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { recoveryCapabilityError, withOfferedReasoning } from "../automatic-recovery.ts";
 import type { InstanceConfigMap, ProviderAdapter, RuntimeEvent } from "../contracts.ts";
@@ -176,6 +177,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     : deps.context.refusal?.(engine) ?? (statusSignedOut(engine) ? "signed out" : "not ready");
 
   const skipped = (engines: TakeoverEngine[], current: TakeoverEngine, selection: ModelSelection, scope: TakeoverScope, approval?: ApprovalMode): Omit<SkippedBackup, "selection"> | null => {
+    if (!modelAllowed(selection.model)) return { why: "unknown-model" };
     const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
     if (!engine) return { why: "not-configured" };
     if (!readyToRun(engine, deps.context)) return { why: "not-ready", detail: notReady(engine) };

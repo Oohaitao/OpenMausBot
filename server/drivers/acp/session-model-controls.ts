@@ -1,5 +1,6 @@
 import { type ServerText } from "../../../shared/server-text.ts";
 import type { ModelCatalog, ModelVariantOption, SendTurnInput } from "../../contracts.ts";
+import { modelMismatch } from "../../agency/model-policy.ts";
 import { decodeInjectId } from "../local-inject.ts";
 import { acpModelOption, acpVariantOption, offeredModels } from "./config-options.ts";
 import type { AcpSupport } from "./core.ts";
@@ -69,7 +70,7 @@ export class SessionModelControls {
     const state = this.input.state();
     const legacy = typeof state?.models?.currentModelId === "string" && state.models.currentModelId ? state.models.currentModelId : null;
     const selected = this.input.selection ? this.modelOf(state) : acpModelOption(state)?.currentValue ?? legacy;
-    return selected === model || (selected === null && this.input.selection?.unsetIds?.includes(model) === true);
+    return selected?.trim() ? !modelMismatch(model, selected) : this.input.selection?.unsetIds?.includes(model) === true;
   }
 
   usageLimit(resolve: (model: string | undefined) => { limit: "engine" | "model"; limitModels?: string[] }) {
@@ -97,7 +98,7 @@ export class SessionModelControls {
   async select(request: Request, sessionId: string, timeoutMs: number): Promise<string | null> {
     const wanted = this.input.model();
     let selected = this.modelOf(this.input.state());
-    if (!wanted || this.usesAgentDefault() || wanted === selected) return selected;
+    if (!wanted || this.usesAgentDefault() || (selected?.trim() && !modelMismatch(wanted, selected))) return selected;
     const configId = this.input.selection?.configId ?? "model";
     const option = this.input.selection?.allowLegacy ? acpModelOption(this.input.state(), configId) : undefined;
     if (option && option.configId === undefined) {

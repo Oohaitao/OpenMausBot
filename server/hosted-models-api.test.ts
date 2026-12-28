@@ -13,7 +13,7 @@ const TOKEN = `omb_workspace_${"s".repeat(43)}`;
 const ORIGINAL_TEXT = "Preserve this synthetic conversation through model changes.";
 const INITIAL = {
   anthropic: ["claude-sonnet-4-6", "claude-haiku-4-5"],
-  openai: ["gpt-6-astra", "gpt-5.6-sol"],
+  openai: ["gpt-6.3-astra", "gpt-5.6-sol"],
   openrouter: ["fixture/primary", "fixture/secondary"],
 };
 type Grants = typeof INITIAL;
