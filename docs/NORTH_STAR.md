@@ -20,7 +20,7 @@
   - **投资部**：部长 **投资负责人（`4cdd601e`）** 为唯一拥有组合 `propose`、监控修改及 `nautilus_sim` 下单/撤单写权限的主体；**情报负责人（`5b86b511`）** 与 **盘面哨兵（`market-scout`）** 仅只读与调研，跨部门遵循 `departmentWall(..., "chiefs")`。
   - **工程运维部（`c94f93c3`）**：获本人一次批准后闭环诊断、修复、验证与部署。
 - **模型分级与护栏**：
-  - 轻量巡检优先 `gpt-6-luna` / `gemini-4-hydrogen` / `grok-4.7`；复杂架构与深度研判用 `GPT-6.3 Astra MAX` / `gpt-6.2-sol` / `gemini-4-neon`；**硬禁用** `gpt-6-Astra`、`gpt-6.2-Astra`、`gemini-4-carbon`。
+  - 轻量巡检优先 `gemini-4-helium` / `gemini-4-hydrogen` ；复杂架构与深度研判用 `GPT-6.3 Astra` / `gemini-4-neon`；**硬禁用** `gpt-6-Astra`、`gpt-6.2-Astra`、`gemini-4-carbon`。
   - `Market Scout` 初筛受净收益门禁约束（仅当 $S + p \times C < C$ 且零漏报关键事件时保留扩展）；条件监控受硬护栏约束（单标的上限 3 个、最小阈值间距 0.35%、触发冷却 900s）。
 
 ---
