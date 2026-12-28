@@ -8,13 +8,14 @@ import { current, receipt, type Ledger } from "./ledger.ts";
 import { ready, type Jobs } from "./research-jobs.ts";
 import { INTENT_PROTOCOL, assessAgreement, canonicalTargets, decimalEqual, validDecimal } from "./intent.ts";
 import { confirmReview, reviewScopeValid } from "./position-review.ts";
+import { paperWork } from "./records.ts";
 
 export function formalWork(m:Mandate,w:Work) {
   const p=current(m).profile;
   return m.domain==="investment" && !!m.owner && m.status==="active" && !!p.market && ready(m,w) &&
     !observationMandate(p) &&
     !w.once && !w.parent && !w.stage && !w.revisit && !w.scenario && !w.observationOnly &&
-    !["ask","paper","research","review"].includes(w.trigger??"") &&
+    !["ask","paper","research","review"].includes(w.trigger??"") && !paperWork(m,w.id) &&
     (!p.until || p.until>Date.now());
 }
 

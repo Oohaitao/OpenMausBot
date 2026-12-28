@@ -13,6 +13,7 @@ import { executionLessons, learned, synthesize, type Lesson } from "./learning.t
 import type { Host } from "./host.ts";
 import { signalLesson } from "./outcome.ts";
 import { expirePrivateFact } from "./private-facts.ts";
+import { evidenceReader, reportEvidenceDomain } from "./evidence-domain.ts";
 
 export function capitalGap(v:Report) {
   return [...v.risk?.blockers??[],...v.risk?.missing??[],...v.preflight?.original.blockers??[],
@@ -52,7 +53,17 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
 
   function candidatesFor(m:Mandate) {
     const entries=ledger.all().filter(other=>other.owner===m.owner && other.domain===m.domain);
-    return supportedKnowledge(entries,k=>visible(m,k));
+    if(m.domain!=="investment")return supportedKnowledge(entries,k=>visible(m,k));
+    // Re-evaluate legacy facts before recall. Keep the originals and withdrawal path intact.
+    const eligible=new Set<Knowledge>();
+    for(const entry of entries){
+      if(!entry.knowledge.length)continue;
+      const domain=evidenceReader(entry,entries);
+      const views=new Map(entry.views.map(v=>[v.id,v]));
+      for(const k of entry.knowledge)
+        if(visible(m,k) && domain(views.get(k.view),k.evidence)==="live")eligible.add(k);
+    }
+    return supportedKnowledge(entries,k=>eligible.has(k));
   }
   const recall=recallService(ledger,client,host,candidatesFor);
 
@@ -95,12 +106,18 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     ledger.save(m);
   }
 
+  // Manual corrections have a translation step. Check before inference and again at the write boundary.
+  function assertEvidence(m:Mandate,v:Report,evidence?:MemoryEvidence) {
+    if(m.domain==="investment" && reportEvidenceDomain(m,v,evidence,ledger.all())!=="live")
+      throw new Error("模拟、重建、混合或未经核实的证据不能写入账户或共享经验");
+  }
+
   async function publish(m: Mandate, v: Report, text: string, replacing?: Knowledge, proof?:MemoryEvidence) {
-    if(paperWork(m,v.work))
-      throw new Error("模拟结果只保存在模拟域");
     if(!isEnglishMemory(text))throw new Error("请将新增记忆正文整理成英文，原始证据保持原文");
     const evidence=proof??(m.domain==="investment" && host?{domain:"account" as const,layer:"MEDIUM_TERM" as const,
       sources:[v.id,...v.uses.map(u=>u.ref)],work:v.work}:undefined);
+    assertEvidence(m,v,evidence);
+    if(replacing?.evidence)assertEvidence(m,v,replacing.evidence);
     const shared=evidence?.domain==="shared";
     if(!shared && m.domain==="investment" && capitalGap(v) && !v.execution?.orders.some(order=>order.order && Number(order.quantity)>0))
       throw new Error("资金证据不完整，暂不写入账户经验");
@@ -198,11 +215,12 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     return k;
   }
   async function learn(m:Mandate,v:Report,obs:Observation) {
+    if(m.domain==="investment" && reportEvidenceDomain(m,v,undefined,ledger.all())!=="live")return;
     for(const review of v.assessments??[]){
       const ref=m.questions.find(q=>q.id===review.ref)?.view??review.ref;
       const prior=m.views.find(a=>a.id===ref && !a.withdrawn);
       if(!prior?.snapshot || prior.at<memoryStartMs || prior.at>=v.at || prior.scenario ||
-        m.work.find(w=>w.id===prior.work)?.revisit)continue;
+        m.work.find(w=>w.id===prior.work)?.revisit || paperWork(m,prior.work))continue;
       const original=ledger.read<Observation>(prior.snapshot);
       if(original.scope.pool!==obs.scope.pool)continue;
       const evidence=ledger.artifact({view:prior.id,snapshot:prior.snapshot,outcome:prior.outcome,
@@ -242,7 +260,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     for(const lesson of learned(ledger,m,v,obs))await rememberLesson(m,v,lesson).catch(()=>undefined);
   }
   async function finding(m:Mandate,w:Work,v:Report,obs:Observation) {
-    if(!v.finding)return;
+    if(!v.finding || reportEvidenceDomain(m,v,undefined,ledger.all())!=="live")return;
     const ref=w.topic??(v.subjects?.length===1?v.subjects[0].id:undefined);
     const topic=ref?m.topics?.find(t=>t.id===ref):undefined;
     const normalized=(s:string)=>s.trim().toLowerCase().replace(/[\s，。；、？！,.]+/g,"");
@@ -266,7 +284,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
   }
   async function learnSignal(m:Mandate,v:Report) {
     const lesson=signalLesson(v);
-    if(!lesson || !v.signalReview || v.at<memoryStartMs)return;
+    if(!lesson || !v.signalReview || v.at<memoryStartMs || reportEvidenceDomain(m,v,lesson.evidence,ledger.all())!=="live")return;
     const same=m.knowledge.filter(k=>k.epoch===memoryEpoch && k.view===v.id && k.evidence?.domain==="shared" &&
       k.evidence.signals && JSON.stringify(k.evidence.sources)===JSON.stringify(lesson.evidence.sources));
     if(same.some(k=>k.withdrawn || k.reviewRequired))return;
@@ -304,7 +322,7 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     return {ok,summary:ok?"GBrain 当前资金池只读召回正常":"GBrain 召回降级",
       reading:{source:result.source,count:result.items.length,degraded:!!result.degraded}};
   }
-  return { ...recall, publish, withdraw, state, checkMemory, learn, learnSignal, learnExecution, finding,
+  return { ...recall, assertEvidence, publish, withdraw, state, checkMemory, learn, learnSignal, learnExecution, finding,
     paperReceipt:(trades:unknown)=>paperReceipt(client,trades) };
 }
 export type KnowledgeBase = ReturnType<typeof knowledgeBase>;

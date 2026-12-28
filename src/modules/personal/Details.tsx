@@ -4,7 +4,7 @@ import { ArrowLeft, Paperclip, Send, SlidersHorizontal } from "lucide-react";
 import { currentDecision, investmentDestination } from "../../../shared/agency";
 import type { Desk, Mandate, Product, Report } from "../../../shared/agency";
 import { detailHref, domains, PageList, Raw, stamp, state, subject, verdicts } from "./common";
-import { DecisionPath, evidenceName, MarketEvidence, OutcomeDetails, Receipts, Research, useName, useProvided } from "./Evidence";
+import { DecisionNotes, DecisionPath, evidenceName, MarketEvidence, OutcomeDetails, Receipts, Research, useName, useProvided } from "./Evidence";
 
 import { ExecutionRows, executionLabels } from "./LiveControls";
 import { EvidencePicker, TopicList } from "./Universe";
@@ -31,7 +31,9 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const live=currentDecision(m);
   const onceCompleted=m.status==="paused" && m.work.some(w=>w.id===live?.work && w.once && w.state==="done");
   const v=viewId?m.views.find(x=>x.id===viewId):live;
-  const review=m.work.find(w=>w.id===v?.work)?.riskReview;
+  const source=m.work.find(w=>w.id===v?.work);
+  const review=source?.riskReview;
+  const paper=source?.trigger==="paper";
   const timing=review && reviewTiming(review);
   const elapsed=(ms?:number)=>ms==null?"待核实":(ms/1000).toFixed(1)+" 秒";
   const waitingRepair=m.work.find(w=>w.repair?.status==="pending");
@@ -79,7 +81,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     <h1>{original?subject(original.profile.goal):"原委托版本不可用"}</h1>
     {original && <details><summary>查看此版委托与约束</summary><p>{original.profile.goal}</p>{original.profile.constraints && <p>{original.profile.constraints}</p>}</details>}
     <div className="om-badges"><span>{state(m.status)}</span><span>更新于 {stamp(m.updated)}</span>
-      {m.domain==="investment" && <span>{v?.execution?executionLabels[v.execution.status]:"观察判断"}</span>}
+      {m.domain==="investment" && <span>{paper?"独立模拟复盘":v?.execution?executionLabels[v.execution.status]:"观察判断"}</span>}
       {configured && <span>{configured.model} · {configuredSource}</span>}{p.due && <span>到期 {stamp(p.due)}</span>}
       {m.delivery?.view===v?.id && m.delivery && <span>Telegram · {m.delivery.state==="sent"?"已送达":state(m.delivery.state)}</span>}</div>
     {waitingRepair && <a className="om-alert" href={"#"+m.id+"?tab=work&work="+waitingRepair.id}>大总管请示 · {waitingRepair.repair?.problem}　查看并决定</a>}
@@ -90,7 +92,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     {!viewId && m.views.at(-1)?.scenario && <p className="om-mini">已保存独立的现金情景。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看最近一次测算</a></p>}
     {!viewId && m.work.find(w=>w.id===m.views.at(-1)?.work)?.revisit && <p className="om-mini">已按原始行情重新核实。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看核实结果</a></p>}
     {viewId && !v && <p role="alert">未找到这版判断。请在历史版本中重新选择。</p>}
-    {v && history && <p className="om-alert">{m.work.find(w=>w.id===v.work)?.once?"单次观察结果":"正在查看历史判断"} · {stamp(v.at)} <a href={"#"+m.id}>查看最新版</a></p>}
+    {v && history && <p className="om-alert">{paper?"模拟结果，仅供复盘":source?.once?"单次观察结果":"正在查看历史判断"} · {stamp(v.at)} <a href={"#"+m.id}>查看最新版</a></p>}
     {params.has("topic") && !topic && <p role="alert">该课题已不可用。请在 AI 课题中重新选择。</p>}
     {tab==="report" && <div className="om-split">
       <div>{v?<section className="om-paper om-letter">
@@ -99,10 +101,9 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
         <h2>{subject(v.claim)}</h2>
         {subject(v.claim)!==v.claim && v.claim.length>subject(v.claim).length+1 && <p>{v.claim}</p>}
         <DecisionPath key={v.id} m={m} v={v} desk={desk} provided={provided}/>
-        {v.change && <><h4>为什么这样判断</h4><p>{v.change}</p></>}
-        {v.counter && <><h4>相反证据与缺口</h4><p>{v.counter}</p></>}
-        {v.invalidation && <><h4>什么时候需要改判</h4><p>{v.invalidation}</p></>}
-        {!!v.uses.length && <><h4>实际取舍</h4>{v.uses.map((u,i)=><p key={i}><b>{useName[u.use]} · {evidenceName(m,u.ref)}</b>　{u.reason}</p>)}</>}
+        <DecisionNotes v={v}/>
+        {!!v.uses.length && <details><summary>查看 {v.uses.length} 条证据的取舍原文</summary>
+          {v.uses.map((u,i)=><p key={i}><b>{useName[u.use]} · {evidenceName(m,u.ref)}</b>　{u.reason}</p>)}</details>}
         {v.risk?.modeState && <p>当时授权与工作资格 · {modeText(v.risk.modeState)}</p>}
         {review && timing && <p>持仓失效复核 · {review.product} · {review.trigger?"条件命中":"窗口结束"}到发现 {elapsed(timing.discoveryMs)}
           {" · "}发现到核实 {elapsed(timing.verificationMs)} · 核实到执行确认 {elapsed(timing.confirmationMs)}
@@ -125,7 +126,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
       </section>:<div className="om-paper"><h3>尚未收到负责人结论</h3><p>可以先查看已取得的工具结果和进度。</p>
         <button onClick={()=>select("log")}>查看回执</button></div>}</div>
       <aside>
-        {m.status==="active" && (!params.has("topic") || topic) && (!viewId || v) && <form className="om-paper" onSubmit={e=>{e.preventDefault();void submit();}}>
+        {!paper && m.status==="active" && (!params.has("topic") || topic) && (!viewId || v) && <form className="om-paper" onSubmit={e=>{e.preventDefault();void submit();}}>
           {desk.settingsError && <p role="alert">{desk.settingsError}</p>}
           {topic && <div className="om-mini"><strong>纠正课题 · {topic.question}</strong><p>{topic.reason}</p>
             <a href={"#"+m.id+"?tab=topics"}>取消纠正</a></div>}
@@ -185,7 +186,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     {tab==="versions" && <div className="om-split"><div className="om-paper"><h3>历次判断</h3>
       <PageList items={[...m.views].reverse()} render={(item,i)=>
         <a href={"#"+m.id+"/"+item.id} key={item.id} className="om-mini">
-          <small>第 {m.views.length-i} 版 · {stamp(item.at)}</small><strong>{item.claim}</strong></a>}/></div>
+          <small>{m.work.some(w=>w.id===item.work && w.trigger==="paper")?"模拟复盘 · ":""}第 {m.views.length-i} 版 · {stamp(item.at)}</small><strong>{item.claim}</strong></a>}/></div>
       <div className="om-paper"><h3>委托修订</h3><PageList items={[...m.revisions].reverse()} render={c=>
         <Raw key={c.version} value={c.profile} title={"第 "+c.version+" 版 · "+c.reason+" · "+stamp(c.at)}/>}/></div></div>}
     {tab==="versions" && <Memory key={v?.id} m={m} view={v} act={act} busy={busy}/>}
@@ -245,7 +246,8 @@ function Memory({m,view,act,busy}:{m:Mandate;view?:Report;act:Change;busy:boolea
           onClick={()=>void act({action:"ignore",knowledge:item.ref})}>停止采用此资料</button>}
       </div>;
     })}
-    {!m.revisions.at(-1)?.profile.memory?<p>这份委托未启用 GBrain。可以在修订委托里开启。</p>:<>
+    {work?.trigger==="paper"?<p>本版模拟复盘仅供查阅，不加入账户或共享经验。</p>:
+      !m.revisions.at(-1)?.profile.memory?<p>这份委托未启用 GBrain。可以在修订委托里开启。</p>:<>
       {view && <label>本版经验<textarea value={text} onChange={e=>set(e.target.value)} rows={4}/></label>}
       <div className="om-actions">
         {view && <button className="om-primary" disabled={busy||!text.trim()||text===k?.text}

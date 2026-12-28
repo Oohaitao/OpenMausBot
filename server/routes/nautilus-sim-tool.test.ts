@@ -105,6 +105,22 @@ describe("nautilus_sim internal route", () => {
     expect(simTradeIssue({ action: "cancel", client_order_id: "protect" }, open)).toBe("cannot_cancel_position_stop");
   });
 
+  it("reconciles the chief's original receipt after a downgrade using GET only", async () => {
+    const methods:string[]=[];
+    const fetchImpl:typeof fetch=async(url,init)=>{
+      methods.push(init?.method??"");
+      return Response.json(String(url).includes("/fills")?{orders:[{...order,caller_id:ROLE_IDS.investChief}]}:state);
+    };
+    const deps={canWrite:()=>false,allowed:()=>true,callerId:()=>ROLE_IDS.investChief,
+      active:()=>{},signal:new AbortController().signal,fetchImpl};
+    expect(await requestNautilusSim(deps,order)).toMatchObject({status:403});
+    expect(await requestNautilusSim({...deps,callerId:()=>"market-scout"},order,true)).toMatchObject({status:403});
+    expect(await requestNautilusSim({...deps,allowed:()=>false},order,true)).toMatchObject({status:403});
+    expect(methods).toHaveLength(0);
+    expect(await requestNautilusSim(deps,order,true)).toMatchObject({status:200,body:{reconciled:true}});
+    expect(methods).toEqual(["GET","GET","GET"]);
+  });
+
   it("never resends an unconfirmed order, even if a different intent shares its id", async () => {
     const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
       expect(init?.method).toBe("GET");

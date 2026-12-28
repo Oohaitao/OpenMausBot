@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Search } from "lucide-react";
-import type { Desk, Report, Mandate } from "../../../shared/agency";
+import {nextLabels,type Desk,type Report,type Mandate} from "../../../shared/agency";
 import { dateFilters, get, kind, MarketFilters, PageList, Pages, Sheet, periodText, stamp, state, subject, verdicts } from "./common";
-import { hitDetail, triggerDetail, MarketEvidence, useProvided } from "./Evidence";
+import { DecisionNotes, hitDetail, triggerDetail, MarketEvidence, useProvided } from "./Evidence";
 
 import { ExecutionRows } from "./LiveControls";
 
@@ -23,18 +23,18 @@ function Preview({row,from,close}:{row:Decision;from:string;close:()=>void}){
 }
 function PreviewEvidence({m,v}:{m:Mandate;v:Report}){
   const provided=useProvided(m,v);
+  const trigger=triggerDetail(v.next,v.next.interval??m.work.find(w=>w.id===v.work)?.context?.interval);
   return <>
-    <h3>取舍与失效条件</h3>
-    <p>{v.change}</p><p>{v.counter}</p><p>{v.invalidation}</p>
+    <DecisionNotes v={v}/>
     {v.execution && <ExecutionRows result={v.execution}/>}
-    <h3>下一步</h3><p>{v.next.reason}</p>
+    <h3>下一步</h3><p>{[nextLabels[v.next.kind],trigger].filter(Boolean).join(" · ")}</p>
     {v.snapshot && <MarketEvidence m={m} v={v} provided={provided}/>}
   </>;
 }
 
-type Decision={once?:boolean;exchange?:string;market?:string;period?:number;id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario"|"revisit";risk?:string;riskText?:string;warnings?:number;version:number;orders?:number;executionText?:string;issues?:number;outcome?:string;next?:string};
+type Decision={once?:boolean;exchange?:string;market?:string;period?:number;id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario"|"revisit"|"paper";risk?:string;riskText?:string;warnings?:number;version:number;orders?:number;executionText?:string;issues?:number;outcome?:string;next?:string};
 type Results={items:Decision[];total:number;hasMore:boolean};
-const actions={...verdicts,scenario:"现金情景",revisit:"按原行情重新核实"};
+const actions={...verdicts,paper:"模拟复盘",scenario:"现金情景",revisit:"按原行情重新核实"};
 
 export function Journal({route,desk}:{route:string;desk:Desk}){
   const params=new URLSearchParams(route.split("?")[1]);
@@ -68,7 +68,7 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
   function from(id:string){return "records?"+new URLSearchParams({...saved,row:"",focus:id});}
   return <>
     <div className="tx-line tx-head"><h1>决策记录</h1>
-      <div className="tx-tabs">{[["","全部"],["propose","调仓提案"],["wait","等待"],["hold","维持"],["unresolved","待核实"],["scenario","现金情景"]].map(([key,label])=>
+      <div className="tx-tabs">{[["","全部"],["propose","调仓提案"],["wait","等待"],["hold","维持"],["unresolved","待核实"],["scenario","现金情景"],["paper","模拟复盘"]].map(([key,label])=>
         <button key={key} aria-pressed={(saved.status??"")===key} onClick={()=>{params.set("status",key);params.delete("page");go(params);}}>{label}</button>)}</div><a href="#home">选择资金池与产品 <ArrowUpRight/></a></div>
     {!!active.length && <details className="tx-card"><summary>正在跟进 · {active.length}</summary>
       <PageList items={active} render={m=><a className="om-mini" href={"#"+m.id} key={m.id}>
@@ -107,7 +107,7 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
             <span>{r.symbol||"全市场"}<small>{[r.market?.split(",").map(kind).join("、"),r.exchange,periodText(r.period)].filter(Boolean).join(" · ")}</small></span>
             <strong>{actions[r.status]}{r.once && <small>单次</small>}</strong>
             <span className="tx-clip">{r.claim}</span>
-            <span>{r.riskText??state(r.risk)}<small>{r.executionText??"执行待核实"} · {r.warnings??0} 项提示 · {r.issues??0} 项待核实</small></span><ArrowUpRight/>
+            {r.status==="paper"?<span>独立模拟结果</span>:<span>{r.riskText??state(r.risk)}<small>{r.executionText??"执行待核实"} · {r.warnings??0} 项提示 · {r.issues??0} 项待核实</small></span>}<ArrowUpRight/>
           </button>)}
         </div>
         {selected && <Preview row={selected} from={from(selected.id)} close={()=>inspect()}/>}

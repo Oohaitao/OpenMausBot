@@ -1,5 +1,5 @@
 import { SignalEvidence } from "./SignalEvidence";
-import { executionReasons, executionSummary, modeText, positionIntentLabels, riskLabel } from "../../../shared/agency";
+import { executionReasons, executionSummary, modeText, nextLabels, positionIntentLabels, riskLabel } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import type { Collection, Condition, Desk, Mandate, Observation, Outcome, Receipt, Report, Source, Study, Work } from "../../../shared/agency";
 import { newsTriggers, sources } from "../../../shared/agency";
@@ -129,6 +129,14 @@ export function hitDetail(w:Work) {
     "收盘 "+stamp(w.hit.close_at*1000),"数据可见 "+stamp(w.hit.available_at*1000)].join(" · ");
 }
 
+export function DecisionNotes({v}:{v:Report}){
+  const fields=[["判断变化",v.change],["相反证据与缺口",v.counter],["失效条件",v.invalidation],["下一步依据",v.next.reason]];
+  if(!fields.some(([,value])=>value))return null;
+  return <details><summary>查看负责人判断原文与失效条件</summary>
+    {fields.map(([label,value])=>value?<p key={label}><b>{label}</b>　{value}</p>:null)}
+  </details>;
+}
+
 export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;provided:ReturnType<typeof useProvided>}) {
   const work=m.work.find(w=>w.id===v.work);
   const children=m.work.filter(w=>w.parent===v.work);
@@ -151,7 +159,7 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
   const researchJobs=children.filter(w=>w.stage==="program" || w.stage==="skill" || w.stage==="intelligence");
   const risk=rows.filter(r=>r.kind==="tool" && r.action==="risk" && r.status==="returned");
   const retry=m.work.find(w=>w.event==="risk:"+v.id);
-  const trigger=({time:"定时检查",bar:"收盘后检查",price:"价格触发",condition:"指标触发",scan:"沿用巡查，等待新事实",input:"等待本人补充",none:"本次结束"})[v.next.kind];
+  const trigger=nextLabels[v.next.kind];
   const check=triggerDetail(v.next,scope?.interval);
   return <section className="om-mini">
     <h3>本次如何完成</h3>
@@ -226,7 +234,7 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
     })}
     {v.risk && <RiskReasons risk={v.risk}/>}
     {retry?<p><b>风控退回</b> · 重新评估目标和等待条件 · {state(retry.state)}</p>:
-      <p><b>{work?.once?"本次建议，未启动":"下一步"} · {trigger}</b>　{v.next.reason}{check && <><br/>{check}</>}</p>}
+      <p><b>{work?.once?"本次建议，未启动":"下一步"} · {trigger}</b>{check && <><br/>{check}</>}</p>}
     <details><summary>按时间查看本次 {rows.length} 条回执</summary>
       <Receipts m={m} rows={rows} chronological/></details>
   </section>;

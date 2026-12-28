@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { canRun } from "../../shared/agency.ts";
-import type { Discovery, Holding, Intelligence, Mandate, Observation, ResearchSkill, Risk, Study, Work } from "../../shared/agency.ts";
+import type { Discovery, Holding, Intelligence, Mandate, Observation, Report, ResearchSkill, Risk, Study, Work } from "../../shared/agency.ts";
 import { householdReserve } from "../life/commitments.ts";
 import type { Host, NativeRequest } from "./host.ts";
 import { current, enqueue, id, receipt, type Ledger } from "./ledger.ts";
@@ -11,7 +11,9 @@ import { recordUsage, triggerOf } from "./efficiency.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import type { Job } from "./reasoning.ts";
 import { requestNautilusSim, simRequestSchema, simTrade, sameOrder, type SimulationRequest } from "../routes/nautilus-sim-tool.ts";
-import { availableMethod } from "./records.ts";
+import { availableMethod, paperWork } from "./records.ts";
+import { authorizedLead } from "./role-bindings.ts";
+import { isEnglishMemory } from "../memory-language.ts";
 import { paperDomain } from "../shared-memory.ts";
 import { fieldBatches, fieldKey, projectFields, type FieldJob } from "./field-batch.ts";
 
@@ -164,15 +166,54 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       status:"candidate",executable:!!candidate.code,origin:candidate.params?.origin});
     receipt(m,w,{kind:"event",action:"remember_method",status:"recorded",ref:job.ref,result:w.artifact});
   }
-  function simulationAccess(m:Mandate,parent:Work) {
+  // A current grant permits a separate experiment. It never registers a tool on a regular decision.
+  function simulationAuthority(m:Mandate,w:Work) {
     const {profile,version}=current(m);
-    const destination=parent.replyTo??profile.delivery;
-    if(m.domain!=="investment" || !m.owner || m.status!=="active" || parent.revision!==version ||
-      parent.revisit || parent.scenario || destination && destination.chat<=0)return;
+    const destination=w.replyTo??profile.delivery;
+    if(m.domain!=="investment" || !m.owner || m.status!=="active" || w.revision!==version ||
+      w.revisit || w.scenario || w.once || w.parent || w.stage || w.riskReview || destination && destination.chat<=0 ||
+      !profile.market || profile.until && profile.until<=Date.now())return;
     const role=host.simulation?.(profile.agent,m.id,version,m.owner);
-    return role && (parent.once || parent.riskReview || parent.observationOnly || parent.trigger==="research" || parent.trigger==="review" ||
-      parent.trigger==="paper" || parent.parent || parent.stage || profile.until && profile.until<=Date.now() ||
-      host.settingsError?.()?"read":role);
+    if(role==="trade" && !authorizedLead(host,profile.agent))return "read";
+    return role;
+  }
+
+  function experimentAccess(m:Mandate,w:Work) {
+    if(w.trigger==="paper" || w.observationOnly || ["research","review","risk"].includes(w.trigger??"") ||
+      !w.snapshot || paperWork(m,w.id))return;
+    return simulationAuthority(m,w);
+  }
+
+  function requestExperiment(m:Mandate,w:Work,view:Report,purpose:string) {
+    const access=experimentAccess(m,w);
+    if(!access || !m.owner || !m.work.includes(w) || w.state!=="done" || view.work!==w.id || view.revision!==w.revision ||
+      view.withdrawn || view.corrections?.some(c=>c.effect!=="same") || !m.views.includes(view) ||
+      !isEnglishMemory(purpose) || purpose.length>500)return;
+    return enqueue(m,"paper-experiment:"+w.id,purpose.trim(),{
+      trigger:"paper",original:view.id,observationOnly:true,snapshot:w.snapshot,context:w.context,replyTo:w.replyTo,
+      paperExperiment:{source:w.id,owner:m.owner,agent:current(m).profile.agent,access},
+    });
+  }
+
+  function simulationAccess(m:Mandate,w:Work) {
+    if(w.trigger!=="paper")return;
+    const role=simulationAuthority(m,w);
+    if(!role)return;
+    const experiment=w.paperExperiment;
+    if(!experiment){
+      // Exposure changes can be reconciled independently, without granting new orders.
+      const change=m.receipts.find(r=>r.kind==="event" && r.work===w.id && r.action==="paper_change");
+      if(change?.result && ledger.read<{domain:string}>(change.result).domain===paperDomain)return "read";
+      return;
+    }
+    const source=m.work.find(a=>a.id===experiment.source);
+    const original=m.views.find(v=>v.id===w.original && v.revision===w.revision && v.work===source?.id);
+    if(!source || source.state!=="done" || !original || original.withdrawn || original.corrections?.some(c=>c.effect!=="same") ||
+      experiment.owner!==m.owner || experiment.agent!==current(m).profile.agent || w.event!=="paper-experiment:"+source.id ||
+      source.snapshot!==w.snapshot || !isEnglishMemory(w.task) || w.task.length>500)return;
+    const grant=experimentAccess(m,source);
+    if(!grant)return;
+    return role==="trade" && experiment.access==="trade" && grant==="trade"?"trade":"read";
   }
 
   const settled=new Map<string,string>();
@@ -185,7 +226,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     if(!source?.artifact || settled.get(m.id)===source.id)return;
     const parent=m.work.find(j=>j.id===source.parent);
     if(!parent || !["done","blocked"].includes(parent.state))return;
-    const allowed=()=>current(m).profile===profile && simulationAccess(m,parent)==="trade" &&
+    const allowed=()=>current(m).profile===profile && !!simulationAuthority(m,parent) &&
       (!profile.until || profile.until>Date.now()) && latest()===source;
     if(!allowed())return;
     const prior=m.receipts.findLast(r=>r.action==="paper_change" && r.kind==="event" && r.ref===source.id);
@@ -202,7 +243,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     if(m.work.some(j=>j.event===event))return;
     const original=m.views.find(v=>v.work===parent.id && !v.withdrawn)?.id;
     const w=enqueue(m,event,"Paper exposure changed. Reconcile fills and protection, review the outcome and decide what follows.",
-      {trigger:"paper",original,replyTo:parent.replyTo});
+      {trigger:"paper",original,replyTo:parent.replyTo,observationOnly:true,snapshot:parent.snapshot,context:parent.context});
     receipt(m,w,{kind:"event",action:"paper_change",status:"observed",ref:source.id,
       result:ledger.artifact({domain:paperDomain,observedAt:new Date().toISOString(),reply:response.body})});
     ledger.save(m);
@@ -219,7 +260,9 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     const reconcile=!!prior && simTrade(request);
     const row=receipt(m,w,{kind:"tool",action:"nautilus_sim",status:"requested",input,ref:prior?.id});
     ledger.save(m);
-    const access=()=>ready(m,w) && parent.state==="waiting" && current(m).profile.agent===agent && simulationAccess(m,parent);
+    // Interrupted pre-upgrade orders may only query their original receipt.
+    const access=()=>ready(m,w) && parent.state==="waiting" && current(m).profile.agent===agent &&
+      (reconcile && parent.trigger!=="paper"?simulationAuthority(m,parent):simulationAccess(m,parent));
     const response=await requestNautilusSim({
       allowed:()=>!!access(),canWrite:()=>access()==="trade",callerId:()=>agent,active:()=>{},
       signal:AbortSignal.timeout(request.action==="backtest" || request.action==="catalog_sync"?120_000:20_000),
@@ -257,7 +300,9 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     ledger.save(m);
   }
   function handoff(m:Mandate,parent:Work,jobs:Job[],shown:Record<string,unknown>,access?:Access,available:readonly string[]=[]) {
-    if(!parent.snapshot)throw new Error("研究需要已冻结的投资输入");
+    if(!parent.snapshot && parent.trigger!=="paper")throw new Error("研究需要已冻结的投资输入");
+    if(parent.trigger==="paper" && jobs.some(job=>job.kind!=="nautilus_sim"))
+      throw new AnswerIssue("reference","Only the simulator is available in a paper task.");
     const known=new Set(Object.keys(shown));
     const readyJobs=jobs.map((job,index)=>{
       const path=jobs.length===1?"":"jobs["+index+"].";
@@ -582,6 +627,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     if(!parent || parent.state!=="waiting"){w.state="cancelled";return;}
     const job=w.inputs as Job;
     if(!job?.kind)throw new Error("原工作缺少可接续的工具参数，已保留原件");
+    if(parent.trigger==="paper" && job.kind!=="nautilus_sim")throw new Error("模拟任务不得调用其他工具");
     if(job.kind==="nautilus_sim")return simulate(m,w,parent,job.request);
     if(job.kind==="remember_method")saveMethod(m,parent,w,job);
     else if(job.kind==="delegate" || job.kind==="cli")await native(m,w,parent,job);
@@ -608,6 +654,6 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     }
     if(ready(m,w)) {w.state="done";w.finished=Date.now();}
   }
-  return {tool,funds,assess,riskInput,handoff,settle,run,skills,simulationAccess,checkPaper};
+  return {tool,funds,assess,riskInput,handoff,settle,run,skills,experimentAccess,requestExperiment,simulationAccess,checkPaper};
 }
 export type Jobs=ReturnType<typeof researchJobs>;

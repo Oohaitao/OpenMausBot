@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Activity, CirclePause } from "lucide-react";
-import { executionReasons, type LivePool, type Execution, type LiveDeliveryView, type LiveDelivery } from "../../../shared/agency";
+import { executionLabels, executionReasons, type LivePool, type Execution, type LiveDeliveryView, type LiveDelivery } from "../../../shared/agency";
 import {detailHref,get,PageList,stamp} from "./common";
 
 type Controls={items?:LivePool[]; refresh:()=>void; error?:string; notices?:LiveDeliveryView; noticeError?:boolean};
@@ -149,8 +149,7 @@ export function ProbeConnection({account}:{account?:number}){
   </div>;
 }
 
-export const executionLabels={OBSERVATION:"观察，未派单",REJECTED:"执行核验未通过",EXECUTED:"已成交",PARTIAL:"未全部成交",
-  TRIPPED:"紧急熔断",PENDING:"核对中",STOPPED:"止损成交",TAKE_PROFIT:"止盈成交",RECONCILED:"对账更新"};
+export {executionLabels};
 export function ExecutionRows({result}:{result:Execution}){
   return <section className="tx-executions">
     <strong>{executionLabels[result.status]}</strong> {result.reason && (executionReasons[result.reason]??result.reason)}

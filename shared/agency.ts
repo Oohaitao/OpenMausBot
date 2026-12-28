@@ -145,6 +145,9 @@ export type LiveOrder = Partial<Fill> & {client:string; symbol:string; side?:str
 export type Execution = {status:"OBSERVATION"|"REJECTED"|"EXECUTED"|"PARTIAL"|"TRIPPED"|"PENDING"|"STOPPED"|"TAKE_PROFIT"|"RECONCILED";
   intent_protocol?:string;
   orders:LiveOrder[]; reason?:string; pool?:string};
+export const executionLabels:Record<Execution["status"],string>={OBSERVATION:"观察，未派单",REJECTED:"执行核验未通过",EXECUTED:"已成交",PARTIAL:"未全部成交",
+  TRIPPED:"紧急熔断",PENDING:"核对中",STOPPED:"止损成交",TAKE_PROFIT:"止盈成交",RECONCILED:"对账更新"};
+export const nextLabels:Record<Condition["kind"],string>={bar:"收盘后复核", condition:"观察条件满足时", price:"价格触发时复核", time:"定时复核", scan:"沿用巡查，等待新事实", input:"等待本人补充资料", none:"暂无后续安排"};
 export type Risk = {
   intent_protocol?:string;
   pool?:string; expires_at?:number|null;
@@ -399,6 +402,7 @@ export type Work = {
   anchors?: string[];
   alsoTriggered?:{work:string;topic?:string;topicVersion?:number;question?:string;reason:string;condition?:Condition;hit?:MarketHit}[];
   trigger?: string;
+  paperExperiment?: {source:string; owner:number; agent:string; access:"read"|"trade"};
   riskReview?:PositionReview;
   observationOnly?:boolean;
   requestScope?:MarketContext;
@@ -529,7 +533,7 @@ export function canRun(m:Mandate,w:Partial<Work>) {
 export function currentDecision(m:Mandate) {
   return m.views.findLast(v=>{
     const work=m.work.find(w=>w.id===v.work);
-    return !v.withdrawn && !v.scenario && !work?.revisit && !isOneOffQuestion(work);
+    return !v.withdrawn && !v.scenario && work?.trigger!=="paper" && !work?.revisit && !isOneOffQuestion(work);
   });
 }
 export type Delivery = { view: string; state: string; id: string; at: number; channel: Topic; message?: number };

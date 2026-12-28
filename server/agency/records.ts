@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { executionSummary, riskLabel, type Mandate } from "../../shared/agency.ts";
+import { executionSummary, nextLabels, riskLabel, type Mandate } from "../../shared/agency.ts";
 import { current,topicFocus } from "./ledger.ts";
 import type {Observation,Work} from "../../shared/agency.ts";
 
@@ -48,16 +48,21 @@ export function availableMethod(m:Mandate,w:Work,seen=new Set<string>()):boolean
   }
   if(!w.parent)return w.stage==="program" && w.state==="done" && !!w.artifact &&
     !m.knowledge.some(k=>k.evidence?.sources.includes(w.id) && (k.withdrawn || k.reviewRequired));
+  if(paperWork(m,w.parent))return false;
   const report=m.views.find(v=>v.work===w.parent);
   return !!report && !report.withdrawn && !report.scenario && !report.corrections?.some(c=>c.effect!=="same") &&
     !report.uses.some(u=>u.ref===w.id && u.use==="reject") &&
     !m.knowledge.some(k=>k.view===report.id && (k.reviewRequired || k.withdrawn));
 }
 
+export const paperRef=(ref:string)=>ref.startsWith("paper/") || ref==="paper.change" ||
+  ref==="directory.paper" || ref.startsWith("directory.paper.");
+export const paperSource=(w:Work)=>w.trigger==="paper" || w.stage==="nautilus_sim" ||
+  !!w.expanded?.some(paperRef) || !!w.activeRead?.some(paperRef);
+
 export function paperWork(m:Mandate,work:string){
-  return m.work.some(j=>j.parent===work && j.stage==="nautilus_sim" && j.artifact ||
-    j.id===work && (j.trigger==="paper" || j.expanded?.some(ref=>ref.startsWith("paper/")))) ||
-    m.views.some(v=>v.work===work && v.uses.some(u=>u.ref.startsWith("paper/")));
+  return m.work.some(j=>j.parent===work && j.stage==="nautilus_sim" || j.id===work && paperSource(j)) ||
+    m.views.some(v=>v.work===work && v.uses?.some(u=>paperRef(u.ref)));
 }
 
 export function paperReviews(m:Mandate,w:Work,obs:Observation){
@@ -71,7 +76,7 @@ export function paperReviews(m:Mandate,w:Work,obs:Observation){
   for(const job of m.work){
     if(job.revision!==version || job.state!=="done" || job.id===w.id || job.once || job.scenario || job.revisit ||
       (job.finished??job.at)>cutoff || !job.artifact)continue;
-    if(!job.parent && !job.stage && job.context?.pool===obs.scope.pool &&
+    if(!job.parent && !job.stage && job.trigger==="paper" && job.context?.pool===obs.scope.pool &&
       ((job.replyTo??profile.delivery)?.chat??1)>0)parents.set(job.id,job);
     if(job.parent && job.stage==="nautilus_sim"){
       const group=receipts.get(job.parent)??[];
@@ -212,11 +217,11 @@ export function searchInvestments(list:Mandate[],input:unknown) {
         const execution=executionSummary(v);
         entries.push({id:v.id,at:filter.kind==="outcomes"?v.outcome!.assessedAt:v.at,mandate,view:v.id,
           title:profile?.goal??"投资判断",claim:v.claim,symbol:codes(original?.products??[]),...scopeInfo(original),pool:original?.pool,
-          status:filter.kind==="outcomes"?v.outcome!.status:v.scenario?"scenario":work?.revisit?"revisit":v.action,
+          status:filter.kind==="outcomes"?v.outcome!.status:work?.trigger==="paper"?"paper":v.scenario?"scenario":work?.revisit?"revisit":v.action,
           version:index+1,once:work?.once,risk:v.risk?.status,riskText:v.risk && riskLabel(v.risk),
           orders:execution.orders,executionText:execution.label,
           issues:v.risk && v.risk.blockers.length-(v.risk.warnings?.length??0),warnings:v.risk?.warnings?.length,
-          outcome:v.outcome?.status,next:v.next.reason,detail:filter.kind==="outcomes"?v.outcome!:v});
+          outcome:v.outcome?.status,next:nextLabels[v.next.kind],detail:filter.kind==="outcomes"?v.outcome!:v});
       }
     }else if(filter.kind==="questions"){
       for(const q of m.questions) {

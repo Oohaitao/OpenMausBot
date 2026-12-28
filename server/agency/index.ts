@@ -8,7 +8,7 @@ import {soulSystemPrompt} from "../bot-folder.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { investmentMode, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
+import { investmentMode, nextLabels, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
 import { assetKey, listedAssets, listedProduct, researchScope } from "../../shared/investment-scope.ts";
 import type { LivePool, Observation, Catalog, Domain, Mandate, Profile, Report, Topic } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
@@ -62,14 +62,14 @@ const decisionClock = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Singapore", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
 
-// 群和私聊都只展示结构化结论。模型原文、目标金额及订单标识留在本人登录后的 Web。
+// 私聊只展示结构化结论。模型原文、目标金额及订单标识留在本人登录后的 Web。
 function decisionBrief(m: Mandate, v: Report, symbol: string) {
   const action = {wait:"主动等待", hold:"维持现状", propose:"提出调仓目标", unresolved:"证据不足", deliver:"交付", learn:"复核"}[v.action];
-  const next = {bar:"收盘后复核", condition:"观察条件满足时", price:"价格触发时复核", time:"定时复核", scan:"沿用巡查，等待新事实", input:"等待本人补充资料", none:"暂无后续安排"}[v.next.kind];
+  const next = nextLabels[v.next.kind];
   const risk = v.risk ? riskLabel(v.risk) : "尚未核算";
   const work=m.work.find(w=>w.id===v.work);
   const context=work?.context??m.revisions.find(c=>c.version===v.revision)?.profile.market;
-  const mode=v.scenario?"现金情景":work?.revisit?"原件复查":
+  const mode=work?.trigger==="paper"?"模拟复盘":v.scenario?"现金情景":work?.revisit?"原件复查":
     work?.researchMode==="list"?"按本人名单":work?.researchMode==="discovery"?"自主选题":work?.researchMode==="specific"?"本次指定":"";
   const venues=[...new Set(context?.products.map(id=>id.split("/")[1]).filter(Boolean))].join("、");
   const products=symbol || context?.products.map(id=>id.split("/").at(-1)).join("、");
@@ -234,6 +234,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const profile=current(m).profile;
     const view=cmd.view?m.views.find(v=>v.id===cmd.view):latest(m);
     if(cmd.view && !view)throw new Error("原观点已失效，请从历史重新选择");
+    const paperReview=view && m.work.some(w=>w.id===view.work && w.trigger==="paper");
+    if(paperReview && ["ask","revise","resume"].includes(cmd.action))
+      throw new Error("模拟复盘仅供查阅。请回到最新投资判断继续。");
     if(cmd.action==="repair"){
       if(!cmd.work || !cmd.decision)throw new Error("请指定原修复事项和处理方式");
       return {id:m.id,result:repair.webDecision(m,cmd.work,cmd.decision,cmd.event,cmd.scopeProof)};
@@ -253,6 +256,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(cmd.action==="withdraw") {
         await knowledge.withdraw(m,entry!,cmd.text||"本人撤回");
       } else {
+        knowledge.assertEvidence(m,view,entry?.evidence);
         const content=(cmd.text || view.finding || "").trim();
         if(!content)throw new Error("填写经过核对的经验");
         let text=content;
@@ -277,7 +281,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         }
         await knowledge.publish(m,view,text,entry);
       }
-      if(entry && m.status==="active") {
+      if(entry && !paperReview && m.status==="active") {
         // 撤回使原引用及派生经验立即失效。其他课题、条件和交付继续独立运行。
         const w=enqueue(m,cmd.event,"经验发生纠正或撤回，请检查对当前判断的影响",{
           original:view.id,observationOnly:true,...picks(profile,cmd.override)});
@@ -426,7 +430,16 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
   }
 
   async function incoming({channel,event,text,reference,quoted,file,pauseLive}:Incoming) {
-    if(pauseLive && channel.chat>0){
+    // Resolve no private history or account state for group commands, even with a quoted reference.
+    if(channel.chat<=0){
+      if(!pauseLive && !file && !reference && !quoted){
+        const line=text.replace(/^投资\s+/,"").trim();
+        const quote=await telegramQuote(line,tool).catch(()=>undefined);
+        if(quote)return {text:quote.text};
+      }
+      return {text:"群组可查询公开行情。委托、判断与账户详情请在本人私聊或 Web 查看。"};
+    }
+    if(pauseLive){
       const result=await tool<{paused:string[]}>("live",{action:"pause"});
       return {text:"全部资金池实盘已暂停 · 本次关闭 "+result.paused.length+" 个。现有仓位和保护单保留。"};
     }
@@ -474,7 +487,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       original?m?.views.find(x=>x.work===original.id):
       m?.views.findLast(x=>{
         const work=m.work.find(w=>w.id===x.work);
-        return !x.scenario && !work?.revisit && !isOneOffQuestion(work) && visibleDecision(m,x,channel);
+        return !x.scenario && work?.trigger!=="paper" && !work?.revisit && !isOneOffQuestion(work) && visibleDecision(m,x,channel);
       });
     if((number || selected) && !v || v && m && !visibleDecision(m,v,channel))
       return {text:"本会话没有这一版判断，请用 /records 选择原版本。"};
@@ -542,7 +555,6 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       return {text:w?[w.task.slice(0,140),w.problem||w.wake?.reason||w.state].join("\n"):"暂无工作回执。",reference:link};
     }
     const apply=!single && !file && simple.match(/^按账户边界执行\s*第(\d+)版$/);
-    if(apply && channel.chat<=0)return {text:"请在本人私聊中查看原委托并修订。"};
     if(apply && !m)return {text:"请用 /cases 选择原委托，再发送 /case 委托编号 状态 核对版本。"};
     if(m && !investmentHistory(current(m).profile.delivery,channel)){
       return {text:"历史会话只可查看当时的判断。请在当前委托会话或 Web 继续。"};

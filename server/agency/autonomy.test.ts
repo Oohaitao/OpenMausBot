@@ -291,7 +291,52 @@ it("keeps an existing watch without creating another job or an owner request whe
   prepareMonitors(m,w,plan,obs)("view",1);
   expect(m.work).toHaveLength(2);
   expect(m.work[1].state).toBe("waiting");
-  expect(()=>prepareMonitors(m,w,{...plan,next:{...plan.next,deadline:Date.now()+60000}},obs)).toThrow(/指定时点/);
+  const scan=plan.next;
+  if(scan.kind!=="scan")throw new Error("expected scan");
+  expect(()=>prepareMonitors(m,w,{...plan,next:{...scan,deadline:Date.now()+60000}},obs)).toThrow(/指定时点/);
+});
+
+it("links next to exactly one registered or newly keyed monitor without changing the original cursor",()=>{
+  const m=active(),w=m.work[0],obs=observed(),at=2_701_000;
+  const condition={kind:"condition",product:"BTC",reason:"Test the close",rule:{metric:"close",operator:"gt",threshold:45000,window:1}};
+  const report=(ref:string,monitors:unknown[]=[])=>{
+    const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"等待收盘",
+      next:{kind:"monitor",ref,reason:"Recheck the breakout"},monitors}),"investment");
+    if(plan.kind!=="report")throw new Error("expected report");
+    return prepareMonitors(m,w,plan,obs);
+  };
+  const add=report("close",[{key:"close",condition}]);
+  expect(add.next).toEqual({...condition,reason:"Recheck the breakout"});
+  add("v1",at);
+  const watch=m.work[1];
+  watch.checkedThrough=2700;
+  report(watch.id)("v2",at+1);
+  expect(m.work).toHaveLength(2);
+  expect(watch).toMatchObject({state:"waiting",original:"v1",linkedViews:["v2"],checkedThrough:2700,wakeAfter:at});
+  expect(()=>report("unknown")).toThrow(/monitor/i);
+  expect(()=>report("dup",[{key:"dup",condition},{key:"dup",condition}])).toThrow(/key/i);
+  expect(()=>report(watch.id,[{id:watch.id,cancel:true}])).toThrow(/monitor/i);
+  expect(()=>report(watch.id,[{key:watch.id,condition}])).toThrow(/key/i);
+  watch.observationOnly=true;
+  expect(()=>report(watch.id)).toThrow(/scope/i);
+  expect(()=>parseAction(JSON.stringify({kind:"report",claim:"继续",action:"wait",
+    next:{...condition,kind:"monitor",ref:watch.id}}),"investment")).toThrow();
+  expect(m.receipts.filter(r=>r.status==="reused")).toHaveLength(1);
+});
+
+it("projects cancellations before reusing any condition regardless of row order",()=>{
+  for(const reverse of [true,false]){
+    const m=active(),w=m.work[0],obs=observed();
+    const price={kind:"price",product:"BTC",reason:"Test close",direction:"above",price:45000} as const;
+    m.work.push({...w,id:"old",state:"waiting",wake:price,wakeScope:obs.scope,wakeAfter:2_700_000});
+    const rows=[{condition:price},{id:"old",cancel:true}];
+    const plan=parseAction(JSON.stringify({kind:"report",claim:"保留复核",action:"wait",
+      next:{kind:"scan",reason:"Market context"},monitors:reverse?rows.reverse():rows}));
+    if(plan.kind!=="report")throw new Error("expected report");
+    prepareMonitors(m,w,plan,obs)("v",2_701_000);
+    expect(m.work[1].state).toBe("cancelled");
+    expect(m.work.filter(a=>a.state==="waiting")).toMatchObject([{original:"v",wake:price}]);
+  }
 });
 
 it("preserves the requested monitor interval and settles a frozen scan window without another model call",()=>{
@@ -377,6 +422,34 @@ it("reports implicit question closure as a write even if no explicit monitors ch
   expect(m.work[1].state).toBe("waiting");
 });
 
+it("keeps a separate obligation open even when this report answers the outcome",()=>{
+  const m=active(),w=m.work[0],obs=observed(),question="outcome:v";
+  w.question=question;
+  m.questions.push({id:question,event:question,at:2,view:"v",text:"Review"});
+  m.views.push({id:"v",work:"old",at:1,outcome:{status:"MARKET_ONLY",evidence:"e",assessedAt:2}} as never);
+  const decision=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"评估完毕",
+    next:{kind:"scan",reason:"Wait for data"},disposition:"Reviewed",
+    assessments:[{ref:question,result:"refuted",reason:"Below threshold",refs:["bars"]}]}));
+  if(decision.kind!=="report")throw new Error("expected report");
+  const close=()=>preparePlan(m,w,decision,new Set([question,"bars"]),obs);
+  const sibling={...w,id:"another",state:"waiting" as const,wake:{kind:"bar" as const,reason:"Follow up"}};
+  m.work.push(sibling);
+  expect(close).toThrow(/obligation/i);
+  m.work.pop();
+  delete m.views[0].outcome!.evidence;
+  expect(close).toThrow(/evidence/i);
+  m.views[0].outcome!.evidence="e";
+  const before=close();
+  m.work.push(sibling);
+  before("during-risk");
+  expect(m.questions[0].disposition).toBeUndefined();
+  expect(sibling.state).toBe("waiting");
+  m.work.pop();
+  close()("review");
+  expect(m.questions[0]).toMatchObject({state:"answered",answer:"review"});
+  expect(sibling.state).toBe("waiting");
+});
+
 it("links a new topic, its conditions and an independent research-only review on the first turn",()=>{
   const m=active(),w=m.work[0],obs=observed(),reviewAt=Date.now()+60000;
   const plan={kind:"report",changes:[],topics:[{key:"basis",asset:"CRYPTO/BTC",question:"价差会收敛吗",
@@ -384,7 +457,7 @@ it("links a new topic, its conditions and an independent research-only review on
     monitors:[{topic:"basis",condition:{kind:"price",product:"BTC",direction:"above",price:45000,reason:"价格"}}],
     next:{kind:"none"}} as never;
   const apply=preparePlan(m,w,plan,new Set(["s"]),obs);
-  const watch=prepareMonitors(m,w,plan,obs,[],apply.bindings);
+  const watch=prepareMonitors(m,w,plan,obs,[],apply);
   apply("v");watch("v",1);
   const [review,monitor]=m.work.slice(1);
   expect(review).toMatchObject({observationOnly:true,state:"waiting",wake:{at:reviewAt},trigger:"review"});
@@ -496,9 +569,11 @@ it("keeps each report on a shared monitor and shows only requested factors visib
   expect(workContext(m,next,obs).triggeredBy?.condition.reason).not.toBe(exact);
   expect(workContext(m,m.work[1],obs).triggeredBy?.linked).toBeUndefined();
   m.work.pop();
-  watch("v3","不同价格",2703000,45100);
-  watch("v4","旧窗口未补齐",3601000);
-  expect(m.work).toHaveLength(4);
+  expect(()=>watch("near","价格过近",2703000,45100)).toThrow("0.35%");
+  watch("v3","不同价格",2703000,45200);
+  expect(()=>watch("v4","旧窗口未补齐",3601000)).toThrow("0.35%");
+  expect(m.work).toHaveLength(3);
+  expect(m.work[1].linkedViews).toEqual(["v2"]);
 });
 
 it("keeps research reminders across indicators, thresholds and urgency, merging only identical conditions",()=>{
@@ -509,7 +584,9 @@ it("keeps research reminders across indicators, thresholds and urgency, merging 
     monitors:conditions.map(condition=>({condition}))}));
   if(plan.kind!=="report")throw Error("missing report");
   expect(()=>prepareMonitors(m,w,plan,obs)("v",2701000)).toThrow("cap");
-  expect(()=>prepareMonitors(m,w,{...plan,next:{...plan.next,kind:"scan",reason:"Recheck at the next bar close"}},obs)).toThrow("promised");
+  const scan=plan.next;
+  if(scan.kind!=="scan")throw new Error("expected scan");
+  expect(()=>prepareMonitors(m,w,{...plan,next:{...scan,reason:"Recheck at the next bar close"}},obs)).toThrow("promised");
 });
 
 it("offers the first mature feedback even with multiple active hypotheses",()=>{

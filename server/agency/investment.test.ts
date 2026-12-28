@@ -55,6 +55,9 @@ it("only an active current formal work item can reach dispatch",()=>{
     {revision:0},{observationOnly:true,trigger:"risk"},{trigger:"research"},{trigger:"review"},{trigger:"paper"}]){
     expect(formalWork(m,{...w,...change} as Work)).toBe(false);
   }
+  m.work.push({...w,id:"mixed",parent:w.id,stage:"nautilus_sim"});
+  expect(formalWork(m,w)).toBe(false);
+  m.work.pop();
   m.status="paused";
   expect(formalWork(m,w)).toBe(false);
 });
@@ -317,7 +320,13 @@ it("shares verified methods, recalls whole facts under one budget and revokes bo
         proofs:{"12":{source:m.knowledge[0].source,digest:createHash("sha256").update("Account review").digest("hex")}}})};
     const kb=knowledgeBase(ledger,shared as never,host as unknown as Host);
     const privateFact=await kb.publish(m,v,"Account review");
+    expect(kb.visibleRef(m,privateFact.id)).toBe(true);
+    m.work[0].expanded=["paper/history"];
+    expect(kb.visibleRef(m,privateFact.id)).toBe(false);
+    expect(privateFact.state).toBe("committed");
+    delete m.work[0].expanded;
     expect(privateFact.accountReceipt).toEqual({entity,requestId:"receipt"});
+    m.work.push(...["1","2"].map(id=>({...m.work[0],id,state:"done" as const})));
     const proof:MemoryEvidence={domain:"shared",layer:"LONG_TERM",work:"1",window:[1,5],sources:["sample1"],
       method:"check",market:"CRYPTO",interval:900,boundary:"Retest after expiry."};
     const a=await kb.publish(m,v,"Method A",undefined,proof);
@@ -398,6 +407,14 @@ it("ties private status replies to exactly one current mandate without changing 
   try {
     newLedger(dir).save(item);
     const api=open();
+    const group={...channel,chat:-1};
+    for(const text of ["/records","/cases","投资 状态","投资 名单","投资 课题","/case aaaa1111 状态"]){
+      const reply=await api.incoming({channel:group,event:"group",text,reference:item.id});
+      expect(reply?.text).toContain("本人私聊");
+      expect(reply).not.toHaveProperty("reference");
+      expect(reply?.text).not.toMatch(/aaaa1111|保留现金|跟踪风险|第 1 版/);
+    }
+    expect(tool).not.toHaveBeenCalled();
     const status=await api.incoming({channel,event:"status",text:"投资 状态"});
     expect(status?.text).toContain("自第 1 版起");
     expect(status?.text).toContain("1 条送达未知");
@@ -421,4 +438,41 @@ it("ties private status replies to exactly one current mandate without changing 
     expect((await other.incoming({...apply,reference:undefined}))?.text).toContain("/case");
     for(const call of tool.mock.calls)expect(call).toEqual([1,"live",{action:"list"}]);
   } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+it("blocks indirect paper and unverifiable investment sources before any memory write",async()=>{
+  const m=active(),v=m.views[0],source=m.work[0];
+  const kb=knowledgeBase({all:()=>[m]} as never,{configured:true,writable:true} as never,{} as Host);
+  for(const altered of [{revisit:true},{scenario:{reserve:1}},{trigger:"paper"},{expanded:["paper/old"]}]){
+    m.work=[{...source,...altered}];
+    await expect(kb.publish(m,v,"Review liquidity")).rejects.toThrow(/证据|模拟/);
+  }
+  m.work=[];
+  await expect(kb.publish(m,v,"Unknown source")).rejects.toThrow(/证据/);
+  m.work=[source,{...source,id:"other",trigger:"paper"},{...source,id:"child",parent:"other",stage:"program"}];
+  m.views.push({...v,id:"old",work:"other"});
+  m.questions=[{id:"due",text:"Review",at:1,event:"outcome:old",view:"old"}];
+  for(const ref of ["paper/old","child","history/child","due","old"]){
+    await expect(kb.publish(m,v,"Evidence",undefined,{domain:"account",layer:"MEDIUM_TERM",sources:[v.id,ref]}))
+      .rejects.toThrow(/证据|模拟/);
+  }
+  v.uses=[{ref:"old",use:"adopt",reason:"Review"}];
+  await expect(kb.publish(m,v,"Indirect",undefined,{domain:"shared",layer:"MEDIUM_TERM",sources:[v.id]}))
+    .rejects.toThrow(/证据|模拟/);
+  expect(m.knowledge).toHaveLength(0);
+});
+
+it("checks the original proof before translating a manual correction and rechecks it on publish",async()=>{
+  const m=active(),v=m.views[0];
+  const kb=knowledgeBase({all:()=>[m]} as never,{configured:true,writable:true} as never,{} as Host);
+  const evidence:MemoryEvidence={work:"w",domain:"account",layer:"MEDIUM_TERM",sources:["v","sample"]};
+  const entry={id:"entry",view:v.id,evidence} as Knowledge;
+  const sample={...m.work[0],id:"sample",stage:"research",parent:"w",inputs:{sourceMode:"later"}} as Work;
+  m.work.push(sample);
+  expect(()=>kb.assertEvidence(m,v)).not.toThrow();
+  expect(()=>kb.assertEvidence(m,v,evidence)).toThrow(/证据/);
+  await expect(kb.publish(m,v,"Updated evidence",entry)).rejects.toThrow(/证据/);
+  m.work[0].trigger="paper";
+  expect(()=>kb.assertEvidence(m,v)).toThrow(/证据/);
+  expect(m.knowledge).toEqual([]);
 });

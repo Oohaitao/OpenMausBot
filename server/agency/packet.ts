@@ -6,8 +6,8 @@ import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
 import {settledPrices} from "./review-evidence.ts";
-import { appliedFeedback, authoredDecision, ownerInput, priorCounterexample, workAttention } from "./continuity.ts";
-import { availableMethod, methodCandidates,paperReviews,researchTrail,workAuthor } from "./records.ts";
+import { appliedFeedback, authoredDecision, ownerInput, priorCounterexample, privateDecision, workAttention } from "./continuity.ts";
+import { availableMethod, methodCandidates,paperReviews,paperWork,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { evidenceAccess, memoryDirectory, sameCutoff, wakeWindow, type Access } from "./evidence-access.ts";
 import { efficiencyAdvice, recordUsage, routineWork, triggerOf } from "./efficiency.ts";
@@ -21,11 +21,17 @@ import { englishCue, paperDomain } from "../shared-memory.ts";
 import { assertModelAllowed, assertModelRoute } from "./model-policy.ts";
 import { toolJob, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
 import { MAX_CONDITION_MONITORS_PER_PRODUCT, MIN_COMPARABLE_PRICE_DISTANCE, MONITOR_COOLDOWN_MS } from "./monitor-policy.ts";
+import { evidenceDomainForWork } from "./evidence-domain.ts";
 
 import type {ReachBot} from "../../shared/department-reach.ts";
 import type {DepartmentReach} from "../../shared/departments.ts";
 
 type Fields=Record<string,unknown>;
+const paperGuide = `
+Paper study only. Use nautilus_sim. Check state, fills and protection. Read paper review refs for lessons and originals.
+Orders and cancels require capabilities.simulation.access=trade. Leverage 5x-10x. Require fresh mark and valid stop before adding risk.
+Use unique client_order_id. Reconcile uncertainty. Never resend. No real orders, account memory or standing work changes.
+Finish with kind=report, action=wait|hold|unresolved, thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind:"none",reason}. Distinguish simulated fills from backtests.`;
 // Integration seam for the department policy. A filter can only narrow
 // reachable host agents, even when a model supplies a raw delegate action.
 export interface DepartmentHooks {
@@ -405,7 +411,7 @@ export function executionFeedback(m:Mandate,w:Work,obs:Observation) {
       ((w.replyTo??p.delivery)?.chat??1)<=0)return;
   const cutoff=obs.as_of*1000+999;
   const visible=(v:Mandate["views"][number])=>v.at<=cutoff && v.work!==w.id && !v.corrections?.some(c=>c.effect!=="same") &&
-    (v.risk?.accountGrant?.account_id??null)===(obs.accountGrant?.account_id??null) && authoredDecision(m,p.agent,v);
+    (v.risk?.accountGrant?.account_id??null)===(obs.accountGrant?.account_id??null) && privateDecision(m,p.agent,v);
   const last=m.views.findLast(visible);
   if(!last)return;
   const recent=m.views.flatMap(v=>{
@@ -420,7 +426,7 @@ export function executionFeedback(m:Mandate,w:Work,obs:Observation) {
   if(!recent)return;
   const {v,at,result}=recent;
   return {decision:v.id,at,status:result.status,reason:result.reason,
-    originalThesis:englishCue(v.thesis,240),invalidIf:englishCue(v.invalidation,160),
+    ...(!paperWork(m,v.work) && {originalThesis:englishCue(v.thesis,240),invalidIf:englishCue(v.invalidation,160)}),
     protection:result.orders.filter(o=>o.stopOrder || o.takeOrder || o.remainingProtection).map(o=>({
       symbol:o.symbol,state:o.state,stop:o.stopOrder?o.stop:undefined,takeProfit:o.takeOrder?o.takeProfit:undefined,
       pendingCleanup:o.remainingProtection})),
@@ -438,12 +444,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     let sequence=0;
     for(const item of m.work) {
       if(item.stage==="memory_search" || item.stage==="memory_read")continue;
-      if(item.parent!==w.id)continue;
+      if(item.parent!==w.id || (w.trigger==="paper")!==(item.stage==="nautilus_sim"))continue;
       const citeAs="R"+(++sequence);
       if(!["done","blocked","unknown"].includes(item.state))continue;
       const head={ref:item.id,citeAs,kind:item.stage,task:englishCue(item.task,100)||item.stage,status:item.state,problem:item.problem};
       if(!item.artifact){results.push(head);continue;}
       const raw=ledger.read<Fields>(item.artifact);
+      if(item.stage==="nautilus_sim" && raw.domain!==paperDomain)throw new Error("无法核实模拟回执来源");
       available.push(item.id);
       const expanded=w.activeRead?.includes(item.id);
       if(item.stage==="evidence"){
@@ -743,41 +750,14 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     }
     if(routine && obs)scanFacts(obs,w,shown,available);
     const directoryMemory=memoryDirectory(w,ref=>memory.visibleRef(m,ref,w));
-    const simulation=obs?jobs.simulationAccess(m,w):undefined;
-    if(w.trigger==="paper"){
-      if(!simulation)throw new Error("模拟权限已变化，保留原回执");
-      const change=m.receipts.find(r=>r.work===w.id && r.kind==="event" && r.action==="paper_change");
-      const evidence=change?.result && ledger.read<Fields>(change.result);
-      if(!evidence || evidence.domain!==paperDomain)throw new Error("无法核实模拟回执来源");
-      shown["paper.change"]=evidence;
-    }
-    const reviews=simulation && obs?paperReviews(m,w,obs):[];
-    const reviewIndex=reviews.map(({ref,report,actions,lessons,refutedBy})=>({ref,at:report.at,refutedBy,actions:[...new Set(actions)],
-      cue:englishCue(lessons?.[0]?.lesson??report.finding??report.thesis,96)}));
-    directoryPages("paper",reviewIndex);
-    const counters=new Set(reviews.filter(r=>w.expanded?.includes(r.ref)).map(r=>r.refutedBy));
-    for(const [i,{ref,report,jobs:originals,assessments,refutedBy}] of reviews.entries()){
-      const page=Math.floor(i/12);
-      const key=page?"directory.paper."+(page+1):"directory.paper";
-      if(i>=3 && !w.expanded?.includes(key) && !w.expanded?.includes(ref) && !counters.has(ref))continue;
-      available.push(ref);
-      if(!w.expanded?.includes(ref))continue;
-      const evidence=originals.map(job=>({ref:ref+"/"+job.id,action:(job.inputs?.request as Fields)?.action,at:job.finished}));
-      shown[ref]={domain:paperDomain,historical:true,at:report.at,decision:report.id,thesis:report.thesis,
-        invalidation:report.invalidation,finding:report.finding,assessments,refutedBy,receipts:evidence};
-      for(const [index,entry] of evidence.entries()){
-        available.push(entry.ref);
-        if(!w.expanded.includes(entry.ref))continue;
-        const original=ledger.read<Fields>(originals[index].artifact!);
-        if(original.domain===paperDomain)shown[entry.ref]={historical:true,...original};
-      }
-    }
+    const evidenceDomain=obs?evidenceDomainForWork(w,paperWork(m,w.id)):undefined;
+    const experiment=obs && jobs.experimentAccess(m,w);
     const canReadMemory=p.memory && memory.state()!=="unavailable";
     const access=obs?evidenceAccess(w,obs,canReadMemory?directoryMemory.refs:[],sources,lateSources):undefined;
     // Keep tool schemas byte-identical across turns within the same work so provider prompt caching stays warm.
     // Runtime reference and source scope enforcement remains in evidence-access.ts (checkAccess/resolveSource).
     const tools=obs?researchTools.filter(fn=>{
-      if(fn.name==="nautilus_sim")return !!simulation;
+      if(fn.name==="nautilus_sim")return false;
       if(fn.name==="memory_read" || fn.name==="memory_search")return canReadMemory;
       if(fn.name==="intelligence")return obs.scope.include.includes("news");
       if(fn.name==="cli")return !!cli.length;
@@ -794,7 +774,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         brief:c && monitorBrief(c),gap})):context.monitors;
     const lastLiveResult=obs && executionFeedback(m,w,obs);
     if(lastLiveResult)shown.lastLiveResult=lastLiveResult;
-    const packet={...context,monitors,access,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
+    const packet={...context,evidenceDomain,monitors,access,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
       monitorPolicy:{maxConditionPerProduct:MAX_CONDITION_MONITORS_PER_PRODUCT,
         minComparablePriceDistance:MIN_COMPARABLE_PRICE_DISTANCE,
         cooldownSeconds:MONITOR_COOLDOWN_MS/1000,
@@ -803,10 +783,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,
-          simulation:simulation && {access:simulation,
-            goal:simulation==="trade"?"Decide whether and when to trade. Use nautilus_sim for paper orders. Leverage 5x-10x. Open or increase only with fresh mark and valid stop. Verify fills and protection.":undefined,
-            reviews:reviewIndex.length?reviewIndex.slice(0,3):undefined,
-            scope:"Read paper review refs for lessons, refutedBy for contrary evidence and receipt refs for originals. Distinguish market moves, backtests and actual paper fills. Record material use or rejection in uses. Check paper positions, fills, protection and outcomes. Use unique client_order_id. Reconcile uncertain orders before any further action. Never resend them."},
+          experiment:experiment?"Optional report.paperExperiment: English purpose for a separate paper study.":undefined,
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
       ...(obs && !w.once && !w.revisit && !w.scenario && (w.wake || context.monitors.length) && {
         scheduling:"Existing monitors stay active until triggered or cancelled. A bar or timer costs a full decision even without a signal. Recheck repeated waits against missed opportunities, costs and alternatives. Keep actionable events, concrete commitments and protection. Never trade for a quota."}),
@@ -826,8 +803,54 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       results,available:[...new Set(available)],readPreviously:w.expanded,now:new Date().toISOString()};
     return {packet,tools,memories,facts:shown,collaborators};
   }
+  // A paper task has a separate input allowlist. Never build an account prompt and redact it afterwards.
+  function assemblePaper(m:Mandate,w:Work,obs?:Observation) {
+    const access=jobs.simulationAccess(m,w);
+    if(!access)throw new Error("模拟权限已变化，保留原回执");
+    const available:string[]=[],shown:Fields={};
+    if(!w.paperExperiment){
+      const change=m.receipts.find(r=>r.work===w.id && r.kind==="event" && r.action==="paper_change");
+      const evidence=change?.result && ledger.read<Fields>(change.result);
+      if(!evidence || evidence.domain!==paperDomain)throw new Error("无法核实模拟回执来源");
+      shown["paper.change"]=evidence;
+    }
+    const reviews=obs?paperReviews(m,w,obs):[];
+    const reviewIndex=reviews.map(({ref,report,actions,lessons,refutedBy})=>({ref,at:report.at,refutedBy,actions:[...new Set(actions)],
+      cue:englishCue(lessons?.[0]?.lesson??report.finding??report.thesis,96)}));
+    for(let i=0;i<reviewIndex.length;i+=12){
+      const key=i?"directory.paper."+(1+i/12):"directory.paper";
+      available.push(key);
+      if(w.activeRead?.includes(key))shown[key]=reviewIndex.slice(i,i+12);
+    }
+    const counters=new Set(reviews.filter(r=>w.expanded?.includes(r.ref)).map(r=>r.refutedBy));
+    for(const [i,{ref,report,jobs:originals,assessments,refutedBy}] of reviews.entries()){
+      const page=Math.floor(i/12);
+      const key=page?"directory.paper."+(page+1):"directory.paper";
+      if(i>=3 && !w.expanded?.includes(key) && !w.expanded?.includes(ref) && !counters.has(ref))continue;
+      available.push(ref);
+      if(!w.expanded?.includes(ref))continue;
+      const evidence=originals.map(job=>({ref:ref+"/"+job.id,action:(job.inputs?.request as Fields)?.action,at:job.finished}));
+      shown[ref]={domain:paperDomain,historical:true,at:report.at,decision:report.id,thesis:report.thesis,
+        invalidation:report.invalidation,finding:report.finding,assessments,refutedBy,receipts:evidence};
+      for(const [index,entry] of evidence.entries()){
+        available.push(entry.ref);
+        if(!w.expanded.includes(entry.ref))continue;
+        const original=ledger.read<Fields>(originals[index].artifact!);
+        if(original.domain===paperDomain)shown[entry.ref]={historical:true,...original};
+      }
+    }
+    const results=outputs(m,w,available,shown,[],[]);
+    const packet={domain:m.domain,evidenceDomain:"paper",instruction:w.task,correction:w.correction,
+      capabilities:{simulation:{access,reviews:reviewIndex.length?reviewIndex.slice(0,3):undefined}},
+      results,pending:[],shown,available,readPreviously:w.expanded,now:new Date().toISOString()};
+    return {packet,tools:researchTools.filter(t=>t.name==="nautilus_sim"),facts:shown,memories:{} as Fields,collaborators:[]};
+  }
   async function ask(m:Mandate,w:Work,obs?:Observation) {
-    const {packet:context,tools,memories,facts,collaborators}=await assemble(m,w,obs);
+    const paper=w.trigger==="paper"?assemblePaper(m,w,obs):undefined;
+    const ordinary=paper?undefined:await assemble(m,w,obs);
+    const bundle=paper??ordinary!;
+    const context=ordinary?.packet;
+    const {tools,memories,facts,collaborators}=bundle;
     if(!ready(m,w))throw new Error("委托已更新");
     const p=current(m).profile, agent=host.agents().find(a=>a.id===p.agent);
     if(!agent)throw new Error("请先选择当前可用的负责人");
@@ -852,7 +875,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     delete w.retryAfter;
     w.override??=structuredClone(selection);
     const identity=host.identity?.(agent.id);
-    const handover=[context.prior,context.cited].flatMap(entry=>{
+    const handover=[context?.prior,context?.cited].flatMap(entry=>{
       if(!entry)return [];
       const view=m.views.find(v=>v.id===entry.id && !v.withdrawn);
       const author=view && workAuthor(m,view.work);
@@ -860,23 +883,21 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
          (!author.actual || author.actual===selection.model))return [];
       return [{view:entry.id,...author}];
     });
-    const packet={...context,identity:identity && {botId:identity.botId,version:identity.version},
+    const packet={...bundle.packet,identity:identity && {botId:identity.botId,version:identity.version},
       handover:handover.length?{sources:handover,selected:selection.model,
         boundary:"Continue the recorded work. Attribute prior evidence to its author. Recheck capability on this route."}:undefined,
-      efficiency:obs?efficiencyAdvice(m,w):undefined};
+      efficiency:obs && !paper?efficiencyAdvice(m,w):undefined};
     const style=p.style;
-    const access=context.capabilities?.simulation?.access;
-    const accounts=access==="trade"
-      ?"\nAccount scope for this work: liveMode, live observation and capital coverage describe real funds only. The separate zero-money nautilus_sim account is authorized to trade. Check its own state, prices, stops and risk. Decide from evidence whether to act. A wait is a strategy decision, not a live permission failure."
-      :access==="read"?"\nThe nautilus_sim account is read-only in this work.":"";
-    const guide=instructions+(obs?investmentGuide+(style?"\nStyle: "+styleGuide[style]:""):lifeGuide)+soulSystemPrompt(identity?.soul??"")+accounts;
+    const guide=instructions+(paper?paperGuide:obs?investmentGuide+(style?"\nStyle: "+styleGuide[style]:""):lifeGuide)+
+      soulSystemPrompt(identity?.soul??"");
     // A change in visibility, authority or frozen evidence starts a fresh conversation.
     // Never replay withdrawn material just to maintain a provider cache hit.
     const boundary=fingerprint([m.id,m.owner,w.id,w.revision,w.snapshot,w.wakeEvidence,obs?.id,agent.id,selection,identity?.version,
-      obs?.scope,obs?.accountGrant,obs?.portfolio?.accounts?.map(a=>a.id),context.assessmentScope,
+      obs?.scope,obs?.accountGrant,obs?.portfolio?.accounts?.map(a=>a.id),context?.assessmentScope,
       w.tradeList,w.targetMarkets,w.requestScope,w.observationOnly,w.revisit,w.scenario,
-      w.experienceRefs?.map(ref=>memories[ref]),context.privateCorrection,context.shown.lastLiveResult,
-      context.liveMode,context.capabilities?.simulation,context.goal,context.limits,context.tradeListRevision,context.reserve,
+      w.experienceRefs?.map(ref=>memories[ref]),context?.privateCorrection,context?.shown.lastLiveResult,
+      context?.liveMode,context?.evidenceDomain,paper?.packet.capabilities.simulation,context?.capabilities?.experiment,
+      context?.goal,context?.limits,context?.tradeListRevision,context?.reserve,
       w.correctionVersion,w.experienceRefs,w.feedbackRef,w.replyTo??p.delivery,p.memory,
       w.recall?.items.filter(i=>i.invalid).map(i=>i.ref),w.recall?.referenceSkill?.revision,
       m.ignoredMemory, m.knowledge.filter(k=>k.withdrawn || k.reviewRequired).map(k=>k.id),
@@ -895,7 +916,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       messages:turns as ProfessionalInferenceInput["messages"]};
     const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value??null));
     const sections={guide:bytes(guide),tools:bytes(tools),facts:bytes(facts),results:bytes(packet.results),
-      recall:bytes({items:memories,memory:packet.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
+      recall:bytes({items:memories,memory:context?.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
     const r=receipt(m,w,{kind:"model",agent:agent.id,action:w.correction?"负责人自纠 "+w.correction.attempt:"负责人判断",
       ref:w.correction?.original,status:"requested",source:"api",trigger:triggerOf(w),sections,
       model:structuredClone(selection),identityVersion:identity?.version,promptBoundary:boundary,input:ledger.artifact(request)});
@@ -922,7 +943,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(ready(m,w) && !result.error) {
       w.savedReport=r.id;
       for(const item of w.recall?.items??[])if(Object.hasOwn(memories,item.ref))item.sent??=r.id;
-      if(!w.revisit && !w.scenario){
+      if(!paper && !w.revisit && !w.scenario){
         memory.reportShown?.(m,w,r.id);
         const personalRefs=w.experienceRefs?.filter(ref=>Object.hasOwn(memories,ref));
         if(personalRefs?.length)host.experiences?.reportShown?.(p.agent,"work:"+w.id,personalRefs);
@@ -955,6 +976,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       assertModelRoute(row.model.model,row.actualModel);
     } else if(row.actualModel)assertModelAllowed(row.actualModel);
     const packet=packetSnapshot(ledger.read<{messages:Turn[]}>(row.input).messages);
+    if(w.trigger==="paper" && (packet.evidenceDomain!=="paper" || !jobs.simulationAccess(m,w)))
+      throw new AnswerIssue("reference","Paper access or evidence scope changed.",[],"revoked","simulation");
     if(packet.identity && host.identity){
       const currentIdentity=host.identity(current(m).profile.agent);
       if(packet.identity.botId!==currentIdentity?.botId || packet.identity.version!==currentIdentity.version)
@@ -968,7 +991,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     for(const q of packet.pending)shown[q.id]??=q;
     if(packet.prior)shown[packet.prior.id]=packet.prior;
     if(packet.cited)shown[packet.cited.id]=packet.cited;
-    await memory.verify(m,w);
+    if(w.trigger!=="paper")await memory.verify(m,w);
     if(w.experienceRefs?.some(ref=>Object.hasOwn(shown,ref)) && host.experiences){
       const agent=current(m).profile.agent;
       const original=await host.experiences.read(agent,1200,{refs:w.experienceRefs,cutoff:w.recall?.cutoff,liveCorrections:true,ambient:true}).catch(()=>undefined);
@@ -1019,7 +1042,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         const original=m.topics?.find(x=>x.id===t.id && x.updated===t.updated);
         return original?{...t,question:original.question}:t;
       });
-      normalizePlan(m,w,action,shown,topics,packet);
+      if(w.trigger!=="paper")normalizePlan(m,w,action,shown,topics,packet);
     }
     const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.action==="计划变更");
     if(action.kind==="plan") {

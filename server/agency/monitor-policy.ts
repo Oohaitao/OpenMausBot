@@ -11,6 +11,8 @@ export type MonitorCandidate = {
   condition: Condition;
   scope?: MarketContext;
   topic?: string;
+  question?: string;
+  topicVersion?: number;
   observationOnly?: boolean;
   revision?: number;
   /** Explicitly remove an existing monitor instead of replacing it. */
@@ -42,7 +44,7 @@ export type MonitorPolicyDecision = {
   duplicateOf: Record<number, string>;
 };
 
-type StoredMonitor = MonitorCandidate & { work: Work; source: "existing" | "proposed"; active?: boolean };
+type StoredMonitor = MonitorCandidate & { work: Work; source: "existing" | "proposed" };
 
 const stable = (value: unknown): string => JSON.stringify(value);
 
@@ -75,170 +77,141 @@ export function authorizationDomain(mandate: Mandate, work: Work, item?: Pick<Mo
   ].join("|");
 }
 
-function domainKey(mandate: Mandate, work: Work, item: MonitorCandidate) {
-  return authorizationDomain(mandate, work, item);
-}
-
 export function monitorGroupKey(mandate: Mandate, work: Work, item: MonitorCandidate) {
-  return [domainKey(mandate, work, item), productOf(item) ?? "unknown", effectiveInterval(item) ?? "unknown"].join("|");
+  return [authorizationDomain(mandate, work, item), productOf(item) ?? "unknown", effectiveInterval(item) ?? "unknown"].join("|");
 }
 
-function normalizedRule(rule: Condition["rule"]) {
-  if (!rule) return undefined;
-  return [rule.metric, rule.window, rule.operator, rule.threshold];
+function rules(c: Condition) {
+  // Quant converts above/below into inclusive one-bar close thresholds.
+  if (c.kind === "price") return [stable(["close",1,c.direction === "above" ? "gte" : "lte",c.price])];
+  return [...new Set([c.rule, ...c.and ?? []].flatMap(r =>
+    r ? [stable([r.metric, r.window, r.operator, r.threshold])] : []))].sort();
 }
 
-/** Semantic identity used for de-duplication. Explanation text is excluded. */
 export function monitorKey(mandate: Mandate, work: Work, item: MonitorCandidate) {
   const c = item.condition;
-  return stable([
-    domainKey(mandate, work, item),
-    c.kind,
-    productOf(item),
-    effectiveInterval(item),
-    c.at,
-    c.deadline,
-    c.price,
-    c.direction,
-    normalizedRule(c.rule),
-    (c.and ?? []).map(normalizedRule).filter(Boolean).sort((a, b) => stable(a).localeCompare(stable(b))),
-  ]);
+  return stable([monitorGroupKey(mandate, work, item), counted(c) ? "condition" : c.kind, rules(c)]);
 }
 
-function isMonitorRecord(w: Work) {
-  return !!w.wake && !w.dependency && !w.dependencies?.length &&
-    ["waiting", "ready", "done"].includes(w.state) &&
-    ["price", "condition", "bar"].includes(w.wake.kind);
+// Reuse the same predicate for the projected count and the eventual enqueue.
+// A different question, incomplete old window or different deadline still needs its own watch.
+export function reusableMonitor(m: Mandate, prior: Work, work: Work, candidate: MonitorCandidate, at: number) {
+  if (!prior.wake || prior.state !== "waiting" || prior.dependency || prior.dependencies?.length ||
+      prior.topic !== candidate.topic || prior.topicVersion !== candidate.topicVersion || prior.question !== candidate.question ||
+      stable(prior.wakeScope) !== stable(candidate.scope)) return false;
+  const old = fromWork(prior);
+  if (authorizationDomain(m, prior, old) !== authorizationDomain(m, work, candidate)) return false;
+  const {condition: c, scope} = candidate;
+  if (!scope || !["price", "condition", "bar"].includes(c.kind)) return stable(prior.wake) === stable(c);
+  const through = Math.max(prior.checkedThrough ?? 0, (prior.wakeAfter ?? prior.at) / 1000);
+  return Math.floor(through / scope.interval) >= Math.floor(at / 1000 / scope.interval) &&
+    prior.wake.at === c.at && prior.wake.deadline === c.deadline &&
+    monitorKey(m, prior, old) === monitorKey(m, work, candidate);
 }
 
-function fromWork(work: Work): StoredMonitor | undefined {
-  if (!isMonitorRecord(work)) return;
-  const condition = work.wake!;
-  return {
-    id: work.id,
-    condition,
-    scope: work.wakeScope,
-    topic: work.topic,
-    observationOnly: !!work.observationOnly,
-    revision: work.revision,
-    work,
-    source: "existing",
-    active: work.state === "waiting",
-  };
+function fromWork(work: Work): StoredMonitor {
+  return {id:work.id, condition:work.wake!, scope:work.wakeScope, topic:work.topic,
+    question:work.question, topicVersion:work.topicVersion, observationOnly:!!work.observationOnly,
+    revision:work.revision, work, source:"existing"};
 }
 
-function lastTriggeredAt(monitor: StoredMonitor) {
-  const work = monitor.work;
-  // wakeCause is written only after a condition is reached. A waiting monitor
-  // without it has not consumed the cooldown window yet.
-  return work.wakeCause ? Math.max(work.finished ?? 0, work.wakeAfter ?? 0, work.at) : 0;
+function counted(c: Condition) {
+  return c.kind === "price" || c.kind === "condition";
+}
+
+function closeLevel(c:Condition) {
+  if(c.kind==="price" && c.price!=null) return {price:c.price,direction:c.direction};
+  if(c.kind!=="condition" || c.rule?.metric!=="close" || c.rule.window!==1 || c.and?.length)return;
+  return {price:c.rule.threshold,direction:c.rule.operator.startsWith("g")?"above":"below"};
 }
 
 function comparablePrice(mandate: Mandate, a: StoredMonitor, b: StoredMonitor) {
-  const ca = a.condition, cb = b.condition;
-  if (ca.kind !== "price" || cb.kind !== "price" || ca.product !== cb.product ||
-      ca.direction !== cb.direction || ca.price == null || cb.price == null) return false;
-  if (domainKey(mandate, a.work, a) !== domainKey(mandate, b.work, b) ||
-      effectiveInterval(a) !== effectiveInterval(b)) return false;
+  const ca = closeLevel(a.condition), cb = closeLevel(b.condition);
+  if (!ca || !cb || ca.direction !== cb.direction) return false;
+  if (monitorGroupKey(mandate, a.work, a) !== monitorGroupKey(mandate, b.work, b)) return false;
   const base = Math.min(Math.abs(ca.price), Math.abs(cb.price));
-  return base > 0 && Math.abs(ca.price - cb.price) / base < MIN_COMPARABLE_PRICE_DISTANCE;
+  return base > 0 && Math.abs(ca.price - cb.price) / base + Number.EPSILON < MIN_COMPARABLE_PRICE_DISTANCE;
 }
 
-function candidateFrom(item: MonitorCandidate, owner: Work): StoredMonitor {
-  return {...item, work: owner, source: "proposed"};
-}
-
-/** Evaluate a complete post-edit monitor set. Existing monitors are read from
- * the mandate, then replacement/cancellation IDs are applied before caps,
- * price spacing and cooldown are checked. */
-export function evaluateMonitorPolicy(input: MonitorPolicyInput): MonitorPolicyDecision {
-  const {mandate, work, candidates} = input;
-  const nowMs = input.nowMs ?? Date.now();
-  const currentRevision = work.revision;
-  const history = mandate.work.filter(isMonitorRecord).map(row => fromWork(row)).filter((row): row is StoredMonitor => !!row &&
-    row.work.revision === currentRevision && row.work.id !== work.id);
-  const existing = history.filter(row => row.active);
-  const byId = new Map(history.map(row => [row.id!, row]));
-  const replaced = new Set(candidates.filter(c => c.id).map(c => c.id!));
+/** Project replacements, cancellations and reuses before enforcing the cap. */
+export function evaluateMonitorPolicy({mandate, work, candidates, nowMs = Date.now()}: MonitorPolicyInput): MonitorPolicyDecision {
+  const history = mandate.work.filter(w => w.revision === work.revision && w.wake).map(fromWork);
+  const existing = history.filter(row => row.work.state === "waiting" && !row.work.dependency && !row.work.dependencies?.length);
+  const byId = new Map(existing.map(row => [row.id!, row]));
+  const replaced = new Set(candidates.flatMap(c => c.id ? [c.id] : []));
   const retained = existing.filter(row => !replaced.has(row.id!));
-  const proposed = candidates.filter(c => !c.cancel).map(c => candidateFrom(c, work));
-  const all = [...retained, ...proposed];
-  const reasons: string[] = [];
+  const all = [...retained];
+  const reasons = new Set<string>();
   const groups = new Map<string, MonitorPolicyGroup>();
+  const previousCounts = new Map<string, number>();
   const duplicateOf: Record<number, string> = {};
+  const edited = new Set<string>();
+  for (const item of existing) {
+    if (!counted(item.condition)) continue;
+    const key = monitorGroupKey(mandate, item.work, item);
+    previousCounts.set(key, (previousCounts.get(key) ?? 0) + 1);
+  }
+  const hits = new Map<string, number>();
+  if (candidates.some(c => !c.cancel && counted(c.condition))) {
+    const triggered = new Map(mandate.receipts.filter(r => r.kind === "event" && r.status === "triggered").map(r => [r.work, r.at]));
+    for (const old of history) {
+      const w = old.work;
+      if (w.wakeCause !== "market" || !counted(old.condition)) continue;
+      const key = monitorKey(mandate, w, old);
+      const time = triggered.get(w.id) ?? w.finished ?? (w.hit && w.hit.available_at * 1000) ?? w.at;
+      hits.set(key, Math.max(time, hits.get(key) ?? 0));
+    }
+  }
 
   for (const [index, candidate] of candidates.entries()) {
-    if (candidate.cancel) continue;
-    const duplicate = retained.find(row => monitorKey(mandate, row.work, row) === monitorKey(mandate, work, candidate));
-    if (duplicate?.id) duplicateOf[index] = duplicate.id;
-
-    const previous = candidate.id ? byId.get(candidate.id) : undefined;
-    if (candidate.id && !previous) {
-      reasons.push(`monitor[${index}] references an unknown monitor`);
+    if (candidate.id) {
+      const old = byId.get(candidate.id);
+      if (!old || edited.has(candidate.id)) {
+        reasons.add(`monitor[${index}] references an inactive or repeated monitor`);
+        continue;
+      }
+      edited.add(candidate.id);
+    }
+    if (candidate.cancel || !counted(candidate.condition)) continue;
+    const subject = mandate.topics?.find(t => t.id === candidate.topic);
+    const item: StoredMonitor = {...candidate, question:candidate.question ?? subject?.questionId,
+      topicVersion:candidate.topicVersion ?? subject?.version, work, source:"proposed"};
+    const duplicate = all.find(row => row.source === "existing"
+      ? reusableMonitor(mandate, row.work, work, item, nowMs)
+      : row.topic === item.topic && row.question === item.question && row.topicVersion === item.topicVersion &&
+        row.condition.deadline === item.condition.deadline && row.condition.at === item.condition.at &&
+        stable(row.scope) === stable(item.scope) && monitorKey(mandate, work, row) === monitorKey(mandate, work, item));
+    if (duplicate) {
+      if (duplicate.source === "existing") duplicateOf[index] = duplicate.id!;
       continue;
     }
-    const last = history.filter(row => monitorKey(mandate, row.work, row) === monitorKey(mandate, work, candidate))
-      .reduce((latest, row) => Math.max(latest, lastTriggeredAt(row)), 0);
-    if (last > 0 && nowMs - last < MONITOR_COOLDOWN_MS && !candidate.cancel) {
-      reasons.push(`monitor[${index}] is inside the 900 second cooldown`);
-    }
+    const last = hits.get(monitorKey(mandate, work, item));
+    if (last !== undefined && cooling(last, nowMs)) reasons.add(`monitor[${index}] is inside the 900 second cooldown`);
+    if (all.some(other => comparablePrice(mandate, other, item)))
+      reasons.add(`price monitors for ${productOf(item)} are closer than 0.35%`);
+    all.push(item);
   }
 
   for (const item of all) {
     const product = productOf(item);
-    if (!product) continue;
+    if (!product || !counted(item.condition)) continue;
     const key = monitorGroupKey(mandate, item.work, item);
     const group = groups.get(key) ?? {
-      key,
-      product,
-      interval: effectiveInterval(item),
-      observationOnly: !!item.observationOnly,
-      revision: revisionOf(item, currentRevision),
-      active: 0,
-      proposed: 0,
-      overflow: false,
+      key, product, interval:effectiveInterval(item), observationOnly:!!item.observationOnly,
+      revision:revisionOf(item, work.revision), active:0, proposed:0, overflow:false,
     };
-    if (item.condition.kind === "condition") {
-      group.active++;
-      if (item.source === "proposed") group.proposed++;
-    }
+    group.active++;
+    if (item.source === "proposed") group.proposed++;
     groups.set(key, group);
   }
-
   for (const group of groups.values()) {
-    const existingCount = retained.filter(item => monitorGroupKey(mandate, item.work, item) === group.key &&
-      item.condition.kind === "condition").length;
-    const hasAddition = group.proposed > 0;
-    const over = group.active > MAX_CONDITION_MONITORS_PER_PRODUCT &&
-      all.filter(item => monitorGroupKey(mandate, item.work, item) === group.key)
-        .some(item => item.condition.kind === "condition");
-    group.overflow = over || existingCount > MAX_CONDITION_MONITORS_PER_PRODUCT;
-    if (group.overflow && hasAddition)
-      reasons.push(`product ${group.product} already exceeds the condition-monitor cap`);
+    group.overflow = group.active > MAX_CONDITION_MONITORS_PER_PRODUCT;
+    if (group.proposed && !monitorCap(previousCounts.get(group.key) ?? 0, group.active))
+      reasons.add(`product ${group.product} already exceeds the condition-monitor cap`);
   }
-
-  const comparable = all.filter(item => item.condition.kind === "price");
-  for (let i = 0; i < comparable.length; i++) for (let j = i + 1; j < comparable.length; j++) {
-    if (comparablePrice(mandate, comparable[i], comparable[j])) {
-      reasons.push(`price monitors for ${productOf(comparable[i])} are closer than 0.35%`);
-      i = comparable.length;
-      break;
-    }
-  }
-
-  const byKey = new Map<string, StoredMonitor>();
-  for (const item of retained) byKey.set(monitorKey(mandate, item.work, item), item);
-  for (const [index, candidate] of candidates.entries()) {
-    if (candidate.cancel) continue;
-    const key = monitorKey(mandate, work, candidate);
-    if (byKey.has(key)) duplicateOf[index] = byKey.get(key)!.id!;
-    byKey.set(key, candidateFrom(candidate, work));
-  }
-
-  return {allowed: reasons.length === 0, reasons: [...new Set(reasons)], groups: [...groups.values()], duplicateOf};
+  return {allowed: !reasons.size, reasons:[...reasons], groups:[...groups.values()], duplicateOf};
 }
 
-/** Small pure helper used by tests and callers that already have a count. */
 export function monitorCap(active: number, next: number) {
   return next <= MAX_CONDITION_MONITORS_PER_PRODUCT || (active > MAX_CONDITION_MONITORS_PER_PRODUCT && next < active);
 }

@@ -49,7 +49,7 @@ it("counts next and monitors together while keeping interval, qualification and 
 it("deduplicates an exact condition across works but keeps price spacing and cooldown strict",()=>{
   const prior=monitor("prior",condition(1));
   const current=monitor("current",condition(0),{state:"running"});
-  const duplicate=evaluateMonitorPolicy({mandate:mandate([prior]),work:current,candidates:[candidate(condition(1))]});
+  const duplicate=evaluateMonitorPolicy({mandate:mandate([prior]),work:current,nowMs:10,candidates:[candidate(condition(1))]});
   expect(duplicate.allowed).toBe(true);
   expect(duplicate.duplicateOf[0]).toBe("prior");
 
@@ -73,6 +73,21 @@ it("keeps the cap helper boundary explicit",()=>{
   expect(monitorCap(4,4)).toBe(false);
 });
 
+it("uses the same close rule as Quant for spacing, reuse and cooldown across price spellings",()=>{
+  const work=monitor("now",condition(1),{state:"running"});
+  const price=monitor("armed",condition(100,"price"));
+  const evaluate=(c:Condition)=>evaluateMonitorPolicy({mandate:mandate([price]),work,candidates:[candidate(c)],nowMs:150});
+  const close=condition(100);
+  close.rule!.operator="gte";
+  expect(evaluate(close)).toMatchObject({allowed:true,duplicateOf:{0:"armed"}});
+  expect(evaluate(condition(100.2)).allowed).toBe(false);
+  expect(evaluate(condition(100.35)).allowed).toBe(true);
+  expect(evaluate({...close,rule:{...close.rule!,operator:"lt"}}).allowed).toBe(true);
+  expect(evaluate({...close,rule:{...close.rule!,metric:"volume_ratio"}}).allowed).toBe(true);
+  Object.assign(price,{state:"done",wakeCause:"market",finished:140});
+  expect(evaluate(close).reasons.join(" ")).toContain("cooldown");
+});
+
 it("keeps incomplete and inconclusive outcome questions open",()=>{
   const base=mandate([]);
   const pending={id:"outcome:v",event:"outcome:v",at:1,view:"v",text:"review",state:"waiting" as const};
@@ -81,8 +96,66 @@ it("keeps incomplete and inconclusive outcome questions open",()=>{
   expect(questionDisposition(base,pending)).toMatchObject({kind:"missing_evidence",canClose:false});
   base.views[0].outcome={status:"MARKET_ONLY",evidence:"e",assessedAt:2,baseline:"close",findings:[]};
   expect(questionDisposition(base,pending)).toMatchObject({kind:"owner_pending",canClose:false});
-  base.views[0].assessments=[{ref:pending.id,result:"inconclusive",reason:"missing",refs:["e"]}] as never;
+  base.views[0].at=1;
+  base.views.push({...base.views[0],id:"review",at:3,work:"review",outcome:undefined});
+  base.views[1].assessments=[{ref:pending.id,result:"inconclusive",reason:"missing",refs:["e"]}];
   expect(questionDisposition(base,pending)).toMatchObject({kind:"inconclusive",canClose:false});
-  base.views[0].assessments=[{ref:pending.id,result:"refuted",reason:"contrary",refs:["e"]}] as never;
+  base.views[1].assessments=[{ref:pending.id,result:"refuted",reason:"contrary",refs:["e"]}];
   expect(questionDisposition(base,pending)).toMatchObject({kind:"answered",canClose:true});
+  base.work.push(monitor("watch",condition(1),{question:pending.id}));
+  expect(questionDisposition(base,pending)).toMatchObject({kind:"obligation_pending",canClose:false});
+  base.work[0].state="cancelled";
+  base.views[1].withdrawn=4;
+  expect(questionDisposition(base,pending).canClose).toBe(false);
+  delete base.views[1].withdrawn;
+  base.views[1].at=1;
+  expect(questionDisposition(base,pending).canClose).toBe(false);
+});
+
+it("accounts for price and rule monitors in a single product budget without deleting a legacy excess",()=>{
+  const work=monitor("current",condition(0),{state:"running"});
+  const rows=[monitor("a",condition(1)),monitor("b",condition(2)),
+    monitor("c",condition(100,"price")),monitor("d",condition(102,"price"))];
+  const evaluate=(candidates:MonitorCandidate[])=>evaluateMonitorPolicy({mandate:mandate(rows),work,candidates,nowMs:10});
+  expect(evaluate([])).toMatchObject({allowed:true,groups:[{active:4,overflow:true}]});
+  expect(evaluate([candidate(condition(104,"price"))]).allowed).toBe(false);
+  expect(evaluate([candidate(condition(4),{id:"a"})]).allowed).toBe(false);
+  expect(evaluate([candidate(condition(1),{id:"a",cancel:true})])).toMatchObject({allowed:true,groups:[{active:3}]});
+  expect(evaluate([candidate(condition(100,"price"))])).toMatchObject({allowed:true,groups:[{active:4,proposed:0}]});
+  expect(rows.every(w=>w.state==="waiting")).toBe(true);
+});
+
+it("counts compatible repeats once, including next, and keeps other questions and unseen windows separate",()=>{
+  const work=monitor("current",condition(0),{state:"running"});
+  const rows=[monitor("a",condition(1)),monitor("b",condition(2))];
+  const evaluate=(candidates:MonitorCandidate[],nowMs=10)=>evaluateMonitorPolicy({mandate:mandate(rows),work,candidates,nowMs});
+  expect(evaluate([candidate(condition(3)),candidate(condition(3))])).toMatchObject({allowed:true,groups:[{active:3}]});
+  expect(evaluate([candidate(condition(3)),candidate(condition(1),{topic:"other"})]).allowed).toBe(false);
+  expect(evaluate([candidate(condition(3)),candidate(condition(1))],900_001).allowed).toBe(false);
+  const volume={...condition(1),rule:{...condition(1).rule!,metric:"volume_ratio" as const}};
+  const separate=evaluateMonitorPolicy({mandate:mandate([monitor("old",volume)]),work,candidates:[candidate(volume)],nowMs:900_001});
+  expect(separate).toMatchObject({allowed:true,groups:[{active:2,proposed:1}],duplicateOf:{}});
+});
+
+it("isolates old spacing conflicts and allows a strictly smaller post-edit set",()=>{
+  const work=monitor("current",condition(0),{state:"running"});
+  const rows=[monitor("a",condition(100,"price")),monitor("b",condition(100.01,"price")),
+    ...[1,2,3].map(n=>monitor("c"+n,condition(n)))];
+  const evaluate=(candidates:MonitorCandidate[])=>evaluateMonitorPolicy({mandate:mandate(rows),work,candidates,nowMs:10});
+  expect(evaluate([]).allowed).toBe(true);
+  expect(evaluate([candidate({...condition(1),product:"ETH"})]).allowed).toBe(true);
+  expect(evaluate([candidate(condition(1),{id:"c1",cancel:true}),candidate(condition(5),{id:"c2"})]))
+    .toMatchObject({allowed:true,groups:[{active:4,overflow:true}]});
+  expect(evaluate([candidate(condition(101,"price"),{id:"c2"}),candidate(condition(101.01,"price"),{id:"c3"})]).allowed).toBe(false);
+});
+
+it("cools the current market hit even if the next deadline changes, never a deadline-only wake",()=>{
+  const work=monitor("current",condition(3),{state:"running",wakeCause:"market"});
+  const m=mandate([work]);
+  m.receipts.push({id:"hit",kind:"event",work:work.id,at:1000,status:"triggered",action:"hit"});
+  const evaluate=(nowMs:number)=>evaluateMonitorPolicy({mandate:m,work,candidates:[candidate({...condition(3),deadline:2_000_000})],nowMs});
+  expect(evaluate(900_999).allowed).toBe(false);
+  expect(evaluate(901_000).allowed).toBe(true);
+  work.wakeCause="deadline";
+  expect(evaluate(1001).allowed).toBe(true);
 });

@@ -1,6 +1,6 @@
 import type {Mandate, Observation, Report, Work} from "../../shared/agency.ts";
 import {observationMandate, restrictionSince} from "../../shared/agency.ts";
-import {current, enqueue, receipt, topicFocus} from "./ledger.ts";
+import {current, enqueue, latest, receipt, topicFocus} from "./ledger.ts";
 import { createHash } from "node:crypto";
 import { diagnosisOf } from "./correction.ts";
 import {memoryStartMs} from "../memory-epoch.ts";
@@ -29,7 +29,8 @@ export function macroConsumption(entries:Mandate[], owner:number, digest:string)
 function unfinished(m:Mandate) {
   const version=current(m).version;
   const terminal=new Set(m.work.filter(w=>w.state==="done" || w.state==="cancelled").map(w=>w.id));
-  return m.work.filter(w=>w.revision===version && !w.once && !w.revisit && !w.scenario && !terminal.has(w.id) &&
+  return m.work.filter(w=>w.revision===version && !w.once && !w.revisit && !w.scenario &&
+    w.trigger!=="paper" && w.stage!=="nautilus_sim" && !terminal.has(w.id) &&
     !(w.parent && terminal.has(w.parent)));
 }
 
@@ -37,7 +38,7 @@ export function workAttention(m:Mandate,w:Work,obs:Observation){
   if(w.once || w.revisit || w.scenario || m.status!=="active")return;
   const {profile,version}=current(m);
   const failures=unfinished(m).filter(a=>a.id!==w.id && (a.state==="blocked" || a.state==="unknown" || a.probeGap));
-  const regular=new Set(m.work.filter(a=>!a.stage && !a.once && !a.revisit && a.trigger!=="ask").map(a=>a.id));
+  const regular=new Set(m.work.filter(a=>!a.stage && !a.once && !a.revisit && a.trigger!=="ask" && a.trigger!=="paper").map(a=>a.id));
   const stalled=m.views.filter(v=>v.revision===version && !v.scenario && !v.withdrawn && regular.has(v.work)).slice(-4);
   const waiting=stalled.length===4 && stalled.every(v=>v.action==="wait" || v.action==="unresolved");
   const conflict=observationMandate(profile) && obs.accountGrant?.enabled;
@@ -66,7 +67,8 @@ export function attendStall(m:Mandate,now:number,startedAt:number){
   const open=unfinished(m);
   if(open.some(w=>w.stage==="repair" || w.state==="ready" || w.state==="running" ||
     w.native && ["running","accepted"].includes(w.native.status)))return;
-  const last=m.views.findLast(v=>v.revision===version && !v.withdrawn && !v.scenario);
+  const decision=latest(m);
+  const last=decision?.revision===version?decision:undefined;
   const blocked=open.filter(w=>!w.stage && !w.observationOnly && w.state==="blocked" && !w.event.startsWith("attention:"));
   const stale=m.scan?.error && m.scan.at && (m.scan.at>=startedAt || (m.scan.retryAfter??0)-300_000>=startedAt) &&
     now-m.scan.at>=Math.max(900,profile.market.interval*2)*1000;
@@ -139,15 +141,19 @@ export function reviewOpportunity(m:Mandate,firstNew:number,now:number){
   }
 }
 
-// A closed decision is evidence for its author, never a new commitment. Keep financial data in the ledger.
-export function authoredDecision(m:Mandate,bot:string,view:Report) {
+// A venue receipt stays visible even if the old work also contained simulation reads.
+export function privateDecision(m:Mandate,bot:string,view:Report) {
   if(m.domain!=="investment" || view.at<memoryStartMs || view.withdrawn || view.scenario)return false;
   const profile=m.revisions.find(r=>r.version===view.revision)?.profile;
   const work=m.work.find(w=>w.id===view.work && w.revision===view.revision);
   const destination=work?.replyTo??profile?.delivery;
   return profile?.agent===bot && !!profile.memory && !!profile.market && !!current(m).profile.memory &&
     profile.market.pool===current(m).profile.market?.pool && (!destination || destination.chat>0) &&
-    work?.state==="done" && !work.once && !work.revisit && !work.scenario;
+    work?.state==="done" && !work.once && !work.revisit && !work.scenario && work.trigger!=="paper";
+}
+
+export function authoredDecision(m:Mandate,bot:string,view:Report) {
+  return privateDecision(m,bot,view) && !paperWork(m,view.work);
 }
 
 export function ownerInput(m:Mandate,w:Work) {

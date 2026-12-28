@@ -162,15 +162,19 @@ export async function requestNautilusSim(deps: Simulator, request: unknown, reco
   }};
   const data = parsed.data;
   const caller = deps.callerId();
-  const canWrite = () => caller === ROLE_IDS.investChief && deps.canWrite();
-  if (simTrade(data) && !canWrite()) return failure(403, "sim_write_denied");
+  // Only internal recovery sets reconcileOnly. No write capability is needed
+  // to match the chief's own receipt while read access is still valid.
+  const canWrite = () => !reconcileOnly && caller === ROLE_IDS.investChief && deps.canWrite();
+  if (reconcileOnly ? !simTrade(data) || caller !== ROLE_IDS.investChief : simTrade(data) && !canWrite())
+    return failure(403, "sim_write_denied");
   let origin: string;
   try { origin = resolveLoopbackSimUrl(deps.baseUrl ?? process.env.NAUTILUS_SIM_URL); }
   catch { return failure(500, "nautilus_sim_invalid_endpoint"); }
   async function send(path: string, method = "GET", payload?: Fields): Promise<SimulationReply> {
     deps.active();
     const write = path.startsWith("/sim/sandbox/order");
-    if (!deps.allowed() || deps.callerId() !== caller || (write && !canWrite())) return failure(403, "sim_access_changed");
+    if (!deps.allowed() || deps.callerId() !== caller || (reconcileOnly && method !== "GET") || (write && !canWrite()))
+      return failure(403, "sim_access_changed");
     try {
       const res = await (deps.fetchImpl ?? fetch)(origin + path, {
         method, redirect: "error", signal: deps.signal,

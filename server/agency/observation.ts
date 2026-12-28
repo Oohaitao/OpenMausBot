@@ -186,11 +186,13 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     const context=w.requestScope??w.context??current(m).profile.market;
     if(!context)return;
     const previousSnapshot=w.snapshot;
+    // A legacy paper alert may have no snapshot. Never refresh account data for it.
+    if(w.trigger==="paper" && !previousSnapshot)return;
     if(previousSnapshot){
       const frozen=ledger.read<Observation>(previousSnapshot);
       // A provider outage can outlast the 120s balance/FX window. Only replace input before
       // the first answer. Completed steps and historical replays stay on their original evidence.
-      if(w.revisit || w.scenario || w.savedReport || Date.now()<=1000*(frozen.as_of+Math.min(context.interval,120)))return frozen;
+      if(w.trigger==="paper" || w.revisit || w.scenario || w.savedReport || Date.now()<=1000*(frozen.as_of+Math.min(context.interval,120)))return frozen;
       const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="model");
       if(!last?.retry || m.receipts.some(r=>r.work===w.id && r.kind==="model" && r.status==="received") ||
          m.work.some(child=>child.parent===w.id))return frozen;

@@ -7,23 +7,34 @@ function observed(b:Bar, cutoff:number, width:number) {
     Number.isFinite(b.c) && b.c>0;
 }
 
-export type QuestionDisposition = "answered" | "inconclusive" | "missing_evidence" | "owner_pending" | "unresolved";
+export type QuestionDisposition = "answered" | "inconclusive" | "missing_evidence" | "owner_pending" | "obligation_pending" | "unresolved";
+type Assessment = NonNullable<Report["assessments"]>[number];
 
 /** Classify an outcome question without mutating the ledger. A question is
  * closable only when its own settlement and a later explicit assessment are
  * both present. Missing data and inconclusive assessments stay open. */
-export function questionDisposition(m:Mandate, q:Question):{kind:QuestionDisposition;canClose:boolean;reason:string} {
+export function questionDisposition(m:Mandate,q:Question,reviewer?:Work,assessment?:Assessment):
+    {kind:QuestionDisposition;canClose:boolean;reason:string} {
   if(q.disposition || q.state==="answered" || q.state==="abandoned" || q.state==="merged")
     return {kind:"answered",canClose:true,reason:q.disposition??q.reason??"already disposed"};
   if(!q.event.startsWith("outcome:") || !q.view)
     return {kind:"unresolved",canClose:false,reason:"The question has no settled outcome record."};
-  const view=m.views.find(v=>v.id===q.view && !v.withdrawn);
+  const valid=(v:Report)=>!v.withdrawn && !v.scenario && !v.corrections?.some(c=>c.effect!=="same");
+  const view=m.views.find(v=>v.id===q.view && valid(v));
   if(!view?.outcome?.evidence || view.outcome.status!=="MARKET_ONLY")
     return {kind:"missing_evidence",canClose:false,reason:"The market outcome is incomplete or its evidence is missing."};
-  const assessments=m.views.flatMap(v=>v.assessments??[]).filter(a=>a.ref===q.id || a.ref===q.view);
-  const latest=assessments.at(-1);
+  const matches=(a:Assessment)=>a.ref===q.id || a.ref===q.view;
+  const settled=view.outcome.assessedAt;
+  const latest=assessment && matches(assessment)?assessment:m.views.findLast(v=>
+    v.at>view.at && v.at>=settled && valid(v) && v.assessments?.some(matches))?.assessments?.findLast(matches);
   if(!latest)return {kind:"owner_pending",canClose:false,reason:"The settled outcome still needs the owner's explicit assessment."};
   if(latest.result==="inconclusive")return {kind:"inconclusive",canClose:false,reason:"The assessment is inconclusive and must remain open."};
+  if(!latest.refs.some(ref=>ref!==q.id && ref!==q.view && !m.questions.some(a=>a.id===ref && a.view===q.view)))
+    return {kind:"missing_evidence",canClose:false,reason:"An independent result is missing."};
+  if(m.work.some(w=>w.id!==reviewer?.id && w.state!=="done" && w.state!=="cancelled" &&
+    (w.question===q.id || w.anchors?.includes(q.id) || w.alsoTriggered?.some(a=>a.question===q.id) ||
+      w.original===q.view && (w.riskReview || w.wake || w.trigger==="risk"))))
+    return {kind:"obligation_pending",canClose:false,reason:"A separate obligation linked to this outcome is still open."};
   return {kind:"answered",canClose:true,reason:"The outcome and explicit assessment are complete."};
 }
 

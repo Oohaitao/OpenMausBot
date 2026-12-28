@@ -1,5 +1,6 @@
 import {recordComparison} from "./quality-comparison.ts";
 import {paperWork} from "./records.ts";
+import {reportEvidenceDomain} from "./evidence-domain.ts";
 import {recordMethods} from "./method-proof.ts";
 import {checkReviewWindows} from "./feedback.ts";
 import {offerReview,recordFeedback} from "./work-review.ts";
@@ -130,10 +131,33 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     return w?.override ?? (saved?.agent===p.agent?saved.model:undefined) ?? agent?.model;
   }
 
+  function finishPaper(m:Mandate,w:Work,decision:Judgment) {
+    if(!jobs.simulationAccess(m,w))throw new Error("模拟权限已变化，保留原回执");
+    if(!["wait","hold","unresolved"].includes(decision.action) || decision.targets.length || decision.monitors.length ||
+      decision.next.kind!=="none" || decision.topics.length || decision.changes.length || decision.assessments?.length ||
+      decision.followup || decision.paperExperiment || decision.experience || decision.ownerCorrection || decision.retireSkills?.length ||
+      decision.learning || decision.disposition || decision.reviewBars || decision.expiresAt || decision.researchQuestion)
+      throw new AnswerIssue("plan","Finish this paper study without changing the standing mandate. Use next.kind=none.");
+    if(decision.action!=="unresolved" && !decision.uses.some(u=>u.ref==="paper.change" || u.ref.startsWith("paper/") ||
+        m.work.some(j=>j.id===u.ref && j.parent===w.id && j.stage==="nautilus_sim" && j.state==="done" && j.artifact)))
+      throw new AnswerIssue("reference","Cite a paper observation or mark the result unresolved.");
+    const {action,thesis,claim,counter,change,invalidation,uses,next,finding,notify}=decision;
+    const view:Report={id:id(),work:w.id,revision:w.revision,at:Date.now(),reviewed:w.original,
+      action,thesis,claim,counter,change,invalidation,uses,next,finding,notify};
+    m.views.push(view);
+    w.state="done";w.finished=view.at;w.artifact=ledger.artifact(view);
+    receipt(m,w,{kind:"event",action:"Paper review",status:"recorded",ref:view.id,result:w.artifact});
+    const channel=w.replyTo??current(m).profile.delivery;
+    if(notify && channel && channel.chat>0)
+      schedule(m,{view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(current(m).profile,view),channel});
+    ledger.save(m);
+  }
+
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>,
     enter:(stage:FailureStage)=>void,directory:string[],memoryRefs?:string[],applicationQuestion?:string,reviewQuestion?:string) {
     const action=decision.action;
     checkReportReferences(m,w,decision,known,directory,memoryRefs);
+    if(w.trigger==="paper")return finishPaper(m,w,decision);
     if(obs)checkReviewWindows(m,decision.assessments,obs,reviewQuestion);
     if(w.scanEvents?.some(e=>e.kind==="signal" && e.trigger_value?.wake) &&
       !decision.uses.some(u=>u.ref==="trigger" && u.use!=="cite" && u.reason.trim()))
@@ -156,12 +180,15 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     const applyPlan=preparePlan(m,w,decision,known,obs,directory,memoryRefs);
     const requiresLead=()=>mutates || m.domain==="investment" && applyPlan.changesWork();
     if(requiresLead())requireLead(m);
-    const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)).filter(o=>obs && sameCutoff(obs,o)),applyPlan.bindings);
+    const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)).filter(o=>obs && sameCutoff(obs,o)),applyPlan);
+    const next=watch?.next??decision.next;
+    if(next.kind==="monitor")throw new AnswerIssue("plan","A one-off or historical report cannot link a monitor.",[],"monitor_condition","next.ref");
     const view:Report={
       id:id(),previous:latest(m)?.id,reviewed:w.original,scenario:w.scenario,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
       thesis:decision.thesis,claim:decision.claim,counter:decision.counter,change:decision.change,invalidation:decision.invalidation,
-      uses:decision.uses,action,next:decision.next,learning:decision.learning,finding:decision.finding,notify:decision.notify,assessments:decision.assessments,
+      uses:decision.uses,action,next,learning:decision.learning,finding:decision.finding,notify:decision.notify,assessments:decision.assessments,
     };
+    watch?.validate(view.at);
     if(obs) {
       const {pool,interval,products,include}=obs.scope;
       const bars=decision.reviewBars??1;
@@ -243,9 +270,14 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       recordComparison(ledger,m,w,view,obs);
     }
     const simulation=paperWork(m,w.id);
+    if(decision.paperExperiment && m.domain==="investment"){
+      const experiment=jobs.requestExperiment(m,w,view,decision.paperExperiment);
+      receipt(m,w,{kind:"event",action:"Paper experiment",status:experiment?"queued":"unavailable",ref:experiment?.id});
+    }
     const invalidation=!!obs && !simulation && linkPositionReview(m,w,view,obs,ledger,
       host.investmentOwner?.()===m.owner && authorizedLead(host,p.agent));
-    if(!simulation && host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
+    const canLearn=!simulation && (m.domain!=="investment" || reportEvidenceDomain(m,view,undefined,ledger.all())==="live");
+    if(canLearn && host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
     if(!w.scenario && !w.revisit) {
       if(w.once) {
         // 长期委托的一次追问不接管主线，也不取消原先的唤醒。
@@ -286,7 +318,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     if(view.execution)void checkLive().catch(()=>{});
     const change=decision.experience,correction=decision.ownerCorrection;
     const destination=w.replyTo??p.delivery;
-    const personal=host.experiences && p.memory && !w.once && !w.revisit && !w.scenario &&
+    const personal=!simulation && host.experiences && p.memory && !w.once && !w.revisit && !w.scenario &&
       (!destination || destination.chat>0)?host.experiences:undefined;
     if(correction && personal && ownerInput(m,w) &&
        (!correction.replaces || w.experienceRefs?.includes(correction.replaces) && known.has(correction.replaces)) &&
@@ -297,7 +329,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       receipt(m,w,{kind:"memory",action:"本人纠正",ref:result?.ref??view.id,status:result?.status??"unverified"});
       ledger.save(m);
     }
-    if(!simulation && change && personal && obs && !capitalGap(view)){
+    if(canLearn && change && personal && obs && !capitalGap(view)){
       const refuted=decision.assessments?.find(a=>{
         if(a.result!=="refuted" || !change.refs.includes(a.ref))return false;
         const id=m.questions.find(q=>q.id===a.ref)?.view??a.ref;
@@ -330,14 +362,14 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       receipt(m,w,{kind:"memory",action:"个人认识修订",ref:result?result.ref:view.id,status:result?result.status:"unverified"});
       ledger.save(m);
     }
-    if(!simulation && obs && p.memory && !w.revisit && !w.scenario && memory.state()==="ready")
+    if(canLearn && obs && p.memory && !w.revisit && !w.scenario && memory.state()==="ready")
       await memory.learn(m,view,obs).catch(()=>undefined);
-    if(p.memory && !w.revisit && !w.scenario){
+    if(canLearn && p.memory && !w.revisit && !w.scenario){
       memory.reportCited?.(m,w,view.uses);
       const expRefs=view.uses.filter(u=>u.use!=="reject" && w.experienceRefs?.includes(u.ref)).map(u=>u.ref);
       if(expRefs.length)host.experiences?.reportCited?.(p.agent,"work:"+w.id,expRefs);
     }
-    if(!simulation && view.finding && obs && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&
+    if(canLearn && view.finding && obs && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&
       !capitalGap(view) && view.uses.length && view.action!=="unresolved" && view.risk && !view.risk.conflicts?.length &&
       ["NO_INTENT","OBSERVATION_WITHIN_LIMITS","OBSERVATION_WITH_WARNINGS"].includes(view.risk.status))
       await memory.finding(m,w,view,obs).catch(()=>undefined);
@@ -386,7 +418,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     let stage:FailureStage=w.stage?"tool":"prepare";
     try {
       if(w.stage)return await jobs.run(m,w);
-      if(!w.savedReport && repair.requestHostRepair?.(m,w))return;
+      if(w.trigger!=="paper" && !w.savedReport && repair.requestHostRepair?.(m,w))return;
       const obs=await observations.obtain(m,w);
       if(!ready(m,w))return;
       if(w.riskReview && !w.riskReview.verifiedAt){
@@ -423,6 +455,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       const known=new Set(Object.keys(shown));
       const report=w.savedReport;
       delete w.savedReport;
+      if(w.trigger==="paper" && (action.kind==="plan" || action.kind==="repair"))
+        throw new AnswerIssue("plan","A paper study cannot change the standing plan or request repairs.");
       if(action.kind==="read") {
         const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="tool");
         const refs=readDirectory(action.refs,available);
@@ -562,7 +596,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     // its original bot, including after a restart or a new binding.
     if(d.state==="scheduled" && m.domain==="investment" && d.channel.chat>0)
       d.channel=investmentDestination(host.channels(),current(m).profile.agent,d.channel)!;
-    const result=host.notify(d.channel,d.id,reference,d.state==="scheduled"?digest(m,v,d.channel.chat<0):undefined);
+    const result=host.notify(d.channel,d.id,reference,d.state==="scheduled"?digest(m,v,d.channel.chat<=0):undefined);
     const status=result?.status ?? "unknown";
     if (status===d.state) return;
     d.state=status; d.message=result?.message;

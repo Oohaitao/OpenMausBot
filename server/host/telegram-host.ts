@@ -334,7 +334,7 @@ export function createTelegramHost(deps: TelegramTasks & {
       if(!canTrade(a,chat))return {status:"failed"};
       const link=new URL("/trade",a.web);
       link.hash=ref;
-      delivery=out.note(a,chat,key,line,link.protocol==="https:"?[[{text:"查看判断与依据",url:link.href}]]:undefined);
+      delivery=out.note(a,chat,key,line,!chat.group && chat.chatId>0 && link.protocol==="https:"?[[{text:"查看判断与依据",url:link.href}]]:undefined);
       if(delivery)delivery.recordRef="mandate/"+ref;
       save();
     }
