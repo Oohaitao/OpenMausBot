@@ -30,6 +30,65 @@ def _contains_key(node, target):
 
 
 class TestNewsPublicationSchema(unittest.TestCase):
+    def test_news_pass_preserves_concurrent_errors_and_resets_counts_on_recovery(self):
+        from news_worker import news_pass
+
+        def degraded(_last, _statuses, counts):
+            counts.update(sources=10, failed_sources=1)
+            return False
+
+        with patch("news_worker.collect_pass", side_effect=degraded) as collect, \
+             patch("news_worker.dispatch_due_macro_schedules", return_value=True) as schedule, \
+             patch("news_worker.run_digest_pass", return_value=True) as publish, \
+             patch("news_worker.deliver_macro_memory", return_value=True) as memory:
+            self.assertEqual(news_pass({}, {}, "openmausbot"),
+                             dict(sources=10, failed_sources=1, failed_steps=0))
+            publish.return_value = False
+            schedule.side_effect = TimeoutError()
+            with self.assertLogs("news_worker", level="ERROR"):
+                self.assertEqual(news_pass({}, {}, "openmausbot"),
+                                 dict(sources=10, failed_sources=1, failed_steps=2))
+            self.assertEqual(memory.call_count, 2)
+            publish.return_value = True
+            schedule.side_effect = None
+            self.assertEqual(news_pass({}, {}, "external"), dict(failed_steps=0))
+            self.assertEqual(collect.call_count, 2)
+
+    def test_news_health_separates_source_failures_from_process_errors_and_heartbeat_age(self):
+        from services.service_health import news_worker_health
+        # Older workers only reported one flag. Do not guess which stage failed.
+        old = dict(timestamp=100, error=True, sources={"private": {"failures": 1}})
+        self.assertEqual(news_worker_health(old, 120),
+                         dict(status="unavailable", observedAt=100, counters={}))
+        counts = dict(sources=3, failed_sources=1, failed_steps=0)
+        heartbeat = dict(old, counts={**counts, "unrelated": 1})
+        self.assertEqual(news_worker_health(heartbeat, 400),
+                         dict(status="unavailable", observedAt=100, counters=counts))
+        counts.update(failed_steps=1)
+        self.assertEqual(news_worker_health(dict(old, counts=counts), 120)["counters"], counts)
+        self.assertEqual(news_worker_health(dict(timestamp=110, error=False, counts=dict(failed_steps=0)), 120)["status"],
+                         "available")
+        for now in (99, 401):
+            self.assertEqual(news_worker_health(heartbeat, now), dict(status="unknown", observedAt=100))
+        for invalid in ({}, {"timestamp": "unknown"}, {"timestamp": -10}):
+            self.assertEqual(news_worker_health(invalid, 120), dict(status="unknown"))
+
+    def test_news_counts_exclude_disabled_and_removed_sources_without_erasing_history(self):
+        from services.news_collection import collect_pass, source_id
+        feed = {"url": "https://example.org/news"}
+        disabled = {"url": "https://example.org/disabled", "enabled": False}
+        key = source_id(feed)[1]
+        statuses = {source_id(disabled)[1]: {"failures": 1}, "removed": {"failures": 3}, key: {"failures": 0}}
+        counts = {}
+        with patch("services.news_collection._configuration", return_value=(True, [feed, disabled], {}, [])), \
+             patch("services.news_collection.time.monotonic", return_value=120):
+            self.assertTrue(collect_pass({key: 100}, statuses, counts))
+            self.assertEqual(counts, dict(sources=1, failed_sources=0))
+            statuses[key]["failures"] = 3
+            self.assertFalse(collect_pass({key: 100}, statuses, counts))
+            self.assertEqual(counts, dict(sources=1, failed_sources=1))
+            self.assertEqual(len(statuses), 3)
+
     def test_builtin_rss_supports_home_dual_stack_but_not_private_or_custom_targets(self):
         def fetch(url, *addresses):
             records = [(None, None, None, None, (ip, 443)) for ip in addresses]

@@ -36,6 +36,21 @@ def redis_ready():
         return bool(client.ping())
 
 
+def news_worker_health(heartbeat, now):
+    """Keep the existing wire status and publish only aggregate counts from this pass."""
+    observed = heartbeat.get("timestamp")
+    if type(observed) is not int or observed <= 0:
+        return dict(status="unknown")
+    if not 0 <= now - observed <= 300:
+        return dict(status="unknown", observedAt=observed)
+    metrics = heartbeat.get("counts")
+    counters = {key: value for key, value in metrics.items()
+                if key in ("sources", "failed_sources", "failed_steps")
+                and type(value) is int and value >= 0} if isinstance(metrics, dict) else {}
+    failed = heartbeat.get("error") is not False or counters.get("failed_sources") or counters.get("failed_steps")
+    return dict(status="unavailable" if failed else "available", observedAt=observed, counters=counters)
+
+
 async def store_health(include_stores=True):
     services = (
         ('postgres', 'DATABASE_URL', postgres_ready),
@@ -62,6 +77,8 @@ async def store_health(include_stores=True):
         heartbeat=await asyncio.to_thread(read_cache,key)
         if not heartbeat:
             return {'id':service,'status':'unknown'}
+        if service == 'newsWorker':
+            return {'id': service, **news_worker_health(heartbeat, int(time.time()))}
         report=(heartbeat.get('modes') or {}).get(mode) if mode else heartbeat
         if report is None:
             return {'id':service,'status':'unknown','observedAt':heartbeat.get('observed_at')}

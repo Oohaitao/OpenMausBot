@@ -4,8 +4,25 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gbrainService } from "./project-monitoring.ts";
+import { newsWorkerState } from "../../shared/project-monitoring.ts";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("distinguishes a missing or stale news heartbeat, failed feeds, and worker steps without inferring a healthy pipeline",()=>{
+  const row={id:"newsWorker",observedAt:100,status:"unavailable"};
+  const counts={sources:4,failed_sources:1,failed_steps:0};
+  expect(newsWorkerState({...row,id:"worker"})).toBeUndefined();
+  expect(newsWorkerState({...row,status:"notConfigured"})).toBeUndefined();
+  expect(newsWorkerState({...row,status:"unknown",observedAt:undefined})).toBe("missing");
+  expect(newsWorkerState({...row,status:"unknown"})).toBe("stale");
+  expect(newsWorkerState({...row,status:"available"})).toBe("heartbeat");
+  expect(newsWorkerState(row)).toBe("issue");
+  expect(newsWorkerState({...row,counters:counts})).toBe("sources");
+  expect(newsWorkerState({...row,counters:{...counts,failed_steps:1}})).toBe("both");
+  expect(newsWorkerState({...row,counters:{failed_steps:1}})).toBe("steps");
+  expect(newsWorkerState({...row,counters:{...counts,failed_sources:5}})).toBe("issue");
+  expect(newsWorkerState({...row,counters:{sources:4,failed_sources:1}})).toBe("issue");
+});
 
 describe("project-monitoring gbrainService probe", () => {
   it("probes /internal/v1/health over private LAN GBRAIN_INTERNAL_URL without returning notConfigured", async () => {

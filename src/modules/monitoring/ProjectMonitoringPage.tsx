@@ -7,6 +7,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { api, snapshotArrays } from "@/state/api";
 import { useStoreDispatch } from "@/state/store-select";
+import { newsWorkerLabel } from "./news-worker";
 
 const SERVICE: Record<ProjectServiceId, LocaleKey> = {
   bot: "monitoring.service.bot", quant: "monitoring.service.quant", worker: "monitoring.service.worker",
@@ -72,12 +73,12 @@ export function ProjectMonitoringPage() {
         {data && <ul className="divide-y divide-hairline rounded-xl border border-hairline bg-card">
           {data.services.map((service) => <li className="flex min-h-12 flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2" key={service.id}>
             <h3 className="mr-auto text-sm font-medium text-ink">{t(SERVICE[service.id])}</h3>
-            <span className="text-sm text-ink-secondary"><StatusDot tone={service.status === "available" ? "success" : service.status === "unavailable" ? "warning" : null} />{t(STATE[service.status])}</span>
+            <span className="text-sm text-ink-secondary"><StatusDot tone={service.status === "available" ? "success" : service.status === "unavailable" ? "warning" : null} />{newsWorkerLabel(service) ?? t(STATE[service.status])}</span>
             {service.latencyMs !== undefined && <span className="text-xs text-ink-secondary tabular-nums">{duration.format(service.latencyMs)}</span>}
             {service.observedAt !== undefined && <time className="text-xs text-ink-secondary">
               {time.format(new Date(service.observedAt * 1000))}
             </time>}
-            {(service.errorCode||Object.keys(service.counters??{}).length>0)&&<div className="basis-full text-xs text-ink-secondary">
+            {service.id !== "newsWorker" && (service.errorCode||Object.keys(service.counters??{}).length>0)&&<div className="basis-full text-xs text-ink-secondary">
               {service.errorCode&&<span className="text-danger">{service.errorCode} </span>}
               {Object.entries(service.counters??{}).map(([key,value])=><span className="mr-3" key={key}>{key}: {number.format(value)}</span>)}
             </div>}

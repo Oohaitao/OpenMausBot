@@ -12,6 +12,22 @@ export interface ProjectServiceStatus {
   errorCode?: string|null;
 }
 
+// Older workers emit only an error bit. A heartbeat alone cannot identify a failed feed.
+export function newsWorkerState(worker: {
+  id:string; status:string; observedAt?:number; counters?:Record<string,number>;
+}) {
+  if (worker.id !== "newsWorker" || worker.status === "notConfigured") return;
+  if (!worker.observedAt) return "missing";
+  if (worker.status === "unknown") return "stale";
+  const {sources, failed_sources: feeds, failed_steps: steps} = worker.counters ?? {};
+  if (worker.status === "available" && !feeds && !steps) return "heartbeat";
+  if (!Number.isSafeInteger(steps) || steps < 0) return "issue";
+  if (feeds && (!Number.isSafeInteger(feeds) || feeds < 0 || !Number.isSafeInteger(sources) || feeds > sources))
+    return "issue";
+  if (steps) return feeds ? "both" : "steps";
+  return feeds ? "sources" : "issue";
+}
+
 export interface ProjectMonitoring {
   observedAt: string;
   services: ProjectServiceStatus[];

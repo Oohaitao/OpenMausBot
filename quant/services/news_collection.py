@@ -307,18 +307,20 @@ def publication_coverage(owner):
     return result
 
 
-def collect_pass(last_fetch, statuses=None):
+def collect_pass(last_fetch, statuses=None, counts=None):
     enabled, feeds, keywords, watchlist = _configuration()
     if not enabled:
         return True
     if statuses is None:
         statuses = {}
+    active = set()
     for feed in feeds:
         if not feed.get('enabled', True):
             continue
         name = feed.get('adapter', 'rss_generic')
         url = feed.get("url", "")
         _, key = source_id(feed)
+        active.add(key)
         status = statuses.setdefault(key, {})
         now = time.monotonic()
         if key in last_fetch and now - last_fetch[key] < max(30, int(feed.get("interval_seconds", 300))):
@@ -363,4 +365,8 @@ def collect_pass(last_fetch, statuses=None):
                 status["coverage"] = previous
             status.update(checked=int(time.time()), error=issue, failures=status.get("failures", 0)+1)
             logger.error("News collection failed (%s, %s): %s", name, issue, type(error).__name__)
-    return not any(status.get("failures") for status in statuses.values())
+    # A disabled feed retains its reconciliation evidence, but is no longer a live outage.
+    failed = sum(bool(statuses[key].get("failures")) for key in active)
+    if counts is not None:
+        counts.update(sources=len(active), failed_sources=failed)
+    return not failed
