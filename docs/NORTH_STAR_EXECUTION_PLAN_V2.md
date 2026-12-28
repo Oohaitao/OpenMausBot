@@ -1,6 +1,6 @@
 # OpenMausBot 北极星计划 v2 · 全系统设计、架构、开发与验收
 
-> **执行说明**　按 `superpowers:executing-plans` 分批实施，用 `- [ ]` 跟踪进度。每批独立验收。项目现场规则优先，本文必须与仓库根目录 `AGENTS.md` 同步。本文只规划，未发布变更。
+> **执行说明**　按 `superpowers:executing-plans` 分批实施，每批独立验收。P0 和 P1 的 T04 已推送至 GitHub `main`，P1 继续推进。代码合并、服务部署和实境验收分别记录在[施工进度](NORTH_STAR_EXECUTION_STATE.md)。
 
 **目标**　本人只需交代长期目标、边界与授权。负责人能接续原问题，核实结果，并在独立任务中证明质量提高、本人投入降低。
 
@@ -8,20 +8,33 @@
 
 **技术栈**　TypeScript、Node.js、Zod、React、Python、SQLite、PostgreSQL、ClickHouse、Redis、GBrain、NautilusTrader、systemd。
 
-**设计依据**　仓库根目录的 `AGENTS.md`、`docs/NORTH_STAR.md`、`docs/NORTH_STAR_EXECUTION_PLAN_V1.md`、`docs/NORTH_STAR_EXECUTION_STATE.md`、`docs/OPENMAUSBOT_REPAIR_AND_PERFORMANCE_PLAN.md` 与 `docs/agent-profiles/investment-department.md`。v2 建议调整实施顺序，已有委托与硬边界保持有效。
+**设计依据**　[开发约定](../AGENTS.md)规定工程与业务权限，[北极星](NORTH_STAR.md)定义最终目标，[投资部门编制](agent-profiles/investment-department.md)规定责任人。本计划记录本轮任务的授权与执行方式。
 
 [决策摘要](#v2-1) · [现场证据](#v2-2) · [架构取舍](#v2-3) · [设计契约](#v2-4) · [开发任务](#v2-5) · [测试验收](#v2-6) · [发布回退](#v2-7)
 
 ## 全局约束
-轻量巡检优先 gemini-4-helium / gemini-4-hydrogen ；复杂分析用 GPT-6.3 Astra /gemini-4-neon
-- 版本为 2.0 设计稿，现场核对日为 2026-12-28。下文“已见”表示已有原件，“推断”表示原因仍需检验，“建议”表示尚未实现。时间默认新加坡时间 UTC+8，事件存 UTC。唯一源码基准为 GitHub `main`，开发与验证只在 Home-Intel 的 `/agent/OpenMausBot`。
-- 不建隔离沙箱、不复制数据库或账本。只读现场核验不调用交易、写记忆、发消息、重跑、审批、演练或暂停接口。测试记录只能在业务允许且可按原 ID 撤回时产生，清理回执缺失则该次失败。需要真实业务写入时，必须按 `AGENTS.md` 的有效业务授权执行并保留原键、回执与回退路径，不能把“测试”当作绕过授权的理由。
-- 本轮任务已收到用户对开发、设计和测试使用全部现有操作与权限、允许必要改动的明确授权。该授权只覆盖本轮任务和已声明范围，所有真实业务操作仍须记录原键、授权版本、风险校验、保护、对账、通知与回退结果，不能用测试名义跳过任何审计边界。
+
+本轮授权更新于 2026-12-29（新加坡时间 UTC+8）。第 2 节是 2026-12-28 的现场快照。事件按 UTC 存储。下文“已见”指已有原件，“推断”指原因待检验，“建议”指尚待实施。
+
+### 本轮工程授权
+
+用户已授权在本轮北极星计划的**设计、开发和测试中使用全部可用操作与权限，允许一切工程改动**。可直接质疑、替换或删除不必要的架构、工具和流程。下表各项沿用本次授权，范围内无需逐项请示。
+
+| 环节 | 可直接执行 | 验收依据 |
+|---|---|---|
+| 设计与开发 | 修改文档、架构、依赖、源码、配置、数据结构、金融风控指标及测试，移除冗余路径 | 说明解决的业务问题、兼容性和回退方式，保留未结义务和原件 |
+| 测试与排障 | 直接核查正式数据、运行定向测试与构建，按功能需要使用现有读写能力 | 记录用例、版本与结果。临时或模拟记录按原 ID 撤回清理，缺少清理回执不得判通过 |
+| 交付与发布 | 提交、推送 GitHub `main`、构建、部署、重启受影响服务。风控代码沿用同一发布授权 | 核对 GitHub、部署和实际加载的版本，验证原业务与回退路径。文档变更无需重启 |
+
+### 真实环境与业务边界
+
+- 唯一源码基准为 GitHub `main`，开发与验证只在 Home-Intel 的 `/agent/OpenMausBot`。按功能直连现场 PostgreSQL、Redis、ClickHouse `192.168.2.110:8123`、GBrain `:30083`、Nautilus Sim `:30090` 和 `/var/lib/openmausbot/.openmausbot/`。不建隔离沙箱，不复制假库或假账本。只读核查保持无副作用。
+- **开发与验收零实盘下单**，不修改用户授权或账户权限，不解除观察限制或委托暂停。工程和发布授权不改变账户状态。正式业务依用户明确指令与有效委托，由相应负责人执行。每次核验身份、授权版本、风险与保护，保留原键、回执、对账与通知记录。计划书不能替代有效委托。
+- 密钥、账号、订单、资金明细、私聊原文、提示原件与未脱敏日志不得提交至 GitHub。原始记录留在受控现场，仓库只记脱敏结论。
 - 继续沿用真实主体、模型与连接。大总管 `1087aacb`、投资负责人 `4cdd601e`、情报负责人 `5b86b511`、研发运维 `c94f93c3` 和 `market-scout`。文中短 ID 仅供识别，运行比较完整 ID。跨部门走 `departmentWall(..., "chiefs")`。投资组合提案、监控修改、模拟下单和撤单只能由投资负责人在有效范围内发起。
 - 本人目标与原件保留原文。提示、工具 Schema、内部状态、SOUL、GBrain 正文与 recall 查询为简明英文。用户回复、Telegram、UI、报告 `claim` 用简体中文。不得把内部字段原样拼进中文报告。
-- 轻量模型优先 `gemini-4-helium`。复杂分析用 `GPT-6.3 Astra`、`gemini-4-neon`。禁用 `gpt-6-Astra`、`gpt-6.2-Astra`、`gemini-4-carbon`，大小写与已知别名归一后检查。任何降级均不得绕过。
+- 模型分级按 [`AGENTS.md`](../AGENTS.md) 的轻量巡检与复杂分析配置执行，保留现有绑定。禁用 `gpt-6-Astra`、`gpt-6.2-Astra`、`gemini-4-carbon`，大小写与已知别名归一后检查。任何降级均不得绕过。
 - GBrain 直连 `:30083` 内部 API。保持 5D 隔离和独立模拟域 `sim-nautilus-account-1`。`LEGACY_PRIVATE_ENTITY_PATTERNS`、`alpha-adaptive-account-{id}`、`alpha_arena`、`LEGACY_SHADOW_ANALYSIS_UUID_SEED` 原字节不变。
-- 不向仓库写入真实凭据、账户及订单标识、资金明细、私聊、提示原件或未脱敏日志。获得用户明确发布授权后，可以在本次任务范围内提交、推送 GitHub `main`、构建、部署和重启受影响服务，发布后必须核对远端 SHA、部署 SHA 与实际运行态。发布授权不自动扩大业务授权。实盘交易、账户权限变更、解除委托暂停和实盘试单仍须有独立、明确、有效的业务授权，并继续保留身份、风险、保护、对账、通知和撤回边界。
 
 ---
 
@@ -247,7 +260,7 @@ type ResultView = {
 - [ ] 用真实可见编制验证三位主管共存。大总管按完整绑定和管理范围取人，工程按绑定与工程身份，投资负责人按完整绑定、投资部和主管三者共同核验。重名、隐藏、已迁移或绑定不一致时拒绝并显示原因。
 - [ ] 替换 `repairHost.team()` 的主管总数判定、`investmentAccount()` 的名字判定及哨兵缺席时借负责人身份调用的回退。哨兵不可用时由原负责人正常判断，不能冒名生成哨兵记录。
 - [ ] 在目录、默认选择、覆盖模型、故障降级、例行任务、后台总结、原生委派与最终推理派发复用禁用策略。若供应商实返型号不符，标为路由异常，不让该结果发起外部写入。不得自动改已有模型绑定。
-- [ ] 按服务列出必要的读、写、网络和设备依赖，核对宿主以 root 运行的具体原因。另批评审降权，先证明必要读取、对账、告警与重启均可恢复，禁止本批直接修改服务账号或目录权限。
+- [ ] 按服务列出必要的读、写、网络和设备依赖，核对宿主以 root 运行的具体原因。降权前先证明必要读取、对账、告警与重启均可恢复，按实际依赖调整服务账号或目录权限，保留可恢复的变更记录。
 
 ```ts
 const leadId = "4cdd601e-b9af-426f-8f15-46cef6ed1207"
@@ -332,7 +345,7 @@ assert position_effect(Decimal("-1"), Decimal("-0.5")) == "reduce"
 
 ### T04　条件监控、问题处置与调用成本
 
-**当前状态（2026-12-28）**　已完成本地实现和 T04 定向验证。真实现场只读核对已触达 Nautilus Sim，Agency 入口仍需 Cloudflare Access JWT，Quant API 需要有效引擎凭据，ClickHouse 直连本次失败。尚未发布本批代码，现场验收和自然样本仍待完成。
+**当前状态（2026-12-29）**　T04 已随 [`0aaaf571d`](https://github.com/Oohaitao/OpenMausBot/commit/0aaaf571dc27f98437624de9cf8550cca2442605) 推送并通过定向验证。真实现场只读核对已触达 Nautilus Sim，Agency 入口仍需 Cloudflare Access JWT，Quant API 需要有效引擎凭据，ClickHouse 直连本次失败。本批代码尚未部署，现场验收和自然样本仍待完成。
 
 **改动**　新增 `server/agency/monitor-policy.ts`。修改 `server/agency/planning.ts`、`server/agency/market-wakes.ts`、`server/agency/reasoning.ts`、`server/agency/correction.ts`、`server/agency/outcome.ts`、`server/agency/work-review.ts`、`server/agency/packet.ts` 和 `server/agency/mandate-db.ts`。
 
@@ -589,17 +602,18 @@ print("memory", desk["memory"], "visible_repairs", len(desk["hostRepairs"]))
 
 ### 6.4 代码实施后的集中验证
 
-本文为文档交付。以下命令用于后续代码变更，未在本次文档任务中执行。按实际变更选取下列清单中的相关文件，一次执行。T07、T09、T10 标注新增的测试需随对应代码落地后再加入。禁止全仓 `vitest --no-cache`、复制假库假账本或生成基线日志目录。
+每批代码改动完成后，在项目根目录集中执行两套类型检查与定向单测。按实际改动选取下列清单中的相关文件。T05、T07、T09、T10 标注新增的测试需随对应代码落地后再加入。禁止全仓 `vitest --no-cache`、复制假库假账本或生成基线日志目录。
 
 ```bash
 cd /agent/OpenMausBot
+export PATH="$PWD/node_modules/.bin:$PATH"
 tsc -p tsconfig.server.build.json --noEmit && tsc -p tsconfig.server.json --noEmit
 OMB_VITEST_WORKERS=8 ./node_modules/.bin/vitest run \
   server/agency/department-policy.test.ts server/agency/investment-hooks.test.ts \
   shared/department-reach.test.ts server/agent-execution.test.ts server/telegram.test.ts \
   server/agency/recovery.test.ts server/agency/investment.test.ts server/agency/autonomy.test.ts \
   server/agency/packet.test.ts server/agency/feedback.test.ts server/agency/references.test.ts \
-  server/agency/mandate-db.test.ts server/agency/investment-memory.test.ts \
+  server/agency/mandate-db.test.ts server/agency/evidence-domain.test.ts server/agency/investment-memory.test.ts \
   server/agency/recall.test.ts server/agent-experience.test.ts server/shared-memory.test.ts \
   server/routes/nautilus-sim-tool.test.ts server/agency/signals.test.ts \
   server/routes/project-monitoring.test.ts src/modules/personal/TradeShell.test.ts \
@@ -608,14 +622,15 @@ OMB_VITEST_WORKERS=8 ./node_modules/.bin/vitest run \
   server/agency/result-view.test.ts server/agency/business-score.test.ts server/life/commitments.test.ts
 ```
 
-Quant 有改动时另执行仓库指定命令。运行前核对选中用例的实际副作用。默认使用只读既有原件，只有在用户明确授予相应业务授权、能按原 ID 对账并具备撤回或保护方案时，才可产生真实委托、真实外发或授权变化。测试前置条件不足时记录阻断，不能以其他环境的成功替代。
+Quant 有改动时另执行仓库指定命令。运行前核对实际副作用，按[本轮工程授权](#本轮工程授权)直接开展验证。涉及真实成交、授权变化和外部送达的验收只核对自然发生的业务原件，不发实盘试单、不改授权、不为取样外发消息。缺少访问权限或合格样本时记录待验项，继续完成可独立验证的部分。
 
 ```bash
 cd /agent/OpenMausBot/quant
+export PYTHONDONTWRITEBYTECODE=1
 PYTHONPATH=. /opt/openmausbot/quant/.venv/bin/python -m unittest discover -s tests
 ```
 
-服务端类型检查、前端受影响入口、定向测试、真实只读验证和自然样本等证据分开列示。通过、失败、跳过及未运行分别计数。每一批合并前检查 `git diff --check` 及暂存差异，仅纳入本批文件。不得把计划中的命令视为发布授权。
+服务端类型检查、前端受影响入口、定向测试、真实只读验证和自然样本等证据分开列示。通过、失败、跳过及未运行分别计数。每一批合并前检查 `git diff --check` 及暂存差异，仅纳入本批文件。已授权的工程操作直接执行，分别记录构建、部署与原业务验收结果。
 
 <a id="v2-7"></a>
 
@@ -636,18 +651,18 @@ PYTHONPATH=. /opt/openmausbot/quant/.venv/bin/python -m unittest discover -s tes
 ### 7.2 发布操作边界
 
 1. 发布前记录 GitHub main、工作树、在役文件摘要、各组件 SHA、启动时间、未完成外部动作、已提交水位、撤回水位和授权版本。确认旧版本能读新字段，不能识别时只允许只读降级。
-2. 明确发布授权后，按依赖先兼容读取、再启用新写入。Quant 先能识别新协议，宿主再发送。控件最后切换。只重启受影响组件，保护与对账责任必须有连续性，不并行启动第二个资金写入器。
+2. 本轮发布沿用[本轮工程授权](#本轮工程授权)，按依赖先兼容读取、再启用新写入。Quant 先能识别新协议，宿主再发送。控件最后切换。只重启受影响组件，保护与对账责任必须有连续性，不并行启动第二个资金写入器。真实业务写入仍须由具备相应角色的负责人按明确任务触发。
 3. 等待实际就绪，再核对远端 SHA、部署标记、已加载版本、进程启动时间、依赖与原业务。Worker 的旧标记按组件核对实际代码与职责，不以进程在线代替一致性。没有业务结果时只记部署通过。
 4. 发生越权、隐私泄漏、撤回复活、未来穿越、漏报、方向不符、重复副作用或保护未知，立即停止相应新路径并保留现场证据。未知交易只查原编号，未知消息只查原发件箱。保持原授权和暂停，禁止自动恢复增险。
 5. 回退代码不回滚真实外部世界。保留成交、保护、待收费用、未确认通知、幂等键、授权修订、监控水位与记忆撤回。禁用不兼容写入。恢复后用原问题、新鲜证据和零重复副作用复核。
-6. 如另有明确允许的临时或模拟测试记录，保存原 ID 与撤回回执于受控现场，核验检索、派生引用、缓存和待办均已清理。无需创建的记录一律不建。
+6. 产生临时或模拟测试记录时，保存原 ID 与撤回回执于受控现场，核验检索、派生引用、缓存和待办均已清理。无需创建的记录一律不建。
 
 ### 7.3 后续接续
 
-将每批**脱敏结论**追加至 `docs/NORTH_STAR_EXECUTION_STATE.md`，按时间与版本排序。旧快照保留上下文，不覆盖当前授权或真实账本。建议首条接续记录包含以下事项。
+将每批**脱敏结论**按时间倒序写入[施工进度](NORTH_STAR_EXECUTION_STATE.md)，区分工程交付、实际部署和自然业务证据。
 
-- **范围**　基准 `cb622683b`，仅做系统审视。GitHub main 和宿主、Web、Quant API 对齐，Worker 通用与新闻标记不同，15 个抽查文件一致。
-- **最高优先级**　T01 修复三主管路由、唯一写入人和禁用模型策略。T02 用 5 条既有业务事件复查通知去重。T03 用 F3 两份意图验证不可能误反手。
-- **生产限制**　C 时点记录的授权为关闭。该条是历史现场快照，不代表当前授权。接手时必须重新读取有效业务授权、账户状态、保护和通知水位。任何实盘交易、账户权限变更、解除委托暂停、人工重发或实盘试单都要按当前授权执行，禁止把本文当作当前授权或把发布授权当作业务授权。
+- **版本**　基线 `cb622683b` 对应第 2 节历史快照。P0 和 T04 的实现提交为 `0aaaf571d`。接手时重新核对远端版本与服务加载版本。
+- **P1 接续**　T04 继续核查真实监控和未结问题。T05 先阻止普通判断默认读取模拟盘，再验证混合来源不能进入账户经验。T06、T07 分别核对数据时效与用户能否看清未决风险。
+- **生产状态**　C 时点的授权关闭仅为历史观察。每次接续都重新读取有效委托、账户状态、保护和通知水位。维持现有授权、观察和暂停状态。
 - **仍缺证据**　专用告警自然送达、跨入口与换模型接续、纯域反例复用、独立费用归因、原业务自愈、两组同方法独立增益，以及生活、工作、学习各自的自然结果。
 - **最终判据**　本人少发现、少安排、少催办、少补救，每项实际成果更可靠，完整投入可核算。任何新组件必须能证明改善其中至少一项，并且不损害安全、正确性和其他既有责任。
