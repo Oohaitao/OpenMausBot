@@ -10,6 +10,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { ConnectionEditor, LiveMandateEditor } from "./TradingWorkspaces";
+import { riskInput, riskLimit } from "./risk-input";
 import { QuantPagination } from "./quant-ui";
 
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
@@ -180,12 +181,12 @@ export function UsEquityRiskWorkspace() {
           market_type: "US_EQUITY",
           limits: {
             max_leverage: Number(fields.get("max_leverage")),
-            margin_per_entry: Number(fields.get("margin_per_entry")),
-            margin_total: Number(fields.get("margin_total")),
-            entry_deviation: Number(fields.get("entry_deviation")),
-            stop_min: Number(fields.get("stop_min")),
-            take_profit_min: Number(fields.get("take_profit_min")),
-            stop_risk: Number(fields.get("stop_risk")),
+            margin_per_entry: riskLimit("margin_per_entry", Number(fields.get("margin_per_entry"))),
+            margin_total: riskLimit("margin_total", Number(fields.get("margin_total"))),
+            entry_deviation: riskLimit("entry_deviation", Number(fields.get("entry_deviation"))),
+            stop_min: riskLimit("stop_min", Number(fields.get("stop_min"))),
+            take_profit_min: riskLimit("take_profit_min", Number(fields.get("take_profit_min"))),
+            stop_risk: riskLimit("stop_risk", Number(fields.get("stop_risk"))),
           },
         }),
       });
@@ -508,13 +509,13 @@ export function UsEquityRiskWorkspace() {
     {account && limits && <form key={account.id + ":" + revision} onSubmit={(event) => void saveLimits(event)} className={SECTION}>
         <h3 className="font-semibold text-ink">{tr("US_EQUITY Account Risk Limits", "美股账户风控参数", "美股帳戶風控參數")}</h3>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">max_leverage<input name="max_leverage" type="number" min="1" max="100" defaultValue={limits.max_leverage} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">margin_per_entry<input name="margin_per_entry" type="number" step="any" min="0.01" max="1" defaultValue={limits.margin_per_entry} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">margin_total<input name="margin_total" type="number" step="any" min="0.01" max="1" defaultValue={limits.margin_total} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">entry_deviation<input name="entry_deviation" type="number" step="any" min="0.0001" max="0.01" defaultValue={limits.entry_deviation} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">stop_min<input name="stop_min" type="number" step="any" min="0.0001" max="0.1" defaultValue={limits.stop_min} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">take_profit_min<input name="take_profit_min" type="number" step="any" min="0.0001" max="1" defaultValue={limits.take_profit_min} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">stop_risk<input name="stop_risk" type="number" step="any" min="0.0001" max="0.4" defaultValue={limits.stop_risk} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">杠杆上限 ×<input name="max_leverage" type="number" min="1" max="100" defaultValue={limits.max_leverage} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">单次开仓保证金 %<input name="margin_per_entry" type="number" step="any" min="1" max="100" defaultValue={riskInput("margin_per_entry", limits.margin_per_entry)} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">总保证金上限 %<input name="margin_total" type="number" step="any" min="1" max="100" defaultValue={riskInput("margin_total", limits.margin_total)} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">入场价格偏差 %<input name="entry_deviation" type="number" step="any" min="0.01" max="1" defaultValue={riskInput("entry_deviation", limits.entry_deviation)} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">最小止损距离（价格） %<input name="stop_min" type="number" step="any" min="0.01" max="10" defaultValue={riskInput("stop_min", limits.stop_min)} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">最小止盈距离（价格） %<input name="take_profit_min" type="number" step="any" min="0.01" max="100" defaultValue={riskInput("take_profit_min", limits.take_profit_min)} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">单笔风险上限（保证金） %<input name="stop_risk" type="number" step="any" min="0.01" max="40" defaultValue={riskInput("stop_risk", limits.stop_risk)} className={CONTROL} required /></label>
         </div>
         <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy}>{t("quant.settingsSave")}</button>
       </form>}

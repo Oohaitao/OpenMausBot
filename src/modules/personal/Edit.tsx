@@ -78,7 +78,7 @@ function Context({data,update,locked,ids,once}:{once:boolean;ids:string[];data:M
   const [catalog,set]=useState<Catalog>();
   const [search,find]=useState("");
   const [error,problem]=useState("");
-  useEffect(()=>{void get<Catalog>("catalog").then(set).catch(()=>problem("未能读取资金池和产品目录，请稍后重试。"));},[]);
+  useEffect(()=>{void get<Catalog>("catalog").then(set).catch(()=>problem("未能读取交易账户和产品目录，请稍后重试。"));},[]);
   const patch=(v:Partial<MarketContext>)=>update({...data,...v});
   const pool=catalog?.pools.find(p=>p.id===data.pool);
   const available=catalog && pool && ids.length?listedProducts(catalog,pool,ids):catalog?.products??[];
@@ -94,11 +94,11 @@ function Context({data,update,locked,ids,once}:{once:boolean;ids:string[];data:M
   }
   return <fieldset><legend>资金与巡查范围</legend>
     {error && <p role="alert">{error}</p>}
-    <label>资金池<select required value={data.pool} disabled={locked} onChange={e=>patch({pool:e.target.value,products:[]})}>
-      <option value="">选择要观察的资金</option>{catalog?.pools.map(p=><option key={p.id} value={p.id}>{poolName(p)}</option>)}</select></label>
+    <label>交易账户<select required value={data.pool} disabled={locked} onChange={e=>patch({pool:e.target.value,products:[]})}>
+      <option value="">选择交易账户</option>{catalog?.pools.map(p=><option key={p.id} value={p.id}>{poolName(p)}</option>)}</select></label>
     {pool && <>
       <p>{data.products.length?"已指定范围，移除全部后跟随交易配置。":
-        ids.length?(available.length?"跟随交易名单 · "+assets.length+" 个标的（"+assets.map(assetName).join("、")+"） · "+available.length+" 个交易所产品。":"交易名单在本资金池没有可用产品，请调整名单或切换资金池。"):
+        ids.length?(available.length?"跟随交易名单 · "+assets.length+" 个标的（"+assets.map(assetName).join("、")+"） · "+available.length+" 个交易所产品。":"交易名单在本交易账户没有可用产品，请调整名单或切换交易账户。"):
           "自主选题 · 无需手选产品。"}</p>
       <div className="om-picks">{data.products.map(id=>{
         const p=catalog?.products.find(item=>item.id===id);
@@ -157,10 +157,10 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
   const trimmed=withoutObservationClauses(profile.constraints);
   const allowRemoval=!restrictionText({...profile,constraints:trimmed});
   const hasConstraintConflict=Boolean(!once && findReadOnlyRestriction(profile.constraints) && (liveEnabled || readOnlyConflicts.length>0));
-  const assessment=<>
+  const assessment=grant?.account_id?<p>执行账户 · 币安 U 本位 #{grant.account_id}</p>:<>
         <label>风险核算范围<select value={profile.assessmentScope??"ACCOUNT"}
           onChange={e=>patch({assessmentScope:e.target.value as Profile["assessmentScope"]})}>
-          <option value="ACCOUNT">全账户（默认）</option>
+          <option value="ACCOUNT">跟随账户授权范围</option>
           <option value="BINANCE_UM">仅测算币安 U 本位合约</option>
         </select></label>
         {profile.assessmentScope==="BINANCE_UM" && <small>仅供局部观察。现货及币本位风险不计为零，涉及全账户总敞口时请选择全账户。</small>}
@@ -199,7 +199,7 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
       {!override && !lockedModel && agentModel && <p>当前生效：<strong>沿用负责人默认模型</strong>（{agentModel.model}），聊天页切换负责人模型后会同步生效。</p>}
       {!personal && !override && <p>尚未选择推理 API。可指定本次模型，或在交易配置中选择。</p>}
     </details>
-    {!evidence && <details open><summary>资金池、市场上下文与成本</summary>
+    {!evidence && <details open><summary>交易账户、市场上下文与成本</summary>
       <Context ids={desk.defaults?.tradeList??[]} data={market} update={update} locked={!!m || !!draft?.existing} once={single}/>
     </details>}
     {!once && <>
@@ -223,7 +223,7 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
           {profile.delivery && index<0 && <option value={-2} disabled>原会话不可用</option>}
           <option value={-1}>仅 Web 查看</option>{channels.map((c,i)=><option key={i} value={i}>{c.title}</option>)}</select></label>
         <label className="om-check"><input type="checkbox" checked={profile.memory} onChange={e=>patch({memory:e.target.checked})}/>
-          使用 GBrain 经验，保存新经验和研究技能</label>
+          延续负责人的个人记忆、本人纠正、复盘经验和研究技能</label>
       </details>
     </>}
     {m && !once && <label>修订原因<textarea rows={2} value={text} onChange={e=>note(e.target.value)}/></label>}

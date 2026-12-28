@@ -1,6 +1,6 @@
 import {soulSystemPrompt} from "../bot-folder.ts";
 import { z } from "zod";
-import { assetKey } from "../../shared/investment-scope.ts";
+import { assetKey, listedProduct } from "../../shared/investment-scope.ts";
 import { disciplines, investmentHistory, sources, type Catalog, type Mandate, type MarketContext, type Topic } from "../../shared/agency.ts";
 import { normalize, periods, productCodes, symbolText, typoHint } from "./telegram-quote.ts";
 import type { Host } from "./host.ts";
@@ -99,13 +99,15 @@ export function resolveInvestmentScope(goal:string,catalog:Catalog,available:Man
   const directory={
     pools:catalog.pools.filter(pool=>(!preferred || pool.markets.includes(preferred)) &&
       (!account || pool.accounts.some(a=>a.id===Number(account)))),
-    products:catalog.products.filter(p=>(!preferred || p.market===preferred) && (!ids.length || ids.includes(assetKey(p)))),
+    products:catalog.products.filter(p=>(!preferred || p.market===preferred) && (!ids.length || listedProduct(p,ids))),
   };
+  if(ids.length)directory.pools=directory.pools.filter(pool=>directory.products.some(p=>
+    pool.markets.includes(p.market) && listedProduct(p,ids,pool)));
   for(const symbol of target.symbols) {
     const matches=catalog.products.filter(p=>productCodes(p).includes(normalize(symbol)) &&
       (!target.venue || p.venue.toLowerCase()===target.venue));
     if(!matches.length)throw new Error("目录中未找到 "+symbol+"，请核对产品代码与场所。");
-    if(ids.length && !matches.some(p=>ids.includes(assetKey(p))))
+    if(ids.length && !matches.some(p=>listedProduct(p,ids)))
       throw new Error(symbol+" 不在你的交易名单中。只看行情可发「/trade "+symbol+" 1h」，作为旁证请回复原判断并说明它与当前目标的关系。");
   }
   if(!directory.pools.length || reply && !directory.pools.some(p=>p.id===current(reply).profile.market?.pool))

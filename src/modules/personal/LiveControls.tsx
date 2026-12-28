@@ -48,20 +48,28 @@ export function PauseLive({pool}:{pool?:string}){
 export function LiveMode({item,restriction}:{item:LivePool;restriction?:string}){
   const {refresh}=useLive();
   const [busy,setBusy]=useState(false),[error,fail]=useState(""),[warnings,setWarnings]=useState<string[]>([]);
+  const [chosen,choose]=useState<number>();
+  const options=item.eligible_accounts??[];
+  const account=options.find(id=>id===(chosen??item.account_id))??(options.length===1?options[0]:undefined);
   async function enable(){
-    const accounts=item.accounts.map(id=>"#"+id).join("、");
-    if(!window.confirm("为账户 "+accounts+" 所属资金开启实盘？\n"+(restriction??"仅持续委托可以按当前账户仓位与止损边界向交易所真实下单。")))return;
+    if(!account)return;
+    if(!window.confirm("为币安 U 本位账户 #"+account+" 开启实盘？\n使用交易所可用余额及该账户风控，核对 U 本位持仓和挂单。其他市场不计入持仓限额。\n"+
+      (restriction??"持续委托可在授权内向交易所真实下单。")))return;
     setBusy(true);fail("");setWarnings([]);
     try{
-      const result=await get<{warnings?:string[]}>("live",{action:"save",pool:item.pool,enabled:true,confirmed:true,revision:item.revision});
+      const result=await get<{warnings?:string[]}>("live",{action:"save",pool:item.pool,account_id:account,enabled:true,confirmed:true,revision:item.revision});
       if(result?.warnings?.length)setWarnings(result.warnings);
     }catch(e){fail(e instanceof Error?e.message:"未能确认实盘状态");}
     finally{setBusy(false);refresh();}
   }
   return <div className="tx-mode">
     <strong>{item.enabled?"账户实盘已开":"账户实盘已关"}</strong>
-    {item.enabled?<PauseLive pool={item.pool}/>:item.supported?
-      <button type="button" disabled={busy} onClick={()=>void enable()}>{busy?"核对交易权限…":"开启实盘"}</button>:
+    {item.enabled?<><small>{item.account_id?"币安 U 本位 #"+item.account_id:"沿用原账户授权范围"}</small><PauseLive pool={item.pool}/></>:item.supported && options.length?<><label>币安 U 本位账户
+      <select value={account??""} disabled={busy} onChange={e=>choose(Number(e.target.value))}>
+        <option value="" disabled>选择账户</option>
+        {options.map(id=><option key={id} value={id}>#{id}</option>)}
+      </select></label>
+      <button type="button" disabled={busy || !account} onClick={()=>void enable()}>{busy?"核对交易权限…":"开启实盘"}</button></>:
       <small>当前连接仅支持观察</small>}
     {item.reason && <small>{executionReasons[item.reason]??item.reason}</small>}
     {warnings.map((w,i)=><small key={i} role="alert">{w}</small>)}
@@ -77,7 +85,7 @@ export function ProbeConnection({account}:{account?:number}){
   async function probe(pool:string){
     setBusy(true);show("");
     try{
-      const result=await get<{canTrade:boolean;oneWay:boolean}>("live",{action:"probe",pool});
+      const result=await get<{canTrade:boolean;oneWay:boolean}>("live",{action:"probe",pool,account_id:item?.eligible_accounts?.includes(account??-1)?account:undefined});
       show(result.canTrade?"合约交易权限已确认 · "+(result.oneWay?"单向持仓":"未确认单向持仓"):"未确认合约交易权限");
     }catch(e){show(e instanceof Error?e.message:"未能核对交易权限");}
     finally{setBusy(false);}
@@ -89,13 +97,16 @@ export function ProbeConnection({account}:{account?:number}){
 }
 
 export const executionLabels={OBSERVATION:"观察，未派单",REJECTED:"执行核验未通过",EXECUTED:"已成交",PARTIAL:"未全部成交",
-  TRIPPED:"紧急熔断",PENDING:"核对中",STOPPED:"止损成交",RECONCILED:"对账更新"};
+  TRIPPED:"紧急熔断",PENDING:"核对中",STOPPED:"止损成交",TAKE_PROFIT:"止盈成交",RECONCILED:"对账更新"};
 export function ExecutionRows({result}:{result:Execution}){
   return <section className="tx-executions">
     <strong>{executionLabels[result.status]}</strong> {result.reason && (executionReasons[result.reason]??result.reason)}
     {result.orders.map(o=><div key={o.client} className="om-mini"><b>{o.symbol} · {o.reduce?"减仓 / 保护":"开仓 / 加仓"} · {o.state}</b>
       <span>{o.order?"订单 "+o.order:"意图 "+o.client} · 目标数量 {o.requested??"—"} · 成交 {o.quantity??"—"} · 均价 {o.average??"—"}</span>
       <span>手续费 {o.fees?Object.entries(o.fees).map(([asset,n])=>n+" "+asset).join(" / "):o.feePending?"待对账":"—"} · 止损 {o.stop??"—"} · 保护单 {o.stopOrder??"—"}</span>
+      {o.takeProfit && <span>止盈 {o.takeProfit} · 止盈单 {o.takeOrder??"未确认"}</span>}
+      {o.takeFill && <span>止盈成交 {o.takeFill.order} · {o.takeFill.quantity} @ {o.takeFill.average} · 手续费 {JSON.stringify(o.takeFill.fees)}</span>}
+      {o.remainingProtection && <span>成交后仍有只减仓{o.remainingProtection==="stop"?"止损":"止盈"}单待清理</span>}
       {o.stopFill && <span>止损成交 {o.stopFill.order} · {o.stopFill.quantity} @ {o.stopFill.average} · 手续费 {JSON.stringify(o.stopFill.fees)}</span>}
     </div>)}
   </section>;

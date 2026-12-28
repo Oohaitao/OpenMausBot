@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
-from .facts import catalog, changed, changed_batch, snapshot, capital, pools, discover, evidence, signal_events
+from .facts import catalog, changed, changed_batch, snapshot, capital, pools, select_account, discover, evidence, signal_events
 from database.connection import read_engine
 from .laboratory import laboratory
 from .intelligence import Intelligence, public_reports
@@ -239,7 +239,7 @@ def control(x_quant_user_id: Owner, request: Control):
     try:
         return controls(x_quant_user_id, request)
     except (TypeError, ValueError, KeyError):
-        return dict(error="资金池未绑定可用的交易所连接")
+        return dict(error="交易账户未绑定可用连接，或所选账户与当前授权不匹配")
 
 
 @router.post("/execute")
@@ -284,7 +284,8 @@ def balance(x_quant_user_id: Owner, request: BalanceRequest):
     with read_engine().connect() as conn:
         for group in pools(conn, x_quant_user_id):
             if group["id"] == request.pool:
-                return capital(conn, x_quant_user_id, group)
+                grant = grant_status(conn, x_quant_user_id, group)
+                return capital(conn, x_quant_user_id, select_account(group, grant.get("account_id")))
     raise HTTPException(404, "Unknown pool")
 
 
@@ -308,7 +309,7 @@ def observe(x_quant_user_id: Owner, request: ObservationRequest):
 @router.post("/discover")
 def events(x_quant_user_id: Owner, request: Discovery):
     try:
-        return discover(x_quant_user_id, request)
+        return discover(x_quant_user_id, request, grant_reader=grant_status)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 
@@ -366,7 +367,7 @@ def feasibility(x_quant_user_id: Owner, request: Assessment):
         snapshot_now, grant = current_risk(x_quant_user_id, request.snapshot, check_cross_market=bool(
             request.current_exposure and request.targets and request.assessment_scope == "ACCOUNT"))
         result = assess(snapshot_now, request)
-        result["accountGrant"] = {k: grant[k] for k in ("enabled", "revision", "updated", "supported")}
+        result["accountGrant"] = {k: grant[k] for k in ("enabled", "revision", "updated", "supported", "account_id") if k in grant}
         if grant["enabled"] and grant["supported"]:
             result["authorization"] = dict(revision=grant["revision"], updated=grant["updated"])
         return result

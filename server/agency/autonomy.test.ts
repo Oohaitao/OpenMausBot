@@ -108,6 +108,29 @@ it("offers one read-only investigation while a real market condition remains arm
   expect(reviewOpportunity(m,1,now)).toBeUndefined();
 });
 
+it("keeps global coverage in the original while showing the verified execution account to the lead",()=>{
+  const obs=observed();
+  obs.accountGrant={...grant,account_id:1};
+  Object.assign(obs.portfolio,{execution_account_id:1,coverage_complete:false,accounts:[{id:1},{id:2}],
+    blockers:["SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED","BINANCE_UM_ALGO_ORDERS_UNAVAILABLE"]});
+  const shown=factsForAgent(obs);
+  expect(shown.capital).toMatchObject({accountCount:1,limits_scope:"BINANCE_UM",blockers:["BINANCE_UM_ALGO_ORDERS_UNAVAILABLE"]});
+  expect(shown.capital).not.toHaveProperty("coverage_complete");
+  expect(obs.portfolio.coverage_complete).toBe(false);
+  expect(obs.portfolio.blockers).toHaveLength(2);
+  const next=structuredClone(obs);
+  const target=[{product:"BTC",quantity:"0.001"}];
+  next.portfolio.accounts=[{id:1}];
+  expect(changedPremise(obs,next,target)).toBeUndefined();
+  next.portfolio.accounts=[{id:2}];
+  expect(changedPremise(obs,next,target)).toBe("RISK_OR_BINDING_CHANGED");
+  next.portfolio.accounts=[{id:1}];
+  next.portfolio.execution_account_id=2;
+  expect(changedPremise(obs,next,target)).toBe("RISK_OR_BINDING_CHANGED");
+  next.accountGrant!.account_id=2;
+  expect(changedPremise(obs,next,[{product:"BTC",quantity:"0.001"}])).toBe("GRANT_CHANGED");
+});
+
 it("keeps native targets exact and separates each market cap from the shared budget",()=>{
   const obs=observed();
   const caps={CRYPTO:10,US_EQUITY:1};
@@ -121,11 +144,11 @@ it("keeps native targets exact and separates each market cap from the shared bud
   expect(obs.portfolio.limits).toHaveProperty("max_leverage",1);
   const fresh=structuredClone(obs);
   fresh.instruments[0].trading_terms!.leverage_at=3010;
-  expect(changedPremise(obs,fresh,["BTC"])).toBeUndefined();
+  expect(changedPremise(obs,fresh,[{product:"BTC",weight:.1}])).toBeUndefined();
   fresh.instruments[0].trading_terms!.venue_leverage=11;
-  expect(changedPremise(obs,fresh,["BTC"])).toBe("ORDER_TERMS_CHANGED");
+  expect(changedPremise(obs,fresh,[{product:"BTC",weight:.1}])).toBe("ORDER_TERMS_CHANGED");
   fresh.portfolio.limits={...obs.portfolio.limits as object,market_leverage_caps:{...caps,CRYPTO:3}};
-  expect(changedPremise(obs,fresh,["BTC"])).toBe("RISK_OR_BINDING_CHANGED");
+  expect(changedPremise(obs,fresh,[{product:"BTC",weight:.1}])).toBe("RISK_OR_BINDING_CHANGED");
   const parse=(size:object,kind="report")=>parseAction(JSON.stringify({kind,action:"propose",claim:"test",
     next:{kind:"scan",reason:"review"},targets:[{product:"BTC",exit:"stop",...size}]}),"investment");
   for(const kind of ["report","measure"]){
@@ -189,12 +212,27 @@ it("retains the account grant but excludes read-only, one-off and historical wor
   }
   const a=observed(),b=observed();
   b.as_of++;
-  expect(changedPremise(a,b,["BTC"])).toBeUndefined();
+  expect(changedPremise(a,b,[{product:"BTC",weight:.1}])).toBeUndefined();
   b.portfolio.orders!.push({order_id:123});
-  expect(changedPremise(a,b,["BTC"])).toBe("ORDERS_CHANGED");
+  expect(changedPremise(a,b,[{product:"BTC",weight:.1}])).toBe("ORDERS_CHANGED");
   b.portfolio.orders=[];
   b.portfolio.venue_reported_available=90;
-  expect(changedPremise(a,b,["BTC"])).toBe("CAPITAL_CHANGED");
+  expect(changedPremise(a,b,[{product:"BTC",weight:.1}])).toBe("CAPITAL_CHANGED");
+  const exact=[{product:"BTC",quantity:"0.001"}];
+  b.portfolio.venue_reported_equity="99.95";
+  expect(changedPremise(a,b,exact)).toBeUndefined();
+  expect(changedPremise(a,b,[...exact,{product:"ETH",weight:.1}])).toBe("CAPITAL_CHANGED");
+  a.scope={...a.scope,include:["bars","book"]};
+  b.scope=a.scope;
+  b.instruments[0].data.book=[{t:3001}];
+  expect(changedPremise(a,b,exact,new Set(["0.bars"]))).toBeUndefined();
+  expect(changedPremise(a,b,exact,new Set(["0.book"]))).toBe("PREMISE_CHANGED");
+  a.scope.required=["book"];
+  expect(changedPremise(a,b,exact,new Set())).toBe("PREMISE_CHANGED");
+  b.portfolio.venue_reported_margin=1;
+  expect(changedPremise(a,b,exact)).toBe("CAPITAL_CHANGED");
+  b.portfolio.venue_reported_available="";
+  expect(changedPremise(a,b,exact)).toBe("CAPITAL_UNAVAILABLE");
 });
 
 it("keeps judged signals available without passing them off as fresh triggers or hiding revisions",()=>{

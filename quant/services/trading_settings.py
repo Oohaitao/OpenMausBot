@@ -40,16 +40,16 @@ def save_risk_limits(owner, account_id, limits, market_type='CRYPTO'):
     scope = {'account': account_id, 'owner': owner, 'key': f'agent_risk.{account_id}'}
     with trading_write_engine().begin() as connection:
         require_owned_account(account_id, owner, connection=connection, market_type=market_type)
-        # All eight controls share one revision of the same account configuration.
         # Do not mutate the account record or change the exchange's current leverage.
         previous = connection.execute(text('SELECT value FROM system_configs WHERE key = :key FOR UPDATE'),
                                       scope).scalar_one_or_none()
         values = limits.model_dump()
-        if previous and 'position_portion_tolerance' not in limits.model_fields_set:
+        if previous:
             stored = json.loads(previous)
-            if 'position_portion_tolerance' in stored:
-                values['position_portion_tolerance'] = stored['position_portion_tolerance']
-                limits = RiskLimits.model_validate(values)
+            for key in ('position_portion_tolerance', 'margin_per_day'):
+                if key in stored and key not in limits.model_fields_set:
+                    values[key] = stored[key]
+            limits = RiskLimits.model_validate(values)
         connection.execute(text('''
             INSERT INTO system_configs (key, value) VALUES (:key, :value)
             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP

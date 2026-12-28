@@ -1,6 +1,6 @@
 import {reviewPublication} from "./publication-links.ts";
 import type { Catalog, Discovery, DiscoveryEvent, InvestmentDefaults, Mandate, MarketContext, Observation, Work } from "../../shared/agency.ts";
-import { assetKey, researchScope } from "../../shared/investment-scope.ts";
+import { assetKey, listedProduct, researchScope } from "../../shared/investment-scope.ts";
 import type { Host } from "./host.ts";
 import { current, enqueue, latest, question, receipt, type Ledger } from "./ledger.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
@@ -277,12 +277,12 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     return obs;
   }
 
-  function scopeChanged(m:Mandate,settings:InvestmentDefaults) {
+  function scopeChanged(m:Mandate,settings:InvestmentDefaults,assets=new Set(settings.tradeList)) {
     if(m.status==="closed")return;
     const ids=settings.tradeList??[], now=Date.now();
     const reason="本人调整了交易名单，保留原件，停用旧范围的研究指令";
     const excluded=new Set<string>();
-    for(const t of m.topics??[])if(ids.length && !ids.includes(t.asset) && !["paused","closed"].includes(t.status)){
+    for(const t of m.topics??[])if(ids.length && !assets.has(t.asset) && !["paused","closed"].includes(t.status)){
       rememberTopic(m,{...t,status:"paused",reason,updated:now,source:"本人名单修订 "+settings.tradeListRevision});
       excluded.add(t.id);
     }
@@ -298,7 +298,7 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
       const owner=m.work.find(row=>row.id===view?.work);
       const products=[...(original?.instruments??[]),...(w.evidence??owner?.evidence??[])
         .flatMap(hash=>ledger.read<Observation>(hash).instruments)];
-      const allowed=(key:string)=>products.some(i=>i.product.id===key && ids.includes(assetKey(i.product)));
+      const allowed=(key:string)=>products.some(i=>i.product.id===key && listedProduct(i.product,ids));
       if(w.wake && w.state==="waiting"){
         if(!w.wakeScope)continue;
         const keep=w.wakeScope.products.filter(allowed);

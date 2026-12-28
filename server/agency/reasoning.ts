@@ -179,7 +179,7 @@ export const researchTools = methods.map(schema=>{
     skill:"Run an executable registered version. Specify product for a single-input skill in a basket.",
     memory_search:"Find methods or counterexamples in English. Set complex only for cross-period synthesis.",
     memory_read:"Only listed memory refs. Use next with the last original window. Hints are not evidence.",
-    measure:"Read-only portfolio check before proposing. ACCOUNT targets request current cross-market exposure. A partial initial snapshot is not a refusal. Inspect gaps, fees, stops and limits. No order.",
+    measure:"Optional read-only risk preview for a specific target. A partial snapshot is not a refusal. No order.",
   }[name];
   const json=z.toJSONSchema(schema,{io:"input",unrepresentable:"any",target:"draft-7"});
   delete json.$schema;
@@ -243,7 +243,13 @@ export function factsForAgent(o: Observation) {
       balance.limits={...other,max_gross_exposure_ratio:limits.margin_total*max_leverage,
         max_symbol_exposure_ratio:limits.margin_total*max_leverage};
     }
-    refs.capital = { ...balance, accountCount:accounts.length, outstanding:pending?.length, pending, observed:o.as_of };
+    if(o.accountGrant?.account_id && balance.execution_account_id===o.accountGrant.account_id){
+      balance.blockers=balance.blockers.filter(code=>code!=="SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED");
+      balance.limits_scope="BINANCE_UM";
+      for(const key of ["pool_markets","pool_market_coverage","market_coverage","observed_markets","unobserved_markets",
+        "coverage_status","coverage_complete"])delete balance[key];
+    }
+    refs.capital = { ...balance, accountCount:o.accountGrant?.account_id?1:accounts.length, outstanding:pending?.length, pending, observed:o.as_of };
   }
   for (const [index, item] of o.instruments.entries()) {
     const {product, data, recent_factors: _window, ...meta} = item;
@@ -447,7 +453,7 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
   const mode=obs && investmentMode(p,m.status,obs.accountGrant,w,settingsError);
   const internal=(text="")=>/[^\x20-\x7e]/.test(text)?"Legacy cues: "+(englishCue(text)||"read original"):text;
   return {
-    timezone:p.timezone, domain:m.domain, goal:p.goal, limits:p.constraints, assessmentScope:w.assessmentScope??p.assessmentScope??"ACCOUNT",
+    timezone:p.timezone, domain:m.domain, goal:p.goal, limits:p.constraints, assessmentScope:obs?.accountGrant?.account_id?"BINANCE_UM":w.assessmentScope??p.assessmentScope??"ACCOUNT",
     liveMode:mode && {scope:"real funds only",...mode,reason:modeReasons[mode.reason]??"unverified"},
     due:p.due && new Date(p.due).toISOString(), instruction:w.task, researchQuestion:w.researchQuestion?.text, pending, backlog:backlog.length?backlog:undefined,
     ...(w.revisit?{review:"Frozen historical review. No new exposure."}:{}),
@@ -493,7 +499,7 @@ export const styleGuide = {
   aggressive:"Favor small probes on clear catalysts, favorable net odds and defined stops. Add on strength. No ritual waits for one more bar. State measurable reasons to pass.",
 };
 export const investmentGuide = `
-Final judgment: kind=${reportKind}, action=${actionChoices}. Give thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. notify only on material change. Respect liveMode, tradeList and scope. Live observation forbids live execution. Propose: expiresAt, targets:[{product,quantity OR weight,stop,take_profit?,max_risk,exit}]. Full ID, signed final size (0 exits). Exact quantity string per trading_terms.step_size or equity weight. Check orders, stops, market caps. measure checks exposure. Give catalyst, net payoff, loss bound, exit.
+Final judgment: kind=${reportKind}, action=${actionChoices}. Give thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. notify only on material change. Respect liveMode, tradeList and scope. Live observation forbids live execution. Propose: expiresAt, targets:[{product,quantity OR weight,stop,take_profit?,max_risk,exit}]. Full ID, signed final size (0 exits). Exact quantity string per trading_terms.step_size or equity weight. Check orders, stops, market caps. Choose sources, horizons, indicators and tactics. No mandatory measure, simulation or extra bar. Revisit open views and commitments.
 Paper authority is independent of liveMode. Orders via nautilus_sim require capabilities.simulation.access=trade.
 State researchQuestion. Research or plan topics. topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?,revision?:progress|changed}]. Update by id. Mark changed for a new hypothesis. Check methods and history. Reuse, adapt or reject. memory_read only for access.memory, never question or directory IDs. Only verified originals count. Skills are references.
 bar tracks a close. Prefer conditions or scan over idle timers. Cancel stale monitors by id. input awaits owner.

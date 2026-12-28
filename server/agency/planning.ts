@@ -1,5 +1,5 @@
 import type { Condition, Mandate, MarketContext, Observation, Question, ResearchTopic, Work } from "../../shared/agency.ts";
-import { assetKey } from "../../shared/investment-scope.ts";
+import { assetKey, listedProduct } from "../../shared/investment-scope.ts";
 import { enqueue, id, receipt } from "./ledger.ts";
 import { AnswerIssue, checkRefs } from "./correction.ts";
 import { validWake, type Action, type Judgment } from "./reasoning.ts";
@@ -120,7 +120,8 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(!/^(CRYPTO|US_EQUITY)\/[^/\s]+$/.test(asset))throw new AnswerIssue("format","Use MARKET/BASE such as CRYPTO/BTC or US_EQUITY/NVDA.",[],"action_schema","topics.asset");
       const old=m.topics?.find(t=>item.id?t.id===item.id:t.asset===asset && t.question===item.question);
       if(item.id && !old)throw new AnswerIssue("plan","Select an existing topic id.",[],"plan","topics.id");
-      const restricted=w.tradeList?.length && !w.tradeList.includes(asset);
+      const restricted=w.tradeList?.length && !w.tradeList.includes(asset) &&
+        !obs?.instruments.some(({product})=>assetKey(product)===asset && w.tradeList?.includes(product.id));
       const specific=w.requestScope?.products;
       const outside=!w.targetMarkets?.includes(asset.split("/")[0]) ||
         (specific?.length && !obs?.instruments.some(i=>specific.includes(i.product.id) && assetKey(i.product)===asset));
@@ -233,7 +234,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
     if(!source)return;
     const allowed=source.instruments.filter(({product:p})=>
       (!w.targetMarkets || w.targetMarkets.includes(p.market)) &&
-      (!w.tradeList?.length || w.tradeList.includes(assetKey(p))) &&
+      (!w.tradeList?.length || listedProduct(p,w.tradeList)) &&
       (!w.requestScope?.products.length || w.requestScope.products.includes(p.id))).map(i=>i.product.id);
     if(c.product && !allowed.includes(c.product) || c.kind==="bar" && !allowed.length)
       throw new AnswerIssue("plan","Monitor product outside the mandate.",[],"denied","product");

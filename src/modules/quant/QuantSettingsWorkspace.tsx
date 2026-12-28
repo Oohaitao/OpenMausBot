@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { riskInput, riskLimit } from "./risk-input";
 import {
   Activity,
   ArrowUpRight,
@@ -14,7 +15,6 @@ import {
 import type { QuantAccount } from "../../../shared/quant-market";
 import type {
   QuantMarketCapitalObservation,
-  QuantMarketRisk,
   TradingConnection,
   TradingConnectionObservation,
   EquityRiskSettings,
@@ -40,7 +40,6 @@ import {
 const CONNECTIONS_LISTS = ["items"] as const;
 const ACCOUNTS_LISTS = ["accounts"] as const;
 const CAPITAL_LISTS = ["identities"] as const;
-const MARKET_RISK_LISTS = ["accounts", "shared_collateral"] as const;
 const RISK_LISTS = ["events", "journals", "bindings", "review_snapshots"] as const;
 const NO_LISTS = [] as const;
 const CONTROL =
@@ -113,36 +112,6 @@ function fmtBytes(bytes?: number | null): string {
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
   return `${(bytes / 1024).toFixed(0)} KiB`;
-}
-
-function ToggleSwitch({
-  checked,
-  disabled,
-  label,
-  onChange,
-}: {
-  checked: boolean;
-  disabled?: boolean;
-  label: string;
-  onChange: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onChange}
-      className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition disabled:opacity-50 ${
-        checked
-          ? "justify-end border-accent bg-accent shadow-[0_0_10px_rgba(19,186,255,0.45)]"
-          : "justify-start border-hairline bg-control"
-      }`}
-    >
-      <span className="size-3.5 rounded-full bg-white shadow-xs" />
-    </button>
-  );
 }
 
 function ConnectionBindModal({
@@ -374,12 +343,11 @@ export function QuantSettingsWorkspace() {
   const [accPage, setAccPage] = useState(0);
   const [accPageSize, setAccPageSize] = useState(10);
 
-  const [globalScope, setGlobalScope] = useState(true);
+  const [dailyDraft, setDailyDraft] = useState<string>();
   const [baseDraft, setBaseDraft] = useState<Record<string, number> | null>(null);
   const [selectedAuditTab, setAuditTab] = useState<"journals" | "events" | "identities">("journals");
   const [auditPage, setAuditPage] = useState(0);
   const [auditPageSize, setAuditPageSize] = useState(10);
-  const [exposurePage, setExposurePage] = useState(0);
 
   // Tab 3 dedicated runtime/connections state
   const [connService, setConnService] = useState("postgresql");
@@ -415,13 +383,12 @@ export function QuantSettingsWorkspace() {
 
   function resetDrafts() {
     setBaseDraft(null);
+    setDailyDraft(undefined);
     setAuditPage(0);
-    setExposurePage(0);
     setRiskNotice("");
     setRiskError("");
   }
 
-  // Real data queries (unified across Crypto + US Equity)
   const connectionsQuery = useQuantQuery<{ items: TradingConnection[] }>(
     "/api/quant/trading/connections",
     revision,
@@ -433,12 +400,6 @@ export function QuantSettingsWorkspace() {
   );
   const equityAccounts = useQuantQuery<{ accounts: QuantAccount[] }>(
     "/api/quant/accounts?market_type=US_EQUITY", revision, ACCOUNTS_LISTS, 60_000,
-  );
-  const marketRiskQuery = useQuantQuery<QuantMarketRisk>(
-    "/api/quant/trading/market-risk",
-    revision,
-    MARKET_RISK_LISTS,
-    30_000,
   );
   const marketCapitalQuery = useQuantQuery<QuantMarketCapitalObservation>(
     "/api/quant/trading/market-capital",
@@ -486,19 +447,20 @@ export function QuantSettingsWorkspace() {
   const currentRisk = riskQuery?.error ? undefined : riskQuery?.data;
   const serverLimits = currentRisk?.limits;
 
-  const percent = (ratio: number | undefined) => Number(((ratio ?? 0) * 100).toPrecision(12));
   const effBase = {
     max_leverage: serverLimits?.max_leverage ?? 0,
-    stop_risk: percent(serverLimits?.stop_risk),
-    margin_per_entry: percent(serverLimits?.margin_per_entry),
-    margin_total: percent(serverLimits?.margin_total),
-    entry_deviation: percent(serverLimits?.entry_deviation),
-    stop_min: percent(serverLimits?.stop_min),
-    take_profit_min: percent(serverLimits?.take_profit_min),
-    position_portion_tolerance: percent(serverLimits?.position_portion_tolerance),
+    stop_risk: riskInput("stop_risk",serverLimits?.stop_risk ?? 0),
+    margin_per_entry: riskInput("margin_per_entry",serverLimits?.margin_per_entry ?? 0),
+    margin_total: riskInput("margin_total",serverLimits?.margin_total ?? 0),
+    entry_deviation: riskInput("entry_deviation",serverLimits?.entry_deviation ?? 0),
+    stop_min: riskInput("stop_min",serverLimits?.stop_min ?? 0),
+    take_profit_min: riskInput("take_profit_min",serverLimits?.take_profit_min ?? 0),
+    position_portion_tolerance: riskInput("position_portion_tolerance",serverLimits?.position_portion_tolerance ?? 0),
     ...baseDraft,
   };
 
+  const stopImpact = Number((effBase.max_leverage * effBase.stop_min).toFixed(6));
+  const stopConflict = stopImpact >= effBase.stop_risk;
   async function saveRiskLimits() {
     if (!activeAccount || !serverLimits) return;
     setSavingRisk(true);
@@ -507,7 +469,7 @@ export function QuantSettingsWorkspace() {
     try {
       const limits: Record<string, number> = { ...serverLimits };
       for (const [key,value] of Object.entries(baseDraft ?? {})) {
-        limits[key] = key === "max_leverage" ? value : Number((value / 100).toPrecision(12));
+        limits[key] = riskLimit(key, value);
       }
       if (limits.margin_per_entry > limits.margin_total) {
         setRiskError(t("trading.marginBudgetError"));
@@ -515,9 +477,11 @@ export function QuantSettingsWorkspace() {
       }
       await api("/api/quant/trading/risk-settings", {
         method: "POST",
-        body: JSON.stringify({account_id: activeAccount.id, market_type: activeAccount.market_type, limits}),
+        body: JSON.stringify({account_id: activeAccount.id, market_type: activeAccount.market_type,
+          limits: dailyDraft===undefined ? limits : {...limits, margin_per_day: dailyDraft==="" ? null : riskLimit("margin_per_day",Number(dailyDraft))}}),
       });
       setBaseDraft(null);
+      setDailyDraft(undefined);
       setRiskNotice(t("trading.riskSaved"));
       setRevision((r) => r + 1);
     } catch (failure) {
@@ -659,6 +623,8 @@ export function QuantSettingsWorkspace() {
   // Venue cards (unified Crypto + US Equity)
   const realConnections = connectionsQuery?.data?.items ?? [];
   const capitalIdentities = marketCapitalQuery?.data?.identities ?? [];
+  const accountBalances = capitalIdentities.filter(i=>activeAccount && i.verified_account_ids?.includes(activeAccount.id));
+  const selectedBalance = accountBalances.length===1 ? accountBalances[0] : undefined;
   function connectionIdentity(connection: TradingConnection) {
     const matches = capitalIdentities.filter(identity => identity.venue === connection.exchange &&
       connection.bound_traders.some(trader => trader.role === "execution" && identity.verified_account_ids?.includes(trader.id)));
@@ -760,19 +726,11 @@ export function QuantSettingsWorkspace() {
   const safeCompatPage = Math.min(compatPage, Math.max(0, Math.ceil(compatRows.length / compatPageSize) - 1));
   const pagedCompatRows = compatRows.slice(safeCompatPage * compatPageSize, (safeCompatPage + 1) * compatPageSize);
 
-  // Tab 2 cross-market exposure rows
-  const exposureAccounts = (marketRiskQuery?.data?.accounts ?? []).filter(
-    (acc) => globalScope || !activeAccount || acc.account_id === activeAccount.id,
-  );
-  const exposurePageSize = 4;
-  const safeExposurePage = Math.min(exposurePage, Math.max(0, Math.ceil(exposureAccounts.length / exposurePageSize) - 1));
-  const pagedExposureAccounts = exposureAccounts.slice(safeExposurePage * exposurePageSize, (safeExposurePage + 1) * exposurePageSize);
-
   // Tab 2 bottom audit rows
   const auditTab = activeIsEquity ? "identities" : selectedAuditTab;
   const pool = live.items?.find(p=>p.accounts.includes(activeAccount?.id??-1));
   const audit=useQuantQuery<{
-    journals:{id:string;symbol:string;state:string;stop_loss:string|null;take_profit:null;updated_at:number;
+    journals:{id:string;symbol:string;state:string;stop_loss:string|null;take_profit:string|null;updated_at:number;
       protection_status:string|null;ledger_status:string|null}[];
     events:{id:string;symbol:string;event_type:string;occurred_at:number;reason:string;error_code?:string}[];
   }>(section==="risk" && pool && !activeIsEquity?"/api/agency/live-audit/"+pool.pool:null,revision,NO_LISTS,30_000);
@@ -1078,7 +1036,7 @@ export function QuantSettingsWorkspace() {
                             </td>
                             <td className="px-3 py-2">
                               <span className="text-xs font-medium text-ink">
-                                {live.items?.find(p=>p.accounts.includes(acc.id))?.enabled?"实盘已开启":live.items?"观察模式":"读取中…"}
+                                {live.items?.find(p=>p.account_id?p.account_id===acc.id:p.accounts.includes(acc.id))?.enabled?"实盘已开启":live.items?"观察模式":"读取中…"}
                               </span>
                             </td>
                             <td className="px-3 py-2">
@@ -1163,17 +1121,6 @@ export function QuantSettingsWorkspace() {
                   ))}
                 </select>
               </label>
-              <div className="inline-flex items-center gap-2">
-                <ToggleSwitch
-                  checked={globalScope}
-                  label={qtr("Cross-market global exposure view", "跨市场全局敞口视图")}
-                  onChange={() => {
-                    setGlobalScope((v) => !v);
-                    setExposurePage(0);
-                  }}
-                />
-                <span className="text-ink-secondary">{qtr("Global Cross-Market Exposure (Crypto + US Equity)", "跨市场全局敞口视图（加密 + 美股）")}</span>
-              </div>
             </div>
             <button type="button" onClick={() => setRevision((r) => r + 1)} className={`${CONTROL} inline-flex items-center gap-1.5 hover:bg-raised`}>
               <RefreshCw size={12} aria-hidden="true" />
@@ -1184,7 +1131,6 @@ export function QuantSettingsWorkspace() {
           {riskNotice && <p role="status" className="shrink-0 text-xs text-success">{riskNotice}</p>}
           {(riskError || audit?.error) && <p role="alert" className="shrink-0 text-xs text-danger">{riskError||audit?.error}</p>}
 
-          {/* Upper 2-Column Risk Forms + Read-Only Cross-Market Monitor */}
           <div className="grid shrink-0 gap-2.5 lg:grid-cols-[1.15fr_1fr]">
             {/* Per-account risk limits */}
             <div className="qx-card flex flex-col gap-2.5 p-3">
@@ -1195,7 +1141,7 @@ export function QuantSettingsWorkspace() {
                 </strong>
                 <button
                   type="button"
-                  disabled={!serverLimits || !baseDraft || savingRisk}
+                  disabled={!serverLimits || (!baseDraft && dailyDraft===undefined) || savingRisk}
                   onClick={() => void saveRiskLimits()}
                   className="qx-pill-active min-h-7 rounded-md border px-2.5 text-[11px] font-medium disabled:opacity-50"
                 >
@@ -1206,11 +1152,11 @@ export function QuantSettingsWorkspace() {
                 {(
                   [
                     ["max_leverage", qtr("Max Leverage", "最大杠杆上限"), "x", 1, 100, 1],
-                    ["stop_risk", qtr("Single Trade Risk", "单笔最大风险"), "%", 0.1, 40, 0.1],
+                    ["stop_risk", qtr("Risk / margin", "风险上限占保证金"), "%", 0.1, 40, 0.1],
                     ["margin_per_entry", qtr("Entry Margin", "单次开仓保证金"), "%", 1, 100, 0.5],
                     ["margin_total", qtr("Total Margin Cap", "总保证金上限"), "%", 1, 100, 1],
                     ["entry_deviation", qtr("Entry Deviation", "最大入场偏离"), "%", 0.01, 1, 0.01],
-                    ["stop_min", qtr("Min Stop Distance", "最小止损距离"), "%", 0.01, 10, 0.01],
+                    ["stop_min", qtr("Min stop / price", "止损最小价格距离"), "%", 0.01, 10, 0.01],
                     ["take_profit_min", qtr("Min TP Distance", "最小止盈距离"), "%", 0.01, 100, 0.01],
                     ["position_portion_tolerance", qtr("Portion Tolerance", "仓位比例容差"), "%", 0, 100, 0.1],
                   ] as const
@@ -1235,102 +1181,39 @@ export function QuantSettingsWorkspace() {
                     </div>
                   </label>
                 ))}
+                {!activeIsEquity && <label className="rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5">
+                  <span className="block text-xs text-ink-secondary">{qtr("Daily entry margin / equity", "单日新增保证金占权益")} %</span>
+                  <input type="number" min="0" step="any" disabled={!serverLimits || savingRisk}
+                    value={dailyDraft ?? (serverLimits?.margin_per_day==null ? "" : riskInput("margin_per_day",serverLimits.margin_per_day))}
+                    placeholder={qtr("Optional", "留空不设限")} onChange={e=>setDailyDraft(e.target.value)}
+                    className="mt-1 w-full bg-transparent font-mono text-xs tabular-nums"/>
+                </label>}
               </div>
+              {!activeIsEquity && <small>{qtr("Mandate entries only. Resets at midnight UTC+8. Zero blocks new exposure, exits remain available.",
+                "仅计负责人开仓和加仓的预留保证金，每日新加坡时间零点重置。填 0 禁止增仓，减仓和平仓不占额度。")}</small>}
             </div>
 
-            {/* Right: Cross-Market Exposure & Shared Collateral Monitor (Read-Only) */}
-            <div className="qx-card flex flex-col gap-2 overflow-hidden p-3">
-              <strong className="text-xs font-semibold text-ink sm:text-sm">
-                {qtr("Cross-Market Exposure & Shared Collateral Monitor (Read-Only)", "跨市场资金敞口与共享抵押品监控（只读）")}
-              </strong>
-              <div className="grid grid-cols-2 gap-2 tabular-nums">
-                <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
-                  <span className="block text-[10px] text-ink-tertiary">{qtr("Observed wallet equity · partial", "已观测钱包权益 · 部分覆盖")}</span>
-                  <strong className="mt-0.5 block font-mono text-base font-bold text-accent-text">
-                    {fmtMoney(marketCapitalQuery?.data?.observed_physical_capital?.observed_collateral_adjusted_equity_usd ?? marketRiskQuery?.data?.physical_equity_usd)}
-                  </strong>
+            <section className="qx-card flex flex-col gap-3 p-3">
+              <h3 className="text-sm font-semibold text-ink">{qtr("Execution account", "执行账户")} · {activeAccount?.name ?? "—"}</h3>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg bg-inset p-3">
+                  <span className="text-xs text-ink-secondary">{qtr("Venue available balance", "交易所可用余额")}</span>
+                  <strong className="mt-1 block tabular-nums">{fmtMoney(selectedBalance?.venue_reported_available,selectedBalance?.balance_currency)}</strong>
                 </div>
-                <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
-                  <span className="block text-[10px] text-ink-tertiary">{qtr("Observed gross exposure · partial", "已观测名义敞口 · 部分覆盖")}</span>
-                  <strong className="mt-0.5 block font-mono text-base font-bold text-violet-300">
-                    {fmtMoney(marketCapitalQuery?.data?.observed_equity_exposure?.observed_gross_usd ?? marketRiskQuery?.data?.global_gross_exposure_usd)}
-                  </strong>
-                </div>
-                <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
-                  <span className="block text-[10px] text-ink-tertiary">{qtr("Shared Collateral", "共享抵押品状态")}</span>
-                  <strong className="mt-0.5 block text-xs font-semibold text-ink">
-                    {!marketRiskQuery?.data?.accounts.length ? qtr("Unavailable","未取得记录")
-                      : marketRiskQuery.data.shared_collateral.length ? marketRiskQuery.data.shared_collateral.length + qtr(" shared group(s)"," 组共享")
-                      : marketRiskQuery.data.unverified_collateral?.length ? qtr("Unverified","抵押关系待核实")
-                      : qtr("No overlap recorded","未见共享记录")}
-                  </strong>
-                </div>
-                <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
-                  <span className="block text-[10px] text-ink-tertiary">{qtr("Effective leverage cap", "账户有效杠杆上限")}</span>
-                  <strong className="mt-0.5 block text-xs font-semibold text-ink">
-                    {pool ? pool.risk.max_leverage+"×"+(pool.accounts.length>1?" · 共用资金取各账户严格边界":"") : live.error??"读取中…"}
-                  </strong>
+                <div className="rounded-lg bg-inset p-3">
+                  <span className="text-xs text-ink-secondary">{qtr("Leverage limit", "杠杆上限")}</span>
+                  <strong className="mt-1 block tabular-nums">{serverLimits ? effBase.max_leverage+"×" : "—"}</strong>
                 </div>
               </div>
-
-              {(marketRiskQuery?.data?.shared_collateral.length ?? 0) > 0 && (
-                <div className="rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
-                  {qtr(
-                    "Accounts share collateral. Check the physical wallet once before combining exposures.",
-                    "有账户共用抵押品，请按实际钱包核对敞口，避免重复计入。",
-                  )}
-                </div>
-              )}
-
-              <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-hairline bg-inset/40">
-                <table className="w-full text-start text-xs tabular-nums">
-                  <thead className="sticky top-0 bg-panel text-[11px] text-ink-secondary">
-                    <tr>
-                      <th className="px-2.5 py-1.5 text-start">{qtr("Account", "账户")}</th>
-                      <th className="px-2.5 py-1.5 text-start">{qtr("Market", "市场")}</th>
-                      <th className="px-2.5 py-1.5 text-end">{qtr("Ledger Equity", "逻辑权益")}</th>
-                      <th className="px-2.5 py-1.5 text-end">{qtr("Position Notional", "持仓名义")}</th>
-                      <th className="px-2.5 py-1.5 text-end">{qtr("State", "状态")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-hairline">
-                    {pagedExposureAccounts.length > 0 ? (
-                      pagedExposureAccounts.map((acc) => (
-                        <tr key={acc.account_id}>
-                          <td className="px-2.5 py-1.5 font-medium text-ink">{acc.name}</td>
-                          <td className="px-2.5 py-1.5 text-ink-secondary">{acc.market_type === "US_EQUITY" ? qtr("US Equity", "美股") : qtr("Crypto", "加密")}</td>
-                          <td className="px-2.5 py-1.5 text-end font-mono text-ink">{fmtMoney(acc.ledger_equity, acc.ledger_currency)}</td>
-                          <td className="px-2.5 py-1.5 text-end font-mono text-ink">{fmtMoney(acc.ledger_position_notional_usd)}</td>
-                          <td className="px-2.5 py-1.5 text-end">
-                            <span className={acc.shared_collateral || acc.unverified_collateral ? "text-warning" : "text-ink-secondary"}>
-                              {acc.shared_collateral ? qtr("Shared", "共享抵押") : acc.unverified_collateral ? qtr("Unverified", "抵押关系待核实") : qtr("No overlap recorded", "未见共享记录")}
-                            </span>
-                            {!!acc.unresolved_intents && <span className="block text-warning">待核委托意图 {acc.unresolved_intents}</span>}
-                            {!!acc.protection_to_check && <span className="block text-danger">其中成交后保护待核 {acc.protection_to_check}</span>}
-                            {acc.market_type==="CRYPTO" && acc.ledger_stale && <span className="block text-ink-secondary">
-                              {acc.ledger_observed_at ? "账本快照已过期" : "缺账本快照"}</span>}
-                          </td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={5} className="px-3 py-4 text-center text-ink-tertiary">
-                          {marketRiskQuery ? t("quant.noAccounts") : t("quant.loading")}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              {exposureAccounts.length > exposurePageSize && (
-                <QuantPagination
-                  page={safeExposurePage}
-                  pageSize={exposurePageSize}
-                  total={exposureAccounts.length}
-                  onPageChange={setExposurePage}
-                />
-              )}
-            </div>
+              <p className="text-xs text-ink-secondary">{qtr("Balance is a snapshot. Orders and available funds are checked again before execution.",
+                "余额来自交易所快照。执行前重新核对可用资金、持仓和挂单。")}</p>
+              {serverLimits && <p role="status" className={stopConflict?"text-sm text-warning":"text-xs text-ink-secondary"}>
+                {qtr("At the leverage cap", "按杠杆上限估算")} {effBase.max_leverage}× × {effBase.stop_min}% ≈ {stopImpact}%
+                {qtr(" of entry margin before fees and slippage. Risk limit ", " 的本单保证金，未计手续费和滑点。风险上限 ")}{effBase.stop_risk}%。
+                {stopConflict && qtr(" The two limits conflict at this leverage.", "该杠杆下，两项限制冲突。")}
+              </p>}
+              {pool?.account_id && pool.account_id!==activeAccount?.id && <p role="status">{qtr("Selected execution account", "已选执行账户")} #{pool.account_id}</p>}
+            </section>
           </div>
 
           {/* Bottom Single Tabbed Paginated Audit Card (eliminates 6 stacked legacy panels) */}

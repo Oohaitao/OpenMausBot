@@ -86,9 +86,10 @@ export const riskLabels = {
   OBSERVATION_WITH_WARNINGS:"观察测算通过，存在未覆盖项",
   OBSERVATION_WITHIN_LIMITS:"观察测算通过",
 } as const;
-export type LivePool = {pool:string; accounts:number[]; enabled:boolean; supported:boolean; revision:number; updated:number; reason?:string;
+export type LivePool = {pool:string; accounts:number[]; account_id?:number|null; eligible_accounts?:number[]; enabled:boolean; supported:boolean; revision:number; updated:number; reason?:string;
   risk:Record<string,number>; market_leverage_caps?:Record<string,number>; day:string; count:number; used:string};
 export const executionReasons:Record<string,string>={
+  DAILY_MARGIN_LIMIT:"超过今日新增保证金额度",DAILY_MARGIN_UNVERIFIED:"今日新增保证金记录待核实",
   SINGLE_NOTIONAL_LIMIT:"超过单笔名义金额上限",DAILY_NOTIONAL_LIMIT:"超过今日剩余名义额度",DAILY_ORDER_LIMIT:"超过今日剩余下单笔数",
   VENUE_LEVERAGE_LIMIT:"交易所当前杠杆高于授权上限或未核实",VENUE_LOT_OR_NOTIONAL_LIMIT:"数量或名义金额不符合交易所最小下单要求",
   POSITION_PORTION_TOLERANCE:"按交易所精度取整后超出仓位比例容差",ENTRY_DEVIATION_LIMIT:"实时价格偏离超过上限",
@@ -97,7 +98,7 @@ export const executionReasons:Record<string,string>={
   COIN_M_PROTECTION_UNCONFIRMED:"币本位持仓保护未核实",MARGIN_LIABILITY_UNCONFIRMED:"杠杆账户存在未核对借款或欠款",
   SPOT_VALUATION_UNAVAILABLE:"现货估值缺失或过期",ACCOUNT_STOP_RISK_LIMIT:"合计风险超过账户上限，现货按本金计损",
   PROTECTION_READ_FAILED:"无法取得条件单",PENDING_OPEN_ORDER:"仍有开仓挂单待核对",OTHER_EXPOSURE_UNCONFIRMED:"其他持仓保护或敞口未确认",
-  ORDER_UNKNOWN:"主单状态未确认",PROTECTION_UNCONFIRMED:"未确认剩余持仓的止损保护",STOP_QUERY_UNKNOWN:"无法确认保护单状态",
+  ORDER_UNKNOWN:"主单状态未确认",PROTECTION_UNCONFIRMED:"未确认剩余仓位的止损、止盈或旧保护单撤销结果",STOP_QUERY_UNKNOWN:"无法确认保护单状态",
   PRIOR_ORDER_UNCONFIRMED:"上一笔订单或保护单还未核实",DISPATCH_UNKNOWN:"派单结果未知，已请求暂停",
   PAUSE_UNCONFIRMED:"暂停结果未知，请立即核对交易所",INTERRUPTED_RECONCILIATION:"派单期间服务中断，正在按原订单号核对",
   ORDERS_CHANGED:"在途订单或保护已变化",CAPITAL_CHANGED:"实际资金或保证金已变化",FX_CHANGED:"汇率已变化",
@@ -108,8 +109,9 @@ export const executionReasons:Record<string,string>={
 };
 export type Fill = {order:string; quantity:string; average:string; fees?:Record<string,string>; realized?:string};
 export type LiveOrder = Partial<Fill> & {client:string; symbol:string; side?:string; reduce:boolean; state:string;
-  stopOrder?:string; stopSide?:string; stop?:string; stopFill?:Fill; protection_only?:boolean; requested?:string; reference?:string; amount:string; feePending?:boolean};
-export type Execution = {status:"OBSERVATION"|"REJECTED"|"EXECUTED"|"PARTIAL"|"TRIPPED"|"PENDING"|"STOPPED"|"RECONCILED";
+  stopOrder?:string; stopSide?:string; stop?:string; stopFill?:Fill;
+  takeProfit?:string; takeOrder?:string; takeFill?:Fill; remainingProtection?:"stop"|"take"; protection_only?:boolean; requested?:string; reference?:string; amount:string; feePending?:boolean};
+export type Execution = {status:"OBSERVATION"|"REJECTED"|"EXECUTED"|"PARTIAL"|"TRIPPED"|"PENDING"|"STOPPED"|"TAKE_PROFIT"|"RECONCILED";
   orders:LiveOrder[]; reason?:string; pool?:string};
 export type Risk = {
   modeState?:InvestmentMode; accountGrant?:AccountGrant;
@@ -298,6 +300,7 @@ export type Work = {
   at: number;
   revision: number;
   task: string;
+  ownerAuthored?: boolean;
   original?: string;
   state: "ready" | "running" | "waiting" | "blocked" | "done" | "cancelled" | "unknown";
   artifact?: string;
@@ -546,7 +549,7 @@ export function revisionPolicy(previous:Instructions|undefined, next:Instruction
   return "account";
 }
 
-export type AccountGrant = Pick<LivePool,"enabled"|"supported"|"revision"|"updated">;
+export type AccountGrant = Pick<LivePool,"enabled"|"supported"|"revision"|"updated"|"account_id">;
 export type InvestmentMode = {
   tracking:Mandate["status"]; authorized:boolean|null; grantRevision?:number;
   eligible:boolean; reason:string; restricted:boolean;

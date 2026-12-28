@@ -70,7 +70,8 @@ export function executionLessons(ledger:Ledger,m:Mandate,v:Report,event:number,v
   for(const other of ledger.all()){
     if(other.domain!=="investment" || other.owner!==m.owner)continue;
     for(const view of other.views) {
-      if(!view.snapshot || !eligible(other,view) || view.intent?.pool!==pool || !view.executions?.length)continue;
+      if(!view.snapshot || !eligible(other,view) || view.intent?.pool!==pool || !view.executions?.length ||
+         view.risk?.accountGrant?.account_id!==v.risk?.accountGrant?.account_id)continue;
       const obs=ledger.read<Observation>(view.snapshot);
       if(obs.scope.pool!==pool || obs.as_of*1000<memoryStartMs)continue;
       const interval=obs.scope.interval,benchmark=obs.scope.slippageBps;
@@ -82,15 +83,15 @@ export function executionLessons(ledger:Ledger,m:Mandate,v:Report,event:number,v
           k.evidence.sources.includes(ref));
         if(!parent || notice.event>event || notice.at<view.at)continue;
         for(const o of notice.result.orders){
-          const fill=o.stopFill??o,side=o.stopFill?o.stopSide:o.side;
-          const price=Number(o.stopFill?o.stop:o.reference);
-          if((!o.stopFill && (!o.reduce || o.feePending)) || !fill.order || !fill.fees || !Object.keys(fill.fees).length ||
+          const exit=o.stopFill??o.takeFill,fill=exit??o,side=exit?o.stopSide:o.side;
+          const price=Number(o.stopFill?o.stop:o.takeFill?o.takeProfit:o.reference);
+          if((!exit && (!o.reduce || o.feePending)) || !fill.order || !fill.fees || !Object.keys(fill.fees).length ||
             !(Number(fill.quantity)>0 && Number(fill.average)>0 && price>0) || (side!=="BUY" && side!=="SELL"))continue;
           const products=obs.instruments.filter(i=>i.product.symbol===o.symbol && view.intent!.targets.some(t=>t.product===i.product.id));
           if(products.length!==1)continue;
           const {id:product,market}=products[0].product;
           const slip=(Number(fill.average)/price-1)*(side==="BUY"?10000:-10000);
-          const kind=o.stopFill?"止损":"减仓";
+          const kind=o.stopFill?"止损":o.takeFill?"止盈":"减仓";
           const key=hash(["exit-slippage/sign-v1",product,interval,kind,side,benchmark]);
           const rows=groups.get(key)??[];
           rows.push({key,from,to:Math.max(from+1,Math.ceil(notice.at/1000)),event:notice.event,work:view.work,
@@ -114,7 +115,7 @@ export function executionLessons(ledger:Ledger,m:Mandate,v:Report,event:number,v
     const boundary="Recheck exit costs if liquidity, execution or the slippage baseline changes. Same instrument and direction only.";
     const costs={fees:holdout.map(r=>r.fees),adverseBps:holdout.map(r=>r.slip),benchmarkBps:last.benchmark};
     const validation={method:"exit-slippage/sign-v1",sample:5,probability:1/32};
-    const text=last.product+" · "+last.interval+"s · "+last.side+" "+(last.kind==="止损"?"stop":"reduction")+
+    const text=last.product+" · "+last.interval+"s · "+last.side+" "+(last.kind==="止损"?"stop":last.kind==="止盈"?"take profit":"reduction")+
       ". After adverse slippage the next five independent windows exceeded "+last.benchmark+" bp. Mean "+
       (costs.adverseBps.reduce((a,b)=>a+b,0)/5).toFixed(2)+" bp. Fees recorded separately. Through "+
       new Date(last.to*1000).toISOString()+". "+boundary;

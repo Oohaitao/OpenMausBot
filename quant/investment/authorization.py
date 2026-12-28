@@ -3,14 +3,14 @@ import json
 from contextlib import closing
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from database.connection import read_engine
 from services.evidence_hash import digest
 from services.trading_engines.binance_trading_client import BinanceTradingClient
 from services.trading_venue_positions import existing_cipher
-from .facts import _group, account_limits, bound_wallet, pools
-from .live_ledger import Journal, database
+from .facts import _group, account_limits, bound_wallet, pools, select_account
+from .live_ledger import Journal, business_day, database
 
 
 class Control(BaseModel, extra="forbid"):
@@ -18,6 +18,7 @@ class Control(BaseModel, extra="forbid"):
     pool: str | None = None
     enabled: bool = False
     confirmed: bool = False
+    account_id: int | None = Field(default=None, strict=True, gt=0)
     revision: int | None = None
 
 
@@ -25,11 +26,22 @@ def no_writes(**kwargs):
     raise ValueError("READ_ONLY")
 
 
+def grant_group(group, grant):
+    value = grant.get("binding") or ""
+    if not value.startswith("um:"):
+        return group
+    return select_account(group, int(value.split(":")[1]))
+
+
 def binding(conn, owner, group):
     if not group["bound"] or group["venue"] != "binance":
         raise ValueError("POOL_NOT_BOUND")
     wallet = bound_wallet(conn, owner, group)
-    version = digest([owner, group["id"], [a["id"] for a in group["accounts"]], wallet])
+    if "execution_account" in group:
+        account_id = group["execution_account"]["id"]
+        version = f"um:{account_id}:" + digest([owner, group["id"], "BINANCE_UM", account_id, wallet])
+    else:
+        version = digest([owner, group["id"], [a["id"] for a in group["accounts"]], wallet])
     return wallet, version
 
 
@@ -38,7 +50,7 @@ def client_for(group, wallet, guard=no_writes):
     return BinanceTradingClient(
         cipher.decrypt(wallet["api_key_encrypted"].encode()).decode(),
         cipher.decrypt(wallet["secret_key_encrypted"].encode()).decode(),
-        account_id=group["accounts"][0]["id"], guard=guard, wallet=wallet,
+        account_id=(group.get("execution_account") or group["accounts"][0])["id"], guard=guard, wallet=wallet,
         capital_identity=group["id"], timeout=8)
 
 
@@ -71,13 +83,20 @@ def controls(owner, request):
                     j = Journal(db, owner, g["id"])
                     supported = g["bound"] and g["venue"] == "binance"
                     grant = j.grant()
-                    if grant["enabled"] and (not supported or grant["binding"] != binding(conn, owner, g)[1]):
+                    try:
+                        selected = grant_group(g, grant)
+                        valid = supported and (not grant["enabled"] or grant["binding"] == binding(conn, owner, selected)[1])
+                    except (ValueError, KeyError, TypeError):
+                        selected, valid = g, False
+                    if grant["enabled"] and not valid:
                         with j.locked():
                             if j.grant()["revision"] == grant["revision"]:
                                 j.pause("资金绑定已变更，请核对后重新开启")
-                    risk = account_limits(conn, g)
+                    risk = account_limits(conn, selected)
                     caps = risk.pop("market_leverage_caps", {})
                     items.append(dict(**j.public(), supported=supported, accounts=[a["id"] for a in g["accounts"]],
+                                      account_id=selected.get("execution_account", {}).get("id"),
+                                      eligible_accounts=[a["id"] for a in g["accounts"] if a.get("market") == "CRYPTO"],
                                       risk=risk, market_leverage_caps=caps))
                 return dict(items=items)
             group = _group(conn, owner, request.pool)
@@ -88,9 +107,11 @@ def controls(owner, request):
                 for row in rows:
                     p = json.loads(row["detail"])
                     journals.append(dict(id=row["client"], symbol=p["symbol"], state=row["state"],
-                                         stop_loss=p.get("stop"), take_profit=None, updated_at=row["updated"],
+                                         stop_loss=p.get("stop"), take_profit=p.get("takeProfit"), updated_at=row["updated"],
                                          protection_status=p.get("stopOrder"), ledger_status=p.get("order")))
                 return dict(journals=journals)
+            j = Journal(db, owner, request.pool)
+            group = select_account(group, request.account_id) if request.account_id is not None else grant_group(group, j.grant())
             wallet, version = binding(conn, owner, group)
             if request.action == "probe":
                 return permission(group, wallet)
@@ -102,14 +123,20 @@ def controls(owner, request):
                     return dict(error="未确认当前密钥具备合约交易权限，未开启实盘")
                 if not result["oneWay"]:
                     return dict(error="请先确认币安合约账户使用单向持仓模式")
-            j = Journal(db, owner, request.pool)
             with j.locked():
                 if j.grant()["revision"] != request.revision:
                     return dict(error="实盘状态已变化，请刷新后重新确认")
                 if request.enabled and db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
                         AND state IN ('UNKNOWN','SENDING','PROTECTING','UNPROTECTED','PROTECTION_UNKNOWN','FILLED','RESERVED')""", j.key).fetchone():
                     return dict(error="存在未确认订单或未完成保护，请先在交易所核对")
-                j.change(request.enabled, version)
+                if not request.enabled:
+                    j.pause("本人暂停")
+                    return j.public()
+                if j.grant()["binding"] != version and db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
+                        AND (state IN ('PROTECTED','REPLACEMENT') OR json_extract(detail,'$.feePending')=1
+                             OR json_extract(detail,'$.remainingProtection') IS NOT NULL)""", j.key).fetchone():
+                    return dict(error="尚有保护单或费用待对账，不能切换执行账户")
+                j.change(True, version)
                 return j.public()
 
 
@@ -118,12 +145,17 @@ def grant_status(conn, owner, group):
     with closing(database()) as db:
         grant = Journal(db, owner, group["id"]).grant()
     supported = bool(group["bound"] and group["venue"] == "binance")
-    if supported and grant["enabled"]:
+    account_id = None
+    if supported and (grant["enabled"] or (grant["binding"] or "").startswith("um:")):
         try:
-            supported = grant["binding"] == binding(conn, owner, group)[1]
+            selected = grant_group(group, grant)
+            supported = grant["binding"] == binding(conn, owner, selected)[1]
+            if supported:
+                account_id = selected.get("execution_account", {}).get("id")
         except (ValueError, KeyError, TypeError):
             supported = False
-    return dict(enabled=grant["enabled"], revision=grant["revision"], updated=grant["updated"], supported=supported)
+    return dict(enabled=grant["enabled"], revision=grant["revision"], updated=grant["updated"], supported=supported,
+                **({"account_id": account_id} if account_id is not None else {}))
 
 
 def current_risk(owner, snapshot, *, check_cross_market=False):
@@ -135,11 +167,17 @@ def current_risk(owner, snapshot, *, check_cross_market=False):
     with read_engine().connect() as conn:
         group = _group(conn, owner, pool)
         grant = grant_status(conn, owner, group)
+        group = select_account(group, grant.get("account_id"))
         limits = account_limits(conn, group)
         account = dict(snapshot["portfolio"], limits=limits)
+        if account.get("execution_account_id") != grant.get("account_id"):
+            account["blockers"] = [*account.get("blockers", []), "RISK_OR_BINDING_CHANGED"]
+        if limits.get("margin_per_day") is not None:
+            with closing(database()) as db:
+                account["entry_margin_today"] = str(Journal(db, owner, pool).entry_margin(business_day()))
         for key in ("verified_spot_usd", "cross_market_at", "cross_market_gap"):
             account.pop(key, None)
-        if (check_cross_market and group["bound"] and group["venue"] == "binance"
+        if (check_cross_market and "execution_account" not in group and group["bound"] and group["venue"] == "binance"
                 and account["status"] == "AVAILABLE" and 0 <= int(time())-snapshot["as_of"] <= 120):
             # Keep the present exposure check distinct from the frozen market evidence.
             try:

@@ -89,6 +89,27 @@ it("keeps a private stop review pending across a GBrain outage after delivery",a
   expect(publish).toHaveBeenCalledTimes(2);
 });
 
+it("waits for a committed private take-profit review, and never learns it twice",async()=>{
+  const m=active(),at=Date.now();
+  const result={status:"TAKE_PROFIT",orders:[{symbol:"BTCUSDT",stop:"92",takeProfit:"110",stopSide:"SELL",
+    takeFill:{order:"exit",quantity:"1",average:"110",realized:"10",fees:{USDT:"0.04"}}}]};
+  const event={id:11,mandate:m.id,work:m.work[0].id,pool:"one",at,result};
+  const tool=vi.fn().mockResolvedValueOnce([event]).mockResolvedValue([]);
+  const publish=vi.fn().mockResolvedValueOnce({state:"unconfirmed"}).mockResolvedValue({state:"committed"});
+  const notice=vi.fn(()=>({status:"sent"}));
+  const poll=liveReceipts({all:()=>[m],get:()=>m,save:vi.fn(),artifact:()=>"key"} as never,
+    {available:()=>true,liveNotice:notice,tool} as never,{state:()=>"ready",publish} as never);
+  await poll();
+  expect(notice.mock.calls[0]).toContainEqual(expect.stringContaining("止盈成交"));
+  expect(m.views[0].executions?.[0].reviewPending).toBe(true);
+  await poll();
+  expect(m.views[0].executions?.[0].reviewPending).toBeUndefined();
+  expect(publish.mock.calls[1][2]).toContain("take profit, average price 110, deviation from reference 0.00 bp");
+  tool.mockResolvedValueOnce([{...event,id:12}]);
+  await poll();
+  expect(publish).toHaveBeenCalledTimes(2);
+});
+
 it("requires an earlier fixed method and later untouched evidence, not just an in-sample split",()=>{
   const at=memoryStartMs/1000;
   const s={work:"check",parent:"task2",product:{id:"btc"},method:"drift",at:(at+30)*1000,unknowns:[],

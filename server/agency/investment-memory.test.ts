@@ -144,6 +144,22 @@ it("resolves an owner correction only from a private ongoing request in the orig
     expect(read("other")).toBeUndefined();
     expect(read("i","work/owner/v2")).toBeUndefined();
     expect(read("i","work/owner/v1/trailing")).toBeUndefined();
+    w.trigger="revise";
+    expect(read()).toBeUndefined();
+    w.ownerAuthored=false;
+    w.task="根据当前委托继续核查";
+    expect(read()).toBeUndefined();
+    w.task="不要把报价当作实际成交。";
+    w.ownerAuthored=true;
+    expect(read()).toEqual({at:w.at,text:w.task});
+    w.expanded=["paper/review"];
+    expect(read()).toBeUndefined();
+    delete w.expanded;
+    m.receipts.push({kind:"tool",work:w.id,status:"reused",action:"snapshot"} as Mandate["receipts"][number]);
+    expect(read()).toEqual({at:w.at,text:w.task});
+    m.receipts.push({kind:"tool",work:w.id,status:"reused",action:"沿用原答复"} as Mandate["receipts"][number]);
+    expect(read()).toBeUndefined();
+    m.receipts.pop();
     w.replyTo={account:1,chat:-2,title:"group"};
     expect(read()).toBeUndefined();
     delete w.replyTo;
@@ -401,6 +417,35 @@ it("uses only supplied windows in a real packet, excludes private and later sour
     expect(original.text).toBe("命中窗口 news");
     expect((await kb.prepare(m,{...w,recall:undefined,revisit:true},obs)).items).toHaveLength(0);
   } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+it("retains only the owner's quoted correction from an active private revision across reload",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-owner-revision-"));
+  try{
+    const {ledger,m,w,obs}=fixture(root);
+    const quote="不要把报价当作实际成交",lesson="Keep quoted prices separate from confirmed fills.";
+    Object.assign(w,{once:false,trigger:"revise",task:quote+"。",ownerAuthored:true,context:obs.scope});
+    ledger.save(m);
+    let running=false;
+    const add=vi.fn(async()=>({ref:"self-change",status:"committed"}));
+    const host={defaults:()=>undefined,available:()=>running,agents:()=>[{id:"i",model:{model:"test"}}],
+      experiences:{add,read:async()=>({items:[],used:0,status:"ready"}),visible:()=>true},
+      infer:async(_agent:string,_model:unknown,input:{messages:Parameters<typeof packetSnapshot>[0]})=>{
+        expect(packetSnapshot(input.messages)).toMatchObject({privateCorrection:true,instruction:w.task});
+        return {text:JSON.stringify({kind:"report",action:"wait",claim:"核对交易所回执",
+          next:{kind:"scan",reason:"Check for confirmed fills"},uses:[{ref:"capital",use:"adopt",reason:"Check limits"}],
+          ownerCorrection:{quote,lesson}})};
+      },tool:vi.fn(async()=>({status:"NO_INTENT",orders_sent:0,blockers:[]}))};
+    const runtime=runner(ledger,host as unknown as Host,knowledgeBase(ledger,{configured:false} as never),{tick:()=>{}} as never);
+    runtime.start();running=true;
+    try{await runtime.pump(m);}finally{runtime.stop();}
+    expect(w.problem).toBeUndefined();
+    expect(add).toHaveBeenCalledExactlyOnceWith("i",expect.objectContaining({
+      kind:"correction",source:"work/work/owner/v1",text:lesson,quote}));
+    const saved=newLedger(root).persisted(m.id);
+    expect(ownerRequest([saved],"i","work/owner/v1")).toEqual({at:w.at,text:w.task});
+    expect(saved.receipts.some(r=>r.kind==="memory" && r.ref==="self-change" && r.status==="committed")).toBe(true);
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
 it("recovers a large review in the original patrol via one correction before admitting an assessment",async()=>{

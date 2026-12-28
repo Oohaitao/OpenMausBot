@@ -76,6 +76,7 @@ export function operationStatus(m:Mandate,now=Date.now()) {
     flags.includes("BINANCE_UM_ALGO_ORDERS_UNAVAILABLE")?"条件单读取不全":
     flags.includes("POSITION_PROTECTION_UNVERIFIED")?"持仓保护待核实":
     orders?.status==="STOPPED"?"最近回执为止损成交":
+    orders?.status==="TAKE_PROFIT"?"最近回执为止盈成交":
     orders?.orders.some(o=>o.state==="PROTECTED" && o.stopOrder)?"最近回执含止损单":"暂无保护确认回执";
   return {tracking,healthy:tracking==="持续巡查中",delivery,protection,unknown:uncertain.length,uncertainWork:uncertain.at(-1)?.work};
 }

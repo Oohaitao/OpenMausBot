@@ -12,6 +12,7 @@ class RiskLimits(BaseModel):
 
     max_leverage: int = Field(default=3, ge=1, le=100)
     margin_per_entry: float = Field(default=.1, gt=0, le=1)
+    margin_per_day: float | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
     position_portion_tolerance: float = Field(default=0, ge=0, le=1)
     margin_total: float = Field(default=.3, gt=0, le=1)
     entry_deviation: float = Field(default=.01, gt=0, le=.01)

@@ -1,9 +1,23 @@
 import {expect,it,vi} from "vitest";
 import type {Mandate} from "../../shared/agency.ts";
+import {listedAssets,listedProducts,researchScope} from "../../shared/investment-scope.ts";
 import {freshEvents,observationService} from "./observation.ts";
 import type {Ledger} from "./ledger.ts";
 import type {Host} from "./host.ts";
 import type {Jobs} from "./research-jobs.ts";
+
+it("keeps exact execution IDs while deriving topic and signal keys from the catalog",()=>{
+  const pool={id:"one",venue:"binance",markets:["CRYPTO"],bound:true,accounts:[]};
+  const product={market:"CRYPTO",venue:"binance",symbol:"BTCUSDT",base:"BTC",currency:"USDT",
+    kind:"PERPETUAL",id:"CRYPTO/binance/PERPETUAL/BTCUSDT"};
+  const other={...product,venue:"hyperliquid",symbol:"BTC",currency:"USDC",id:"CRYPTO/hyperliquid/PERPETUAL/BTC"};
+  const catalog={pools:[pool],products:[product,other]};
+  expect(researchScope(catalog,"one",[product.id],[])).toEqual([product.id]);
+  expect(()=>researchScope(catalog,"one",[product.id],[other.id])).toThrow();
+  expect(listedProducts(catalog,pool,[other.id])).toEqual([]);
+  expect(listedProducts(catalog,pool,["CRYPTO/BTC"])).toEqual([product,other]);
+  expect([...listedAssets([product.id],catalog.products)]).toEqual(["CRYPTO/BTC"]);
+});
 
 const at=1_800_000_000_000;
 function setup(){

@@ -569,10 +569,11 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       const retention=alreadyWeighted.has(e.ref)?1:personalRetention(e,until);
       // An explicit reference always retrieves its original. Similar incidents can resurface at any age.
       const quiet=!opts.refs && !opts.window && !relevance && retention<1/8;
-      return [{e,text,score:relevance*2+retention,quiet}];
+      const revision=opts.ambient && opts.query && !opts.refs && !opts.window && relevance>0 && e.kind==="revision";
+      return [{e,text,score:relevance*2+retention,quiet,priority:e.kind==="correction"?2:revision?1:0}];
     });
     const covered=new Set<string>();
-    for(const {e,text} of matches.filter(item=>!item.quiet).sort((a,b)=>Number(b.e.kind==="correction")-Number(a.e.kind==="correction") ||
+    for(const {e,text} of matches.filter(item=>!item.quiet).sort((a,b)=>b.priority-a.priority ||
       b.score-a.score || b.e.at-a.e.at)){
       const {ref,kind,source,at,parents,window}=e;
       if(!opts.refs && (covered.has(ref) || parents?.length && parents.every(p=>covered.has(p))))continue;

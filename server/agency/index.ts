@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { investmentMode, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
-import { assetKey, researchScope } from "../../shared/investment-scope.ts";
+import { assetKey, listedAssets, listedProduct, researchScope } from "../../shared/investment-scope.ts";
 import type { LivePool, Observation, Catalog, Domain, Mandate, Profile, Report, Topic } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
@@ -129,12 +129,15 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(!user)throw new Error("尚未连接投资账户");
     return host.tool<T>(user,name,data);
   };
-  function syncSignalList() {
+  async function syncSignalList(catalog?:Catalog) {
     const saved=defaults();
     if(!owner() || settingsProblem || !saved)return;
-    const symbols=(saved.tradeList??[]).filter(id=>id.startsWith("CRYPTO/")).map(id=>id.slice(7));
-    void tool("signal-universe",{symbols,revision:saved.tradeListRevision??0})
-      .catch(()=>console.warn("信号系统暂未取得最新交易名单"));
+    try {
+      const ids=saved.tradeList??[];
+      if(!catalog && ids.some(id=>id.split("/").length>2))catalog=await tool<Catalog>("catalog");
+      const symbols=[...listedAssets(ids,catalog?.products??[])].filter(id=>id.startsWith("CRYPTO/")).map(id=>id.slice(7));
+      await tool("signal-universe",{symbols,revision:saved.tradeListRevision??0});
+    } catch {console.warn("信号系统暂未取得最新交易名单");}
   }
   const investments=()=>list().filter(m=>m.domain==="investment");
   const desk=(trading=false)=>{
@@ -364,6 +367,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       {...options,once:cmd.action==="ask"?cmd.once:undefined,assessmentScope:single?cmd.assessmentScope:undefined,
         context:cmd.context,original:view?.id,scenario:cmd.scenario,replyTo,topic:cmd.topic,anchors:cmd.replyQuestion?[cmd.replyQuestion]:undefined,
         evidenceProducts:cmd.evidenceProducts,trigger:cmd.revisit?"revisit":cmd.action,
+        ownerAuthored:!!cmd.text.trim() && (cmd.action==="ask" || cmd.action==="revise"),
         ...(cmd.revisit && view?{revisit:true,snapshot:view.snapshot,
           tradeList:m.work.find(t=>t.id===view.work)?.tradeList,tradeListRevision:m.work.find(t=>t.id===view.work)?.tradeListRevision,
           requestScope:m.work.find(t=>t.id===view.work)?.requestScope,evidence:m.work.find(t=>t.id===view.work)?.evidence,
@@ -544,7 +548,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const p=current(m).profile;
       if(apply && m.domain==="investment"){
         const next={...p,constraints:withoutObservationClauses(p.constraints)};
-        await change(m,{event,action:"revise",text:"本人私聊修订",version:Number(apply[1]),profile:next,useAccount:true},undefined,channel);
+        await change(m,{event,action:"revise",version:Number(apply[1]),profile:next,useAccount:true},undefined,channel);
         return {text:"第 "+current(m).version+" 版已保存。"+(m.status==="paused"?"仍暂停跟踪。":"新工作按账户现有授权和硬风控核验。")+
           " 未变更账户授权。",reference:m.id};
       }
@@ -601,23 +605,25 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
             const reason=v.execution?.reason || [...v.risk?.conflicts??[],...v.risk?.missing??[]].join("、");
             const entries=reason && v.intent?[{id:v.id,symbol:v.intent.targets.map(t=>t.product.split("/").pop()).join("、"),
               event_type:v.execution?.status??v.risk!.status,occurred_at:v.at/1000,reason}]:[];
-            for(const e of v.executions??[])if(e.result.status==="STOPPED" || e.result.status==="TRIPPED" && e.result.reason!==reason)
+            for(const e of v.executions??[])if(e.result.status==="STOPPED" || e.result.status==="TAKE_PROFIT" ||
+                e.result.status==="TRIPPED" && e.result.reason!==reason)
               entries.push({id:"event-"+e.event,symbol:e.result.orders.map(o=>o.symbol).join("、"),event_type:e.result.status,
-                occurred_at:e.at/1000,reason:e.result.reason??"止损已成交"});
+                occurred_at:e.at/1000,reason:e.result.reason??(e.result.status==="TAKE_PROFIT"?"止盈已成交":e.result.status==="STOPPED"?"止损已成交":"执行已熔断")});
             return entries;
           })).sort((a,b)=>b.occurred_at-a.occurred_at);
         return json(res,200,{...result,events});
       }
       if(kind==="live" && method==="POST"){
         const input=z.object({action:z.enum(["list","save","pause","probe"]),pool:z.string().min(1).optional(),
-          revision:z.number().int().nonnegative().optional(),enabled:z.boolean().optional(),confirmed:z.boolean().optional()}).strict().parse(await readBody(req));
+          revision:z.number().int().nonnegative().optional(),account_id:z.number().int().positive().optional(),
+          enabled:z.boolean().optional(),confirmed:z.boolean().optional()}).strict().parse(await readBody(req));
         if(input.action==="save" && input.enabled && (!input.confirmed || !input.pool || input.revision==null))
           throw new Error("请核对当前账户并确认开启实盘");
         const result=await tool<{error?:string;warnings?:string[]}>("live",input);
         let warnings:string[]=[];
         if(!result.error && input.action==="save" && input.enabled && input.pool){
           host.liveNotice?.("live-enable-"+input.pool+"-"+input.revision,"home",
-            "资金池 "+input.pool.slice(0,8)+" 已开启实盘。可随时暂停全部资金池，现有保护单保留。");
+            (input.account_id?"币安 U 本位账户 #"+input.account_id:"账户 "+input.pool.slice(0,8))+" 已开启实盘。暂停后现有保护单保留。");
 
           for(const m of investments()){
             if(m.status==="closed")continue;
@@ -654,10 +660,13 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         const previous=old?.tradeList??[];
         const ids=d.tradeList??previous;
         const added=ids.filter(id=>!previous.includes(id));
-        if(added.length){
-          const catalog=await tool<Catalog>("catalog");
-          if(added.some(id=>!catalog.products.some(p=>assetKey(p)===id && catalog.pools.some(t=>t.markets.includes(p.market)))))
-            throw new Error("当前目录未找到该资产，请核对市场和代码。");
+        const changed=added.length>0 || previous.length!==ids.length;
+        const catalog=changed && ids.length?await tool<Catalog>("catalog"):undefined;
+        if(catalog){
+          if(added.some(id=>!catalog.products.some(p=>catalog.pools.some(t=>t.markets.includes(p.market) && listedProduct(p,[id],t)))))
+            throw new Error("未找到匹配的账户和产品，请核对场所、类型与代码。");
+          if(catalog.products.some(p=>ids.includes(p.id) && ids.includes(assetKey(p))))
+            throw new Error("同一标的同时选中了全部场所和具体产品，请移除宽泛的资产条目。");
         }
         const revision=old?.tradeListRevision??0;
         const saved=defaults();
@@ -665,7 +674,6 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
             (d.tradeList && d.tradeListRevision!==undefined && d.tradeListRevision!==revision))
           throw new Error("交易名单已更新，请刷新后再保存");
         d.tradeList=ids;
-        const changed=added.length>0 || previous.length!==ids.length;
         const modelChanged=JSON.stringify(old?.model??null)!==JSON.stringify(d.model??null) || old?.agent!==d.agent;
         d.tradeListRevision=(old?.tradeListRevision??0)+(changed?1:0);
         writeFileAtomic(settings,JSON.stringify(d),{mode:0o600});
@@ -688,8 +696,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
           }
         }
         if(changed){
-          syncSignalList();
-          for(const m of investments())runtime.scopeChanged(m,d);
+          void syncSignalList(catalog);
+          const assets=listedAssets(ids,catalog?.products??[]);
+          for(const m of investments())runtime.scopeChanged(m,d,assets);
         }
         return json(res,200,d);
       }

@@ -195,6 +195,9 @@ it("keeps independent calendar sections traceable through restart, selective cor
     await reload.review("a",now+3,zone,once);
     await open().review("a",now+4,zone,once);
     expect(once).toHaveBeenCalledOnce();
+    const relevant=await reload.read("a",1200,{cutoff:now+10,ambient:true,query:"Compare timestamps"});
+    expect(relevant.items[0]).toMatchObject({ref:b!.ref,kind:"revision"});
+    expect((await reload.read("b",1200,{ambient:true,query:"Compare timestamps"})).items).toEqual([]);
     const {items}=await reload.read("a",3000,{cutoff:now+10,refs:annual});
     expect(items).toHaveLength(2);
     expect(items[0].links).toHaveLength(4);

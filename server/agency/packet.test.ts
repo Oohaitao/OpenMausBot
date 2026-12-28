@@ -5,9 +5,10 @@ import {expect,it,vi} from "vitest";
 import type {Mandate,Observation,Work} from "../../shared/agency.ts";
 import type {ProfessionalInferenceInput} from "../professional-task.ts";
 import {newLedger} from "./ledger.ts";
+import {question} from "./recall.ts";
 import type {Host} from "./host.ts";
 import {knowledgeBase} from "./knowledge.ts";
-import {collaboratorsFor,compactFields,conversation,departmentMember,packets,packetSnapshot} from "./packet.ts";
+import {collaboratorsFor,compactFields,conversation,departmentMember,executionFeedback,packets,packetSnapshot} from "./packet.ts";
 import {fingerprint,interruptReads,researchJobs} from "./research-jobs.ts";
 import {quietScan} from "./runner.ts";
 import {AnswerIssue,conflictingExample,diagnose} from "./correction.ts";
@@ -30,6 +31,34 @@ it("keeps the full standing guidance under 4.5 KB and all tool schemas English",
     expect(tool.parameters).not.toHaveProperty("properties.kind");
   }
   expect(jobSchema.safeParse({kind:"program",question:"Compute",code:"pass",saveAs:{name:"one",version:"1",applies:"all"}}).success).toBe(false);
+});
+
+it("continues from the private execution outcome without treating a proposal as a fill",()=>{
+  const at=Date.now(),obs={as_of:Math.floor(at/1000),scope:{pool:"one"}} as Observation;
+  const m={domain:"investment",revisions:[{version:1,profile:{agent:"lead",memory:true,market:obs.scope}}],
+    work:[{id:"prior",state:"done",revision:1}],
+    views:[{id:"v",work:"prior",at:at-2000,revision:1,intent:{pool:"one"},
+      execution:{status:"REJECTED",reason:"CAPITAL_CHANGED",orders:[]}}]} as unknown as Mandate;
+  const w={id:"now"} as Work;
+  expect(executionFeedback(m,w,obs)).toMatchObject({status:"REJECTED",reason:"CAPITAL_CHANGED",fills:[]});
+  m.views[0].executions=[{at:at+3000,event:1,result:{status:"STOPPED",orders:[
+    {client:"hidden",symbol:"BTCUSDT",reduce:true,state:"STOPPED",amount:"50",
+      stopFill:{order:"hidden",quantity:"1",average:"50",realized:"-2"}}]}}];
+  expect(executionFeedback(m,w,obs)?.status).toBe("REJECTED");
+  obs.as_of+=5;
+  const feedback=executionFeedback(m,w,obs);
+  expect(feedback?.fills).toMatchObject([{stop:true,realized:"-2"}]);
+  expect(JSON.stringify(feedback)).not.toContain("hidden");
+  m.views[0].executions.push({at:at+4000,event:2,result:{status:"TAKE_PROFIT",orders:[
+    {client:"hidden",symbol:"BTCUSDT",reduce:true,state:"TAKE_PROFIT",amount:"50",stopSide:"SELL",
+      takeFill:{order:"hidden",quantity:"1",average:"55",realized:"5"}}]}});
+  expect(executionFeedback(m,w,obs)?.fills).toMatchObject([{takeProfit:true,stop:false,side:"SELL",realized:"5"}]);
+  expect(executionFeedback(m,{...w,trigger:"paper"},obs)).toBeUndefined();
+  expect(executionFeedback(m,w,{...obs,accountGrant:{account_id:3,enabled:true,revision:1,updated:1,supported:true}})).toBeUndefined();
+  expect(executionFeedback(m,{...w,replyTo:{chat:-1,account:1,title:"group"}},obs)).toBeUndefined();
+  expect(executionFeedback(m,{...w,once:true},obs)).toBeUndefined();
+  m.views[0].withdrawn=at;
+  expect(executionFeedback(m,w,obs)).toBeUndefined();
 });
 
 it("combines adjacent read requests only and still checks the visible directory",()=>{
@@ -100,6 +129,12 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
       status:"active",work:[w,{...w,id:"watch",state:"waiting",wake:{kind:"condition",product:"BTC",reason:"检查放量".repeat(60)}}],
       views:[{id:"prior",work:"old",action:"wait",claim:"假突破",thesis:"Check liquidity",invalidation:"Thin tape",
         risk:{status:"OK",positions:["omit"]},change:"omit",at:at-30,revision:1,uses:[]}] } as unknown as Mandate;
+    m.topics=["first","other","unrelated"].map(id=>({id,version:2,work:"old",asset:id==="unrelated"?"CRYPTO/ETH":"CRYPTO/BTC",
+      status:"waiting",question:"flow?",reason:"retest",updated:at-1,refs:["private-old-ref"],questionId:id,
+      hypothesis:"breakout "+id,counter:"thin volume",condition:"flow returns",invalidation:"break fails"}));
+    w.anchors=["first","other"];
+    expect(question(m,w,obs)).toMatch(/breakout first.*breakout other/i);
+    expect(question(m,w,obs)).not.toContain("unrelated");
     const context=workContext(m,w,obs);
     expect(context.limits).toBe("只观察");
     expect(context.prior).toEqual({id:"prior",action:"wait",claim:"Check liquidity",invalidation:"Thin tape",risk:{status:"OK"}});
@@ -138,7 +173,11 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
     expect(fields?.parameters).toHaveProperty("properties.source");
     expect(JSON.parse(inputs[0].messages[1].content).access).toEqual({read:"available"});
     expect(inputs[0].messages[0].content).toContain("Role definition.");
-    const {monitors,available}=JSON.parse(inputs[0].messages[1].content);
+    const {monitors,available,topics}=JSON.parse(inputs[0].messages[1].content);
+    expect(topics[0]).toMatchObject({hypothesis:"breakout first",counter:"thin volume",condition:"flow returns",invalidation:"break fails",version:2});
+    expect(topics[1].hypothesis).toBe("breakout other");
+    expect(topics[2].hypothesis).toBeUndefined();
+    expect(topics[0]).not.toHaveProperty("refs");
     expect(monitors).toHaveLength(8);
     expect(monitors.at(-1)).toEqual({id:"armed-6",product:"BTC",interval:180,brief:"close[1] gte 106"});
     for(const item of monitors)expect(item.brief).toMatch(/^[\x20-\x7E]{1,60}$/);

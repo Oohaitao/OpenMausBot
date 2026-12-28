@@ -202,7 +202,7 @@ function Focus({active}:{active?:Summary}){
   return <aside className="tx-side">
     <section className="tx-card tx-decision">
       <div className="tx-line"><h3>AI 投资判断</h3><ScanLine/></div>
-      {!active?<p>本资金池还没有委托。提交目标后可查看负责人选择的依据和等待条件。</p>:<>
+      {!active?<p>当前账户还没有委托。提交目标后可查看负责人选择的依据和等待条件。</p>:<>
         <h2>{active.onceCompleted?"单次观察已完成":active.status==="paused"?"委托已暂停":latest?verdicts[latest.action]:state(active.active?.state??active.status)}</h2>
         {active.onceCompleted && <p>委托已暂停，后续建议未启动。可在判断详情手动继续跟踪。</p>}
         {latest && <><small>{stamp(latest.at)} · 委托第 {latest.revision} 版</small><p>{latest.claim}</p></>}
@@ -227,10 +227,12 @@ function RiskPanel({active,pool}:{active?:Summary;pool:Pool}){
   const limits=item?.risk;
   const p=active?.current.profile;
   return <section className="tx-card tx-risk">
-    <div className="tx-line"><h3>硬性风控</h3><a href={"#settings?section=risk&account_id="+pool.accounts[0]?.id}>设置参数 <ArrowUpRight/></a></div>
+    <div className="tx-line"><h3>硬性风控</h3><a href={"#settings?section=risk&account_id="+(item?.account_id??pool.accounts[0]?.id)}>设置参数 <ArrowUpRight/></a></div>
     {limits && <dl className="tx-limits">
       <dt>杠杆上限</dt><dd>{limits.max_leverage} 倍</dd>
       <dt>单笔 / 总保证金</dt><dd>{num(limits.margin_per_entry!*100)}% / {num(limits.margin_total!*100)}%</dd>
+      {limits.margin_per_day!=null && <><dt>单日新增保证金</dt><dd>权益的 {num(limits.margin_per_day*100)}%</dd></>}
+      <dt>最小止损距离</dt><dd>价格的 {num(limits.stop_min!*100)}%</dd>
       <dt>单笔风险上限</dt><dd>保证金的 {num(limits.stop_risk!*100)}%</dd>
       <dt>最低现金</dt><dd>{p?.reserveUntil && p.reserveUntil<Date.now()?"已到期":num((p?.reserve??0)*100)+"% · "+usdReserve(p?.reserveUsd)}</dd>
     </dl>}
@@ -238,7 +240,7 @@ function RiskPanel({active,pool}:{active?:Summary;pool:Pool}){
       <RiskReasons risk={v.risk}/><Raw value={v.risk} title="独立风控核算"/></>}
     {v?.execution && <a href={"#"+active?.id+"/"+v.id+"?tab=work"}>{executionLabels[v.execution.status]} · 查看执行回执</a>}
     {!item && <p>{error??"读取风控边界…"}</p>}
-    {item && <small>来自账户 {item.accounts.map(id=>"#"+id).join("、")}{item.accounts.length>1?" · 共用资金取各账户严格边界":""}</small>}
+    {item && <small>{item.account_id?"币安 U 本位账户 #"+item.account_id:"原授权范围 · "+item.accounts.map(id=>"#"+id).join("、")}</small>}
     <h4>巡查状态</h4>
     <p>{active?.scan?stamp(active.scan.at)+" · "+(active.scan.error||active.scan.summary):"尚无巡查记录"}</p>
   </section>;
@@ -277,7 +279,7 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
         onClick={()=>controls.change(active.id,active.current.version,active.status==="paused"?"resume":"pause")}>
         {active.status==="paused"?"恢复跟踪":"暂停跟踪"}</button>:<button className="om-primary" disabled={blocked||controls.busy}
         onClick={()=>create("",market)}>开始跟踪</button>}
-        <a href={"#settings?section=risk&account_id="+pool.accounts[0]?.id}>账户边界 <ArrowUpRight/></a></div>
+        <a href={"#settings?section=risk&account_id="+(info?.account_id??pool.accounts[0]?.id)}>账户边界 <ArrowUpRight/></a></div>
     </section>
     <NewsStatus compact revision={refresh}/>
     {active && mode && <div className="tx-line" role="status" aria-atomic="true">
@@ -343,7 +345,7 @@ export function Trading(controls:Controls){
     {error?<p role="alert">账户目录暂不可读，请刷新重试。</p>:!catalog?<p role="status">读取账户和产品目录…</p>:!pool?<p>尚无可用账户，请检查账户连接。</p>:<>
       <Instruments {...controls} key={pool.id} catalog={catalog} pool={pool} rows={rows} refresh={refresh}/>
     </>}
-    <section className="tx-card"><div className="tx-line"><h3>资金池委托</h3><a href="#records">查看全部判断版本 <ArrowUpRight/></a></div>
+    <section className="tx-card"><div className="tx-line"><h3>账户委托</h3><a href="#records">查看全部判断版本 <ArrowUpRight/></a></div>
       {rows.length?<PageList items={rows} render={m=><a className="om-mini" key={m.id} href={"#"+m.id}>
         <small>{stamp(m.updated)} · {m.onceCompleted?"单次观察已完成，后续建议未启动":state(m.status)} · {m.latest?verdicts[m.latest.action]:state(m.active?.state)}</small>
         <strong>{subject(m.current.profile.goal)}</strong><p>{m.latest?.claim||m.active?.problem}</p>

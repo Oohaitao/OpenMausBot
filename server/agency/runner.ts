@@ -10,7 +10,7 @@ import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts"
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
-import { appliedFeedback, authoredDecision, priorCounterexample, reviewOpportunity, attendStall, stallEvidence } from "./continuity.ts";
+import { appliedFeedback, authoredDecision, ownerInput, priorCounterexample, reviewOpportunity, attendStall, stallEvidence } from "./continuity.ts";
 import { cancelActive, current, enqueue, id, latest, question, receipt, topicFocus, type Ledger } from "./ledger.ts";
 import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
@@ -261,7 +261,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     const destination=w.replyTo??p.delivery;
     const personal=host.experiences && p.memory && !w.once && !w.revisit && !w.scenario &&
       (!destination || destination.chat>0)?host.experiences:undefined;
-    if(correction && personal && w.trigger==="ask" &&
+    if(correction && personal && ownerInput(m,w) &&
        (!correction.replaces || w.experienceRefs?.includes(correction.replaces) && known.has(correction.replaces)) &&
        statedInConversation({kind:"decision",aboutUser:false,text:correction.lesson,evidence:correction.quote},
          [{person:w.task,bot:""}],false)){

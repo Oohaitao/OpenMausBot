@@ -31,12 +31,13 @@ function matchesFact(k:Knowledge,value:string) {
 
 // Keep owner goals, task prose and private portfolio details out of retrieval.
 export function question(m:Mandate,w:Work,obs?:Observation) {
-  const {topic}=topicFocus(m,w,obs);
+  const {topic,candidates}=topicFocus(m,w,obs);
   const counter=topic?.counter??m.views.find(v=>v.id===w.original && !v.withdrawn)?.counter;
   const symbols=obs?.instruments.slice(0,8).map(i=>i.product.symbol)??[];
   const triggers=w.scanEvents?.filter(e=>!obs || e.available_at<=obs.as_of).slice(0,3)
     .flatMap(e=>[e.kind,e.symbol,e.metric,englishCue(e.title,48)])??[];
-  const terms=[w.researchQuestion?.text,...symbols,w.hit?.product,triggerOf(w),topic?.question,topic?.hypothesis,counter,...triggers]
+  const views=topic?[topic.question,topic.hypothesis]:candidates.flatMap(t=>[t.hypothesis??t.question,t.counter]);
+  const terms=[w.researchQuestion?.text,...symbols,w.hit?.product,triggerOf(w),...views,counter,...triggers]
     .map(s=>englishCue(s,84)).filter(Boolean);
   return [...new Set(terms)].join(" ").slice(0,440).trim() || "market evidence";
 }

@@ -4,6 +4,7 @@ import {current, enqueue, receipt, topicFocus} from "./ledger.ts";
 import { createHash } from "node:crypto";
 import { diagnosisOf } from "./correction.ts";
 import {memoryStartMs} from "../memory-epoch.ts";
+import {paperWork} from "./records.ts";
 
 // Only disclose counts to the intelligence lead. A group citation is not per-report endorsement.
 export function macroConsumption(entries:Mandate[], owner:number, digest:string) {
@@ -149,13 +150,23 @@ export function authoredDecision(m:Mandate,bot:string,view:Report) {
     work?.state==="done" && !work.once && !work.revisit && !work.scenario;
 }
 
+export function ownerInput(m:Mandate,w:Work) {
+  if(w.once || w.revisit || w.scenario || w.parent || !w.task?.trim())return false;
+  if(w.trigger!=="ask" && w.trigger!=="revise")return false;
+  // Older asks predate the origin flag. Never infer a correction from an automatic revision or file name.
+  const explicit=w.ownerAuthored??(w.trigger==="ask" && w.task!=="根据当前委托继续核查" &&
+    !m.attachments.some(a=>a.name===w.task));
+  return explicit && !paperWork(m,w.id) && !m.drills?.some(d=>d.rootWork===w.id || d.reviewWork===w.id) &&
+    !m.receipts.some(r=>r.work===w.id && r.kind==="tool" && r.status==="reused" && r.action==="沿用原答复");
+}
+
 // Original owner words stay in the task. Only the receipt may select a quoted passage.
 export function ownerRequest(list:Mandate[],bot:string,ref:string){
   const [id,kind,version,...extra]=ref.split("/");
   if(kind!=="owner" || !version || extra.length)return;
   for(const m of list){
-    const w=m.work.find(w=>w.id===id && w.trigger==="ask" && "v"+w.revision===version);
-    if(w && w.at>=memoryStartMs && m.views.some(v=>v.work===id && v.revision===w.revision && authoredDecision(m,bot,v)))
+    const w=m.work.find(w=>w.id===id && "v"+w.revision===version);
+    if(w && ownerInput(m,w) && w.at>=memoryStartMs && m.views.some(v=>v.work===id && v.revision===w.revision && authoredDecision(m,bot,v)))
       return {at:w.at,text:w.task};
   }
 }

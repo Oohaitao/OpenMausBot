@@ -83,6 +83,11 @@ class Journal:
                                AND state!='SKIPPED' AND coalesce(json_extract(detail, '$.protection_only'),0)=0""", (*self.key, day)).fetchall()
         return dict(day=day, used=str(sum((D(r["amount"]) for r in rows), D(0))), count=len(rows))
 
+    def entry_margin(self, day):
+        rows = self.db.execute("""SELECT amount, detail FROM orders WHERE owner=? AND pool=? AND day=?
+                               AND state NOT IN ('SKIPPED','UNFILLED')""", (*self.key, day))
+        return entry_margin(dict(json.loads(row["detail"]), amount=row["amount"]) for row in rows)
+
     def public(self):
         grant = self.grant()
         del grant["binding"]
@@ -93,12 +98,13 @@ class Journal:
                               (*self.key, work)).fetchone()
         return json.loads(row["result"]) if row else None
 
-    def reserve(self, work, mandate, plans):
+    def reserve(self, work, mandate, plans, *, day=None):
+        day = day or business_day()
         self.db.execute("INSERT INTO intents VALUES (?,?,?,?,?,?)", (*self.key, work, mandate, now_ms(),
                          json.dumps(dict(status="PENDING", orders=[]))))
         for plan in plans:
             self.db.execute("INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?)", (*self.key, work, plan["client"],
-                            business_day(), plan["amount"], "RESERVED", json.dumps(plan), now_ms()))
+                            day, plan["amount"], "RESERVED", json.dumps(plan), now_ms()))
 
     def mark(self, plan, state):
         plan["state"] = state
@@ -127,6 +133,12 @@ class Journal:
     def notify(self, work, mandate, result):
         self.db.execute("INSERT INTO notices(owner,pool,work,mandate,at,body) VALUES (?,?,?,?,?,?)",
                         (*self.key, work, mandate, now_ms(), json.dumps(result)))
+
+
+def entry_margin(plans):
+    # Count the reserved upper bound for partial or uncertain entries. Exits never consume or restore budget.
+    return sum((D(p["amount"]) / D(str(p.get("leverage") or 1)) for p in plans
+                if not p.get("reduce") and not p.get("protection_only")), D(0))
 
 
 def client_id(owner, pool, work, index):

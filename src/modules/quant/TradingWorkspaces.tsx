@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ColorType, AreaSeries, createChart, type UTCTimestamp } from "lightweight-charts";
 import { RotateCw, Inbox, Wallet, Landmark, Shield, ChartNoAxesCombined, ArrowUpRight, ArrowDownRight } from "lucide-react";
+import { riskInput, riskLimit } from "./risk-input";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useColorScheme } from "@/lib/color-scheme";
 import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
@@ -1701,7 +1702,7 @@ function RiskSettingsEditor({ accountId, limits, onSaved }: {
     {editing && <form className="space-y-3" onSubmit={async (event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
-      const values = Object.fromEntries(RISK_FIELDS.map(([field]) => [field, Number(fields.get(field))]));
+      const values = Object.fromEntries(RISK_FIELDS.map(([field]) => [field, riskLimit(field, Number(fields.get(field)))]));
       if (values.margin_per_entry! > values.margin_total!) {
         setMessage({ text: t("trading.marginBudgetError"), failed: true });
         return;
@@ -1721,12 +1722,12 @@ function RiskSettingsEditor({ accountId, limits, onSaved }: {
         setPending(false);
       }
     }}>
-      <p className="text-xs text-ink-secondary">{t("trading.ratioInput")}</p>
+      <p className="text-xs text-ink-secondary">止损距离相对于价格，单笔风险上限相对于本单保证金。</p>
       <fieldset disabled={pending} className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {RISK_FIELDS.map(([field, label, minimum, maximum]) => <label key={field} className="grid gap-1 text-xs text-ink-secondary">
-          {t(label)}
-          <input className={CONTROL + " min-w-0 tabular-nums"} name={field} type="number" required min={minimum}
-            max={maximum} step={field === "max_leverage" ? "1" : "any"} defaultValue={limits[field]} />
+          {t(label)} {field === "max_leverage" ? "×" : "%"}
+          <input className={CONTROL + " min-w-0 tabular-nums"} name={field} type="number" required min={riskInput(field, Number(minimum))}
+            max={riskInput(field, Number(maximum))} step={field === "max_leverage" ? "1" : "any"} defaultValue={riskInput(field, limits[field])} />
         </label>)}
       </fieldset>
       <button className={CONTROL + " hover:bg-raised"} type="submit" disabled={pending}>{t("trading.saveLimits")}</button>

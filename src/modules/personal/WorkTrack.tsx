@@ -8,6 +8,7 @@ import { hitDetail, Receipts, triggerDetail } from "./Evidence";
 import { assetName } from "./Universe";
 
 const tasks:Record<NonNullable<Work["stage"]>,string>={
+  nautilus_sim:"模拟交易",remember_method:"保存研究方法",
   memory_search:"补查记忆",memory_read:"读取共享原文",delegate:"专项查证",review:"历史复核",research:"研究测算",measure:"风控核算",skill:"技能复用",
   intelligence:"公开情报",fields:"冻结字段查询",program:"研究脚本",cli:"CLI 研发任务",evidence:"补查关联证据",discover:"发现线索",repair:"故障处理",
 };

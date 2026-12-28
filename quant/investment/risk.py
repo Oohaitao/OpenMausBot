@@ -19,7 +19,7 @@ class PortfolioLimits(RiskLimits):
 
 _CONFLICTS = {
     "VENUE_LEVERAGE_LIMIT", "VENUE_LOT_OR_NOTIONAL_LIMIT", "POSITION_PORTION_TOLERANCE",
-    "CASH_RESERVE_DEFICIT", "CASH_RESERVE_CONFLICT", "CASH_AFTER_COSTS", "ENTRY_MARGIN_LIMIT",
+    "CASH_RESERVE_DEFICIT", "CASH_RESERVE_CONFLICT", "CASH_AFTER_COSTS", "ENTRY_MARGIN_LIMIT", "DAILY_MARGIN_LIMIT",
     "ACCOUNT_GROSS_EXPOSURE_LIMIT", "ACCOUNT_MARGIN_LIMIT", "ACCOUNT_STOP_RISK_LIMIT",
     "ACCOUNT_SYMBOL_CONCENTRATION_LIMIT", "AI_OR_ACCOUNT_LOSS_LIMIT", "STOP_DIRECTION_OR_DISTANCE_INVALID",
     "DIFFERENT_VENUE", "TARGET_OUTSIDE_OWNER_LIST", "LOSS_BOUND_OR_EXIT_MISSING",
@@ -109,9 +109,15 @@ def assess(snapshot, request):
         blockers.append("REQUIRED_MISSING:" + ",".join(absent))
     products = {x["product"]["id"]: x for x in snapshot["instruments"]}
     # 核算范围仍由本人选择，警告不扩大资金覆盖范围。
-    local = (getattr(request, "assessment_scope", "ACCOUNT") == "BINANCE_UM" and account.get("venue") == "binance"
+    selected = account.get("execution_account_id") is not None
+    local = ((selected or getattr(request, "assessment_scope", "ACCOUNT") == "BINANCE_UM") and account.get("venue") == "binance"
              and account.get("position_scope") == "BINANCE_UM" and bool(request.targets)
              and all(_um_contract(products.get(t.product, {}).get("product", {})) for t in request.targets))
+    if selected and request.targets:
+        if not local:
+            blockers.append("EXPOSURE_READ_INCOMPLETE")
+        else:
+            blockers = [b for b in blockers if b != "SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED"]
     if account["status"] != "AVAILABLE":
         blockers.append("CAPITAL_" + account["status"])
     balance_at = account.get("balance_observed_at")
@@ -347,6 +353,15 @@ def assess(snapshot, request):
             report["cross_market_gap"] = account["cross_market_gap"]
             blockers.append("CROSS_MARKET_UNVERIFIED")
         total = sum(r["margin"] for r in reservations)
+        if total and limits.margin_per_day is not None:
+            spent = account.get("entry_margin_today")
+            if spent is None:
+                blockers.append("DAILY_MARGIN_UNVERIFIED")
+            else:
+                remaining_margin = max(D(0), equity * D(str(limits.margin_per_day)) - D(spent))
+                report["daily_margin_remaining_usd"] = str(remaining_margin)
+                if total > remaining_margin:
+                    blockers.append("DAILY_MARGIN_LIMIT")
         if total > cash:
             blockers.append("CASH_RESERVE_CONFLICT")
         try:

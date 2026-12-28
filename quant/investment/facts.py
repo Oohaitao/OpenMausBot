@@ -116,12 +116,23 @@ def catalog(owner):
         return {"pools": groups, "products": instruments, "collection_products": selected}
 
 
+def select_account(group, account_id):
+    if account_id is None:
+        return group
+    selected = next((a for a in group["accounts"] if a["id"] == account_id and a.get("market") == "CRYPTO"), None)
+    if not selected or group.get("venue") != "binance" or not group.get("bound"):
+        raise ValueError("BINDING_CHANGED")
+    # The original member IDs identify historical memory, daily usage and outstanding orders.
+    return dict(group, execution_account=selected)
+
+
 def account_limits(connection, group):
-    accounts = group["accounts"]
+    accounts = [group["execution_account"]] if "execution_account" in group else group["accounts"]
     limits = [configured_limits(connection, a["id"], group["venue"], a["leverage"]).model_dump()
               for a in accounts]
     minimums = {"stop_min", "take_profit_min"}
-    pooled = {key: (max if key in minimums else min)(item[key] for item in limits) for key in limits[0]}
+    keys = dict.fromkeys(key for item in limits for key in item)
+    pooled = {key: (max if key in minimums else min)(item[key] for item in limits if key in item) for key in keys}
     # Keep the original multiplier for shared gross and concentration budgets.
     caps = {}
     for account, policy in zip(accounts, limits):
@@ -136,13 +147,13 @@ def account_limits(connection, group):
 
 
 def bound_wallet(connection, owner, group):
-    accounts = group["accounts"]
+    account = group.get("execution_account") or group["accounts"][0]
     credentials = connection.execute(text("""
         SELECT e.credential_encrypted FROM trader_exchange_bindings b
         JOIN exchange_connections e ON e.id=b.connection_id
         WHERE b.account_id=:id AND b.role='execution' AND e.user_id=:owner
         AND e.environment='mainnet' AND e.exchange='binance' AND e.is_active
-    """), {"id": accounts[0]["id"], "owner": owner}).scalar_one_or_none()
+    """), {"id": account["id"], "owner": owner}).scalar_one_or_none()
     data = json.loads(credentials)
     return {"api_key_encrypted": data["api_key"], "secret_key_encrypted": data["secret_key"]}
 
@@ -216,6 +227,8 @@ def capital(connection, owner, group, *, leverage_symbols=()):
                 checked_at=checked_at, time_unit="UTC_SECONDS",
                 freshness_ttl_sec=CAPITAL_FRESHNESS_MAX_AGE_SEC,
                 pool_markets=pool_markets, last_valid_at=last_valid_at)
+    if "execution_account" in group:
+        base["execution_account_id"] = group["execution_account"]["id"]
     if not group["bound"] or group["venue"] != "binance":
         elapsed_ms = round((monotonic() - started) * 1000.0, 1)
         return dict(
@@ -561,7 +574,7 @@ def signal_events(owner, request):
         catalog = products(conn)
         allowed = {key: p for key, p in catalog.items() if p["market"] in group["markets"]
                    and (not fixed or key in fixed)
-                   and (not assets or p.get("base") and p["market"] + "/" + p["base"].upper() in assets)}
+                   and (not assets or key in assets or p.get("base") and p["market"] + "/" + p["base"].upper() in assets)}
         eligible = research_directory(allowed, group.get("venue"))
         events = pool_events(eligible, rows, through)
         result = dict(cursor=rows[-1]["id"] if rows else request.cursor, events=events, as_of=through)
@@ -574,7 +587,7 @@ def signal_events(owner, request):
         return result
 
 
-def discover(owner, request):
+def discover(owner, request, *, grant_reader=None):
     now = int(time())
     cutoff = request.as_of or now
     if cutoff > now or request.after > cutoff:
@@ -592,7 +605,8 @@ def discover(owner, request):
         if request.probe and not historical:
             try:
                 with conn.begin_nested():
-                    portfolio = capital(conn, owner, group)
+                    grant = grant_reader(conn, owner, group) if grant_reader else {}
+                    portfolio = capital(conn, owner, select_account(group, grant.get("account_id")))
             except SQLAlchemyError:
                 portfolio = dict(
                     status="UNAVAILABLE",
@@ -808,6 +822,8 @@ def snapshot(owner, settings, *, market_only=False, grant_reader=None):
             eligible = {k: p for k, p in catalog_items.items() if p["market"] in group["markets"]}
         keys = list(dict.fromkeys(settings.products))
         grant = grant_reader(conn, owner, group) if grant_reader and not market_only else None
+        if grant:
+            group = select_account(group, grant.get("account_id"))
         symbols = set()
         if grant and grant["enabled"] and grant["supported"] and group["venue"] == "binance":
             targets = settings.target_products if settings.target_products is not None else keys or eligible

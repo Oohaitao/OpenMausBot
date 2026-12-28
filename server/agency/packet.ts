@@ -6,7 +6,7 @@ import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
 import {settledPrices} from "./review-evidence.ts";
-import { appliedFeedback, authoredDecision, priorCounterexample, workAttention } from "./continuity.ts";
+import { appliedFeedback, authoredDecision, ownerInput, priorCounterexample, workAttention } from "./continuity.ts";
 import { availableMethod, methodCandidates,paperReviews,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { evidenceAccess, memoryDirectory, sameCutoff, wakeWindow, type Access } from "./evidence-access.ts";
@@ -391,6 +391,45 @@ function scanFacts(obs:Observation,w:Work,shown:Fields,available:string[]){
   if(isRecord(shown["wake.window"]) && JSON.stringify(shown["wake.window"]).length>1400)defer("wake.window");
 }
 
+export function routineTopics(context:ReturnType<typeof workContext>) {
+  return context.topics?.map(t=>t.id===context.focus || context.topicCandidates?.includes(t.id)?t:
+    {...t,question:t.question.slice(0,72),reason:"See directory.topics",
+      hypothesis:undefined,counter:undefined,priority:undefined,condition:undefined,invalidation:undefined});
+}
+
+export function executionFeedback(m:Mandate,w:Work,obs:Observation) {
+  const p=current(m).profile;
+  if(!p.memory || w.once || w.revisit || w.scenario || w.trigger==="paper" || obs.scope.pool!==p.market?.pool ||
+      ((w.replyTo??p.delivery)?.chat??1)<=0)return;
+  const cutoff=obs.as_of*1000+999;
+  const visible=(v:Mandate["views"][number])=>v.at<=cutoff && v.work!==w.id && !v.corrections?.some(c=>c.effect!=="same") &&
+    (v.risk?.accountGrant?.account_id??null)===(obs.accountGrant?.account_id??null) && authoredDecision(m,p.agent,v);
+  const last=m.views.findLast(visible);
+  if(!last)return;
+  const recent=m.views.flatMap(v=>{
+    if(v.at>cutoff || v.work===w.id || !v.intent || v.intent.pool!==obs.scope.pool ||
+        v!==last && !v.executions?.some(e=>e.at>last.at && e.at<=cutoff) ||
+        !visible(v))return [];
+    const event=v.executions?.filter(e=>e.at<=cutoff).sort((a,b)=>b.at-a.at || b.event-a.event)[0];
+    const result=event?.result??v.execution;
+    const at=event?.at??v.at;
+    return result && (v===last || at>last.at)?[{v,at,result}]:[];
+  }).sort((a,b)=>b.at-a.at)[0];
+  if(!recent)return;
+  const {v,at,result}=recent;
+  return {decision:v.id,at,status:result.status,reason:result.reason,
+    originalThesis:englishCue(v.thesis,240),invalidIf:englishCue(v.invalidation,160),
+    protection:result.orders.filter(o=>o.stopOrder || o.takeOrder || o.remainingProtection).map(o=>({
+      symbol:o.symbol,state:o.state,stop:o.stopOrder?o.stop:undefined,takeProfit:o.takeOrder?o.takeProfit:undefined,
+      pendingCleanup:o.remainingProtection})),
+    fills:result.orders.flatMap(o=>{
+      const exit=o.stopFill??o.takeFill,fill=exit??o;
+      if(!fill.order || !(Number(fill.quantity)>0))return [];
+      return [{symbol:o.symbol,side:exit?o.stopSide:o.side,stop:!!o.stopFill,takeProfit:!!o.takeFill,quantity:fill.quantity,
+        average:fill.average,realized:fill.realized,fees:fill.fees,feePending:!exit && o.feePending || undefined}];
+    })};
+}
+
 export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,breaker?:InferenceBreaker,hooks:DepartmentHooks={}) {
   function outputs(m:Mandate,w:Work,available:string[],shown:Fields,sources:string[],later:string[],base?:Observation) {
     const results:Fields[]=[];
@@ -649,9 +688,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       directory("topics",m.topics?.filter(t=>ids.has(t.id)).map(({refs,source,...t})=>t));
     }
     if(routine){
-      context.topics=context.topics?.map(t=>t.id===context.focus?t:
-        {...t,question:t.question.slice(0,72),reason:"See directory.topics",
-          hypothesis:undefined,counter:undefined,priority:undefined,condition:undefined,invalidation:undefined});
+      context.topics=routineTopics(context);
       if(w.trigger!=="ask")context.instruction=w.wake && w.task===w.wake.reason && context.triggeredBy?.condition.reason===w.task ?
         "Reassess the previous plan quoted in triggeredBy.condition.reason using current evidence.":
         englishCue(w.task,120)||"Assess new evidence and decide whether to investigate.";
@@ -753,8 +790,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       .toSorted((a,b)=>Number(!!b.gap)-Number(!!a.gap)).slice(0,12)
       .map(({id,condition:c,interval,gap})=>({id,product:c?.product,interval:c?.interval??interval,
         brief:c && monitorBrief(c),gap})):context.monitors;
+    const lastLiveResult=obs && executionFeedback(m,w,obs);
+    if(lastLiveResult)shown.lastLiveResult=lastLiveResult;
     const packet={...context,monitors,access,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
-      remainingQuestions:later.length||undefined,privateCorrection:privateContext && w.trigger==="ask" && !w.once,
+      remainingQuestions:later.length||undefined,privateCorrection:privateContext && ownerInput(m,w),
       ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,
@@ -829,7 +868,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const boundary=fingerprint([m.id,m.owner,w.id,w.revision,w.snapshot,w.wakeEvidence,obs?.id,agent.id,selection,identity?.version,
       obs?.scope,obs?.accountGrant,obs?.portfolio?.accounts?.map(a=>a.id),context.assessmentScope,
       w.tradeList,w.targetMarkets,w.requestScope,w.observationOnly,w.revisit,w.scenario,
-      w.experienceRefs?.map(ref=>memories[ref]),context.privateCorrection,
+      w.experienceRefs?.map(ref=>memories[ref]),context.privateCorrection,context.shown.lastLiveResult,
       context.liveMode,context.capabilities?.simulation,context.goal,context.limits,context.tradeListRevision,context.reserve,
       w.correctionVersion,w.experienceRefs,w.feedbackRef,w.replyTo??p.delivery,p.memory,
       w.recall?.items.filter(i=>i.invalid).map(i=>i.ref),w.recall?.referenceSkill?.revision,
@@ -954,6 +993,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const available=packet.available.filter(key=>!invisible.has(key));
     if(w.correctionVersion && w.correctionVersion!==host.experiences?.correctionVersion?.(current(m).profile.agent))
       throw new AnswerIssue("reference","Owner corrections changed.",[],"revoked","memory");
+    if(Object.hasOwn(shown,"lastLiveResult")){
+      const obs=w.snapshot && ledger.read<Observation>(w.snapshot);
+      if(!obs || !sameValue(shown.lastLiveResult,executionFeedback(m,w,obs)))delete shown.lastLiveResult;
+    }
     if(w.feedbackRef && Object.hasOwn(shown,w.feedbackRef)){
       const obs=w.snapshot && ledger.read<Observation>(w.snapshot);
       if(!obs || !priorCounterexample(m,w,obs))delete shown[w.feedbackRef];

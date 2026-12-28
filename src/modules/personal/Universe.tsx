@@ -13,19 +13,28 @@ const names:Record<string,string>={
 };
 const markets:Record<string,string>={CRYPTO:"加密资产",US_EQUITY:"美股"};
 export function assetName(id:string) {
-  const [market,code]=id.split("/");
+  const [market,code,type,symbol]=id.split("/");
+  if(symbol)return [symbol,code,kind(type)].join(" · ");
   return code?[markets[market]??market,code].join(" "):id;
 }
-export const poolName=(pool:Pool)=>[pool.venue??"未绑定",pool.markets.map(k=>markets[k]??kind(k)).join(" / "),
-  pool.accounts.length?"#"+pool.accounts.map(a=>a.id).join("/"):pool.id.slice(0,8)].join(" · ");
-export const searchText=(p:Product)=>[p.symbol,p.venue,kind(p.kind),assetCode(p),names[assetKey(p)]].join(" ").toUpperCase();
+export function poolName(pool:Pool) {
+  const native=pool.venue==="binance"?pool.accounts.filter(a=>a.market==="CRYPTO"):pool.accounts;
+  const ids=native.map(a=>"#"+a.id).join(" / ");
+  return [pool.venue??"未绑定",ids||pool.id.slice(0,8)].join(" · ");
+}
+export const searchText=(p:Product)=>[p.symbol,p.venue,kind(p.kind),p.currency,assetCode(p),names[assetKey(p)]].join(" ").toUpperCase();
 export const productName=(p:Product)=>[p.symbol,p.venue,kind(p.kind),p.currency].filter(Boolean).join(" · ");
+
+function selectionName(catalog:Catalog|undefined,id:string) {
+  const product=catalog?.products.find(p=>p.id===id);
+  return product?productName(product):assetName(id)+(id.split("/").length===2?"（旧版资产范围）":"");
+}
 
 function coverage(catalog:Catalog,id:string) {
   const pools=catalog.pools.filter(pool=>listedProducts(catalog,pool,[id]).length);
-  const products=catalog.products.filter(p=>assetKey(p)===id);
+  const products=catalog.products.filter(p=>p.id===id || assetKey(p)===id);
   return <details>
-    <summary>{assetName(id)} · {pools.length?"适用 "+pools.length+" 个资金池":"暂无匹配资金池"}</summary>
+    <summary>{assetName(id)} · {pools.length?"适用 "+pools.length+" 个账户":"暂无匹配账户"}</summary>
     {pools.map(p=><p key={p.id}>{poolName(p)}</p>)}
     <PageList items={products} size={4} render={p=><p key={p.id}>{productName(p)}</p>}/>
     {!products.length && <p>目录未提供这个基础资产的可用产品，保留已选范围。</p>}
@@ -38,53 +47,38 @@ export function TradeList({ids,saved,change}:{ids:string[];saved:string[];change
   const [failed,fail]=useState(false);
   useEffect(()=>{void get<Catalog>("catalog").then(set).catch(()=>fail(true));},[]);
   const code=query.trim().toUpperCase();
-  const assets=useMemo(()=>{
-    const rows=new Map<string,{id:string;market:string;code:string;name:string}>();
-    for(const p of catalog?.products??[]) {
-      const id=assetKey(p);
-      if(!id || rows.has(id) || !markets[p.market] || !catalog?.pools.some(pool=>pool.markets.includes(p.market)))continue;
-      rows.set(id,{id,market:p.market,code:assetCode(p),name:names[id]??""});
-    }
-    return [...rows.values()].sort((a,b)=>a.code.localeCompare(b.code));
-  },[catalog]);
-  const matches=assets.filter(a=>!ids.includes(a.id) && [a.code,a.name,markets[a.market]].join(" ").toUpperCase().includes(code));
+  const products=useMemo(()=>catalog?.products.filter(p=>catalog.pools.some(pool=>
+    pool.markets.includes(p.market) && (!pool.venue || pool.venue===p.venue)))
+    .sort((a,b)=>a.symbol.localeCompare(b.symbol))??[],[catalog]);
+  const matches=products.filter(p=>!ids.includes(p.id) && searchText(p).includes(code));
+  const label=(id:string)=>selectionName(catalog,id);
   const dirty=ids.length!==saved.length || ids.some(id=>!saved.includes(id));
   return <fieldset className="tx-list">
     <legend>交易名单</legend>
-    <section className="tx-selected" aria-label="已选资产">
+    <section className="tx-selected" aria-label="已选产品">
       <div className="tx-line">
         <strong role="status">{ids.length?"已选 "+ids.length+" 项":"自主选题"} · {dirty?"待保存":"已保存"}</strong>
         {!!ids.length && <button type="button" onClick={()=>change([])}>清空名单</button>}
       </div>
-      {Object.entries(markets).map(([market,label])=>{
-        const group=ids.filter(id=>id.startsWith(market+"/"));
-        return group.length?<div key={market} className="tx-holdings">
-          <small>{label}</small>
-          <div className="om-picks">{group.map(id=>
-            <button key={id} type="button" aria-label={"移除 "+assetName(id)} onClick={()=>change(ids.filter(k=>k!==id))}>
-              <b>{id.split("/")[1]}</b>{names[id] && <small>{names[id]}</small>}<X aria-hidden="true"/>
-            </button>)}</div>
-        </div>:null;
-      })}
-      <small>{ids.length?"新课题和新增敞口限于名单内资产，已有持仓与挂单仍会核对。":
-        "留空时，投资负责人根据市场、持仓与情报自主选择研究对象。"}</small>
-      {dirty && <small>当前生效 · {saved.map(assetName).join("、")||"自主选题"}</small>}
+      <div className="om-picks">{ids.map(id=>
+        <button type="button" key={id} aria-label={"移除 "+label(id)} onClick={()=>change(ids.filter(k=>k!==id))}>
+          {label(id)}<X aria-hidden="true"/>
+        </button>)}</div>
+      <small>{ids.length?"新增仓位仅限名单内产品。选具体合约会替换同标的旧版宽泛条目。原有仓位仍可减仓或平仓。":
+        "名单为空时，负责人自主选题，新增仓位不受产品名单限制。"}</small>
+      {dirty && <small>当前生效 · {saved.map(label).join("、")||"自主选题"}</small>}
     </section>
     <label>搜索代码或资产名称<input type="search" name="trade-list-query" spellCheck={false} autoComplete="off" value={query} placeholder="例如 BTC、英伟达…"
       onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")e.preventDefault();}}/></label>
     {failed?<p role="alert">产品目录暂不可读。已选名单仍保留，重新打开配置可重试。</p>:
       !catalog?<p role="status">正在读取产品目录…</p>:<>
       {code==="NVIDA" && <button type="button" onClick={()=>search("NVDA")}>可能是英伟达 NVDA，查看匹配项</button>}
-      <div className="tx-assets">{Object.entries(markets).map(([market,title])=>{
-        const group=matches.filter(a=>a.market===market);
-        if(!group.length)return null;
-        return <div key={market}><strong>{title} · {group.length}</strong>
-          <PageList key={code} size={4} items={group} render={a=>
-            <button type="button" key={a.id} onClick={()=>change([...ids,a.id])}>
-              <Plus size={16} aria-hidden="true"/>{a.code} <small>{a.name}</small></button>}/>
-        </div>;
-      })}</div>
-      {!matches.length && <p role="status">没有更多匹配的基础资产，请核对已选名单或搜索词。</p>}
+      <div className="tx-assets">
+        <PageList key={code} size={6} items={matches} render={p=>
+          <button type="button" key={p.id} onClick={()=>change([...ids.filter(id=>id!==assetKey(p)),p.id])}>
+            <Plus size={16} aria-hidden="true"/>{productName(p)}</button>}/>
+      </div>
+      {!matches.length && <p role="status">没有更多匹配的产品，请核对已选名单或搜索词。</p>}
       {!!ids.length && <details className="tx-coverage"><summary>查看适用账户与实际产品</summary>
         <PageList items={ids} size={4} render={id=><div key={id}>{coverage(catalog,id)}</div>}/>
       </details>}
@@ -94,13 +88,13 @@ export function TradeList({ids,saved,change}:{ids:string[];saved:string[];change
 
 export function MyUniverse({desk,pool,catalog,configure}:{desk:Desk;pool:Pool;catalog:Catalog;configure:()=>void}) {
   const ids=desk.defaults?.tradeList??[];
-  const covered=new Set(listedProducts(catalog,pool,ids).map(assetKey));
+  const covered=new Set(listedProducts(catalog,pool,ids).flatMap(p=>[p.id,assetKey(p)]));
   return <section className="tx-card tx-universe">
     <div className="tx-line"><h3>我的交易名单</h3><button type="button" onClick={configure}>交易配置</button></div>
     {desk.settingsError?<p className="om-alert" role="alert">名单读取失败，暂缓新选题。{desk.settingsError}</p>:
       ids.length?<><div className="tx-stat">{ids.map(id=><small key={id} data-alert={!covered.has(id)}>
-        {assetName(id)}{covered.has(id)?"":" · 此池未覆盖"}</small>)}</div>
-      {!covered.size && <p className="om-alert">本资金池没有可用的名单资产。可切换资金池或修改名单，已有持仓和挂单仍需核对。</p>}</>:
+        {selectionName(catalog,id)}{covered.has(id)?"":" · 当前账户不可用"}</small>)}</div>
+      {!covered.size && <p className="om-alert">当前账户没有匹配产品。可切换账户或修改名单，已有持仓和挂单仍需核对。</p>}</>:
       <><strong>自主选题</strong><p>名单留空，由负责人发现机会和风险。浏览品种不会改变研究范围。</p></>}
     {desk.defaults?.tradeListRevision!=null && <small>名单第 {desk.defaults.tradeListRevision} 版</small>}
   </section>;
