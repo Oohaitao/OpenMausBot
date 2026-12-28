@@ -12,7 +12,7 @@
 
 **验证**　服务端两套 TypeScript 检查通过。T04 定向 Vitest 54 项通过、9 项跳过，失败 0。Quant unittest 238 项通过。真实现场只读核对中，Nautilus Sim health 正常，Quant API 需要有效引擎凭据，ClickHouse `192.168.2.110:8123/ping` 本次连接失败，Agency HTTP 入口要求 Cloudflare Access JWT，未绕过认证或写入现场。没有交易、账户权限变更、解除暂停、外发消息或服务重启。
 
-**发布状态**　P0 与 T04 代码已合并提交并推送到 GitHub `main`，当前 SHA 为 `3c9d8074e`。代码尚未构建、部署或重启服务。下一步先补齐 T04 现场可读接口，再决定是否在本轮授权范围内构建和发布。发布后必须核对 GitHub SHA、部署 SHA 和实际运行态。
+**发布状态**　P0 与 T04 代码已合并提交并推送到 GitHub `main`，当前 SHA 为 `a48bb1cf9`。`build:server` 已通过，生成物未部署。服务尚未重启。下一步先补齐 T04 现场可读接口，再决定是否在本轮授权范围内部署和重启。发布后必须核对 GitHub SHA、部署 SHA 和实际运行态。
 
 ## 2026-12-29 · v2 第一批，身份、通知与持仓风险
 
