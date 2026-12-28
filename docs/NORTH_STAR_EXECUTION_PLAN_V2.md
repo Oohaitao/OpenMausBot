@@ -1,6 +1,6 @@
 # OpenMausBot 北极星计划 v2 · 全系统设计、架构、开发与验收
 
-> **执行说明**　按 `superpowers:executing-plans` 分批实施，每批独立验收。P0 和 P1 的 T04 已推送至 GitHub `main`，P1 继续推进。代码合并、服务部署和实境验收分别记录在[施工进度](NORTH_STAR_EXECUTION_STATE.md)。
+> **执行说明**　按 `superpowers:executing-plans` 分批实施，每批独立验收。P0 已提交。P1 本批覆盖监控与问题处置、模拟和记忆隔离、新闻源状态及部分 Web 和 Telegram 展示。生产仍运行旧版本，未通过自然业务验收。代码合并、服务部署和实境验收分别记录在[施工进度](NORTH_STAR_EXECUTION_STATE.md)。
 
 **目标**　本人只需交代长期目标、边界与授权。负责人能接续原问题，核实结果，并在独立任务中证明质量提高、本人投入降低。
 
@@ -18,7 +18,7 @@
 
 ### 本轮工程授权
 
-用户已授权在本轮北极星计划的**设计、开发和测试中使用全部可用操作与权限，允许一切工程改动**。可直接质疑、替换或删除不必要的架构、工具和流程。下表各项沿用本次授权，范围内无需逐项请示。
+用户已授权在本轮北极星计划的**设计、开发和测试中使用全部可用操作与权限，允许一切工程改动**。可直接质疑、替换或删除不必要的架构、工具和流程。本次授权覆盖下表各项，范围内无需逐项请示。文中涉及大总管请示的流程适用于尚无有效授权或超出既有范围的事项。同一事项已有授权时，沿用原授权和记录。
 
 | 环节 | 可直接执行 | 验收依据 |
 |---|---|---|
@@ -125,7 +125,7 @@ A 含其他任务与可能的人工活动，不能推算自主工作的收益。
 |---|---|---|
 | 跨入口追问上一次判断 | 找到同主体、同权限、同问题的上次结论与变化，只给新增事实 | 新入口无权读取原件时只说明限制 |
 | 希望系统持续管理目标 | 沿用有效授权，监控变化，主动给出下一条件 | 交易权限、账户、产品范围或其他外部影响超出原授权 |
-| 要求修复某条失效路径 | 大总管说明影响和中断范围，获一次批准后交工程并追到原业务恢复 | 变更超出批准范围，或需要新的业务授权 |
+| 要求修复某条失效路径 | 大总管核对已有授权和中断范围，交工程处理并追到原业务恢复 | 变更超出批准范围，或需要新的业务授权 |
 | 长期无变化 | 不重复推送相同等待说明，保留应到期检查和保护 | 到期仍缺关键材料、风险变化或必须由本人决定 |
 
 首页不展示跨域私有原件。大总管看协作所需的状态与最少证据，不能因拥有全局协调职责而获得账户全文。本人在有权限的 Web 详情中按原问题查看完整链路。
@@ -290,7 +290,7 @@ expect(modelAllowed("gpt-6.3-astra")).toBe(true)
 - [ ] 提供按所有者、资金池、原工作、事件及收件人核验的通知投影。保留原通知键。首次发送先持久登记，进程中断后按键查询。状态未知时禁止换键重发。没有可用私聊路径时在本人 Web 持久展示异常，不自动改投群或陌生账号。
 - [ ] 现有 `outstanding()` 按顺序只取前 50 条未确认事件。引入只读分页游标或分离“已入本地持久收件箱”和“已送达”。页尾必须可推进，未确认旧项不能堵住新熔断。不要提前写 delivered。查询本身不得触发交易、对账写入或 ACK。
 - [ ] 新版首次上线先在只读模式盘点积压。对未发、发送中、未知、已送四类核对原 outbox。历史事件禁止因恢复路由而成批重发。仍存风险在本人界面显示当前合并状态及来源，重复通知按现有授权与原键处理。
-- [ ] 修复流程沿用 `incidentKey`。同一问题同一原件只请示一次，批准范围绑定服务、变更、验证和中断范围。修复后必须由原负责人核对新业务结果和无重复副作用，审批拒绝或范围外变更不执行。
+- [ ] 修复流程沿用 `incidentKey`。已有授权直接沿用，缺少授权时同一问题同一原件只请示一次。批准范围绑定服务、变更、验证和中断范围。修复后必须由原负责人核对新业务结果和无重复副作用，审批拒绝或范围外变更不执行。
 
 ```ts
 type DispatchProof = "absent" | "pending" | "sending" | "sent" | "unknown" | "failed"
@@ -345,15 +345,17 @@ assert position_effect(Decimal("-1"), Decimal("-0.5")) == "reduce"
 
 ### T04　条件监控、问题处置与调用成本
 
-**当前状态（2026-12-29）**　T04 已随 [`0aaaf571d`](https://github.com/Oohaitao/OpenMausBot/commit/0aaaf571dc27f98437624de9cf8550cca2442605) 推送并通过定向验证。真实现场只读核对已触达 Nautilus Sim，Agency 入口仍需 Cloudflare Access JWT，Quant API 需要有效引擎凭据，ClickHouse 直连本次失败。本批代码尚未部署，现场验收和自然样本仍待完成。
+**工程状态（2026-12-29）**　初版见 [`0aaaf571d`](https://github.com/Oohaitao/OpenMausBot/commit/0aaaf571dc27f98437624de9cf8550cca2442605)。本批将价格和条件监控合计，先计算取消、替换、复用及新增后的集合，再进入风险核验。已有监控的 ID 和本次新增的唯一 `key` 都可用作 `next.ref`。只读资格、名单版本、周期及产品按原工作核对。拒绝歧义引用，不代选、不批量清理。
+
+**现场复算**　Home-Intel 本机 Agency 正式接口已可读。03:25（UTC+8）同一产品、权限和 900 秒周期有 2 条价格与 2 条条件监控，合计 4 条，超限 1 条。原样保留，不阻断无变更的判断。B 窗口 36 个到期问题中，3 个已处置，28 个有明确评估，2 个评估不确定，3 个仍待答复。全委托另有 1 个已评估问题仍有独立义务。现场未结案。下列复选框要求在役验收。
 
 **改动**　新增 `server/agency/monitor-policy.ts`。修改 `server/agency/planning.ts`、`server/agency/market-wakes.ts`、`server/agency/reasoning.ts`、`server/agency/correction.ts`、`server/agency/outcome.ts`、`server/agency/work-review.ts`、`server/agency/packet.ts` 和 `server/agency/mandate-db.ts`。
 
-**测试**　`server/agency/autonomy.test.ts`、`server/agency/packet.test.ts`、`server/agency/feedback.test.ts`、`server/agency/references.test.ts`、`server/agency/mandate-db.test.ts`。
+**测试**　`server/agency/monitor-policy.test.ts`、`server/agency/autonomy.test.ts`、`server/agency/packet.test.ts`、`server/agency/feedback.test.ts`、`server/agency/references.test.ts`、`server/agency/mandate-db.test.ts`。
 
-- [ ] 复核 B 中 15:15 的失败工作。已有三条监控，另一个 `next.kind=condition` 缺产品与规则。将 `next` 改成引用一条已登记或本次拟登记的条件，或提交一条完整的新条件，两者互斥。不得猜测模型想选哪一条。
+- [ ] 复核 B 中 15:15 的失败工作。已有三条监控，另一个 `next.kind=condition` 缺产品与规则。选择已有或本次新增条件时提交 `next: {kind:"monitor", ref, reason}`，新建独立条件时提交完整定义。两者互斥。不得猜测模型想选哪一条。
 - [ ] 维护一个由 Zod 派生的动作和监控定义，描述、示例、解析、错误路径一致。模型输出目的与条件，宿主填入确定可推导的来源元数据。歧义保留原问题并返回字段级原因，禁止改写成 wait。建议每工作最多两次语义自纠，连续同错直接进入缺陷处置，不开启第二轮全量调查。
-- [ ] 对拟提交后的有效集合一次性检查单标的最多 3 个条件监控、同类可比价位最小距离 0.35%、同一条件触发冷却 900 秒。跨工作累计，包含 next 与 monitors 的新增、替换和取消。按精确产品与授权域保存，不把不同周期或只读资格混合。不可比指标不套用价格百分比，保留各自单位。对存量超限只报告并阻止继续增加，需由原负责人显式整理。到期结算、实盘保护和重大风险不得被冷却吞掉。
+- [ ] 对拟提交后的有效集合一次性检查同一产品的价格与条件监控合计最多 3 条、同类可比价位最小距离 0.35%、同一条件触发冷却 900 秒。跨工作累计，包含 next 与 monitors 的新增、替换和取消。按精确产品与授权域保存，不把不同周期或只读资格混合。不可比指标不套用价格百分比，保留各自单位。对存量超限只报告并阻止继续增加，需由原负责人显式整理。到期结算、实盘保护和重大风险不得被冷却吞掉。
 - [ ] F7 的已评估问题按原 view、证据、复核结论与未履行义务分类。仅当对应问题已被明确回答、证据完整且无独立未决义务时按原 ID 追加处置。证伪后新假设另建关联问题。inconclusive、缺数据和本人待答保留。旧账本先出只读差异清单，不批量改写。
 - [ ] 保持同一工作工具 Schema 和消息前缀稳定。相同域、截止、授权、产品、周期与修订的兼容补证才去重。170 根需求不能截成 24 根。按风险、巡查、研究分组计量。
 
@@ -373,9 +375,15 @@ expect(cooling(0, 900_000)).toBe(false)
 
 ### T05　实盘、模拟、工作与长期记忆分域
 
-**改动**　新增 `server/agency/evidence-domain.ts`。修改 `server/agency/records.ts`、`server/agency/packet.ts`、`server/agency/research-jobs.ts`、`server/agency/runner.ts`、`server/agency/knowledge.ts`、`server/agency/recall.ts`、`server/agent-experience.ts`、`server/shared-memory.ts`、`server/memory-upkeep.ts`、`server/routes/nautilus-sim-tool.ts`、`server/life/commitments.ts`。
+**工程状态（2026-12-29）**　普通判断不注册 `nautilus_sim`。负责人可在报告的 `paperExperiment` 字段用英文说明实验目的。宿主按原工作、修订、主体、快照及当时的模拟授权上限另建工作，每次调用再查当前权限。模拟任务仅接收获准的模拟输入，不能派正式交易、修改主判断与监控或写入账户经验。模拟核对失败时只查原键。正式交易回执独立保留，混合工作的内部推理不能当作正式结论复用。
 
-**测试**　`server/agency/investment-memory.test.ts`、`server/agency/recall.test.ts`、`server/agent-experience.test.ts`、`server/shared-memory.test.ts`、`server/routes/nautilus-sim-tool.test.ts`、`quant/tests/test_gbrain_client.py`、`quant/tests/test_investment_memory.py`。
+**现场复算与更正**　B 窗口 37 份判断中 26 份包含模拟读取，8 条证伪均来自混合工作，原结果均能定位。先前只查部分来源得到的“58 条可用”结论作废。补查 `sourceMode="later"` 及评估、方法、问题和上游记忆引用后，60 条已提交投资记忆中仅 **2 条通过当时可见性检查**。其余 58 条涉及补录，含账户 56 条、共享 2 条。1 条直接引用，57 条间接继承，另有模拟来源的 2 条包含在 58 条之内。
+
+**上线风险**　严格筛选预计会大幅减少可召回的历史经验。保留原件，允许事后研究，不据此判定内容错误或删除记忆。按下一批自然工作分别记录合格候选数、召回数、实际引用、拒用原因与新证据。纯域材料不足时明确说明，不能用补录证明当时已知。下列全链路验收仍待完成。
+
+**实施与联测范围**　新增 `server/agency/evidence-domain.ts`。涉及 `server/agency/continuity.ts`、`server/agency/live.ts`、`server/agency/observation.ts`、`server/agency/records.ts`、`server/agency/packet.ts`、`server/agency/research-jobs.ts`、`server/agency/runner.ts`、`server/agency/knowledge.ts`、`server/agency/recall.ts`、`server/agent-experience.ts`、`server/shared-memory.ts`、`server/memory-upkeep.ts`、`server/routes/nautilus-sim-tool.ts`、`server/life/commitments.ts`。
+
+**测试**　`server/agency/evidence-domain.test.ts`、`server/agency/investment.test.ts`、`server/agency/packet.test.ts`、`server/life/commitments.test.ts`、`server/agency/investment-memory.test.ts`、`server/agency/recall.test.ts`、`server/agent-experience.test.ts`、`server/shared-memory.test.ts`、`server/routes/nautilus-sim-tool.test.ts`、`quant/tests/test_gbrain_client.py`、`quant/tests/test_investment_memory.py`。
 
 - [ ] 普通判断默认不注册模拟工具、不附加模拟检查指令。保留 AI 自主提出独立实验的能力。实验必须有单独工作、任务目的和证据域，绑定原主体和有效模拟授权。已有模拟仓位的核验、保护与未决责任独立继续。
 - [ ] 来源域在取证前确定，派生内容继承全部上游限制。混合来源的旧工作保守隔离。不能简单删除 `paperWork` 判断，不能从混合答案中摘录“看起来属于实盘”的结论重新写入。对原 8 条证伪只核查证据链，在后续纯域独立任务中重新验证。
@@ -399,9 +407,13 @@ expect(liveEvidenceOnly([])).toBe(false)
 
 ### T06　行情、因子、信号与情报的可用性
 
-**改动**　`quant/market_worker.py`、`quant/factor_worker.py`、`quant/signal_worker.py`、`quant/news_worker.py`、`quant/memory_worker.py`、`quant/services/collection_status.py`、`quant/services/factor_materialization.py`、`quant/services/news_collection.py`、`quant/services/news_publication.py`、`quant/services/service_health.py`、`server/host/publication-recovery.ts`、`server/agency/publication-links.ts`。
+**本批已实现**　新闻心跳沿用现有协议，仅增加启用来源数、异常来源数、失败步骤数。项目监控与 Quant 设置共用同一解释。来源异常和处理失败可以同时出现。缺少心跳、时间异常和未配置单列，旧心跳只报异常时不猜原因。停用来源保留历史，不计入当前异常。
 
-**测试**　`quant/tests/test_quant_perf_opt.py`、`quant/tests/test_signal_market.py`、`quant/tests/test_news_publication_schema.py`、`server/agency/signals.test.ts`、`server/agency/recovery.test.ts`。
+**现场证据**　2026-12-29 03:26:47（UTC+8），10 个来源中 1 个请求失败。03:27:53 进程心跳距观测仅 5 秒，项目监控却显示整个新闻进程不可用。03:31:44 同一来源自然恢复，随后 10 个来源均无失败。期间未重启。恢复发生在旧版本，尚待在役核对新版计数与下游消费。
+
+**实施与联测范围**　`shared/project-monitoring.ts`、`src/modules/monitoring/news-worker.ts`、`src/modules/monitoring/ProjectMonitoringPage.tsx`、`src/modules/quant/QuantSettingsWorkspace.tsx`、`quant/market_worker.py`、`quant/factor_worker.py`、`quant/signal_worker.py`、`quant/news_worker.py`、`quant/memory_worker.py`、`quant/services/collection_status.py`、`quant/services/factor_materialization.py`、`quant/services/news_collection.py`、`quant/services/news_publication.py`、`quant/services/service_health.py`、`server/host/publication-recovery.ts`、`server/agency/publication-links.ts`。
+
+**测试**　`server/routes/project-monitoring.test.ts`、`quant/tests/test_quant_perf_opt.py`、`quant/tests/test_signal_market.py`、`quant/tests/test_news_publication_schema.py`、`server/agency/signals.test.ts`、`server/agency/recovery.test.ts`。
 
 - [ ] 为每个在役数据源保留事件时刻、可见时刻、源、精确产品、周期、覆盖区间、修订及错误原因。监控面板区分“服务应启用但无心跳”“该部署不适用”“源降级”“证据过时”。先查责任清单，再决定是否需要该 Worker。
 - [ ] 同一收盘时点核对行情、盘口、成交流、因子和信号。恢复或迟到必须留下补证时间，禁止使用当前数据覆盖历史可见性。缺口按受影响产品和时段报告，不因一条历史补录失败冻结全部研究。
@@ -422,7 +434,9 @@ assert not usable_close(60, 59, 63)
 
 ### T07　Web、Telegram 和可观测性
 
-**改动**　`server/agency/index.ts`、`server/agency/ledger.ts`、`server/routes/project-monitoring.ts`、`shared/project-monitoring.ts`、`shared/agency.ts`、`src/modules/personal/PersonalDesk.tsx`、`src/modules/personal/Details.tsx`、`src/modules/personal/TradeShell.tsx`、`src/modules/monitoring/ProjectMonitoringPage.tsx`。新增 `server/agency/result-view.ts`、`server/agency/result-view.test.ts`。
+**本批已实现**　群组通知只给固定中文提示，不附委托编号、私人链接或自由文本。群内只处理公开行情查询，委托指令引导至本人私聊。私聊摘要使用中文 `claim`、结构化状态和下一步。Web 历史单列模拟复盘，内部判断原文按需展开。用正式委托数据在本地渲染并核对历史引用和群组摘要，未向外发送消息。首屏、分页、不同屏宽及真实送达另验。
+
+**实施与联测范围**　`server/host/telegram-host.ts`、`server/life/commitments.ts`、`src/modules/personal/Journal.tsx`、`src/modules/personal/Evidence.tsx`、`src/modules/personal/LiveControls.tsx`、`server/agency/index.ts`、`server/agency/ledger.ts`、`server/routes/project-monitoring.ts`、`shared/project-monitoring.ts`、`shared/agency.ts`、`src/modules/personal/PersonalDesk.tsx`、`src/modules/personal/Details.tsx`、`src/modules/personal/TradeShell.tsx`、`src/modules/monitoring/ProjectMonitoringPage.tsx`。新增 `server/agency/result-view.ts`、`server/agency/result-view.test.ts`。
 
 **测试**　`server/routes/project-monitoring.test.ts`、`server/agency/result-view.test.ts`、`src/modules/personal/TradeShell.test.ts`、`server/telegram.test.ts`。
 
@@ -546,7 +560,7 @@ expect(completion(true, true, false)).toBe("cancelled")
 | E02 补齐能力 · T06/T08 | 用当时可见信息验证新方法，复算字段和结果。样本不足须有停止理由 | 缺口、来源、输入签名、单位、有效范围和输出 | 32 份可复算方法，不能按数量验收 |
 | E03 自查偏差 · T04/T05 | 追一条证伪至修订、退役或有据拒绝。验证另一项任务是否采用 | 反例原件、改判前后差异和后续结果 | B 中 8 条证伪，跟踪纯域新样本 |
 | E04 能力复用 · T08 | 在不同问题与窗口验证同一方法，边界失效时主动拒用 | 同版本、独立性、无时间交叠及原始使用理由 | 现有方法必要条件合格配对 0 |
-| E05 故障自愈 · T01/T02/T06 | 自然故障 → 自动定位 → 大总管一次请示 → 授权修复 → 原业务恢复 | 故障键、权限范围、部署版本、原下游恢复与零重复 | 多主管路由有确定缺陷。实盘自动对账不能代替工程自愈 |
+| E05 故障自愈 · T01/T02/T06 | 自然故障 → 自动定位 → 大总管核对授权 → 范围内修复 → 原业务恢复 | 故障键、权限范围、部署版本、原下游恢复与零重复 | 多主管路由有确定缺陷。实盘自动对账不能代替工程自愈 |
 | E06 投资闭环 · T02/T03/T05 | 观察、模拟与已授权正式业务三个集合分验。观察和研究路径不得产生实盘写入，正式业务只在有效授权与全部风控条件满足时执行 | 模式、授权、提案、预检、回执、保护、退出、费用、复盘、实际通知 | 已见局部开平仓与保护回执。通知链不全，完整闭环未验 |
 | E07 真正变强 · T08/T09 | 预注册可比组，独立窗口按首次合格配对，TypeScript 与 Python 复算 | 原始完整成本、质量、重复劳动、复发、本人介入和样本排除原因 | 当前未达 L4。首先积累第一对，再复核第二对及业务质量 |
 
@@ -600,27 +614,68 @@ print("memory", desk["memory"], "visible_repairs", len(desk["hostRepairs"]))
 
 复核 B 时，按 `2026-12-28T05:48:02.000Z` 至 `2026-12-28T14:23:58.914Z` 取数。用 `server/agency/request-accounting.ts` 的 `joinedRequests` 按完成时刻过滤，`server/agency/independence.ts` 的 `autonomous` 划分自主子集，`proofHash` 校验方法原件。同一原问题的失败、跨窗、手工演练、模型替换、缺用量分别列出。以 `server/agency/audit-source.ts` 和 `quant/scripts/verify_l4_evidence.py` 分别复核完整链路。没有本地只读权限时停在 API 证据级，不能把抽样当独立审计。
 
+**复算 P1**　在项目依赖可读的 Node.js 24 环境执行。以下命令只读唯一活跃投资委托，监控分组依次输出周期秒数、条数、是否超限。问题和模拟读取按 B 的左闭右开窗口统计，监控与已提交记忆取本次快照。跨委托来源不可解析时保守计入待核实。`live` 仅表示来源通过筛选，交易、权限、实际召回与收益须另验。
+
+```bash
+cd /agent/OpenMausBot
+node --experimental-transform-types --input-type=module <<'JS'
+import { evidenceReader } from "./server/agency/evidence-domain.ts"
+import { questionDisposition } from "./server/agency/outcome.ts"
+import { evaluateMonitorPolicy } from "./server/agency/monitor-policy.ts"
+import { paperWork } from "./server/agency/records.ts"
+async function read(path) {
+  const r = await fetch("http://127.0.0.1:8799/api/agency/" + path,
+    { signal: AbortSignal.timeout(15000), redirect: "error" })
+  if (!r.ok) throw Error("HTTP " + r.status)
+  return r.json()
+}
+const desk = await read("home")
+const active = desk.mandates.filter(x => x.domain === "investment" && x.status === "active")
+if (active.length !== 1) throw Error("Select a unique active investment mandate")
+const m = await read("mandates/" + encodeURIComponent(active[0].id))
+const rev = m.revisions.at(-1).version
+const work = m.work.findLast(w => w.revision === rev && !w.stage)
+if (!work) throw Error("No work in this revision")
+const monitor = evaluateMonitorPolicy({mandate: m, work, candidates: []})
+const inB = x => x.at >= Date.parse("2026-12-28T05:48:02.000Z") && x.at < Date.parse("2026-12-28T14:23:58.914Z")
+const due = m.questions.filter(q => inB(q) && q.event.startsWith("outcome:"))
+const reports = m.views.filter(inB)
+const views = new Map(m.views.map(v => [v.id, v]))
+const classify = evidenceReader(m)
+const facts = m.knowledge.filter(k => k.state === "committed")
+const counts = list => Object.fromEntries(Object.entries(Object.groupBy(list, x => x)).map(([k,v]) => [k,v.length]))
+console.log({observedAt: new Date(), rev, views: views.size,
+  monitors: monitor.groups.map(g => [g.interval, g.active, g.overflow]),
+  due: counts(due.map(q => q.disposition ? "disposed" : questionDisposition(m,q).kind)),
+  reports: reports.length, mixed: reports.filter(v => paperWork(m,v.work)).length,
+  facts: counts(facts.map(k => [k.evidence?.domain, classify(views.get(k.view), k.evidence)].join("/")))})
+JS
+```
+
 ### 6.4 代码实施后的集中验证
 
-每批代码改动完成后，在项目根目录集中执行两套类型检查与定向单测。按实际改动选取下列清单中的相关文件。T05、T07、T09、T10 标注新增的测试需随对应代码落地后再加入。禁止全仓 `vitest --no-cache`、复制假库假账本或生成基线日志目录。
+每批代码改动完成后，在项目根目录集中执行两套服务端类型检查与定向单测，涉及 Web 时同时检查前端。下列清单对应本批 28 个定向测试文件。后续按改动范围选取相关文件。禁止全仓 `vitest --no-cache`、复制假库假账本或生成基线日志目录。
 
 ```bash
 cd /agent/OpenMausBot
 export PATH="$PWD/node_modules/.bin:$PATH"
 tsc -p tsconfig.server.build.json --noEmit && tsc -p tsconfig.server.json --noEmit
+tsc -p tsconfig.json --noEmit
 OMB_VITEST_WORKERS=8 ./node_modules/.bin/vitest run \
   server/agency/department-policy.test.ts server/agency/investment-hooks.test.ts \
-  shared/department-reach.test.ts server/agent-execution.test.ts server/telegram.test.ts \
+  shared/department-reach.test.ts server/agency/intent.test.ts server/telegram.test.ts \
   server/agency/recovery.test.ts server/agency/investment.test.ts server/agency/autonomy.test.ts \
   server/agency/packet.test.ts server/agency/feedback.test.ts server/agency/references.test.ts \
+  server/agency/monitor-policy.test.ts server/agency/bug6-bug7.test.ts \
+  server/agency/market-scout.test.ts server/agency/model-policy.test.ts src/modules/personal/LiveControls.test.ts \
   server/agency/mandate-db.test.ts server/agency/evidence-domain.test.ts server/agency/investment-memory.test.ts \
   server/agency/recall.test.ts server/agent-experience.test.ts server/shared-memory.test.ts \
   server/routes/nautilus-sim-tool.test.ts server/agency/signals.test.ts \
   server/routes/project-monitoring.test.ts src/modules/personal/TradeShell.test.ts \
-  server/agency/method-proof.test.ts server/usage-ledger.test.ts server/agency/cost-audit.test.ts \
-  server/agency/integration-audit.test.ts server/routines.test.ts \
-  server/agency/result-view.test.ts server/agency/business-score.test.ts server/life/commitments.test.ts
+  server/agency/method-proof.test.ts server/life/commitments.test.ts
 ```
+
+后续涉及执行、计费、独立审计、例行任务时，分别加入 `server/agent-execution.test.ts`、`server/usage-ledger.test.ts`、`server/agency/cost-audit.test.ts`、`server/agency/integration-audit.test.ts`、`server/routines.test.ts`。T07 和 T09 的 `result-view.test.ts`、`business-score.test.ts` 随实现加入。
 
 Quant 有改动时另执行仓库指定命令。运行前核对实际副作用，按[本轮工程授权](#本轮工程授权)直接开展验证。涉及真实成交、授权变化和外部送达的验收只核对自然发生的业务原件，不发实盘试单、不改授权、不为取样外发消息。缺少访问权限或合格样本时记录待验项，继续完成可独立验证的部分。
 
@@ -661,8 +716,8 @@ PYTHONPATH=. /opt/openmausbot/quant/.venv/bin/python -m unittest discover -s tes
 
 将每批**脱敏结论**按时间倒序写入[施工进度](NORTH_STAR_EXECUTION_STATE.md)，区分工程交付、实际部署和自然业务证据。
 
-- **版本**　基线 `cb622683b` 对应第 2 节历史快照。P0 和 T04 的实现提交为 `0aaaf571d`。接手时重新核对远端版本与服务加载版本。
-- **P1 接续**　T04 继续核查真实监控和未结问题。T05 先阻止普通判断默认读取模拟盘，再验证混合来源不能进入账户经验。T06、T07 分别核对数据时效与用户能否看清未决风险。
+- **版本**　基线 `cb622683b` 对应第 2 节历史快照。P0 和 T04 初版见 `0aaaf571d`。本轮工程授权见 [`c32f67574`](https://github.com/Oohaitao/OpenMausBot/commit/c32f675741b7733d2294d5a094882d880b954cc6)，监控、模拟、记忆与用户展示见 [`35b034293`](https://github.com/Oohaitao/OpenMausBot/commit/35b03429387aaae7eec3b4b83e82f7d6885d446b)，新闻健康状态见 [`e570de1da`](https://github.com/Oohaitao/OpenMausBot/commit/e570de1da03a1e991400612091f4d5e631a93d47)。接手时重新核对远端版本与服务加载版本。
+- **P1 接续**　先核对 Quant 和宿主协议，按 7.2 发布后检查自然触发、未结问题与冷却边界。统计普通判断中的模拟工具调用及账户经验变化，确认独立实验未接管主线。T06、T07 分别核对数据时效与用户能否看清未决风险。
 - **生产状态**　C 时点的授权关闭仅为历史观察。每次接续都重新读取有效委托、账户状态、保护和通知水位。维持现有授权、观察和暂停状态。
 - **仍缺证据**　专用告警自然送达、跨入口与换模型接续、纯域反例复用、独立费用归因、原业务自愈、两组同方法独立增益，以及生活、工作、学习各自的自然结果。
 - **最终判据**　本人少发现、少安排、少催办、少补救，每项实际成果更可靠，完整投入可核算。任何新组件必须能证明改善其中至少一项，并且不损害安全、正确性和其他既有责任。
