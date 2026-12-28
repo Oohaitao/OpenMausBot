@@ -4,7 +4,7 @@
 
 ## 2026-12-29 · v2 第一批，身份、通知与持仓风险
 
-**发布边界**　GitHub `main` 和本地 HEAD 均为 [`5ff7704fe`](https://github.com/Oohaitao/OpenMausBot/commit/5ff7704fe7d5ae0a194b8f95a040a3d61aa81689)，只含计划书。宿主、Web 与 Quant API 部署标记均为 `cb622683b`，通用 Worker 标记 `932f31a0a`，新闻标记 `0d8f3a777`。下述实现留在工作区，未发布。未向交易所发单、触发模拟交易、发消息、补写历史、修改授权、启停服务或变更系统权限。
+**发布边界**　源码基线和实施前计划书提交为 [`5ff7704fe`](https://github.com/Oohaitao/OpenMausBot/commit/5ff7704fe7d5ae0a194b8f95a040a3d61aa81689)，本状态文档随后单独提交为 [`1061171dd`](https://github.com/Oohaitao/OpenMausBot/commit/1061171dd5335afbd007d6b448c643c77c74a9a1)。宿主、Web 与 Quant API 部署标记均为 `cb622683b`，通用 Worker 标记 `932f31a0a`，新闻标记 `0d8f3a777`。下述实现留在工作区，未发布。未向交易所发单、触发模拟交易、发消息、补写历史、修改授权、启停服务或变更系统权限。
 
 ### 现场证据与工程结论
 
