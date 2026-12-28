@@ -360,27 +360,34 @@ class LiveExecution(unittest.TestCase):
         controls(11, Control(action="pause"))
         self.assertEqual(self.db.execute("SELECT limits FROM grants").fetchone()[0], legacy)
 
-    def test_daily_entry_budget_is_optional_counts_margin_once_and_allows_exits(self):
-        from investment.live_ledger import entry_margin, business_day
-        self.assertNotIn("margin_per_day", RiskLimits().model_dump())
+    def test_legacy_daily_cap_is_discarded_without_changing_account_limits(self):
+        from services.trading_risk_policy import configured_limits
+        for value in ("0", "0.05", "null"):
+            stored = '{"margin_per_day":' + value + ', "margin_per_entry":0.05, "margin_total":0.2}'
+            with patch("services.trading_risk_policy.row", return_value={"value": stored}):
+                limits = configured_limits(None, 11, "binance", 3)
+            self.assertNotIn("margin_per_day", limits.model_dump())
+            self.assertEqual(limits.margin_per_entry, .05)
+            self.assertEqual(limits.margin_total, .2)
+            self.assertEqual(limits.max_leverage, 3)
+
+    def test_same_day_entries_are_independent_and_retries_are_idempotent(self):
         self.enable()
-        self.account["limits"]["margin_per_day"] = .05
-        self.assertEqual(self.run_order()["status"], "EXECUTED")
-        self.assertEqual(self.run_order()["status"], "EXECUTED")
-        spent = self.j.entry_margin(business_day())
-        self.assertEqual(spent, entry_margin(self.j.entries("work")))
-        self.assertTrue(D(33) < spent < D(34))
-        self.req.work = "second"
-        self.assertEqual(self.run_order()["reason"], "DAILY_MARGIN_LIMIT")
-        self.assertEqual(len(self.venue.sent), 1)
-        self.assertEqual(self.j.entry_margin("2099-01-01"), 0)
-        self.account["limits"]["margin_per_day"] = 0
+        first = self.run_order()
+        self.assertEqual(first["status"], "EXECUTED")
+        self.assertEqual(self.run_order(), first)
         self.req.work = "exit"
         self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", mark_price=100)]
         self.req.targets[0].weight = 0
         self.assertEqual(self.run_order()["status"], "EXECUTED")
-        self.assertEqual(self.j.entry_margin(business_day()), spent)
         self.assertFalse(self.venue.protection)
+        self.req.work = "second"
+        self.account["positions"] = []
+        self.req.targets[0].weight = .1
+        result = self.run_order()
+        self.assertEqual(result["status"], "EXECUTED", result)
+        self.assertEqual(len(self.venue.sent), 3)
+        self.assertEqual(self.j.usage()["count"], 3)
 
     def test_close_first_exactly_once_with_fees_and_stop(self):
         self.enable()

@@ -89,7 +89,6 @@ export const riskLabels = {
 export type LivePool = {pool:string; accounts:number[]; account_id?:number|null; eligible_accounts?:number[]; enabled:boolean; supported:boolean; revision:number; updated:number; reason?:string;
   risk:Record<string,number>; market_leverage_caps?:Record<string,number>; day:string; count:number; used:string};
 export const executionReasons:Record<string,string>={
-  DAILY_MARGIN_LIMIT:"超过今日新增保证金额度",DAILY_MARGIN_UNVERIFIED:"今日新增保证金记录待核实",
   SINGLE_NOTIONAL_LIMIT:"超过单笔名义金额上限",DAILY_NOTIONAL_LIMIT:"超过今日剩余名义额度",DAILY_ORDER_LIMIT:"超过今日剩余下单笔数",
   VENUE_LEVERAGE_LIMIT:"交易所当前杠杆高于授权上限或未核实",VENUE_LOT_OR_NOTIONAL_LIMIT:"数量或名义金额不符合交易所最小下单要求",
   POSITION_PORTION_TOLERANCE:"按交易所精度取整后超出仓位比例容差",ENTRY_DEVIATION_LIMIT:"实时价格偏离超过上限",

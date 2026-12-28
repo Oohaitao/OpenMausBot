@@ -10,7 +10,7 @@ from services.evidence_hash import digest
 from services.trading_engines.binance_trading_client import BinanceTradingClient
 from services.trading_venue_positions import existing_cipher
 from .facts import _group, account_limits, bound_wallet, pools, select_account
-from .live_ledger import Journal, business_day, database
+from .live_ledger import Journal, database
 
 
 class Control(BaseModel, extra="forbid"):
@@ -172,9 +172,6 @@ def current_risk(owner, snapshot, *, check_cross_market=False):
         account = dict(snapshot["portfolio"], limits=limits)
         if account.get("execution_account_id") != grant.get("account_id"):
             account["blockers"] = [*account.get("blockers", []), "RISK_OR_BINDING_CHANGED"]
-        if limits.get("margin_per_day") is not None:
-            with closing(database()) as db:
-                account["entry_margin_today"] = str(Journal(db, owner, pool).entry_margin(business_day()))
         for key in ("verified_spot_usd", "cross_market_at", "cross_market_gap"):
             account.pop(key, None)
         if (check_cross_market and "execution_account" not in group and group["bound"] and group["venue"] == "binance"

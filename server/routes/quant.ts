@@ -140,7 +140,6 @@ const signalReplay = z.object({
 const tradingRiskSettings = z.object({
   account_id: signalId, market_type:marketType.optional(),
   limits: z.object({ max_leverage: z.number().int().min(1).max(100), margin_per_entry: z.number().positive().max(1),
-    margin_per_day: z.number().nonnegative().nullish(),
     margin_total: z.number().positive().max(1), position_portion_tolerance: z.number().min(0).max(1).optional(),
     entry_deviation: z.number().positive().max(.01), stop_min: z.number().positive().max(.1),
     take_profit_min: z.number().positive().max(1), stop_risk: z.number().positive().max(.4) }).strict(),

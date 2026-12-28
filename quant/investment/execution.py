@@ -12,7 +12,7 @@ from services.trading_market_capital import binance_other_exposure
 from services.trading_risk_policy import runtime_policy
 from .authorization import binding, client_for, grant_group
 from .facts import _group, account_limits, capital, products
-from .live_ledger import Journal, business_day, client_id, database, entry_margin
+from .live_ledger import Journal, client_id, database
 from .risk import PortfolioLimits, assess, executable_contract, protected_stop, remaining_positions
 
 # Single Home API process. The transaction also rejects an in-flight intent after a restart.
@@ -479,7 +479,6 @@ def dispatch(j, grant, request):
             "INVALID_FORMAL_SNAPSHOT")
     require(request.expires_at and 0 <= time()-frozen["as_of"] <= 120, "INTENT_OR_SNAPSHOT_STALE")
     gate = {"protecting": False}
-    day = business_day()
     with read_engine().connect() as conn:
         group = grant_group(_group(conn, owner, pool), grant)
         wallet, version = binding(conn, owner, group)
@@ -503,9 +502,6 @@ def dispatch(j, grant, request):
                         for k in ("venue", "symbol", "market", "kind", "currency", "settlement", "multiplier")),
                         "INSTRUMENT_CHANGED")
                 i["product"] = native
-    daily = account["limits"].get("margin_per_day")
-    if daily is not None:
-        account = dict(account, entry_margin_today=str(j.entry_margin(day)))
     fresh = dict(frozen, portfolio=account)
     report = assess(fresh, request)
     require(not report["conflicts"] and not report["missing"],
@@ -517,7 +513,7 @@ def dispatch(j, grant, request):
             return
         live = j.grant()
         require(live["enabled"] and live["revision"] == grant["revision"], "GRANT_CHANGED")
-        require(business_day() == day and time() <= report["valid_until"], "INTENT_EXPIRED")
+        require(time() <= report["valid_until"], "INTENT_EXPIRED")
         with read_engine().connect() as conn:
             group_now = grant_group(_group(conn, owner, pool), live)
             require(binding(conn, owner, group_now)[1] == version and
@@ -531,12 +527,7 @@ def dispatch(j, grant, request):
         pending = j.db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
             AND state IN ('RESERVED','SENDING','UNKNOWN','UNPROTECTED','PROTECTION_UNKNOWN','PROTECTING','FILLED') LIMIT 1""", j.key).fetchone()
         require(not pending, "PRIOR_ORDER_UNCONFIRMED")
-        if daily is not None:
-            added_margin = entry_margin(plans)
-            if added_margin:
-                require(j.entry_margin(day) + added_margin <= dec(account["venue_reported_equity"]) * dec(daily),
-                        "DAILY_MARGIN_LIMIT")
-        j.reserve(request.work, request.mandate, plans, day=day)
+        j.reserve(request.work, request.mandate, plans)
     for index, plan in enumerate(plans):
         if index and not plan["reduce"]:
             guard()

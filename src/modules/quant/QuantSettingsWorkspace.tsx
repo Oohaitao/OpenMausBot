@@ -343,7 +343,6 @@ export function QuantSettingsWorkspace() {
   const [accPage, setAccPage] = useState(0);
   const [accPageSize, setAccPageSize] = useState(10);
 
-  const [dailyDraft, setDailyDraft] = useState<string>();
   const [baseDraft, setBaseDraft] = useState<Record<string, number> | null>(null);
   const [selectedAuditTab, setAuditTab] = useState<"journals" | "events" | "identities">("journals");
   const [auditPage, setAuditPage] = useState(0);
@@ -383,7 +382,6 @@ export function QuantSettingsWorkspace() {
 
   function resetDrafts() {
     setBaseDraft(null);
-    setDailyDraft(undefined);
     setAuditPage(0);
     setRiskNotice("");
     setRiskError("");
@@ -477,11 +475,9 @@ export function QuantSettingsWorkspace() {
       }
       await api("/api/quant/trading/risk-settings", {
         method: "POST",
-        body: JSON.stringify({account_id: activeAccount.id, market_type: activeAccount.market_type,
-          limits: dailyDraft===undefined ? limits : {...limits, margin_per_day: dailyDraft==="" ? null : riskLimit("margin_per_day",Number(dailyDraft))}}),
+        body: JSON.stringify({account_id: activeAccount.id, market_type: activeAccount.market_type, limits}),
       });
       setBaseDraft(null);
-      setDailyDraft(undefined);
       setRiskNotice(t("trading.riskSaved"));
       setRevision((r) => r + 1);
     } catch (failure) {
@@ -1141,7 +1137,7 @@ export function QuantSettingsWorkspace() {
                 </strong>
                 <button
                   type="button"
-                  disabled={!serverLimits || (!baseDraft && dailyDraft===undefined) || savingRisk}
+                  disabled={!serverLimits || !baseDraft || savingRisk}
                   onClick={() => void saveRiskLimits()}
                   className="qx-pill-active min-h-7 rounded-md border px-2.5 text-[11px] font-medium disabled:opacity-50"
                 >
@@ -1169,6 +1165,7 @@ export function QuantSettingsWorkspace() {
                         min={min}
                         max={max}
                         step={step}
+                        name={key}
                         disabled={!serverLimits || savingRisk}
                         value={serverLimits ? effBase[key] : ""}
                         onChange={(e) => {
@@ -1181,16 +1178,7 @@ export function QuantSettingsWorkspace() {
                     </div>
                   </label>
                 ))}
-                {!activeIsEquity && <label className="rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5">
-                  <span className="block text-xs text-ink-secondary">{qtr("Daily entry margin / equity", "单日新增保证金占权益")} %</span>
-                  <input type="number" min="0" step="any" disabled={!serverLimits || savingRisk}
-                    value={dailyDraft ?? (serverLimits?.margin_per_day==null ? "" : riskInput("margin_per_day",serverLimits.margin_per_day))}
-                    placeholder={qtr("Optional", "留空不设限")} onChange={e=>setDailyDraft(e.target.value)}
-                    className="mt-1 w-full bg-transparent font-mono text-xs tabular-nums"/>
-                </label>}
               </div>
-              {!activeIsEquity && <small>{qtr("Mandate entries only. Resets at midnight UTC+8. Zero blocks new exposure, exits remain available.",
-                "仅计负责人开仓和加仓的预留保证金，每日新加坡时间零点重置。填 0 禁止增仓，减仓和平仓不占额度。")}</small>}
             </div>
 
             <section className="qx-card flex flex-col gap-3 p-3">

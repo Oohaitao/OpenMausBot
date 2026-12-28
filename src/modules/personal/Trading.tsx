@@ -231,7 +231,6 @@ function RiskPanel({active,pool}:{active?:Summary;pool:Pool}){
     {limits && <dl className="tx-limits">
       <dt>杠杆上限</dt><dd>{limits.max_leverage} 倍</dd>
       <dt>单笔 / 总保证金</dt><dd>{num(limits.margin_per_entry!*100)}% / {num(limits.margin_total!*100)}%</dd>
-      {limits.margin_per_day!=null && <><dt>单日新增保证金</dt><dd>权益的 {num(limits.margin_per_day*100)}%</dd></>}
       <dt>最小止损距离</dt><dd>价格的 {num(limits.stop_min!*100)}%</dd>
       <dt>单笔风险上限</dt><dd>保证金的 {num(limits.stop_risk!*100)}%</dd>
       <dt>最低现金</dt><dd>{p?.reserveUntil && p.reserveUntil<Date.now()?"已到期":num((p?.reserve??0)*100)+"% · "+usdReserve(p?.reserveUsd)}</dd>

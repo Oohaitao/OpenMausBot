@@ -2,6 +2,10 @@
 
 只在 Home-Intel 的 `/agent/OpenMausBot` 工作。接续先看[实施方案](NORTH_STAR_EXECUTION_PLAN_V1.md)、当前 Git 差异、实际 SQLite 版本和状态。禁止从历史 JSON 猜测当前限制。源码起点 `bcef2fc47`。
 
+## 2026-12-28 · 取消每日资金限额
+
+设置页与委托详情移除单日额度，提案评估和下单前复核不再累计当日新增保证金。历史配置中的旧字段读取时忽略，保存时移除。交易记录仍按日统计，跨日不改变提案自身有效期。单笔、总仓、现金、杠杆、止损及重复下单保护保留。
+
 ## 2026-12-28 · 发布验收与接续
 
 实现已在 `229bc9e77` 提交、推送并发布。下文关于未提交和未发布的描述仅反映各阶段当时的状态。本次进度提交仅更新文档，运行版本以实现提交为准。
@@ -41,7 +45,7 @@
 
 - `server/agency/{packet,recall,reasoning}.ts` 与 `server/agent-experience.ts` 负责相关课题、原始反例、上次执行结果和个人记忆排序。`index.ts`、`continuity.ts`、`runner.ts` 按同一来源判定本人纠正，明确区分默认任务文本、沿用答复和本人输入。
 - `shared/investment-scope.ts`、`server/agency/{index,intake,observation,planning,live}.ts` 和 `src/modules/personal/` 负责产品选择、信号、监控与提案刷新。精确手数重新计算风险，已引用或必需证据、持仓、挂单、保证金、授权、交易规则、原始时限仍需逐项核对。
-- `quant/investment/{api,authorization,facts,risk,execution,live_ledger}.py` 按明确绑定的单账号核算和执行。旧授权不自动改变。比例编辑和单日限额见 `src/modules/quant/` 与实施方案。未修改 NautilusTrader 源码，模拟结果不作实盘凭证。
+- `quant/investment/{api,authorization,facts,risk,execution,live_ledger}.py` 按明确绑定的单账号核算和执行。旧授权不自动改变。比例编辑见 `src/modules/quant/` 与实施方案。未修改 NautilusTrader 源码，模拟结果不作实盘凭证。
 
 ### 集中验证
 
