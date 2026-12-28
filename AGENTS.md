@@ -16,6 +16,6 @@ OpenMausBot 是个人自用的 AI 原生投资与生活助手。唯一源码基�
 - **AI 原生与身份延续**：保留大总管（`1087aacb`）、投资负责人（`4cdd601e`）、情报负责人（`5b86b511`）、研发运维（`c94f93c3`）原 `botId`、模型与连接，加盘面哨兵（`market-scout`）。跨部门按 `departmentWall(..., "chiefs")` 隔离；**仅投资负责人（`4cdd601e`）拥有投资组合 `propose`、监控修改及 `nautilus_sim` 下单/撤单写权限**。
 - **纯英文内层 / 中文外层**：系统提示词、工具 Schema、内部状态、`SOUL.md`、GBrain 记忆与 `recall` 查询一律用精简英文；仅面向用户的聊天回复、Telegram 推送、UI 与报告 `claim` 使用简体中文。保留原件引用与用户约束原文。
 - **GBrain 5D 隔离与历史兼容红线**：直连 `:30083` 内部 API，严守 5D 作用域与 `sim-nautilus-account-1` 模拟域隔离；保留 `LEGACY_PRIVATE_ENTITY_PATTERNS`、`alpha-adaptive-account-{id}`、`alpha_arena` 库名及 `LEGACY_SHADOW_ANALYSIS_UUID_SEED` 原字节不变。
-- **模型分级与禁用名单**：轻量巡检优先 `gpt-6-luna` / `gemini-4-hydrogen` / `grok-4.7`；复杂分析用 `GPT-6.3 Astra MAX` / `gpt-6.2-sol` / `gemini-4-neon`；**严禁使用** `gpt-6-Astra`、`gpt-6.2-Astra`、`gemini-4-carbon`。
+- **模型分级与禁用名单**：轻量巡检优先 `gemini helium` / `gemini-4-hydrogen` ；复杂分析用 `GPT-6.3 Astra` /`gemini-4-neon`；**严禁使用** `gpt-6-Astra`、`gpt-6.2-Astra`、`gemini-4-carbon`。
 - **发布授权** 可在提交、推送 GitHub `main`、构建、部署及重启受影响的服务。金融风控指标代码可以变更，无需另行申请。发布后核对 GitHub `main`、部署 SHA 与实际运行态。
 - **业务授权** 可以发布新版本、实盘交易、变更账户权限或解除委托暂停,开发与验收可以实盘试单。
