@@ -315,12 +315,14 @@ it("follows aliases and derived lessons across mandates only within the same own
   m.work[1].recall={key:"k",status:"read",items:[
     {ref:"root",remote:"4",source:"a",text:"removed root",at:1},
     {ref:"independent",remote:"71",source:"b",text:"keep",at:1,domain:"account"}],
-    hints:[{ref:"fact:4",local:"root",summary:"removed hint"},{ref:"fact:71",local:"independent",summary:"keep"}]};
+    hints:[{ref:"fact:4",local:"root",summary:"removed hint"},{ref:"fact:71",local:"independent",summary:"keep"}],
+    timeline:[{at:"earlier",stage:"removed public stage",refs:["fact:71"]}]};
   m.receipts=[{id:"r",work:"w2",at:5,kind:"model",action:"read",status:"received",input:"removed prompt",result:"removed result"}];
   const safe=readableMandate(m,[intermediate,source]);
   expect(safe.knowledge.map(k=>k.id)).toEqual(["independent"]);
   expect(safe.work[1].recall?.items.map(i=>i.ref)).toEqual(["independent"]);
   expect(safe.work[1].recall?.hints?.map(h=>h.local)).toEqual(["independent"]);
+  expect(safe.work[1].recall?.timeline).toEqual([]);
   expect(JSON.stringify(safe)).not.toContain("removed");
   expect(()=>requireHistoryReference(safe,{work:"w2",replay:"r"})).toThrow();
   for(const other of [{...source,owner:8},{...source,domain:"life" as const}]){
