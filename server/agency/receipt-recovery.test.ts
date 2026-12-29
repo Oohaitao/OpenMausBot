@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 import type { Mandate, Receipt, Work } from "../../shared/agency.ts";
 import type { Notice } from "./delivery-proof.ts";
 import { digest } from "./mandate-db.ts";
-import { receiptRecovery, verifiedCutover, verifiedResolution } from "./receipt-recovery.ts";
+import { deliveryRow, receiptProof, receiptRecovery, verifiedCutover, verifiedResolution } from "./receipt-recovery.ts";
 
 function sample(){
   const base={
@@ -30,31 +31,89 @@ it("accepts only new, bound receipts without changing prior records or sending a
 
 it("requires a single same-order terminal proof before host recovery, never just a flat balance",()=>{
   const {notice}=sample();
-  const prior={client:"c",stopOrder:"s",takeOrder:"t",symbol:"X",reduce:false,state:"PROTECTION_UNKNOWN",amount:"1"};
+  const prior={client:"c",stopOrder:"11",takeOrder:"12",symbol:"X",reduce:false,state:"PROTECTION_UNKNOWN",amount:"5",
+    side:"BUY",before:"0",order:"10",stopClient:"cs",takeClient:"ct",stopSide:"SELL",stopQuantity:"1.00",
+    params:{symbol:"X",side:"BUY",type:"LIMIT",price:"5",newOrderRespType:"RESULT",timeInForce:"IOC",quantity:"1",newClientOrderId:"c"},
+    stop:"4",takeProfit:"7",mark:"5",average:"5",requested:"1",reference:"5",quantity:"1",fees:{USD:"0.1"},trades:["1"],
+    venueStatus:"FILLED",realized:"0",filledAt:110,leverage:2,extra:{frozen:true}};
   const original:Notice={...notice,result:{status:"TRIPPED",reason:"STOP_QUERY_UNKNOWN",orders:[prior]}};
-  const fill={order:"closed",quantity:"1",average:"5",fees:{USD:"0.1"},trades:["fill"],realized:"1"};
+  const fill={order:"13",quantity:"1",average:"4",fees:{USD:"0.1"},trades:["2"],realized:"-1"};
   const order={...prior,state:"STOPPED",stopFill:fill,remainingProtection:"take" as const};
-  const done:Notice={...notice,id:9,at:126,result:{status:"STOPPED",orders:[order]}};
+  const done:Notice={...notice,id:9,at:126,result:{status:"STOPPED",pool:notice.pool,orders:[order]}};
   expect(verifiedResolution(original,[done])).toBe(true);
-  const record={client:"c",work:notice.work,pool:notice.pool,state:prior.state,hash:"pending",order:prior};
-  const before={pid:"p",committed:"s",active:"a",quant:{notices:[original],revision:1,grant:"original",unknown:original,
+  const record={client:"c",work:notice.work,pool:notice.pool,state:prior.state,immutable:"original",updated:125,order:prior};
+  const before={pid:"p",committed:"s",active:"a",quant:{owner:1,mandate:notice.mandate,pool:notice.pool,notices:[original],revision:1,grant:"original",context:"frozen",unknown:original,
     inventory:[record],delivery:[{id:8,delivered:0}]}};
   const after={...before,quant:{...before.quant,unknown:undefined,
-    inventory:[{...record,state:order.state,hash:"confirmed",order}],notices:[original,done],
+    inventory:[{...record,state:order.state,updated:126,order}],notices:[original,done],
     delivery:[...before.quant.delivery,{id:9,delivered:0}]}};
   expect(verifiedCutover(before,after)).toBe(true);
+  for(const reused of [{order:fill.order},{trades:fill.trades},{takeFill:fill}]){
+    const other={...record,work:"other",client:"other",order:{...prior,client:"other",...reused}};
+    expect(verifiedCutover({...before,quant:{...before.quant,inventory:[record,other]}},
+      {...after,quant:{...after.quant,inventory:[...after.quant.inventory,other]}})).toBe(false);
+  }
   expect(verifiedCutover(before,before)).toBe(false);
   expect(verifiedCutover(after,after)).toBe(true);
   for(const change of [{pid:"new"},{committed:"new"},{active:"new"}])expect(verifiedCutover(before,{...after,...change})).toBe(false);
-  for(const change of [{inventory:[record]},{inventory:[...after.quant.inventory,record]},{revision:2},{grant:"changed"},{delivery:[{id:8,delivered:1},{id:9,delivered:0}]},
+  for(const change of [{owner:2},{pool:"other"},{mandate:"other"},{context:"changed"},
+    {inventory:[{...after.quant.inventory[0],immutable:"wrong"}]},
+    {inventory:[{...after.quant.inventory[0],updated:124}]},{inventory:[record]},{inventory:[...after.quant.inventory,record]},{revision:2},{grant:"changed"},{delivery:[{id:8,delivered:1},{id:9,delivered:0}]},
     {delivery:[...before.quant.delivery,{id:9,delivered:1}]},{notices:[done]}])
     expect(verifiedCutover(before,{...after,quant:{...after.quant,...change}})).toBe(false);
   for(const rows of [[],[done,done],[{...done,pool:"other"}],[{...done,work:"other"}],
     [{...done,mandate:"other"}],[{...done,id:8}],[{...done,at:100}],[original]])
     expect(verifiedResolution(original,rows)).toBe(false);
-  for(const update of [{client:"other"},{symbol:"other"},{stopOrder:"different"},{stopFill:undefined},
-    {stopFill:{...fill,fees:{}}},{stopFill:{...fill,trades:[]}},{remainingProtection:"stop" as const}])
+  for(const change of [{pool:undefined},{reason:"invented"},{extra:1}])
+    expect(verifiedResolution(original,[{...done,result:{...done.result,...change}}])).toBe(false);
+  for(const update of [{extra:{frozen:false}},{stopQuantity:"2"},{params:{...prior.params,price:"6"}},{stop:"4.1"},
+    {stopFill:{...fill,order:prior.order}},{stopFill:{...fill,quantity:"1.000000000000000001"}},
+    {stopFill:{...fill,quantity:"0"}},{stopFill:{...fill,trades:["1"]}},{stopFill:{...fill,trades:["2","2"]}},
+    {stopFill:{...fill,trade:"injected"}},{stopFill:{...fill,fees:{" ":"1"} as Record<string,string>}},{stopFill:{...fill,fees:{USD:" "}}},
+    {stopFill:{...fill,realized:"0x1"}},{stopFill:{...fill,order:"0"}},{stopFill:{...fill,average:"Infinity"}},
+    {stopFill:{...fill,fees:{USD:"0x10"}}},{feePending:false},{takeFill:fill},{client:"other"},{symbol:"other"},{stopOrder:"different"},{stopFill:undefined},
+    {stopFill:{...fill,fees:{} as Record<string,string>}},{stopFill:{...fill,trades:[]}},{remainingProtection:"stop" as const}])
     expect(verifiedResolution(original,[{...done,result:{...done.result,orders:[{...order,...update}]}}])).toBe(false);
+  for(const update of [{before:"2"},{stop:"9"},{stopSide:"BUY"},{takeOrder:"11"},{takeClient:"ct2"},
+    {takeProfit:"4.5"},{symbol:""},{trades:["0"]},{fees:{}},{requested:"2"},{params:{...prior.params,newClientOrderId:"b"}},
+    {stopQuantity:"0"},{stopQuantity:"01x"},{stopQuantity:"2"},{quantity:"1.000000000000000001"}]){
+    expect(verifiedResolution({...original,result:{...original.result,orders:[{...prior,...update}]}},
+      [{...done,result:{...done.result,orders:[{...order,...update}]}}])).toBe(false);
+  }
+  const take={...prior,state:"TAKE_PROFIT",takeFill:{...fill,average:"7"},remainingProtection:"stop" as const};
+  expect(verifiedResolution(original,[{...done,result:{...done.result,status:"TAKE_PROFIT",orders:[take]}}])).toBe(true);
+});
+
+it("requires exact plain integer delivery flags and a safe event key",()=>{
+  expect(deliveryRow({id:1,delivered:0})).toEqual({id:1,delivered:0});
+  for(const row of [{id:1,delivered:"0"},{id:1,delivered:false},{id:1,delivered:2},{id:0,delivered:0},
+    {id:"1",delivered:1},{id:Number.MAX_SAFE_INTEGER+1,delivered:0}])expect(()=>deliveryRow(row)).toThrow();
+});
+
+it.skipIf(!process.env.OMB_L4_AUDIT_DB)("projects a real read-only SQLite record into the cutover comparison",()=>{
+  const db=new DatabaseSync(process.env.OMB_L4_AUDIT_DB!,{readOnly:true});
+  try{
+    const row=db.prepare("SELECT 9 AS id, 0 AS delivered").get()!;
+    expect(Object.getPrototypeOf(row)).toBeNull();
+    expect(deliveryRow(row)).toStrictEqual({id:9,delivered:0});
+  }finally{db.close();}
+});
+
+it("checks the complete persisted receipt chain and keeps delivery independent of an execution",()=>{
+  const {live,receipt,notice,event}=sample();
+  const rows=[{id:8,delivered:0}];
+  expect(receiptProof(live,[notice],rows)).toEqual({events:1,acknowledged:0,sent:0,objects:[receipt.result]});
+  expect(()=>receiptProof(live,[notice],[{id:8,delivered:1}])).toThrow();
+  for(const change of [{receipts:[]},{receipts:[{...receipt,work:"other"}]},
+    {receipts:[{...receipt,result:digest("not the original")}]},{receipts:[{...receipt,at:1}]},
+    {receipts:[{...receipt,status:"EXECUTED"}]},{receipts:[receipt,{...receipt,id:"other",ref:"live-1-9"}]},
+    {receipts:[receipt,{...receipt,id:"duplicate"}]},{views:[{...live.views[0],executions:[event,event]}]},
+    {views:[{...live.views[0],executions:[{...event,at:126}]}]},
+    {work:[...live.work,...live.work]}])expect(()=>receiptProof({...live,...change},[notice],rows)).toThrow();
+  expect(()=>receiptProof(live,[notice,notice],rows)).toThrow();
+  expect(()=>receiptProof(live,[{...notice,work:"other"}],rows)).toThrow();
+  expect(()=>receiptProof(live,[notice],[])).toThrow();
+  expect(()=>receiptProof(live,[notice],[...rows,...rows])).toThrow();
 });
 
 it("fails closed on wrong scope, altered history, missing proof or ambiguous execution",()=>{

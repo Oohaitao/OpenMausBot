@@ -7,9 +7,8 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, mkdte
   readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { inspectRecovery } from "./mandate-recovery.ts";
+import { inspectRecovery, verifyInstalled } from "./mandate-recovery.ts";
 import { verifiedCutover } from "../server/agency/receipt-recovery.ts";
-import { readCommittedMandate } from "../server/agency/mandate-db.ts";
 
 const root="/agent/OpenMausBot",host=join(root,"native/release"),quant="/opt/openmausbot/quant";
 const api="openmausbot-quant-api.service",news="openmausbot-quant-worker@news.service",server="openmausbot.service";
@@ -143,7 +142,8 @@ async function run(){
   requireCheck(freshMarkers() && previous[0]===previous[2] && previous[2]===previous[3] && previous.every(v=>v!==target),
     "Unexpected baseline or partially installed release");
   const before=await inspectRecovery(apply,true);
-  requireCheck(before.pid===pids[2] && before.counts.added && before.counts.scans===1,"Expected interrupted scan");
+  requireCheck(before.pid===pids[2] && before.counts.added && before.counts.scans===1 && before.quant.unknown && !before.proof.deferred,
+    "Expected interrupted scan and original unresolved protection");
   const python=new Map(modules.map(name=>[name,bytes(join(root,"quant",name))]));
   const oldPython=new Map(modules.map(name=>[name,bytes(join(quant,name))]));
   const bundle=tree(join(root,"dist-server")),web=tree(join(root,"dist"));
@@ -155,7 +155,7 @@ async function run(){
     priorWeb:fingerprint(tree(join(host,"dist")))};
   const plan=hash(JSON.stringify(manifest));
   console.log(JSON.stringify({target,remote,published:remote===target,plan,files:[python.size,bundle.size,web.size],
-    version:before.head.version,receipts:before.counts.added,queryRepair:!!before.quant.unknown}));
+    version:before.head.version,receipts:before.counts.added,proof:before.proof,queryRepair:!!before.quant.unknown}));
   if(!apply)return;
   requireCheck(expected===plan,"Live evidence or build changed");
   process.umask(0o077);
@@ -260,15 +260,10 @@ async function run(){
     [join(host,hostMarker),join(host,webMarker),...[apiMarker,newsMarker,factorMarker,signalMarker].map(f=>join(quant,f))]
       .every(file=>marker(file)===target) && marker(join(quant,hostMarker))===previous[4] &&
     [...ready].every(([unit,pid])=>running(unit)===pid) && running(server)!==pids[2],"Release verification failed");
-  await until(async()=>{
-    const {mandate}=readCommittedMandate(join("/var/lib/openmausbot/.openmausbot/mandates",next.head.id+".sqlite"));
-    const events=mandate.views.flatMap(v=>v.executions??[]).map(e=>e.event);
-    const refs=new Set(events);
-    return refs.size===events.length && next.quant.notices.every(n=>refs.has(n.id));
-  },"Release installed. Original business receipts still need verification.",120);
-  const {mandate}=readCommittedMandate(join("/var/lib/openmausbot/.openmausbot/mandates",next.head.id+".sqlite"));
+  await until(async()=>!!verifyInstalled(next.quant,next.transfer),
+    "Release installed. Original business receipts still need verification.",120);
   requireCheck(await github()===target,"GitHub main changed during release");
-  console.log(JSON.stringify({installed:target,uniqueEvents:true,scanAdvanced:Number(mandate.scan?.at)>Number(next.scanAt)}));
+  console.log(JSON.stringify({installed:target,...verifyInstalled(next.quant,next.transfer)}));
 }
 run().catch(e=>{
   console.error(e instanceof Refused?e.message:"Release halted. Inspect the current services and retained evidence.");

@@ -49,6 +49,9 @@ export function decimalEqual(a:unknown,b:unknown){
 export function validDecimal(value:unknown){
   try{units(value);return true;}catch{return false;}
 }
+export function decimalLess(a:unknown,b:unknown){
+  try{return units(a)<units(b);}catch{return false;}
+}
 export function positionEffect(before:string,target:string){
   const a=units(before), b=units(target);
   if(a===b)return a?"protect":"noop";

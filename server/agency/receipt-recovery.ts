@@ -1,6 +1,7 @@
 import { isDeepStrictEqual as equal } from "node:util";
-import type { Mandate } from "../../shared/agency.ts";
-import { noticeBinding, noticeKey, type Notice } from "./delivery-proof.ts";
+import type { LiveOrder, Mandate } from "../../shared/agency.ts";
+import { decimalEqual, decimalLess, validDecimal } from "./intent.ts";
+import { liveDeliveryView, noticeBinding, noticeKey, type Notice } from "./delivery-proof.ts";
 import { digest } from "./mandate-db.ts";
 
 function requireProof(ok: unknown, reason: string): asserts ok {
@@ -15,54 +16,149 @@ function onlyKeys(value:object, keys:string[]) {
   return Object.keys(value).every(k=>keys.includes(k));
 }
 
-// Only for the single unknown protection seen before an API cutover.
-// This verifies an independently committed Quant event, never constructs one.
-export function verifiedResolution(prior:Notice,extra:Notice[]){
-  const [next]=extra;
-  if(prior.result.status!=="TRIPPED" || prior.result.reason!=="STOP_QUERY_UNKNOWN" ||
-    prior.result.orders.length!==1 || extra.length!==1 || next.id<=prior.id || next.at<prior.at ||
-    next.work!==prior.work || next.pool!==prior.pool || next.mandate!==prior.mandate ||
-    next.result.pool && next.result.pool!==prior.pool || next.result.orders.length!==1)return false;
-  const [before]=prior.result.orders,[after]=next.result.orders;
-  const stop=next.result.status==="STOPPED";
-  if(!stop && next.result.status!=="TAKE_PROFIT" || after.state!==next.result.status ||
-    before.state!=="PROTECTION_UNKNOWN" || !before.client || !before.symbol || !before.stopOrder ||
-    before.client!==after.client || before.symbol!==after.symbol || before.stopOrder!==after.stopOrder ||
-    before.takeOrder!==after.takeOrder || !stop && !after.takeOrder || after.feePending ||
-    after.remainingProtection && after.remainingProtection!==(stop?"take":"stop") ||
-    (stop?after.takeFill:after.stopFill))return false;
-  const fill=stop?after.stopFill:after.takeFill;
-  const trades:unknown=fill && "trades" in fill?fill.trades:undefined;
-  return !!fill?.order && Number.isFinite(Number(fill.quantity)) && Number(fill.quantity)>0 &&
-    Number.isFinite(Number(fill.average)) && Number(fill.average)>0 && !!fill.realized && Number.isFinite(Number(fill.realized)) &&
-    !!fill.fees && Object.entries(fill.fees).length>0 && Object.entries(fill.fees).every(([currency,n])=>
-      !!currency && !!n && Number.isFinite(Number(n))) && Array.isArray(trades) && trades.length>0 &&
-    trades.every(id=>typeof id==="string" && !!id) && new Set(trades).size===trades.length;
+const positiveId=(v:unknown):v is number=>typeof v==="number" && Number.isSafeInteger(v) && v>0;
+const text=(v:unknown):v is string=>typeof v==="string" && !!v && !/\s/.test(v);
+const venueId=(v:unknown):v is string=>text(v) && /^[1-9][0-9]*$/.test(v);
+const decimal=(v:unknown)=>typeof v==="string" && validDecimal(v);
+const positive=(v:unknown)=>decimal(v) && decimalLess(0,v);
+const record=(v:unknown):v is Record<string,unknown>=>!!v && typeof v==="object" && !Array.isArray(v);
+
+// node:sqlite returns null-prototype rows. Project only validated fields so the
+// snapshot, its serialized form and a freshly read row have identical semantics.
+export function deliveryRow(row:Record<string,unknown>){
+  const {id,delivered}=row;
+  requireProof(positiveId(id) && (delivered===0 || delivered===1),"invalid delivery row");
+  return {id,delivered};
+}
+type Delivery=ReturnType<typeof deliveryRow>;
+
+function fillProof(fill:Record<string,unknown>):fill is Record<string,unknown> & {trades:string[];order:string}{
+  const {order,quantity,average,fees,realized,trades}=fill;
+  return venueId(order) && positive(quantity) && positive(average) && decimal(realized) && record(fees) &&
+    Object.keys(fees).length>0 && Object.entries(fees).every(([asset,n])=>text(asset) && decimal(n)) &&
+    Array.isArray(trades) && trades.length>0 && trades.every(venueId) && new Set(trades).size===trades.length;
 }
 
-type Snapshot={
-  pid:string;committed:string;active:string;
-  quant:{inventory:{client:string;work:string;pool:string;state:string;hash:string;order:unknown}[];
-    notices:Notice[];unknown?:Notice;revision:unknown;grant:string;delivery:unknown[]};
+// Deliberately specific to this old, fully filled, flat-to-position IOC with
+// both protections already pinned. Never infer the scope of a different case.
+export function originalProtection(prior:Notice){
+  const r=prior.result;
+  if(!positiveId(prior.id) || !positiveId(prior.at) || !text(prior.work) || !text(prior.pool) || !text(prior.mandate) ||
+    r.status!=="TRIPPED" || r.reason!=="STOP_QUERY_UNKNOWN" || !onlyKeys(r,["status","reason","orders","pool"]) ||
+    "pool" in r && r.pool!==prior.pool || !Array.isArray(r.orders) || r.orders.length!==1)return false;
+  const o=r.orders[0] as LiveOrder & Record<string,unknown>;
+  if(!o || o.state!=="PROTECTION_UNKNOWN" || o.reduce!==false || o.venueStatus!=="FILLED" ||
+    !text(o.client) || !text(o.symbol) || !decimal(o.before) || !decimalEqual(o.before,0) ||
+    !positiveId(o.filledAt) || o.filledAt>prior.at || !positiveId(o.leverage) ||
+    ["feePending","protection_only","protectionAckConflict","stopFill","takeFill","remainingProtection"].some(k=>k in o) ||
+    ![o.stop,o.takeProfit,o.mark,o.reference,o.requested,o.amount,o.stopQuantity].every(positive) ||
+    !decimalEqual(o.stopQuantity,o.quantity) || !decimalEqual(o.quantity,o.requested) || !fillProof(o) ||
+    !venueId(o.stopOrder) || !venueId(o.takeOrder) || o.stopOrder===o.takeOrder ||
+    o.stopClient!==o.client+"s" || o.takeClient!==o.client+"t")return false;
+  const p=o.params,buy=o.side==="BUY";
+  return (buy || o.side==="SELL") && o.stopSide===(buy?"SELL":"BUY") &&
+    decimalLess(buy?o.stop:o.takeProfit,o.mark) && decimalLess(o.mark,buy?o.takeProfit:o.stop) &&
+    record(p) && p.symbol===o.symbol && p.side===o.side && p.type==="LIMIT" && p.timeInForce==="IOC" &&
+    p.newOrderRespType==="RESULT" && p.newClientOrderId===o.client && positive(p.price) &&
+    positive(p.quantity) && decimalEqual(p.quantity,o.quantity);
+}
+
+// The only permitted delta is one verified exit on the original quantity.
+// Keep unknown original fields immutable as well as the fields understood here.
+export function verifiedResolution(prior:Notice,extra:Notice[]){
+  const [next]=extra;
+  if(!next?.result || !originalProtection(prior) || extra.length!==1 || !positiveId(next.id) || !positiveId(next.at) ||
+    next.id<=prior.id || next.at<prior.at || next.work!==prior.work || next.pool!==prior.pool ||
+    next.mandate!==prior.mandate || next.result.pool!==prior.pool ||
+    !onlyKeys(next.result,["pool","status","orders"]) || !Array.isArray(next.result.orders) ||
+    next.result.orders.length!==1 || !next.result.orders[0])return false;
+  const [before]=prior.result.orders as (LiveOrder & Record<string,unknown>)[];
+  const {state,remainingProtection,...after}=next.result.orders[0];
+  const stop=state==="STOPPED",leg=stop?"stopFill":"takeFill";
+  const fill:unknown=after[leg];
+  if(state!==next.result.status || !stop && state!=="TAKE_PROFIT" ||
+    "remainingProtection" in next.result.orders[0] && remainingProtection!==(stop?"take":"stop") ||
+    !record(fill) || !onlyKeys(fill,["order","quantity","average","fees","realized","trades"]) ||
+    !fillProof(fill) || !decimalEqual(fill.quantity,before.stopQuantity) || fill.order===before.order ||
+    fill.trades.some(id=>(before.trades as string[]).includes(id)))return false;
+  delete after[leg];
+  return equal({...after,state:before.state},before);
+}
+
+export type QuantEvidence={
+  owner:number;mandate:string;pool:string;revision:number;grant:string;context:string;
+  inventory:{client:string;work:string;pool:string;state:string;immutable:string;updated:number;order:LiveOrder}[];
+  notices:Notice[];unknown?:Notice;delivery:Delivery[];
 };
+type Snapshot={pid:string;committed:string;active:string;quant:QuantEvidence};
 
 // Upgrading the API may resolve the incident while the legacy host is
 // running. No other change to the original snapshot is accepted.
 export function verifiedCutover(before:Snapshot,after:Snapshot){
   const a=before.quant,b=after.quant;
   if(before.pid!==after.pid || before.committed!==after.committed || before.active!==after.active ||
+    a.owner!==b.owner || a.mandate!==b.mandate || a.pool!==b.pool || a.context!==b.context ||
     a.revision!==b.revision || a.grant!==b.grant || b.unknown || !equal(a.notices,b.notices.slice(0,a.notices.length)) ||
     !equal(a.delivery,b.delivery.slice(0,a.delivery.length)))return false;
   if(!a.unknown)return equal(a,b);
   const extra=b.notices.slice(a.notices.length);
-  if(!verifiedResolution(a.unknown,extra) || !equal(b.delivery.slice(a.delivery.length),[{id:extra[0].id,delivered:0}]))return false;
+  if(!equal(a.unknown,a.notices.at(-1)) || a.mandate!==a.unknown.mandate || a.pool!==a.unknown.pool ||
+    !verifiedResolution(a.unknown,extra) || !equal(b.delivery.slice(a.delivery.length),[{id:extra[0].id,delivered:0}]))return false;
   const client=a.unknown.result.orders[0].client;
-  const prior=a.inventory.find(row=>row.client===client),current=b.inventory.find(row=>row.client===client);
-  return !!prior && !!current && prior.work===a.unknown.work && current.work===prior.work &&
+  const related=(row:QuantEvidence["inventory"][number])=>row.client===client || row.work===a.unknown!.work;
+  const oldRows=a.inventory.filter(related),newRows=b.inventory.filter(related);
+  if(oldRows.length!==1 || newRows.length!==1)return false;
+  const [prior]=oldRows,[current]=newRows;
+  const exit=extra[0].result.orders[0];
+  const close:unknown=exit.stopFill??exit.takeFill;
+  if(!record(close) || !fillProof(close))return false;
+  // Actual order and trade identifiers are scoped to the symbol. They cannot
+  // also be the entry or exit of another order on the same account.
+  if(a.inventory.some(({order})=>order.symbol===exit.symbol && [order,order.stopFill,order.takeFill].some(f=>
+    f && (f.order===close.order || "trades" in f && Array.isArray(f.trades) && f.trades.some(t=>close.trades.includes(t))))))
+    return false;
+  return positiveId(current.updated) && current.updated>=a.unknown.at &&
+    prior.client===client && current.client===client && prior.work===a.unknown.work && current.work===prior.work &&
     prior.pool===a.unknown.pool && current.pool===prior.pool && prior.state==="PROTECTION_UNKNOWN" &&
+    prior.immutable===current.immutable && current.updated>=prior.updated && current.updated<=extra[0].at &&
     current.state===extra[0].result.status && equal(prior.order,a.unknown.result.orders[0]) &&
     equal(current.order,extra[0].result.orders[0]) &&
     equal(a.inventory.filter(r=>r!==prior),b.inventory.filter(r=>r!==current));
+}
+
+// Validate persisted executions, not just the set of event IDs. Artifact
+// bytes must also be read and hashed by the caller before accepting this proof.
+export function receiptProof(m:Mandate,notices:Notice[],delivery:Delivery[]){
+  const events=m.views.flatMap(v=>v.executions??[]);
+  const rows=m.receipts.filter(r=>r.kind==="tool" && (r.action==="交易所回执" || /^live-\d+-/.test(r.ref??"")));
+  const flags=new Map(delivery.map(r=>[r.id,deliveryRow(r).delivered]));
+  const count=notices.length;
+  requireProof(m.owner && count===events.length && count===rows.length && flags.size===count && delivery.length===count &&
+    new Set(notices.map(n=>n.id)).size===count && new Set(events.map(e=>e.event)).size===count &&
+    new Set(m.receipts.map(r=>r.id)).size===m.receipts.length,"duplicate or missing execution");
+  const view=liveDeliveryView([m],m.owner);
+  const objects=new Set<string>();
+  let sent=0,acknowledged=0;
+  for(const n of notices){
+    const binding=noticeBinding(m,m.owner,n);
+    const ref=noticeKey(m.owner,n.id);
+    const receipt=rows.filter(r=>r.ref===ref);
+    const hash=digest(JSON.stringify(n.result));
+    requireProof(positiveId(n.id) && positiveId(n.at) && binding?.previous && flags.has(n.id) &&
+      m.work.filter(w=>w.id===n.work).length===1 &&
+      m.revisions.filter(r=>r.version===binding.work.revision).length===1 &&
+      receipt.length===1 && receipt[0].work===n.work && receipt[0].status===n.result.status &&
+      receipt[0].action==="交易所回执" && positiveId(receipt[0].at) && receipt[0].at>=n.at &&
+      receipt[0].result===hash,"execution receipt mismatch");
+    objects.add(hash);
+    const delivered=view.items.find(r=>r.event===n.id)?.status==="sent";
+    if(delivered)sent++;
+    if(flags.get(n.id)){
+      requireProof(delivered,"unproved acknowledgement");
+      acknowledged++;
+    }
+  }
+  return {events:count,sent,acknowledged,objects:[...objects]};
 }
 
 // Compare an authenticated live read against the committed state. This code

@@ -1,14 +1,14 @@
 // One-shot Home-Intel recovery. Default: inspect only. Never import an
 // operator-supplied mandate, execute work or acknowledge a notification.
 import { execFileSync } from "node:child_process";
-import { closeSync, fsyncSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual as equal } from "node:util";
 import type { Mandate } from "../shared/agency.ts";
 import type { Notice } from "../server/agency/delivery-proof.ts";
 import { digest, MandateDatabase, readCommittedMandate } from "../server/agency/mandate-db.ts";
-import { receiptRecovery } from "../server/agency/receipt-recovery.ts";
+import { deliveryRow, originalProtection, receiptProof, receiptRecovery, verifiedResolution, type QuantEvidence } from "../server/agency/receipt-recovery.ts";
 
 const service="openmausbot.service";
 const mandates="/var/lib/openmausbot/.openmausbot/mandates";
@@ -30,33 +30,62 @@ function sourceFile(){
   check(files.length===1,"Expected one mandate database");
   return regular(join(mandates,files[0]));
 }
-function quantEvidence(m:Mandate,allowQueryRepair=false){
+function quantEvidence(m:Mandate,allowQueryRepair=false):QuantEvidence{
   const db=new DatabaseSync(regular(investment),{readOnly:true});
   try{
     db.exec("PRAGMA query_only=ON; BEGIN");
     check(db.prepare("PRAGMA quick_check").get()?.quick_check==="ok","Quant ledger integrity failure");
-    const pool=m.revisions.at(-1)?.profile.market?.pool;
-    check(m.owner && pool,"Missing account binding");
-    const grants=db.prepare("SELECT enabled,revision,binding,updated,limits,reason FROM grants WHERE owner=? AND pool=?").all(m.owner,pool);
-    check(grants.length===1 && grants[0].enabled===0,"Live trading must already be disabled");
-    check(!db.prepare("SELECT 1 FROM intents WHERE owner=? AND (result IS NULL OR json_extract(result,'$.status')='PENDING') LIMIT 1").get(m.owner),
-      "Pending Quant intent");
-    const pending=db.prepare(`SELECT pool,work,state,detail FROM orders WHERE owner=? AND
-      (state IN ('RESERVED','SENDING','FILLED','PROTECTING','UNKNOWN','UNPROTECTED','PROTECTION_UNKNOWN')
-       OR json_extract(detail,'$.feePending')=1)`).all(m.owner);
+    const owner=m.owner,pool=m.revisions.at(-1)?.profile.market?.pool;
+    check(owner && pool,"Missing account binding");
+    const grants=db.prepare("SELECT owner,pool,enabled,revision,binding,updated,limits,reason FROM grants WHERE owner=? ORDER BY pool").all(owner);
+    const active=grants.filter(g=>g.pool===pool);
+    const revision=active[0]?.revision;
+    check(active.length===1 && active[0].enabled===0 && typeof revision==="number" &&
+      Number.isSafeInteger(revision) && revision>=0,"Live trading must already be disabled");
+    const intents=db.prepare("SELECT owner,pool,work,mandate,created,result FROM intents WHERE owner=? ORDER BY pool,work").all(owner);
+    check(intents.every(r=>{
+      const status=r.result && JSON.parse(String(r.result))?.status;
+      return ["EXECUTED","PARTIAL","REJECTED","TRIPPED"].includes(status);
+    }),"Pending or unknown Quant intent");
+    // A migration may create an empty table. No binding, attempt or replacement
+    // may be backfilled just to resolve a legacy protection with known IDs.
+    const optional=(table:string,columns:string,order:string)=>{
+      if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))return [];
+      return db.prepare("SELECT "+columns+" FROM "+table+" WHERE owner=? ORDER BY "+order).all(owner);
+    };
+    const context=digest(JSON.stringify({intents,
+      bindings:optional("intent_bindings","owner,pool,work,binding","pool,work"),
+      replacements:optional("protection_replacements","owner,pool,old_work,old_client,new_work,new_client,terms_hash","pool,old_client"),
+      attempts:optional("protection_attempts","owner,pool,work,client,leg,terms_hash","pool,work,client,leg")}));
+    const inventory=db.prepare("SELECT owner,pool,work,client,day,amount,state,detail,updated FROM orders WHERE owner=? ORDER BY client")
+      .all(owner).map(({detail,updated,state,...identity})=>{
+        const {client,work,pool}=identity;
+        const order=JSON.parse(String(detail));
+        check(typeof client==="string" && client && typeof work==="string" && work && typeof pool==="string" && pool &&
+          typeof state==="string" && state && typeof updated==="number" && Number.isSafeInteger(updated) && updated>0 &&
+          order?.client===client && order.state===state && order.amount===identity.amount &&
+          intents.filter(i=>i.pool===pool && i.work===work).length===1,"Unbound order inventory");
+        return {client,work,pool,state,updated,immutable:digest(JSON.stringify(identity)),order};
+      });
+    const unresolved=["RESERVED","SENDING","FILLED","PROTECTING","UNKNOWN","UNPROTECTED","PROTECTION_UNKNOWN"];
+    const pending=inventory.filter(r=>unresolved.includes(r.state) || r.order.feePending);
     check(!pending.length || allowQueryRepair && pending.length===1 && pending[0].state==="PROTECTION_UNKNOWN" &&
       pending[0].pool===pool,"Unresolved order or protection");
-    const rows=db.prepare("SELECT id,pool,work,mandate,at,body FROM notices WHERE owner=? AND mandate=? ORDER BY id").all(m.owner,m.id);
-    const notices=rows.map(({body,...row})=>({...row,result:JSON.parse(String(body))})) as Notice[];
+    const rows=db.prepare("SELECT id,pool,work,mandate,at,body,delivered FROM notices WHERE owner=? ORDER BY id").all(owner);
+    const notices=rows.map(({body,delivered,...row})=>{
+      check(row.mandate===m.id && row.pool===pool && typeof row.work==="string" && row.work &&
+        typeof row.at==="number" && Number.isSafeInteger(row.at) && row.at>0 &&
+        intents.filter(i=>i.pool===pool && i.mandate===row.mandate && i.work===row.work).length===1,
+        "Unbound notice scope");
+      return {id:deliveryRow({id:row.id,delivered}).id,mandate:m.id,pool,work:row.work,at:row.at,result:JSON.parse(String(body))};
+    }) as Notice[];
+    const delivery=rows.map(deliveryRow);
     const unknown=pending.length?notices.at(-1):undefined;
-    if(pending.length)check(unknown && unknown.work===pending[0].work && unknown.pool===pool &&
-      unknown.result.status==="TRIPPED" && unknown.result.reason==="STOP_QUERY_UNKNOWN" &&
-      equal(unknown.result.orders,[JSON.parse(String(pending[0].detail))]),"Unbound protection recovery");
-    const inventory=db.prepare("SELECT client,work,pool,state,detail,updated FROM orders WHERE owner=? ORDER BY client")
-      .all(m.owner).map(({detail,...row})=>({client:String(row.client),work:String(row.work),pool:String(row.pool),
-        state:String(row.state),hash:digest(JSON.stringify(row)),order:JSON.parse(String(detail))}));
-    const delivery=db.prepare("SELECT id,delivered FROM notices WHERE owner=? ORDER BY id").all(m.owner);
-    return {notices,revision:grants[0].revision,grant:digest(JSON.stringify(grants)),unknown,inventory,delivery};
+    if(pending.length)check(unknown && originalProtection(unknown) && unknown.work===pending[0].work &&
+      inventory.filter(r=>r.work===unknown.work).length===1 && equal(unknown.result.orders,[pending[0].order]),
+      "Unbound protection recovery");
+    return {owner,pool,mandate:m.id,revision,grant:digest(JSON.stringify(grants)),context,inventory,notices,delivery,
+      ...(unknown?{unknown}:{})};
   }finally{db.close();}
 }
 async function host<T>(path:string):Promise<T>{
@@ -64,6 +93,39 @@ async function host<T>(path:string):Promise<T>{
     {signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});
   check(res.ok,"Host read failed");
   return await res.json() as T;
+}
+function verifyOriginal(hash:string){
+  check(/^[0-9a-f]{64}$/.test(hash),"Invalid original reference");
+  const fd=openSync(join(mandates,"objects",hash),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try{
+    const st=fstatSync(fd);
+    check(st.isFile() && st.nlink===1 && digest(readFileSync(fd,"utf8"))===hash &&
+      st.ctimeMs===fstatSync(fd).ctimeMs,"On-disk artifact mismatch");
+  }finally{closeSync(fd);}
+}
+type Transfer={offset:number;receipts:string[];objects:string[];scanAt?:number;version:number;revision:number};
+function verifyTransfer(m:Mandate,transfer:Transfer){
+  const rows=m.receipts.slice(transfer.offset,transfer.offset+transfer.receipts.length);
+  check(equal(rows.map(r=>digest(JSON.stringify(r))),transfer.receipts),"Original receipt transfer incomplete");
+  for(const hash of transfer.objects)verifyOriginal(hash);
+}
+
+// Use the committed ledger, never the redacted Web projection or an in-memory
+// count. A delivery status is a separate observation from a business receipt.
+export function verifyInstalled(expected:QuantEvidence,transfer:Transfer){
+  const file=sourceFile();
+  const {head,mandate}=readCommittedMandate(file);
+  check(head.id===expected.mandate && head.version>transfer.version && head.revision===transfer.revision &&
+    mandate.owner===expected.owner && mandate.id===expected.mandate,"Installed mandate changed");
+  verifyTransfer(mandate,transfer);
+  const current=quantEvidence(mandate);
+  check(equal(current,expected),"Quant or notification state changed");
+  const {objects,...counts}=receiptProof(mandate,current.notices,current.delivery);
+  for(const hash of objects)verifyOriginal(hash);
+  const reread=readCommittedMandate(file);
+  check(equal(reread.head,head) && equal(quantEvidence(reread.mandate),current),"Evidence advanced during verification");
+  return {...counts,version:head.version,remainingProtection:current.inventory.filter(r=>r.order.remainingProtection).length,
+    scanAdvanced:Number(mandate.scan?.at)>Number(transfer.scanAt)};
 }
 function legacy(file:string,baseline:string|null){
   check(baseline && digest(readFileSync(regular(file.replace(/\.sqlite$/,".json")),"utf8"))===baseline,
@@ -102,21 +164,40 @@ export async function inspectRecovery(verifyDisk=false,allowQueryRepair=false){
   const {objects,...counts}=receiptRecovery(base,live,quant.notices);
   const committed=digest(JSON.stringify(base)),active=digest(JSON.stringify(live));
   const plan=digest(JSON.stringify({pid,head,committed,active,quant:digest(JSON.stringify(quant))}));
-  for(const hash of objects){
+  // The compatibility API never transfers a new event to the old sender.
+  // During that interval only the exact new terminal may be absent on the host.
+  const end=quant.notices.at(-1),prior=quant.notices.at(-2);
+  const defer=!!(end && prior && !live.views.some(v=>v.executions?.some(e=>e.event===end.id)) &&
+    verifiedResolution(prior,[end]) && quant.delivery.at(-1)?.delivered===0);
+  const {objects:executionObjects,...proof}=receiptProof(live,defer?quant.notices.slice(0,-1):quant.notices,
+    defer?quant.delivery.slice(0,-1):quant.delivery);
+  const allObjects=[...new Set([...objects,...executionObjects])];
+  let diskPending=0;
+  for(const hash of allObjects){
     const value=await host<unknown>(head.id+"/artifacts/"+hash);
     check(digest(JSON.stringify(value))===hash,"Host artifact mismatch");
-    if(verifyDisk)check(digest(readFileSync(regular(join(mandates,"objects",hash)),"utf8"))===hash,"On-disk artifact mismatch");
+    try{verifyOriginal(hash);}
+    catch(error){
+      if(verifyDisk || (error as NodeJS.ErrnoException)?.code!=="EACCES")throw error;
+      diskPending++;
+    }
   }
+  const transfer:Transfer={offset:base.receipts.length,receipts:live.receipts.slice(base.receipts.length).map(r=>digest(JSON.stringify(r))),
+    objects:allObjects,scanAt:live.scan?.at,version:head.version,revision:head.revision};
   if(quant.unknown)check(live.views.some(v=>v.work===quant.unknown!.work &&
     v.executions?.some(e=>e.event===quant.unknown!.id && equal(e.result,quant.unknown!.result))),
     "Host missing unresolved event");
-  return {pid,head,committed,active,quant,plan,counts,originals:objects.length,scanAt:live.scan?.at,
+  return {pid,head,committed,active,quant,plan,counts,originals:objects.length,transfer,proof:{...proof,deferred:Number(defer),checked:allObjects.length,diskPending},
     async commit(expected:string,switchHost?:()=>void){
       check(process.getuid?.()===0 && verifyDisk && !allowQueryRepair && !quant.unknown && counts.added>0,"Recovery is not armed");
       check(expected===plan,"Recovery digest changed");
       check(property("MainPID")===pid && digest(JSON.stringify(await host<Mandate>(head.id)))===active,
         "Live snapshot changed");
+      check(equal(quantEvidence(base),quant),"Quant changed before transfer");
+      verifyTransfer(live,transfer);
       privateDelta(base,live,head.version,plan);
+      check(property("MainPID")===pid && digest(JSON.stringify(await host<Mandate>(head.id)))===active,
+        "Live snapshot changed during backup");
       control("stop");
       try{
         check(property("ActiveState")==="inactive" && property("MainPID")==="0","Host is not stopped");
@@ -135,6 +216,7 @@ export async function inspectRecovery(verifyDisk=false,allowQueryRepair=false){
         checkLedger(file);
         const result=readCommittedMandate(file);
         check(result.head.version===head.version+1 && equal(result.mandate,live),"Readback mismatch");
+        verifyTransfer(result.mandate,transfer);
         console.log(JSON.stringify({committed:result.head.version,...counts}));
         switchHost?.();
       }finally{
