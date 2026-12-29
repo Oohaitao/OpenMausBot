@@ -1,6 +1,7 @@
 """Run on Home with a temporary journal and a venue incapable of external requests."""
 import tempfile
 import time
+import json
 import unittest
 from contextlib import closing, ExitStack
 from decimal import Decimal as D
@@ -56,7 +57,8 @@ class Venue:
         self.protection.append(dict(symbol=symbol, side=side, quantity=str(quantity), triggerPrice=str(stop_price),
                                     clientAlgoId=client_algo_id, algoId=self.next_algo, algoStatus="NEW",
                                     actualOrderId="", actualQty="0",
-                                    positionSide="BOTH", closePosition=False, reduceOnly=True, orderType=order_type))
+                                    positionSide="BOTH", closePosition=False, reduceOnly=True, orderType=order_type,
+                                    workingType="MARK_PRICE", algoType="CONDITIONAL", priceProtect=False))
         self.next_algo += 1
         if self.failure == "take_ack" and order_type == "TAKE_PROFIT_MARKET":
             raise TimeoutError()
@@ -515,6 +517,86 @@ class LiveExecution(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ex.Refused):
                 ex.placement_identity(dict(algo_id=42, client_algo_id=raw["clientAlgoId"],
                                            raw_response=dict(raw, **change)), plan, "stop")
+
+    def test_protection_requires_exchange_trigger_basis_on_ack_and_all_reads(self):
+        self.enable()
+        place = self.venue.place_stop_order
+        ack = place("BTCUSDT", "SELL", 1, 97, "cid")
+        plan = dict(symbol="BTCUSDT", stop="97", stopQuantity="1", stopSide="SELL", stopClient="cid")
+        for change in (dict(workingType="CONTRACT_PRICE"), dict(algoType="OTHER"), dict(priceProtect=True),
+                       dict(working_type="CONTRACT_PRICE"), dict(type="TAKE_PROFIT_MARKET")):
+            with self.subTest(change=change), self.assertRaises(ex.Refused):
+                ex.placement_identity(dict(ack, raw_response=dict(ack["raw_response"], **change)), plan, "stop")
+        for change in (dict(workingType="CONTRACT_PRICE"), dict(algoType="OTHER"), dict(priceProtect=True)):
+            with self.subTest(change=change):
+                self.assertFalse(ex.protection_terms_match(dict(ack["raw_response"], **change), plan, "stop"))
+
+    def test_lost_ack_can_lookup_once_by_bound_client_algo_id(self):
+        self.enable()
+        self.venue.failure = "take_ack"
+        self.req.targets[0].take_profit = 110
+        result = self.run_order()
+        self.assertEqual(result["status"], "EXECUTED")
+        plan = self.j.entries("work")[0]
+        del plan["takeOrder"]
+        self.j.db.execute("UPDATE orders SET detail=? WHERE client=?", (json.dumps(plan), plan["client"]))
+        row = self.venue.protection[1]
+        self.venue.protection = self.venue.protection[:1]
+        self.j.db.execute("INSERT OR IGNORE INTO protection_attempts VALUES (?,?,?,?,?,?)",
+                          (11, "pool", "work", plan["client"], "take", ex.protection_terms_hash(plan, "take")))
+        self.j.db.commit()
+        self.venue.algo_history[str(row["algoId"])] = dict(row, algoStatus="FINISHED", actualQty="1",
+                                                            actualOrderId="88")
+        self.venue._request = lambda method, endpoint, args, signed: self.venue.algo_history[str(row["algoId"])] \
+            if endpoint.endswith("algoOrder") and args.get("clientAlgoId") == row["clientAlgoId"] else Venue._request(self.venue, method, endpoint, args, signed)
+        with patch.object(self.venue, "get_order", return_value=dict(symbol="BTCUSDT", orderId=row["algoId"],
+                side="SELL", status="FILLED", executedQty="1", origQty="1", positionSide="BOTH", reduceOnly=True,
+                closePosition=False)):
+            self.assertFalse(ex.reconcile(11)["ok"])
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+
+    def test_missing_attempt_cannot_guess_an_algo_by_client_or_symbol(self):
+        self.enable()
+        plan = dict(symbol="BTCUSDT", stop="97", stopQuantity="1", stopSide="SELL", stopClient="never")
+        with self.assertRaises(ex.Refused):
+            ex.recover_protection_ids(self.j, self.venue, plan, [])
+
+    def test_after_restart_does_not_repause_or_increment_an_already_disabled_grant(self):
+        self.enable()
+        plan = dict(client="x", amount="100")
+        with self.j.locked():
+            self.j.reserve("work", "mandate", [plan])
+            self.j.mark(plan, "SENDING")
+            self.j.pause("already paused")
+        before = self.j.grant()
+        ex.after_restart(self.db, 11)
+        self.assertEqual(self.j.grant(), before)
+        self.assertEqual(self.j.entries("work")[0]["state"], "UNKNOWN")
+
+    def test_journal_mark_rejects_cross_order_detail_and_scope(self):
+        self.enable()
+        first, second = dict(client="first", amount="1"), dict(client="second", amount="1")
+        with self.j.locked():
+            self.j.reserve("first", "mandate", [first])
+            self.j.reserve("second", "mandate", [second])
+            with self.assertRaises(ValueError):
+                self.j.mark(dict(client="first", work="second"), "FILLED")
+            with self.assertRaises(ValueError):
+                self.j.mark(dict(client="second", work="first"), "FILLED")
+            with self.assertRaises(ValueError):
+                self.j.mark(dict(client="missing"), "FILLED")
+
+    def test_triggered_orphan_and_zero_flat_position_require_full_close_evidence(self):
+        stop = self.managed_position()
+        self.venue.protection.clear()
+        self.venue.positions["BTCUSDT"] = D(0)
+        self.venue.algo_history[str(stop["algoId"])] = dict(stop, algoStatus="FINISHED", actualOrderId="88", actualQty="1")
+        with patch.object(self.venue, "get_order", return_value=dict(symbol="BTCUSDT", orderId="88", side="SELL",
+                status="FILLED", executedQty="1", origQty="1", positionSide="BOTH", reduceOnly=True,
+                closePosition=False)):
+            with patch.object(self.venue, "_request", side_effect=TimeoutError()):
+                self.assertFalse(ex.reconcile(11)["ok"])
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
 
     def test_lost_ack_pins_first_lookup_before_next_read_and_never_resubmits(self):
         self.enable()
@@ -998,7 +1080,8 @@ class LiveExecution(unittest.TestCase):
         sibling = dict(symbol="BTCUSDT", side="SELL", quantity="1", triggerPrice="96", clientAlgoId="stop-client",
                        algoId=91, algoStatus="NEW", actualOrderId="", actualQty="0",
                        positionSide="BOTH", closePosition=False, reduceOnly=True,
-                       orderType="STOP_MARKET")
+                       orderType="STOP_MARKET", workingType="MARK_PRICE", algoType="CONDITIONAL",
+                       priceProtect=False)
         prior = dict(client="prior", amount="100", symbol="BTCUSDT", stopClient="stop-client", stopOrder="91",
                      stopSide="SELL", stop="96", stopQuantity="1", remainingProtection="stop")
         with self.j.locked():

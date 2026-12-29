@@ -65,6 +65,11 @@ def database():
         new_work TEXT NOT NULL, new_client TEXT NOT NULL, terms_hash TEXT NOT NULL,
         PRIMARY KEY(owner,pool,old_client)
       );
+      CREATE TABLE IF NOT EXISTS protection_attempts (
+        owner INTEGER NOT NULL, pool TEXT NOT NULL, work TEXT NOT NULL, client TEXT NOT NULL,
+        leg TEXT NOT NULL, terms_hash TEXT NOT NULL,
+        PRIMARY KEY(owner,pool,work,client,leg)
+      );
       CREATE TABLE IF NOT EXISTS orders (
         owner INTEGER, pool TEXT, work TEXT, client TEXT PRIMARY KEY, day TEXT,
         amount TEXT, state TEXT, detail TEXT, updated INTEGER
@@ -143,10 +148,49 @@ class Journal:
             self.db.execute("INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?)", (*self.key, work, plan["client"],
                             day, plan["amount"], "RESERVED", json.dumps(plan), now_ms()))
 
-    def mark(self, plan, state):
+    def mark(self, plan, state, *, row=None, expected_updated=None):
+        require_client = plan.get("client")
+        if not require_client:
+            raise ValueError("ORDER_CLIENT_REQUIRED")
+        found = self.db.execute("SELECT client,work,owner,pool,detail,updated FROM orders WHERE client=?",
+                                (require_client,)).fetchall()
+        if (len(found) != 1 or found[0]["owner"] != self.owner or found[0]["pool"] != self.pool
+                or found[0]["work"] != plan.get("work", found[0]["work"])):
+            raise ValueError("ORDER_SCOPE_MISMATCH")
+        if row is not None and (row["client"] != found[0]["client"] or row["work"] != found[0]["work"]):
+            raise ValueError("ORDER_SNAPSHOT_MISMATCH")
+        if expected_updated is not None and found[0]["updated"] != expected_updated:
+            raise ValueError("ORDER_STALE_SNAPSHOT")
+        stored = json.loads(found[0]["detail"])
+        if stored.get("client") != require_client:
+            raise ValueError("ORDER_DETAIL_MISMATCH")
         plan["state"] = state
         self.db.execute("UPDATE orders SET state=?, detail=?, updated=? WHERE client=?",
                         (state, json.dumps(plan), now_ms(), plan["client"]))
+
+    def record_protection_attempt(self, plan, leg, terms_hash):
+        work = plan.get("work")
+        if work is None:
+            rows = self.db.execute("SELECT work FROM orders WHERE owner=? AND pool=? AND client=?",
+                                   (*self.key, plan.get("client"))).fetchall()
+            if len(rows) != 1:
+                raise ValueError("ORDER_SCOPE_MISMATCH")
+            work = rows[0]["work"]
+        self.db.execute("""INSERT OR IGNORE INTO protection_attempts
+                           (owner,pool,work,client,leg,terms_hash) VALUES (?,?,?,?,?,?)""",
+                        (*self.key, work, plan["client"], leg, terms_hash))
+
+    def protection_attempt(self, plan, leg):
+        work = plan.get("work")
+        if work is None:
+            rows = self.db.execute("SELECT work FROM orders WHERE owner=? AND pool=? AND client=?",
+                                   (*self.key, plan.get("client"))).fetchall()
+            if len(rows) != 1:
+                return None
+            work = rows[0]["work"]
+        return self.db.execute("""SELECT * FROM protection_attempts
+                                  WHERE owner=? AND pool=? AND work=? AND client=? AND leg=?""",
+                               (*self.key, work, plan["client"], leg)).fetchone()
 
     def entries(self, work):
         rows = self.db.execute("SELECT * FROM orders WHERE owner=? AND pool=? AND work=? ORDER BY rowid",
@@ -156,7 +200,7 @@ class Journal:
     def finish(self, work, status, reason=None):
         row = self.db.execute("SELECT mandate FROM intents WHERE owner=? AND pool=? AND work=?",
                               (*self.key, work)).fetchone()
-        if status == "TRIPPED":
+        if status == "TRIPPED" and self.grant()["enabled"]:
             self.pause(reason)
         for p in self.entries(work):
             if p["state"] == "RESERVED":
