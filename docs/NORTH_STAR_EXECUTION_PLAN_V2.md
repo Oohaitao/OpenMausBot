@@ -261,6 +261,8 @@ type ResultView = {
 
 **文件组织原则**　下文的“新增”是建议路径，其他为基准版本已有文件。新增文件只承载可单独验证的职责，若已有等价函数则就地复用。当前 `server/index.ts` 有 15,677 行，`server/agency/packet.ts` 有 1,021 行。首批只把与身份、通知、意图相关的规则从装配点提取出来，不展开全仓重构。每一批保留可以独立审查的差异，发布与业务授权分开核对。
 
+<a id="v2-t01"></a>
+
 ### T01　身份、渠道、模型与最小权限
 
 **改动**　新增 `server/agency/role-bindings.ts`、`server/agency/model-policy.ts`。修改 `server/agency/department-policy.ts`、`server/agency/investment-hooks.ts`、`server/agency/runtime-host.ts`、`server/agency/index.ts`、`server/agency/drill-controller.ts`、`server/agent-execution.ts`、`server/host/telegram-host.ts` 和 `server/index.ts`。复用 `shared/department-reach.ts`。
@@ -291,9 +293,13 @@ expect(modelAllowed("gpt-6.3-astra")).toBe(true)
 
 **放行**　现场唯一投资写入人、唯一大总管、唯一工程接收者均能解析，禁用选项与禁用派发均为零。**回退**　绑定异常保留只读、保护与告警，禁止回退到按名字猜测写权限。
 
+<a id="v2-t02"></a>
+
 ### T02　紧急通知与原业务自愈
 
 **保护对账补充**　2026-12-29 现场复核发现，旧程序用下单和撤单路径读取条件单，交易所返回 HTTP 405。根据 [Binance 组合保证金单笔条件单查询](https://developers.binance.com/en/docs/catalog/advanced-trading-derivatives-trading-portfolio-margin/api/rest-api/trade#query-current-um-open-algo-order)，签名只读查询使用 `GET /papi/v1/um/algo/algoOrder`。核对原条件单编号、客户端编号、合约、方向、类型、只减仓、数量、触发价和终态，再关联实际委托、逐笔成交、费用与剩余仓位。缺项或矛盾维持未决。空仓、挂单消失或对账 HTTP 200 均不足以证明止损或止盈成交。
+
+**现场复核（2026-12-30 04:04，UTC+8）**　在授权仍关闭的情况下，通过现有账户绑定与签名 GET 交叉核对原条件单、实际只减仓委托和逐笔记录。成交侧的条件单实际量、原保护量、实际委托原量、执行量以及逐笔合计一致，费用可核，另一侧仍有挂单。旧账本没有逐笔账户绑定表，不能据此补造历史绑定。旧版 Quant 依旧记作未决。未发出新订单、撤单或授权请求。
 
 **上线验收**　只读复算通过后，仍需核实 Quant 按原键仅产生一次正式回执，宿主能持久接收，剩余保护单单独保留，通知独立核验。禁止因对账成功重开授权或自行撤单。失败按原编号继续核查，不重发交易请求。
 
@@ -321,6 +327,8 @@ expect(noticeAction("sent", false)).toBe("ack_original")
 ```
 
 **放行**　每条事件有确认或明确未决原因，历史发送增量为零，原事件与收件人可追溯。自然出现的下一次通知与原业务恢复分别验收。没有新样本只记 L1。**回退**　保留去重键、投递水位及未知状态，停止有问题的新发送路径，继续保护、对账和本人可见的告警。
+
+<a id="v2-t03"></a>
 
 ### T03　用明确意图消灭误反手
 
@@ -398,6 +406,8 @@ expect(cooling(0, 900_000)).toBe(false)
 
 **放行**　无漏报与错误合并、无更新游标丢失，历史误差清单逐项可解释。**回退**　保留最新事务水位与未结问题，恢复上一版读取协议，禁止用旧 JSON 覆盖新 SQLite。
 
+<a id="v2-t05"></a>
+
 ### T05　实盘、模拟、工作与长期记忆分域
 
 **撤回与旧引用（2026-12-30 03:54，UTC+8）**　同一外部事实每次召回会生成新的本地编号。对同一所有者与业务域，公开事实按远端事实编号隔离，文档按原路径与修订隔离，本人明确忽略的文档按路径隔离。账户经验沿本地原件及父来源核验，不用相同数字推定公开事实和私人事实相同。隔离覆盖后续召回、索引、原文提示、派生经验、判断中的经验字段及无法安全拆分的原始模型输入。保留同批无关资料、原判断序号和账户保护责任。旧链接不能用于重放被隔离的输入。未发送消息，未更改远端记忆或原账本。
@@ -433,6 +443,8 @@ expect(liveEvidenceOnly([])).toBe(false)
 此断言只验证实盘结果证据的必要条件。账户匹配、作用域、撤回、来源可见性和权限仍由原路径独立检查。模拟或重建可在对应研究域验证方法，不能证明真实成交。
 
 **放行**　下一批常规判断无默认模拟读取。原始反例可定位，纯域新任务能自主引用、拒用或解释证据不足。**回退**　关闭新记忆写入和跨任务推荐，保留撤回水位及未完成工作。跨域、撤回复活或时间穿越立即停用相关路径。
+
+<a id="v2-t06"></a>
 
 ### T06　行情、因子、信号与情报的可用性
 
@@ -484,6 +496,8 @@ assert not usable_close(60, 59, 63)
 
 **放行**　抽取自然连续收盘和自然迟到样本，缺口可解释，原始可见性不倒退，新闻修订有消费证据。**回退**　恢复原读取策略，保留水位、修订与缺口标记，不回填伪造时点。
 
+<a id="v2-t07"></a>
+
 ### T07　Web、Telegram 和可观测性
 
 **统一私聊与 Web（2026-12-30 03:54，UTC+8）**　私聊的 `/records`、`/case`、原消息引用、课题和历史原件先按正式提交与撤回限制过滤，再核对接收渠道。编号沿用原账本位置。异步等待期间账户、版本或撤回范围变化时重新读取。命令写入只对当前委托生效，禁止把经过过滤的展示数据保存回账本。实时紧急保护仍单独提示。定向测试已复现并修复父判断撤回后子判断仍出现在私聊列表的情况。实际私聊送达待验。
@@ -517,6 +531,8 @@ expect(limitFor(1.5)).toBeNull()
 
 **放行**　同一现场版本前后比较完整详情、摘要与首屏新增请求的合计字节、可操作时间、解析时间和遗漏率。建议首屏业务 JSON 合计控制在 250 KiB 内，紧急状态、账户范围与证据入口齐全。**回退**　恢复旧详情取数，保留新的安全拦截和告警状态，禁止把权限校验下放浏览器。
 
+<a id="v2-t08"></a>
+
 ### T08　研究方法和现实反馈
 
 **改动**　`server/agency/research-jobs.ts`、`server/agency/method-proof.ts`、`server/agency/learning.ts`、`server/agency/feedback.ts`、`server/agency/outcome.ts`、`server/agency/continuity.ts`、`server/agency/work-review.ts`、`quant/investment/api.py`。新增 `server/agency/method-trial.ts`。
@@ -542,6 +558,8 @@ expect(windowReady({fromMs: 0, untilMs: 30, knownMs: 31},
 
 **放行**　至少出现一次自然独立复用或适用边界明确的主动拒用，才标记对应行为已发生。正增益仍由 T09 判断。**回退**　撤下失效推荐，证据和负样本留存，失效旧版不得自动复活。
 
+<a id="v2-t09"></a>
+
 ### T09　独立审计、完整成本与投资能力分账
 
 **改动**　`server/usage-ledger.ts`、`server/agency/audit-source.ts`、`server/agency/request-accounting.ts`、`server/agency/cost-audit.ts`、`server/agency/quality-comparison.ts`、`server/agency/gain-audit.ts`、`server/agency/integration-audit.ts`、`quant/scripts/verify_l4_evidence.py`。新增 `server/agency/business-score.ts`、`server/agency/business-score.test.ts`。
@@ -563,6 +581,8 @@ expect(unitCost(1200, 2, true)).toBe(600)
 ```
 
 **放行**　同一组证据可独立复算，缺报、负结果和成本变化均可见。**回退**　关闭新评分的自动推荐，只保留证据和并列报告，不改资金权限。
+
+<a id="v2-t10"></a>
 
 ### T10　把接续能力复用到生活、工作和学习
 
@@ -716,13 +736,21 @@ JS
 
 ### 6.4 代码实施后的集中验证
 
-每批代码改动完成后，在项目根目录集中执行两套服务端类型检查与定向单测，涉及 Web 时同时检查前端。下列清单对应本批 28 个定向测试文件。后续按改动范围选取相关文件。禁止全仓 `vitest --no-cache`、复制假库假账本或生成基线日志目录。
+每批代码改动完成后，在项目根目录集中执行两套服务端类型检查与定向单测，涉及 Web 时同时检查前端。下列清单对应已运行的 35 个定向测试文件。现场只读项目使用唯一的正式 SQLite 路径，找不到或有多个候选时停止。后续按改动范围选取相关文件。禁止全仓 `vitest --no-cache`、复制假库假账本或生成基线日志目录。
 
 ```bash
 cd /agent/OpenMausBot
-export PATH="$PWD/node_modules/.bin:$PATH"
+set -e
+export PATH="$PWD/node_modules/.bin:$PATH" NODE_OPTIONS=--max-old-space-size=6200
+mapfile -t ledgers < <(find /var/lib/openmausbot/.openmausbot/mandates -maxdepth 1 -type f -name '????????-????-????-????-????????????.sqlite')
+[[ ${#ledgers[@]} -eq 1 ]] || exit 1
+export OMB_L4_AUDIT_DB="${ledgers[0]}"
 tsc -p tsconfig.server.build.json --noEmit && tsc -p tsconfig.server.json --noEmit
 tsc -p tsconfig.json --noEmit
+tsc --ignoreConfig --noEmit --strict --skipLibCheck --target ES2023 --module NodeNext \
+  --moduleResolution NodeNext --allowImportingTsExtensions --types node --noUnusedLocals \
+  --noUnusedParameters --erasableSyntaxOnly \
+  scripts/{release-north-star,recover-mandate,audit-investment-history,audit-outcome-questions}.ts
 OMB_VITEST_WORKERS=8 ./node_modules/.bin/vitest run \
   server/agency/department-policy.test.ts server/agency/investment-hooks.test.ts \
   shared/department-reach.test.ts server/agency/intent.test.ts server/telegram.test.ts \
@@ -730,14 +758,19 @@ OMB_VITEST_WORKERS=8 ./node_modules/.bin/vitest run \
   server/agency/packet.test.ts server/agency/feedback.test.ts server/agency/references.test.ts \
   server/agency/monitor-policy.test.ts server/agency/bug6-bug7.test.ts \
   server/agency/market-scout.test.ts server/agency/model-policy.test.ts src/modules/personal/LiveControls.test.ts \
-  server/agency/mandate-db.test.ts server/agency/evidence-domain.test.ts server/agency/investment-memory.test.ts \
+  server/agency/legacy-source.test.ts server/agency/evidence-domain.test.ts server/agency/investment-memory.test.ts \
   server/agency/recall.test.ts server/agent-experience.test.ts server/shared-memory.test.ts \
   server/routes/nautilus-sim-tool.test.ts server/agency/signals.test.ts \
   server/routes/project-monitoring.test.ts src/modules/personal/TradeShell.test.ts \
-  server/agency/method-proof.test.ts server/life/commitments.test.ts
+  server/agency/method-proof.test.ts server/life/commitments.test.ts \
+  server/agency/result-view.test.ts server/agency/receipt-recovery.test.ts \
+  server/agency/cost-audit.test.ts server/agency/integration-audit.test.ts \
+  server/agency/prompt-audit.test.ts server/agency/outcome-proof.test.ts \
+  src/modules/personal/MandateOverview.test.ts
+node scripts/audit-investment-history.ts
 ```
 
-后续涉及执行、计费、独立审计、例行任务时，分别加入 `server/agent-execution.test.ts`、`server/usage-ledger.test.ts`、`server/agency/cost-audit.test.ts`、`server/agency/integration-audit.test.ts`、`server/routines.test.ts`。T07 和 T09 的 `result-view.test.ts`、`business-score.test.ts` 随实现加入。
+后续涉及执行、计费、例行任务时，分别加入 `server/agent-execution.test.ts`、`server/usage-ledger.test.ts`、`server/routines.test.ts`。T09 的业务评分测试随实现加入。正式水位通过只读接口核对，不运行需要复制账本的迁移用例。
 
 Quant 有改动时另执行仓库指定命令。运行前核对实际副作用，按[本轮工程授权](#本轮工程授权)直接开展验证。按[实盘授权与执行](#实盘授权与执行)只读核对实际回执、最终敞口、费用、保护与送达，不为取样向无关对象发消息。缺少访问权限或合格样本时记录待验项，继续完成可独立验证的部分。
 
