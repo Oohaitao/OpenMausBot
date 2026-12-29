@@ -321,17 +321,21 @@ def commission(client, symbol, order, quantity):
                 realized=str(sum(dec(t["realizedPnl"]) for t in fills)), trades=[str(t["id"]) for t in fills])
 
 
-def protection_matches(row, plan, leg):
+def protection_terms_match(row, plan, leg):
     profit = leg == "take"
     expected = plan.get(leg + "Order")
     return (plan.get(leg + "Client") and row.get("clientAlgoId") == plan[leg + "Client"] and row.get("algoId") and
             (not expected or str(row["algoId"]) == expected) and
             row.get("symbol") == plan["symbol"] and row.get("side") == plan["stopSide"] and
             row.get("positionSide", "BOTH") == "BOTH" and
-            row.get("algoStatus") in ("NEW", "WORKING") and row.get("reduceOnly") in (True, "true") and
+            row.get("reduceOnly") in (True, "true") and row.get("closePosition", False) in (False, "false") and
             (row.get("orderType") or row.get("type")) == ("TAKE_PROFIT_MARKET" if profit else "STOP_MARKET") and
             dec(row.get("quantity") or 0) == dec(plan["stopQuantity"]) and
             dec(row.get("triggerPrice") or 0) == dec(plan["takeProfit" if profit else "stop"]))
+
+
+def protection_matches(row, plan, leg):
+    return row.get("algoStatus") in ("NEW", "WORKING") and protection_terms_match(row, plan, leg)
 
 
 def protection_legs(plan):
@@ -350,9 +354,10 @@ def confirm_protection(plan, current):
 def query_protection(client, plan, leg):
     order_id = plan.get(leg+"Order")
     require(order_id, "STOP_QUERY_UNKNOWN")
-    order = client._request("GET", "/papi/v1/um/algo/order", {"algoId": order_id}, signed=True)
-    require(str(order.get("algoId")) == order_id and order.get("clientAlgoId", plan[leg+"Client"]) == plan[leg+"Client"]
-            and order.get("symbol", plan["symbol"]) == plan["symbol"], "STOP_QUERY_UNKNOWN")
+    # PAPI UM uses /algo/order for POST and DELETE only. A single-order
+    # lookup (including terminal orders) is GET /algo/algoOrder.
+    order = client._request("GET", "/papi/v1/um/algo/algoOrder", {"algoId": order_id}, signed=True)
+    require(isinstance(order, dict) and protection_terms_match(order, plan, leg), "STOP_QUERY_UNKNOWN")
     return order
 
 
@@ -428,13 +433,16 @@ def protection_outcome(client, p, current):
         order = query_protection(client, p, leg)
         actual = order.get("actualOrderId")
         if not actual or str(actual) == "0":
-            require(order.get("algoStatus") in ("CANCELED", "EXPIRED"), "STOP_QUERY_UNKNOWN")
+            require(order.get("algoStatus") in ("CANCELED", "EXPIRED") and not dec(order.get("actualQty") or 0),
+                    "STOP_QUERY_UNKNOWN")
             continue
+        require(order.get("algoStatus") == "FINISHED", "STOP_FILL_UNKNOWN")
         close = client.get_order(symbol, order_id=actual)
         require(compatible_order(close, reduce=True, quantity=p["stopQuantity"])
                 and close.get("status") == "FILLED" and str(close.get("orderId")) == str(actual) and
                 close.get("symbol") == symbol and close.get("side") == p["stopSide"] and
-                0 < dec(close["executedQty"]) <= dec(p["stopQuantity"]), "STOP_FILL_UNKNOWN")
+                0 < dec(close["executedQty"]) <= dec(p["stopQuantity"]) and
+                ("actualQty" not in order or dec(order["actualQty"]) == dec(close["executedQty"])), "STOP_FILL_UNKNOWN")
         fills.append((leg, dict(order=str(actual), quantity=str(close["executedQty"]),
                                 **commission(client, symbol, actual, close["executedQty"]))))
     require(len(fills) <= 1, "STOP_FILL_UNKNOWN")

@@ -481,6 +481,66 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTED")
         self.assertFalse(self.j.grant()["enabled"])
 
+    def test_closed_algo_uses_signed_query_endpoint_and_checks_both_identities_and_terms(self):
+        stop = self.managed_position()
+        plan = self.j.entries("work")[0]
+        result = dict(stop, algoStatus="FINISHED", actualOrderId="88")
+        with patch.object(self.venue, "_request", return_value=result) as read:
+            self.assertEqual(ex.query_protection(self.venue, plan, "stop"), result)
+            read.assert_called_once_with("GET", "/papi/v1/um/algo/algoOrder", {"algoId": plan["stopOrder"]}, signed=True)
+        for change in [dict(algoId=0), dict(clientAlgoId="other"), dict(clientAlgoId=None),
+                       dict(symbol="other"), dict(side="BUY"), dict(positionSide="LONG"),
+                       dict(reduceOnly=False), dict(orderType="TAKE_PROFIT_MARKET"),
+                       dict(triggerPrice="1"), dict(quantity="2"), dict(closePosition=True)]:
+            with self.subTest(change=change), patch.object(self.venue, "_request", return_value={**result, **change}):
+                with self.assertRaisesRegex(ex.Refused, "STOP_QUERY_UNKNOWN"):
+                    ex.query_protection(self.venue, plan, "stop")
+
+    def test_verified_stop_resolves_unknown_once_keeps_take_and_never_reauthorizes(self):
+        self.enable()
+        self.req.targets[0].take_profit = 112
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        stop = self.venue.protection.pop(0)
+        self.venue.positions["BTCUSDT"] = D(0)
+        with patch.object(self.venue, "_request", side_effect=TimeoutError):
+            ex.reconcile(11)
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+        prior = self.j.grant()
+        self.assertFalse(prior["enabled"])
+        receipt = dict(stop, algoStatus="FINISHED", actualOrderId="88", actualQty="1")
+        order = dict(symbol="BTCUSDT", orderId="88", side="SELL", status="FILLED", executedQty="1", reduceOnly=True)
+        query = self.venue._request
+        def read(method, path, params, signed):
+            self.assertTrue(signed)
+            self.assertEqual(method, "GET")
+            if path == "/papi/v1/um/algo/algoOrder":
+                self.assertEqual(str(params["algoId"]), str(stop["algoId"]))
+                return receipt
+            if path == "/papi/v1/um/userTrades":
+                return [dict(id=88, orderId=88, symbol="BTCUSDT", price="96", realizedPnl="-4",
+                             qty="1", commissionAsset="USDT", commission=".04")]
+            return query(method, path, params, signed)
+        with patch.object(self.venue, "_request", side_effect=read), patch.object(self.venue, "get_order", return_value=order):
+            for change in [dict(algoStatus="NEW"), dict(actualQty=".5")]:
+                original = receipt.copy()
+                receipt.update(change)
+                ex.reconcile(11)
+                self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+                receipt.update(original)
+            ex.reconcile(11)
+            ex.reconcile(11)
+        events = [n["result"] for n in outstanding(11, []) if n["result"]["status"] == "STOPPED"]
+        self.assertEqual(len(events), 1)
+        row = self.j.entries("work")[0]
+        self.assertEqual(row["state"], "STOPPED")
+        self.assertEqual(row["remainingProtection"], "take")
+        self.assertEqual(row["stopFill"]["fees"], {"USDT": "0.04"})
+        self.assertEqual(row["stopFill"]["trades"], ["88"])
+        self.assertNotIn("takeFill", row)
+        self.assertEqual(self.j.grant(), prior)
+        self.assertEqual(len(self.venue.sent), 1)
+        self.assertEqual(len(self.venue.protection), 1)
+
     def test_reconciliation_refuses_rebound_wallet_without_exposing_binding_in_receipts(self):
         self.enable()
         result = self.run_order()
@@ -1043,7 +1103,7 @@ class LiveExecution(unittest.TestCase):
         old = self.venue.protection.pop()
         query = self.venue._request
         def auto_canceled(method, path, params, signed):
-            if path.endswith("/algo/order"):
+            if path == "/papi/v1/um/algo/algoOrder":
                 self.assertEqual(str(params["algoId"]), str(old["algoId"]))
                 return dict(old, algoStatus="CANCELED")
             return query(method, path, params, signed)

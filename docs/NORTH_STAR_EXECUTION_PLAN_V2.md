@@ -293,6 +293,10 @@ expect(modelAllowed("gpt-6.3-astra")).toBe(true)
 
 ### T02　紧急通知与原业务自愈
 
+**保护对账补充**　2026-12-29 现场复核发现，旧程序用下单和撤单路径读取条件单，交易所返回 HTTP 405。根据 [Binance 组合保证金单笔条件单查询](https://developers.binance.com/en/docs/catalog/advanced-trading-derivatives-trading-portfolio-margin/api/rest-api/trade#query-current-um-open-algo-order)，签名只读查询使用 `GET /papi/v1/um/algo/algoOrder`。核对原条件单编号、客户端编号、合约、方向、类型、只减仓、数量、触发价和终态，再关联实际委托、逐笔成交、费用与剩余仓位。缺项或矛盾维持未决。空仓、挂单消失或对账 HTTP 200 均不足以证明止损或止盈成交。
+
+**上线验收**　只读复算通过后，仍需核实 Quant 按原键仅产生一次正式回执，宿主能持久接收，剩余保护单单独保留，通知独立核验。禁止因对账成功重开授权或自行撤单。失败按原编号继续核查，不重发交易请求。
+
 **改动**　新增 `server/agency/delivery-proof.ts`，修改 `server/agency/live.ts`、`server/telegram-outbox.ts`、`server/host/telegram-host.ts`、`server/agency/ledger.ts`、`server/agency/repair.ts`、`server/host/repair-coordination.ts`、`quant/investment/authorization.py`、`shared/agency.ts`、`src/modules/personal/LiveControls.tsx`。
 
 **测试**　`server/telegram.test.ts`、`server/agency/recovery.test.ts`、`server/agency/autonomy.test.ts`、`quant/tests/test_investment_live.py`。
