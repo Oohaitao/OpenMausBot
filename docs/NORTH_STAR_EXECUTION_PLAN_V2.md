@@ -449,11 +449,15 @@ assert not usable_close(60, 59, 63)
 
 ### T07　Web、Telegram 和可观测性
 
-**本批已实现**　群组通知只给固定中文提示，不附委托编号、私人链接或自由文本。群内只处理公开行情查询，委托指令引导至本人私聊。私聊摘要使用中文 `claim`、结构化状态和下一步。Web 历史单列模拟复盘，内部判断原文按需展开。用正式委托数据在本地渲染并核对历史引用和群组摘要，未向外发送消息。首屏、分页、不同屏宽及真实送达另验。
+**本批已实现**　群组通知只给固定中文提示，不附委托编号、私人链接或自由文本。群内只处理公开行情查询，委托指令引导至本人私聊。私聊摘要使用中文 `claim`、结构化状态和下一步。Web 首页展示待处理、风险和授权、下次安排、最近判断。委托概况首先读取交易目录、实时授权、通知和第一页判断，后续只轮询简报与授权、通知。本人明确打开完整记录时才取整份委托。决策列表预览仅请求一份判断，展开后再读行情和核算。保留完整入口和旧版回退。
+
+**范围和分页**　`GET /api/agency/mandates/{id}/timeline` 每页 30 条，范围 1–100，使用账本中从 1 起算的原序号。游标绑定账户、资金池、修订、名单版、撤回、列举时水位和原始序列。追加结果可在首页查看，旧页不漂移。换服务进程、改权限或撤回后游标失效。单项入口为 `GET /api/agency/mandates/{id}/decisions/{view}`，服务端校验绑定及原工作，原件仍走受控接口。禁止从浏览器存储恢复旧授权内容。
+
+**发布前现场验证**　正式账本 432 份判断分 15 页逐项核对，重复和遗漏均为零。同一数据的详情、目录、授权与通知合计 15,096,730 字节，详情换成首屏时间线后为 44,285 字节。单项预览中位数 8,304 字节。Chrome 320、375、430、768、1024、1440 像素宽度下，首批 30 行没有检测到横向溢出或重叠。这里只测业务 JSON 和真实数据渲染，线上网络、可操作时间、后台恢复及真实送达另验。
 
 **实施与联测范围**　`server/host/telegram-host.ts`、`server/life/commitments.ts`、`src/modules/personal/Journal.tsx`、`src/modules/personal/Evidence.tsx`、`src/modules/personal/LiveControls.tsx`、`server/agency/index.ts`、`server/agency/ledger.ts`、`server/routes/project-monitoring.ts`、`shared/project-monitoring.ts`、`shared/agency.ts`、`src/modules/personal/PersonalDesk.tsx`、`src/modules/personal/Details.tsx`、`src/modules/personal/TradeShell.tsx`、`src/modules/monitoring/ProjectMonitoringPage.tsx`。新增 `server/agency/result-view.ts`、`server/agency/result-view.test.ts`。
 
-**测试**　`server/routes/project-monitoring.test.ts`、`server/agency/result-view.test.ts`、`src/modules/personal/TradeShell.test.ts`、`server/telegram.test.ts`。
+**测试**　`server/routes/project-monitoring.test.ts`、`server/agency/result-view.test.ts`、`src/modules/personal/MandateOverview.test.ts`、`src/modules/personal/LiveControls.test.ts`、`src/modules/personal/TradeShell.test.ts`、`server/telegram.test.ts`。
 
 - [ ] 首屏按“需要本人处理、当前风险、下次承诺、近期结果”排序。账户已暂停与保护事实同时展示。显示状态时间、证据缺口及原链接，不显示虚假的统一绿色结论。
 - [ ] 详情优先复用现有 `GET /api/agency/mandates/{id}/brief`。为同一路由增加只读分页 `GET /api/agency/mandates/{id}/timeline`。建议默认 30 条，最多 100 条，按既有账本序号和列举时水位分页。游标只能用于同一授权范围，跨修订无效就重新读首屏。原件沿用已有受控入口。

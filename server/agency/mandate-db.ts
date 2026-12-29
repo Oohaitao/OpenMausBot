@@ -135,6 +135,8 @@ export class MandateDatabase {
 
   persisted(){return this.read().mandate;}
 
+  committedVersion(){return this.head?.version;}
+
   compatibilitySnapshot(){
     const {head,mandate}=this.read();
     const json=JSON.stringify(mandate);

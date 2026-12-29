@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { executionSummary, nextLabels, riskLabel, type Mandate } from "../../shared/agency.ts";
 import { current,topicFocus } from "./ledger.ts";
+import { readableMandate } from "./result-view.ts";
 import type {Observation,Work} from "../../shared/agency.ts";
 
 // A result belongs to its recorded owner and model. Missing identity is not evidence for the current route.
@@ -180,8 +181,11 @@ export function searchInvestments(list:Mandate[],input:unknown) {
   const filter=query.parse(input);
   const entries:Entry[]=[];
   const contains=(value:string,term:string)=>value.toLowerCase().includes(term.toLowerCase());
-  for(const m of list){
-    if(m.domain!=="investment")continue;
+  for(const raw of list){
+    if(raw.domain!=="investment")continue;
+    // Preserve original ledger positions for decisions. Other searches
+    // include work and receipt payloads and need the withdrawal projection.
+    const m=filter.kind==="decisions" || filter.kind==="outcomes"?raw:readableMandate(raw);
     const mandate=m.id,scope=current(m).profile.market!;
     if(filter.kind==="program" || filter.kind==="skill" || filter.kind==="intelligence"){
       for(const w of m.work) {
@@ -210,6 +214,7 @@ export function searchInvestments(list:Mandate[],input:unknown) {
         symbol:codes(w.context?.products??[]),pool:scope.pool,detail:w.repair!});
     }else if(filter.kind==="decisions" || filter.kind==="outcomes") {
       for(const [index,v] of m.views.entries()){
+        if(v.withdrawn)continue;
         const work=m.work.find(w=>w.id===v.work);
         const profile=m.revisions.find(c=>c.version===v.revision)?.profile;
         const original=work?.context ?? profile?.market;

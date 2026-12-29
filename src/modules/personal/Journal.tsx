@@ -1,19 +1,22 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Search } from "lucide-react";
-import {nextLabels,type Desk,type Report,type Mandate} from "../../../shared/agency";
+import {nextLabels,type Desk,type Report,type DecisionPreview} from "../../../shared/agency";
 import { dateFilters, get, kind, MarketFilters, PageList, Pages, Sheet, periodText, stamp, state, subject, verdicts } from "./common";
 import { DecisionNotes, hitDetail, triggerDetail, MarketEvidence, useProvided } from "./Evidence";
 
 import { ExecutionRows } from "./LiveControls";
 
 function Preview({row,from,close}:{row:Decision;from:string;close:()=>void}){
-  const [data,set]=useState<Mandate>(),[error,fail]=useState(false);
+  const [data,set]=useState<DecisionPreview>(),[error,fail]=useState(false);
   useEffect(()=>{
     let valid=true;
-    void get<Mandate>("mandates/"+row.mandate).then(m=>{if(valid)set(m);}).catch(()=>{if(valid)fail(true);});
+    void get<DecisionPreview>("mandates/"+row.mandate+"/decisions/"+encodeURIComponent(row.id)).then(m=>{
+      if(valid && m.id===row.mandate && m.view?.id===row.id && !m.view.withdrawn)set(m);
+      else if(valid)fail(true);
+    }).catch(()=>{if(valid)fail(true);});
     return ()=>{valid=false;};
-  },[row.mandate]);
-  const v=data?.views.find(x=>x.id===row.id);
+  },[row.mandate,row.id]);
+  const v=data?.view;
   return <Sheet title={"判断详情 · 第 "+row.version+" 版"} close={close}>
     <div className="tx-line"><strong>{row.symbol} · {actions[row.status]}</strong><small>{stamp(row.at*1000)}</small></div>
     <p>{row.claim}</p>
@@ -21,14 +24,16 @@ function Preview({row,from,close}:{row:Decision;from:string;close:()=>void}){
     {data && v?<PreviewEvidence m={data} v={v}/>:<p>{error?"读取原件失败":"正在加载判断与证据…"}</p>}
   </Sheet>;
 }
-function PreviewEvidence({m,v}:{m:Mandate;v:Report}){
-  const provided=useProvided(m,v);
+function PreviewEvidence({m,v}:{m:DecisionPreview;v:Report}){
+  const [expanded,expand]=useState(false);
+  const provided=useProvided(m,expanded?v:undefined);
   const trigger=triggerDetail(v.next,v.next.interval??m.work.find(w=>w.id===v.work)?.context?.interval);
   return <>
     <DecisionNotes v={v}/>
     {v.execution && <ExecutionRows result={v.execution}/>}
     <h3>下一步</h3><p>{[nextLabels[v.next.kind],trigger].filter(Boolean).join(" · ")}</p>
-    {v.snapshot && <MarketEvidence m={m} v={v} provided={provided}/>}
+    {v.snapshot && (expanded?<MarketEvidence m={m} v={v} provided={provided}/>:
+      <button type="button" onClick={()=>expand(true)}>读取当时的行情与核算原件</button>)}
   </>;
 }
 
@@ -41,11 +46,12 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
   const page=Math.max(1,Number(params.get("page"))||1);
   const [result,set]=useState<{query:string;rows:Results}>(),[error,fail]=useState(false);
   const active=desk.mandates.filter(m=>m.status!=="closed" && (!m.latest || m.active));
-  const version=Math.max(0,...desk.mandates.map(m=>m.updated));
+  const version=JSON.stringify(desk.mandates.map(m=>[m.id,m.history?.results??m.updated]));
+  const access=JSON.stringify(desk.mandates.map(m=>[m.id,m.history?.access]));
   const saved=Object.fromEntries(params);
   const query=JSON.stringify({kind:"decisions",q:saved.q,symbol:saved.symbol,status:saved.status,
     period:saved.period?Number(saved.period):undefined,exchange:saved.exchange,market:saved.market,...dateFilters(saved),page});
-  const rows=result?.query===query?result.rows:undefined;
+  const rows=result?.query===query+access?result.rows:undefined;
   const focus=params.get("focus");
   const selected=rows?.items.find(r=>r.id===saved.row);
   function inspect(id?:string){
@@ -61,9 +67,9 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
   },[focus,query,!!rows,selected?.id]);
   useEffect(()=>{
     let alive=true;fail(false);
-    void get<Results>("records",JSON.parse(query)).then(r=>{if(alive){set({query,rows:r});fail(false);}}).catch(()=>{if(alive)fail(true);});
+    void get<Results>("records",JSON.parse(query)).then(r=>{if(alive){set({query:query+access,rows:r});fail(false);}}).catch(()=>{if(alive){set(undefined);fail(true);}});
     return ()=>{alive=false;};
-  },[query,version]);
+  },[query,version,access]);
   function go(next:URLSearchParams){next.delete("focus");location.hash="records?"+next.toString();document.querySelector(".om-desk")?.scrollTo(0,0);}
   function from(id:string){return "records?"+new URLSearchParams({...saved,row:"",focus:id});}
   return <>
@@ -110,7 +116,7 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
             {r.status==="paper"?<span>独立模拟结果</span>:<span>{r.riskText??state(r.risk)}<small>{r.executionText??"执行待核实"} · {r.warnings??0} 项提示 · {r.issues??0} 项待核实</small></span>}<ArrowUpRight/>
           </button>)}
         </div>
-        {selected && <Preview row={selected} from={from(selected.id)} close={()=>inspect()}/>}
+        {selected && <Preview key={selected.id+version} row={selected} from={from(selected.id)} close={()=>inspect()}/>}
         {(rows.hasMore || page>1) && <Pages page={page} more={rows.hasMore} turn={p=>{params.set("page",String(p));go(params);}}/>}
       </>}
     </section>

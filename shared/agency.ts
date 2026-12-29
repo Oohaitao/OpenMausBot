@@ -575,8 +575,21 @@ export type Mandate = {
   pendingDeliveries?: Delivery[];
 };
 export type OperationStatus = { tracking:string; healthy:boolean; protection:string; delivery:string; unknown:number; uncertainWork?:string };
+export type DecisionRow = Pick<Report,"id"|"at"|"action"|"claim"|"revision"> & {
+  sequence:number; kind:"regular"|"once"|"scenario"|"revisit"|"paper";
+  risk?:string; execution?:string; next:Condition["kind"];
+};
+export type DecisionTimeline = {
+  mandate:string; revision:number; watermark:number; total:number; items:DecisionRow[]; cursor?:string;
+};
+export type DecisionPreview = {
+  id:string; view:Report;
+  work:Pick<Work,"id"|"parent"|"evidence"|"context"|"tradeList">[];
+  receipts:Pick<Receipt,"work"|"kind"|"action"|"status"|"input">[];
+};
+export type ResultVersions = {access:string;results:string;settings?:string};
 export type Summary = Pick<Mandate, "id" | "domain" | "created" | "updated" | "status"> &
-  { operation?:OperationStatus; inference?: {success?:number; failure?:number; error?:string; retry?:number; pending:number}; pendingRepairs?:{id:string;problem:string}[]; onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
+  { history?:ResultVersions; operation?:OperationStatus; inference?: {success?:number; failure?:number; error?:string; retry?:number; pending:number}; pendingRepairs?:{id:string;problem:string}[]; onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
 export type Bar = { taker_buy_ratio?:number; taker_buy_volume?:number; taker_sell_volume?:number; flow_available_at?:number; source?:string; sources?:string[]; quote_unit?:string; t: number; close_at: number; c: number; o: number; h: number; l: number; v: number; q: number; available_at: number; session: string };
 export type Collection = {
   source:string;market:string;as_of:number;enabled:boolean|null;status:"AVAILABLE"|"UNAVAILABLE";

@@ -11,6 +11,7 @@ export function LiveProvider({children}:{children:ReactNode}){
   const [notices,setNotices]=useState<LiveDeliveryView>(),[noticeError,noticeFailed]=useState(false);
   const ticket=useRef(0);
   const refresh=useCallback(()=>{
+    if(document.hidden)return;
     const seq=++ticket.current;
     void get<LiveDeliveryView>("live-notices").then(data=>{
       if(seq===ticket.current){setNotices(data);noticeFailed(false);}
@@ -25,7 +26,7 @@ export function LiveProvider({children}:{children:ReactNode}){
     const visible=()=>{if(!document.hidden)refresh();};
     document.addEventListener("visibilitychange",visible);
     window.addEventListener("focus",refresh);
-    return ()=>{clearInterval(timer);document.removeEventListener("visibilitychange",visible);window.removeEventListener("focus",refresh);};
+    return ()=>{ticket.current++;clearInterval(timer);document.removeEventListener("visibilitychange",visible);window.removeEventListener("focus",refresh);};
   },[refresh]);
   return <Live.Provider value={{items,refresh,error,notices,noticeError}}>{children}</Live.Provider>;
 }

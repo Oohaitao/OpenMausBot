@@ -1,7 +1,7 @@
 import { SignalEvidence } from "./SignalEvidence";
 import { executionReasons, executionSummary, modeText, nextLabels, positionIntentLabels, riskLabel } from "../../../shared/agency";
 import { useEffect, useState } from "react";
-import type { Collection, Condition, Desk, Mandate, Observation, Outcome, Receipt, Report, Source, Study, Work } from "../../../shared/agency";
+import type { Collection, Condition, DecisionPreview, Desk, Mandate, Observation, Outcome, Receipt, Report, Source, Study, Work } from "../../../shared/agency";
 import { newsTriggers, sources } from "../../../shared/agency";
 import { safeHttpUrl } from "@/lib/app-links";
 import { Artifact, detailHref, get, kind, labels, PageList, percent, Raw, stamp, state } from "./common";
@@ -35,12 +35,12 @@ function providedRows(value:unknown) {
   return 1;
 }
 
-const ownerRequest=(r:Receipt)=>r.kind==="model" && (r.action==="投资负责人" || r.action==="负责人判断" || r.action.startsWith("负责人自纠 "));
+const ownerRequest=(r:Pick<Receipt,"kind"|"action">)=>r.kind==="model" && (r.action==="投资负责人" || r.action==="负责人判断" || r.action.startsWith("负责人自纠 "));
 const modelName=(r:Receipt)=>r.actualModel || r.model?.model;
 const toolName:Record<string,string>={intelligence:"查询公开情报",program:"执行研究脚本",evidence:"补查关联证据",discover:"检索市场线索",snapshot:"读取资金与行情",market:"补查行情",study:"研究测算",risk:"风控核算"};
 
 // 读取这一版实际交给负责人的材料，跨次补查只取同一原件最多提供的行数。
-export function useProvided(m:Mandate,v?:Report) {
+export function useProvided(m:Pick<DecisionPreview,"id"|"receipts">,v?:Report) {
   const [packet,set]=useState<{view:string;counts?:Map<string,{count:number;focus?:Focus}>}>();
   const inputs=[...new Set(m.receipts.filter(r=>r.work===v?.work && ownerRequest(r) && r.status==="received")
     .flatMap(r=>r.input?[r.input]:[]))].join(",");
@@ -240,7 +240,7 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
   </section>;
 }
 
-export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:ReturnType<typeof useProvided>}) {
+export function MarketEvidence({m,v,provided}:{m:Pick<DecisionPreview,"id"|"work">;v:Report;provided:ReturnType<typeof useProvided>}) {
   const [obs,set]=useState<Observation>(),[failed,fail]=useState(false);
   useEffect(()=>{
     let live=true;
@@ -349,7 +349,7 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
     <Artifact mandate={m.id} hash={v.snapshot!} title="完整冻结快照"/>
   </>;
 }
-function Supplement({m,hash,asOf}:{m:Mandate;hash:string;asOf:number}) {
+function Supplement({m,hash,asOf}:{m:Pick<Mandate,"id">;hash:string;asOf:number}) {
   const [obs,set]=useState<Observation>(),[failed,fail]=useState(false);
   useEffect(()=>{
     let live=true;

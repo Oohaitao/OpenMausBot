@@ -4,6 +4,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { digest, installMandateDatabase, MandateDatabase } from "./mandate-db.ts";
 import { checkedSource, sourceVersion } from "./legacy-source.ts";
+import { readableMandate, resultVersions } from "./result-view.ts";
 import { join } from "node:path";
 import { z } from "zod";
 import { canRun, currentDecision, revisionPolicy, restrictionText, disciplines, sources, styles, type Attachment, type Mandate, type Profile, type Receipt, type Report, type Summary, type Work } from "../../shared/agency.ts";
@@ -138,6 +139,27 @@ export function attach(m: Mandate, w: Work, name: string, body: string, original
   (w.attached ??= []).push(existing?.id ?? file.id);
 }
 
+export function summarizeMandate(source: Mandate): Summary {
+  const m=readableMandate(source);
+  const view=latest(m);
+  const latestScope=view && (m.work.find(w=>w.id===view.work)?.context ??
+    m.revisions.find(c=>c.version===view.revision)?.profile.market);
+  const judged=(r:Receipt)=>r.kind==="model" && r.source!=="cli" && !["intake","delegate","repair"].includes(r.trigger??"");
+  const success=m.receipts.findLast(r=>judged(r) && r.status==="received");
+  const failure=m.receipts.findLast(r=>judged(r) && !["requested","received","done"].includes(r.status));
+  const pending=m.work.filter(w=>unresolved(w) && !w.stage && w.revision===current(m).version);
+  const retry=pending.filter(w=>w.retryAfter).sort((a,b)=>a.retryAfter!-b.retryAfter!)[0];
+  return { id: m.id, domain: m.domain, status: m.status, created: m.created, updated: m.updated,
+    operation:m.domain==="investment"?operationStatus(source):undefined,
+    history:m.domain==="investment"?resultVersions(source):undefined,
+    inference:{success:success?.at,failure:failure?.at,error:failure?.status,retry:retry?.retryAfter,
+      pending:pending.filter(w=>w.problem || w.state==="blocked" || w.state==="unknown").length},
+    pendingRepairs:m.work.filter(w=>w.repair?.status==="pending").map(w=>({id:w.id,problem:w.repair!.problem})),
+    onceCompleted:m.status==="paused" && m.work.some(w=>w.once && w.state==="done" && w.id===view?.work),
+    topics:m.topics, scan:m.scan, current: current(m), active: pending.at(-1), latest:view, latestScope,
+    tasks: m.work.length, questions: m.questions.filter(q=>!q.disposition).length };
+}
+
 export function newLedger(dataDir: string) {
   const root = join(dataDir, "mandates");
   const objects = join(root, "objects");
@@ -235,24 +257,6 @@ export function newLedger(dataDir: string) {
     return JSON.parse(readFileSync(join(objects,key), "utf8")) as T;
   }
   const all = () => [...entries.values()].sort((a,b) => b.updated-a.updated);
-  function summary(m: Mandate): Summary {
-    const view=latest(m);
-    const latestScope=view && (m.work.find(w=>w.id===view.work)?.context ??
-      m.revisions.find(c=>c.version===view.revision)?.profile.market);
-    const judged=(r:Receipt)=>r.kind==="model" && r.source!=="cli" && !["intake","delegate","repair"].includes(r.trigger??"");
-    const success=m.receipts.findLast(r=>judged(r) && r.status==="received");
-    const failure=m.receipts.findLast(r=>judged(r) && !["requested","received","done"].includes(r.status));
-    const pending=m.work.filter(w=>unresolved(w) && !w.stage && w.revision===current(m).version);
-    const retry=pending.filter(w=>w.retryAfter).sort((a,b)=>a.retryAfter!-b.retryAfter!)[0];
-    return { id: m.id, domain: m.domain, status: m.status, created: m.created, updated: m.updated,
-      operation:m.domain==="investment"?operationStatus(m):undefined,
-      inference:{success:success?.at,failure:failure?.at,error:failure?.status,retry:retry?.retryAfter,
-        pending:pending.filter(w=>w.problem || w.state==="blocked" || w.state==="unknown").length},
-      pendingRepairs:m.work.filter(w=>w.repair?.status==="pending").map(w=>({id:w.id,problem:w.repair!.problem})),
-      onceCompleted:m.status==="paused" && m.work.some(w=>w.once && w.state==="done" && w.id===view?.work),
-      topics:m.topics, scan:m.scan, current: current(m), active: pending.at(-1), latest:view, latestScope,
-      tasks: m.work.length, questions: m.questions.filter(q=>!q.disposition).length };
-  }
   const persisted=(key:string):Mandate=>{
     const db=databases.get(key);
     if(db){checkSource(key);return db.persisted();}
@@ -266,7 +270,8 @@ export function newLedger(dataDir: string) {
     return db.compatibilitySnapshot();
   }
   function close(){for(const db of databases.values())db.close();}
-  return { all, save, summary, artifact, read, persisted, hostIssues, compatibilitySnapshot, close,noticeCursor,saveNoticeCursor,
-    get: (key: string) => entries.get(key) };
+  const watermark=(m:Mandate)=>databases.get(m.id)?.committedVersion()??m.updated;
+  return { all, save, summary:summarizeMandate, artifact, read, persisted, hostIssues, compatibilitySnapshot, close,noticeCursor,saveNoticeCursor,
+    watermark,get: (key: string) => entries.get(key) };
 }
 export type Ledger = ReturnType<typeof newLedger>;

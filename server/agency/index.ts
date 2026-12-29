@@ -27,6 +27,8 @@ import { runner, type InvestmentHooks } from "./runner.ts";
 import { efficiency } from "./efficiency.ts";
 import { createRepairs } from "./repair.ts";
 import { searchInvestments } from "./records.ts";
+import { decisionPreview, ExpiredTimeline, InvalidTimelineQuery, knownArtifact, readableMandate,
+  resultPage, settingsVersion, timelineQuery } from "./result-view.ts";
 import { telegramQuote } from "./telegram-quote.ts";
 import { historicalEvidence } from "./telegram-evidence.ts";
 import { digest } from "../life/commitments.ts";
@@ -130,7 +132,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
   host.checkMemory=knowledge.checkMemory;
   const repair=createRepairs(ledger,host,(m:Mandate):void=>{void runtime.pump(m);},owner);
   const runtime=runner(ledger,host,knowledge,repair,undefined,hooks);
-  const list=()=>ledger.all().filter(m=>m.owner===owner() || (m.owner===undefined && m.domain!=="investment"));
+  const list=()=>ledger.all().filter(m=>m.owner!==undefined?m.owner===owner():m.domain!=="investment");
   const tool=<T>(name:string,data?:object)=>{
     const user=owner();
     if(!user)throw new Error("尚未连接投资账户");
@@ -154,15 +156,22 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         (!profile.until || profile.until>Date.now()) && host.simulation?.(agent,m.id,version,m.owner)==="trade";
     });
   }
-  const desk=(trading=false)=>{
+  function summary(m:Mandate,settings?:string){
+    const row=ledger.summary(m);
+    if(row.history)row.history.settings=settings;
+    return row;
+  }
+  const bindingError=(saved:ReturnType<typeof defaults>,agents=host.agents().filter(a=>authorizedLead(api,a.id)))=>
+    agents.length!==1 || saved && saved.agent!==agents[0].id?identityError:undefined;
+  const desk=(trading=false,bound=true)=>{
     const saved=defaults();
     const team=host.agents();
     const agents=trading?team.filter(a=>authorizedLead(api,a.id)):team;
-    const bindingProblem=trading && (agents.length!==1 || saved && saved.agent!==agents[0].id)
-      ?identityError:undefined;
+    const bindingProblem=trading?bindingError(saved,agents):undefined;
     const collaborators=trading?team.filter(a=>!agents.includes(a)):undefined;
     const channels=host.channels();
-    const summaries=(trading?investments():list()).map(ledger.summary);
+    const version=settingsVersion(saved,settingsProblem??bindingProblem);
+    const summaries=(trading?investments():list()).filter(m=>bound || m.domain!=="investment").map(m=>summary(m,version));
     for(const row of summaries){
       const p=row.current.profile;
       if(row.domain!=="investment" || !p.delivery)continue;
@@ -170,8 +179,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(delivery!==p.delivery)row.current={...row.current,profile:{...p,delivery}};
     }
     return {agents,collaborators,models:host.models().filter(option=>modelAllowed(option.model)),
-      channels,defaults:saved,settingsError:settingsProblem??bindingProblem,
-      memory:knowledge.state(),mandates:summaries,hostRepairs:repair.hostChanges()};
+      channels,defaults:bound?saved:undefined,settingsError:settingsProblem??bindingProblem,
+      memory:knowledge.state(),mandates:summaries,hostRepairs:bound?repair.hostChanges():undefined};
   };
   async function checkScope(scope?:Profile["market"]) {
     if (!scope) return;
@@ -599,21 +608,29 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     }
   }
 
-  const route:RouteHandler=async({req,res,path,method,auth,json,readBody})=>{
+  const route:RouteHandler=async({req,res,url,path,method,auth,json,readBody})=>{
     if(!path.startsWith("/api/agency/"))return PASS;
     if(!allowed(auth))return json(res,403,{error:"请使用本人的助手会话"});
     res.setHeader("Cache-Control","no-store");
     const [, , ,kind,key,sub,ref]=path.split("/");
-    if(kind==="live" || kind==="live-audit" || kind==="live-notices" || kind==="repairs"){
-      const binding=accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
-      if(!binding || binding!==owner())return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
+    const binding=accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
+    const bound=!!binding && binding===owner();
+    if(kind==="live" || kind==="live-audit" || kind==="live-notices" || kind==="repairs" ||
+      kind==="records" || kind==="trading" || kind==="efficiency" || kind==="signal-links" ||
+      kind==="frozen-balance" || kind==="balance" || kind==="lab" || kind==="defaults"){
+      if(!bound)return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
       if(kind==="live-notices" && method==="GET"){
         try{return json(res,200,liveDeliveryView(investments(),binding,ledger.noticeCursor(binding)));}
         catch{return json(res,200,liveDeliveryView(investments(),binding));}
       }
     }
     try {
-      if(kind==="requests" && method==="POST")return json(res,201,await submit(await readBody(req)));
+      if(kind==="requests" && method==="POST"){
+        const input=request.parse(await readBody(req));
+        if(!bound && (!input.domain || input.domain==="investment"))
+          return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录，或指定非投资委托类别"});
+        return json(res,201,await submit(input));
+      }
       if(kind==="repairs" && method==="POST" && key){
         const {decision,event,scopeProof}=z.object({scopeProof:z.string().optional(),decision:z.enum(["approve","defer","reject"]),event:z.string().min(1)}).parse(await readBody(req));
         return json(res,200,{result:repair.hostDecision(key,decision,event,scopeProof)});
@@ -630,7 +647,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         return json(res,200,links);
       }
       if(kind==="records" && method==="POST")return json(res,200,searchInvestments(investments(),await readBody(req)));
-      if(kind==="home" && method==="GET")return json(res,200,desk());
+      if(kind==="home" && method==="GET")return json(res,200,desk(false,bound));
       if(kind==="live-audit" && method==="GET" && key){
         const result=await tool<{journals:unknown[];error?:string}>("live",{action:"audit",pool:key});
         if(result.error)return json(res,409,result);
@@ -744,9 +761,16 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         }
         return json(res,200,d);
       }
-      if(kind==="mandates" && !key && method==="POST")return json(res,201,await create(await readBody(req)));
+      if(kind==="mandates" && !key && method==="POST"){
+        const input=await readBody(req);
+        if(!bound && (input as {domain?:unknown}|null)?.domain==="investment")
+          return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
+        return json(res,201,await create(input));
+      }
       const m=list().find(row=>row.id===key);
       if(kind!=="mandates" || !m)return json(res,404,{error:"未找到该委托"});
+      if(m.domain==="investment" && (!bound || binding!==m.owner))
+        return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
       if(sub==="drills" && method==="POST" && !ref){
         const operator=accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
         if(!operator || operator!==owner() || operator!==m.owner || auth.kind!=="loopback" ||
@@ -758,8 +782,24 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         if(!consumeDrillPermit(m.id,body))return json(res,403,{error:"缺少本次操作的有效确认"});
         return json(res,200,await drills(m,operator,cmd));
       }
-      if(!sub && method==="GET")return json(res,200,m);
-      if(sub==="brief" && method==="GET")return json(res,200,ledger.summary(m));
+      if(!sub && method==="GET")return json(res,200,readableMandate(m));
+      if(sub==="brief" && method==="GET"){
+        const saved=m.domain==="investment"?defaults():undefined;
+        const version=m.domain==="investment"?settingsVersion(saved,settingsProblem??bindingError(saved)):undefined;
+        return json(res,200,summary(m,version));
+      }
+      if(sub==="timeline" && method==="GET" && !ref && m.domain==="investment" && m.owner){
+        const query=timelineQuery(url.searchParams);
+        const saved=defaults();
+        if(settingsProblem)throw new Error(settingsProblem);
+        return json(res,200,resultPage(m,{owner:m.owner,watermark:ledger.watermark(m),
+          listRevision:saved?.tradeListRevision??0},query));
+      }
+      if(sub==="decisions" && method==="GET" && ref && m.domain==="investment" && m.owner){
+        const visible=readableMandate(m);
+        if(!visible.views.some(v=>v.id===ref))return json(res,404,{error:"未找到可查看的判断"});
+        return json(res,200,decisionPreview(visible,m.owner,ref));
+      }
       if(sub==="action" && method==="POST"){
         const body=await readBody(req,2_000_000);
         if((body as {action?:string}|null)?.action==="repair" &&
@@ -768,12 +808,12 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         return json(res,200,await change(m,body));
       }
       if(sub==="artifacts" && ref && method==="GET"){
-        const known=m.work.some(w=>w.artifact===ref || w.snapshot===ref || w.evidence?.includes(ref)) || m.skills?.some(s=>s.sample===ref) ||
-          m.receipts.some(r=>r.input===ref || r.result===ref) || m.views.some(v=>v.outcome?.evidence===ref) || m.studies.some(s=>s.review===ref);
-        if(known)return json(res,200,ledger.read(ref));
+        if(knownArtifact(readableMandate(m),ref))return json(res,200,ledger.read(ref));
       }
       return json(res,404,{error:"未找到原件"});
     } catch (e) {
+      if(e instanceof InvalidTimelineQuery)return json(res,400,{error:"分页参数无效"});
+      if(e instanceof ExpiredTimeline)return json(res,409,{error:"查看范围已变化，请从最新一页重新读取"});
       const error=e instanceof z.ZodError ? "请核对 "+e.issues.map(i=>i.path.join(".")).join(", ") :
         e instanceof Error && /[\u4e00-\u9fff]|^gbrain_/.test(e.message) ? e.message:"请求未完成，保留了原有记录";
       return json(res,409,{error});
