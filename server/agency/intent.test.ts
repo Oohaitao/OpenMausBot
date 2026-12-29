@@ -240,3 +240,67 @@ it("links one scoped risk review to a refutation and a separately executed posit
   expect(m.work.at(-1)?.observationOnly).toBe(true);
   expect(reviewScopeValid(m,m.work[3],{...fresh,accountGrant:obs.accountGrant})).toBe(true);
 });
+
+it("keeps protective proposals and urgent notices through duplicate cooldown without changing the monitor gate",async()=>{
+  const {runner}=await import("./runner.ts");
+  const at=Date.now(),obs=snapshot(),agent=ROLE_IDS.investChief;
+  Object.assign(obs.scope,{interval:60,lookback:12});
+  Object.assign(obs.instruments[0].product,{market:"CRYPTO"});
+  const next={kind:"price",product:"spec",direction:"above",price:12,reason:"Review the close"};
+  const run=async(overrides:object,urgent=false,duplicate=false)=>{
+    const report={kind:"report",action:"hold",claim:"核对持仓保护",next,uses:[{ref:"capital",use:"adopt",reason:"Exposure"}],...overrides};
+    const w={id:"w",event:"risk",state:"ready",at,revision:1,task:"Check exposure",snapshot:"facts",savedReport:"answer",
+      observationOnly:true,trigger:urgent?"risk":"scan",targetMarkets:["CRYPTO"],wakeScope:obs.scope,wake:next,wakeCause:"market"};
+    const m={id:"m",domain:"investment",status:"active",owner:1,questions:[],views:[],work:[w],knowledge:[],attachments:[],
+      revisions:[{version:1,profile:{agent,market:obs.scope,memory:false,goal:"Review",executionPolicy:"observe",
+        delivery:{account:1,chat:1,title:"Private"}}}],
+      receipts:[{work:"w",kind:"event",status:"triggered",id:"hit",at,action:"Hit"},
+        {work:"w",kind:"model",status:"received",id:"answer",at,action:"Review",input:"input",result:"result"}]} as unknown as Mandate;
+    if(duplicate){
+      const old=m.work[0];old.wakeCause="deadline";
+      m.work.push({...old,id:"old",state:"waiting",trigger:undefined,wakeAfter:at-600_000,savedReport:undefined,
+        wake:{...old.wake!,deadline:at+60_000}});
+    }
+    const input={messages:[{role:"user",content:JSON.stringify({shown:{capital:{}},available:[],pending:[],results:[]})}]};
+    const originals=new Map<string,unknown>([["facts",obs],["input",input],["result",{text:JSON.stringify(report)}]]);
+    const ledger={all:()=>[m],save:vi.fn(),read:(key:string)=>originals.get(key),artifact:(data:unknown)=>{
+      const key=String(originals.size);originals.set(key,structuredClone(data));return key;}};
+    let enabled=false;
+    const tool=vi.fn(async(_owner:number,name:string)=>{
+      if(name!=="risk")throw Error("Unexpected tool");
+      return {status:"NO_INTENT",adjustments:[],conflicts:[],missing:[],blockers:[]};
+    });
+    const host={available:()=>enabled && (w.state==="running" || !!w.savedReport && w.state==="ready"),
+      agents:()=>[{id:agent,name:"Lead"}],defaults:()=>({agent}),investmentLead:()=>agent,investmentOwner:()=>1,tool};
+    const runtime=runner(ledger as never,host as never,{verify:async()=>{}} as never,{tick:vi.fn()} as never,
+      undefined,{canMutateInvestmentPortfolio:()=>true});
+    try{runtime.start();enabled=true;await runtime.pump(m);}finally{runtime.stop();}
+    return {m,tool,w,originals};
+  };
+  const propose=(intent:string,size:object={})=>({action:"propose",expiresAt:new Date(at+90_000).toISOString(),
+    targets:[{product:"spec",intent,exit:"Review",...size}]});
+  for(const action of [propose("close"),propose("reduce",{quantity:"-0.5"}),propose("protect",{stop:11}),{action:"hold"}]){
+    const {m,tool,w}=await run(action,action.action==="hold");
+    expect(tool.mock.calls.map(call=>call[1])).toEqual(["risk"]);
+    expect(w.state).toBe("done");
+    expect(m.views[0]).toMatchObject({action:action.action,next});
+    if(action.action==="propose")expect(m.views[0].execution?.status).toBe("OBSERVATION");
+    expect(m.delivery?.view).toBe(m.views[0].id);
+    expect(m.work.some(t=>t.state==="waiting" && t.wake)).toBe(false);
+    expect(m.receipts).toContainEqual(expect.objectContaining({work:"w",status:"deferred",ref:m.views[0].id,
+      diagnosis:expect.objectContaining({code:"monitor_cooldown",original:"answer"})}));
+    expect(m.questions.some(q=>!q.disposition && q.view===m.views[0].id)).toBe(true);
+  }
+  const duplicate=await run({notify:true},false,true);
+  expect(duplicate.tool.mock.calls.map(call=>call[1])).toEqual(["risk"]);
+  expect(duplicate.m.work.filter(w=>w.state==="waiting").map(w=>w.id)).toEqual(["old"]);
+  expect(duplicate.m.receipts).toContainEqual(expect.objectContaining({status:"deferred",
+    diagnosis:expect.objectContaining({code:"monitor_duplicate"})}));
+  for(const [action,urgent] of [[{},false],[propose("increase",{quantity:"-2"}),true],
+    [{next:{...next,product:"unknown"}},true],[{uses:[]},true],
+    [{monitors:[{condition:{...next,price:12.01}}]},true]] as const){
+    const {m,tool}=await run(action,urgent);
+    expect(tool).not.toHaveBeenCalled();
+    expect(m.views).toHaveLength(0);
+  }
+});

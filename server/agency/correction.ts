@@ -10,7 +10,7 @@ const categories={
   review_original:"reference", review_target:"reference", review_result:"reference", trigger_evidence:"reference",
   reference:"reference", directory_ref:"reference", memory_ref:"reference", evidence_source:"reference",
   later_source:"reference", unavailable_period:"reference", plan:"planning", repeat:"planning",
-  monitor_policy:"monitor", monitor_cooldown:"monitor", monitor_condition:"monitor",
+  monitor_policy:"monitor", monitor_cooldown:"monitor", monitor_duplicate:"monitor", monitor_condition:"monitor",
   denied:"authorization", identity_changed:"identity", revoked:"evidence", risk_check:"risk",
   external_unknown:"external", provider:"upstream", unknown:"unknown",
 } as const;
@@ -92,7 +92,9 @@ export function correctionKey(issue:AnswerIssue,work:Work,row:Receipt,available:
   const evidence=[row.promptBoundary,work.revision,work.snapshot,work.wakeEvidence,work.correctionVersion,
     work.attached,work.evidence,work.expanded,work.recall?.items.map(i=>[i.ref,i.invalid,i.original,i.external?.revision]),
     Object.entries(originals??{}).sort(),[...available].sort()];
-  const path=issue.field.replace(/\[\d+\]/g,"[]");
+  // Different scheduled dates can fail independently. A relocated citation
+  // with the same ref still represents the same semantic error.
+  const path=/(^|\.)(at|deadline|reviewAt|expiresAt)$/.test(issue.field)?issue.field:issue.field.replace(/\[\d+\]/g,"[]");
   return createHash("sha256").update(JSON.stringify([issue.code,path,issue.message,[...issue.refs].sort(),evidence])).digest("hex");
 }
 

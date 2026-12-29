@@ -177,3 +177,23 @@ it.runIf(db)("recovers only originals actually shown before a stage change withi
   expect(recover(rows[2],snapshot(rows[2]))).not.toHaveProperty(["0.factors"]);
   expect(recover(rows[0])).not.toHaveProperty(["0.news"]);
 });
+
+it("identifies timezone errors by their exact report field without spending another correction on a repeat",()=>{
+  const bad="2026-12-29T15:00:00",scan={kind:"scan",reason:"Await facts"};
+  const monitor=(at:string)=>({condition:{kind:"time",reason:"Review",at}});
+  function issue(overrides:object){
+    const text=JSON.stringify({kind:"report",action:"hold",claim:"持仓复核",next:scan,...overrides});
+    try{modelAction({text},"investment");}catch(e){if(e instanceof AnswerIssue)return e;throw e;}
+    throw Error("Expected an invalid date");
+  }
+  const errors=[issue({next:{kind:"bar",reason:"close",deadline:bad}}),issue({expiresAt:bad}),
+    issue({monitors:[monitor(bad)]}),issue({monitors:[monitor(bad+"Z"),monitor(bad)]}),
+    issue({topics:[{asset:"CRYPTO/BTC",question:"Trend?",status:"active",reason:"test",reviewAt:bad}]})];
+  expect(errors.map(e=>e.field)).toEqual(["next.deadline","expiresAt","monitors[0].condition.at",
+    "monitors[1].condition.at","topics[0].reviewAt"]);
+  const keys=errors.map(e=>correctionTrace(e,{revision:1} as Work,{} as Receipt,[]));
+  expect(new Set(keys.map(k=>k.correctionKey)).size).toBe(keys.length);
+  expect(correctionGate([keys[2]],keys[2])).toBe("repeated");
+  expect(correctionGate([keys[2]],keys[3])).toBe("allow");
+  expect(correctionGate([keys[2],keys[3]],keys[4])).toBe("limit");
+});

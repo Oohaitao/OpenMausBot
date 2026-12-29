@@ -33,6 +33,10 @@ export function questionDisposition(m:Mandate,q:Question,reviewer?:Work,assessme
   if(!matches(latest) || review && (!valid(review) || review.assessments!.filter(matches).length!==1))
     return pending("missing_evidence","The last assessment is invalid or ambiguous.");
   if(latest.result==="inconclusive")return pending("inconclusive","The assessment is inconclusive and must remain open.");
+  // The discovery is committed before its separately scoped position review
+  // exists. Never let this same report dispose the obligation it introduces.
+  if(assessment?.result==="refuted" && assessment.positionInvalidated && assessment.refs.includes("capital"))
+    return pending("obligation_pending","This assessment introduces a separate position review.");
   if(m.work.some(w=>w.id!==reviewer?.id && w.state!=="done" && w.state!=="cancelled" &&
     (w.question===q.id || w.anchors?.includes(q.id) || w.alsoTriggered?.some(a=>a.question===q.id) ||
       w.riskReview?.prior===view.id || w.linkedViews?.includes(view.id) ||

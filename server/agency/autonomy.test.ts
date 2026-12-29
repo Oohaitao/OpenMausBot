@@ -961,3 +961,152 @@ it("freezes the read capability per exercise without changing normal research or
   expect(JSON.stringify(researchTools)).toBe(original);
   expect(drillTools("hide_fields")).toEqual(a);
 });
+
+it("checks the original and effective product and period on cancellation, replacement and reuse",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  w.requestScope=obs.scope;w.tradeList=["CRYPTO/BTC"];w.tradeListRevision=1;
+  const condition={kind:"price",product:"BTC",direction:"above",price:45000,reason:"Review"} as const;
+  const old:Work={...w,id:"prior",wake:condition,state:"waiting",wakeScope:obs.scope};
+  const plan=parseAction(JSON.stringify({kind:"report",action:"hold",claim:"持仓复核",next:{kind:"scan",reason:"events"}}));
+  if(plan.kind!=="report")throw Error("Expected report");
+  const check=(watch:Work,source=w)=>{
+    m.work=[source,watch];
+    const cancel=()=>prepareMonitors(m,source,{...plan,monitors:[{id:watch.id,cancel:true}]},obs);
+    const replace=()=>prepareMonitors(m,source,{...plan,monitors:[{id:watch.id,condition:{...condition,at:undefined,deadline:undefined}}]},obs);
+    const reuse=()=>prepareMonitors(m,source,{...plan,next:{kind:"monitor",ref:watch.id,reason:"Review"}},obs);
+    for(const operation of [cancel,replace,reuse])expect(operation).toThrow(expect.objectContaining({code:"denied"}));
+    expect(watch.state).toBe("waiting");
+  };
+  check({...old,wake:{...condition,product:"ETH"},wakeScope:{...obs.scope,products:["ETH"]}});
+  check({...old,wakeScope:{...obs.scope,products:["BTC","ETH"]}});
+  check({...old,wake:{...condition,product:"ETH"}});
+  check({...old,wakeScope:{...obs.scope,pool:"other"}});
+  check({...old,wakeScope:{...obs.scope,interval:180}});
+  check({...old,wake:{...condition,interval:180}});
+  check({...old,observationOnly:true});
+  check({...old,tradeListRevision:2});
+  check({...old,tradeList:["CRYPTO/ETH"]});
+  check({...old,targetMarkets:["US_EQUITY"]});
+  check(old,{...w,tradeList:["CRYPTO/ETH"]});
+  check(old,{...w,targetMarkets:["US_EQUITY"]});
+  check(old,{...w,requestScope:{...obs.scope,products:["ETH"]}});
+  m.work=[w,old];
+  prepareMonitors(m,w,{...plan,monitors:[{id:old.id,cancel:true}]},obs)("view",1);
+  expect(old.state).toBe("cancelled");
+});
+
+it("keeps an out-of-scope watch on implicit question or topic cancellation, including a late sibling",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  w.question="q";w.requestScope=obs.scope;
+  m.questions.push({id:"q",event:"topic:t",text:"Trend?",at:1});
+  m.topics=[{id:"t",asset:"CRYPTO/BTC",status:"active",question:"Trend?",questionId:"q",work:"old",updated:1,refs:[],reason:"test"}];
+  const watch:Work={...w,id:"other",state:"waiting",question:"q",topic:"t",wakeScope:{...obs.scope,products:["ETH"]},
+    wake:{kind:"price",product:"ETH",direction:"above",price:2000,reason:"watch"}};
+  const plan=parseAction(JSON.stringify({kind:"report",action:"hold",claim:"已核对",disposition:"Complete",next:{kind:"scan",reason:"events"}}));
+  if(plan.kind!=="report")throw Error("Expected report");
+  const late=preparePlan(m,w,plan,new Set(),obs);
+  m.work.push(watch);
+  expect(()=>preparePlan(m,w,plan,new Set(),obs)).toThrow(expect.objectContaining({code:"denied"}));
+  expect(()=>preparePlan(m,w,{...plan,disposition:undefined,topics:[{...m.topics![0],status:"paused",
+    refs:["capital"],reviewAt:undefined}]},new Set(["capital"]),obs)).toThrow(expect.objectContaining({code:"denied"}));
+  late("review");
+  expect(watch.state).toBe("waiting");
+  expect(m.questions[0].disposition).toBeUndefined();
+});
+
+it("opens a distinct linked question on a changed hypothesis and never arms a disposed question",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  const original={id:"q",text:"Trend?",event:"topic:t",at:1};
+  m.questions=[original];
+  const topic={id:"t",asset:"CRYPTO/BTC",status:"active" as const,question:"Trend?",questionId:"q",updated:1,version:1,
+    reason:"Review",hypothesis:"Prices rise",work:"old",refs:[]};
+  m.topics=[topic];w.topic="t";
+  const plan=parseAction(JSON.stringify({kind:"report",action:"hold",claim:"复核",
+    next:{kind:"bar",reason:"Check another close"},topics:[{...topic,hypothesis:"Prices fall",revision:"changed",question:"Reversal?"}]}));
+  if(plan.kind!=="report")throw Error("Expected report");
+  const old={...w,id:"old",question:"q",topicVersion:1,state:"waiting" as const,
+    trigger:"review",wake:{kind:"time" as const,at:Date.now()+60000,reason:"Original check"}};
+  m.work.push(old);
+  const apply=preparePlan(m,w,plan,new Set(),obs);
+  const watch=prepareMonitors(m,w,plan,obs,[],apply);
+  apply("review");watch("review",1);
+  expect(original).toEqual({id:"q",text:"Trend?",event:"topic:t",at:1});
+  const newId=m.topics[0].questionId;
+  expect(newId).not.toBe(original.id);
+  expect(m.questions[1]).toMatchObject({id:newId,text:"Reversal?",refs:["q"]});
+  expect(m.work.at(-1)).toMatchObject({topic:"t",topicVersion:2,question:newId});
+  expect(old.state).toBe("waiting");
+  const progress=preparePlan(m,w,{...plan,topics:[{...plan.topics[0],revision:"progress"}]},new Set(),obs);
+  progress("progress");
+  expect(m.topics[0].questionId).toBe(newId);
+  expect(m.questions[1].refs).toContain(original.id);
+  const closing=preparePlan(m,w,{...plan,topics:[],changes:[{question_id:newId!,state:"answered",reason:"done",refs:[]}]},new Set([newId!]),obs);
+  expect(()=>prepareMonitors(m,w,{...plan,topics:[]},obs,[],closing)).toThrow(/question/i);
+  m.questions[1].disposition="Complete";
+  expect(()=>prepareMonitors(m,w,{...plan,topics:[]},obs)).toThrow(/question/i);
+  expect(()=>prepareMonitors(m,w,{...plan,topics:[],next:{kind:"monitor",ref:m.work.at(-1)!.id,reason:"Review"}},obs))
+    .toThrow(/question/i);
+});
+
+it("shares only equivalent confirmed hits across different start times and deadlines, retaining every proof",async()=>{
+  const m=active(),scope=observed().scope;
+  const base:Work={...m.work[0],state:"waiting",question:"q",topic:"t",topicVersion:1,wakeScope:scope,
+    wakeAfter:1800000,wake:{kind:"price",product:"BTC",direction:"above",price:40000,reason:"Review",deadline:2800000}};
+  const hit={product:"BTC",version:"v1",close_at:2700,available_at:2701,observed:42000,source:"BINANCE"};
+  m.work=[{}, {wakeAfter:1900000,wake:{...base.wake!,deadline:2900000}}, {trigger:"risk"},
+    {riskReview:{product:"BTC"}}, {wakeScope:{...scope,lookback:60}}, {anchors:["other"]}, {topicVersion:2},
+    {observationOnly:true}, {}, {wakeAfter:1910000,wake:{...base.wake!,price:40100}}, {tradeListRevision:1},
+    {trigger:"research"}, {wakeAfter:1920000}, {wakeAfter:1930000}].map((patch,i)=>({...base,...patch,id:String(i)} as Work));
+  m.work[1].original="secondary";m.work[1].linkedViews=["third"];
+  const tool=vi.fn(async()=>m.work.map((_,i)=>({changed:true,hit:{...hit,...(i===8?{version:"v2"}:
+    i===12?{observed:44000}:i===13?{source:"other"}:{})}})));
+  let n=0;
+  await marketWakes({artifact:()=>"e"+(++n),save:vi.fn()} as never,{tool} as never)(m,2702000);
+  expect(m.work.filter(w=>w.state==="done").map(w=>w.id)).toEqual(["1"]);
+  expect(m.work[0].alsoTriggered).toMatchObject([{work:"1",condition:{deadline:2900000},hit:{evidence:"e2"}}]);
+  expect(m.work[0]).toMatchObject({wakeAfter:1800000,wake:{deadline:2800000},hit:{evidence:"e1"}});
+  expect(m.work[1]).toMatchObject({wakeAfter:1900000,wake:{deadline:2900000},hit:{evidence:"e2"}});
+  expect(m.work[0].linkedViews).toEqual(["secondary","third"]);
+  expect(m.receipts.some(row=>row.work==="1" && row.result==="e2" && row.ref==="0")).toBe(true);
+});
+
+it("revalidates the projected monitor set at application after a delayed risk assessment",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  const price={kind:"price",product:"BTC",direction:"above",price:45000,reason:"Watch"} as const;
+  const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"等待",next:price}));
+  if(plan.kind!=="report")throw Error("Expected report");
+  const watch=prepareMonitors(m,w,plan,obs);
+  watch.validate(2_701_000);
+  for(let i=0;i<3;i++)m.work.push({...w,id:"prior"+i,state:"waiting",wakeScope:obs.scope,wake:{...price,price:41000+i*1000}});
+  expect(()=>watch("v",2_701_000)).toThrow(/cap/);
+  expect(m.work).toHaveLength(4);
+});
+
+it("rejects a stale registration or reference after the topic, products or active question change",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  w.topic="topic";w.requestScope=obs.scope;
+  m.questions=[{id:"q",event:"topic:topic",text:"Trend?",at:1}];
+  m.topics=[{id:w.topic,asset:"CRYPTO/BTC",question:"Trend?",version:1,questionId:"q",status:"active",work:"old",
+    updated:1,reason:"Check",refs:[]}];
+  const report=parseAction(JSON.stringify({kind:"report",action:"hold",claim:"复核",
+    next:{kind:"price",direction:"above",product:"BTC",price:100,reason:"test"}}));
+  if(report.kind!=="report")throw Error("Expected report");
+  const watch=prepareMonitors(m,w,report,obs);
+  watch.validate(2_701_000);
+  w.tradeList=["CRYPTO/ETH"];
+  expect(()=>watch("v",2_701_000)).toThrow(/scope|mandate/i);
+  delete w.tradeList;
+  m.topics[0].status="closed";
+  expect(()=>watch("v",2_701_000)).toThrow(/topic/i);
+  m.topics[0].status="active";
+  m.topics[0].version=2;
+  expect(()=>watch("v",2_701_000)).toThrow(/topic/i);
+  m.topics[0].version=1;
+  const edit={...report,topics:[{...m.topics[0],revision:"progress" as const,reviewAt:undefined}]};
+  const apply=preparePlan(m,w,edit,new Set(),obs);
+  m.questions[0].disposition="Owner answered";
+  apply("v");
+  expect(m.questions).toHaveLength(1);
+  expect(m.questions[0].disposition).toBe("Owner answered");
+  expect(m.work).toHaveLength(1);
+});

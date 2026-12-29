@@ -12,9 +12,12 @@ import type { Condition, Mandate, Observation, Source, Work } from "../../shared
 import { englishCue } from "../shared-memory.ts";
 import { current, latest, topicFocus } from "./ledger.ts";
 
-const optionalTime = z.string().nullish().transform(value => {
-  if (!value) return undefined;
-  if (!/(Z|[+-]\d\d:\d\d)$/.test(value) || !Number.isFinite(Date.parse(value))) throw new AnswerIssue("format","请提供带时区的时间");
+const optionalTime = z.string().nullish().transform((value,ctx) => {
+  if (value==null) return undefined;
+  if (!/(Z|[+-]\d\d:\d\d)$/.test(value) || !Number.isFinite(Date.parse(value))){
+    ctx.addIssue({code:"custom",message:"Provide a valid time with Z or a UTC offset."});
+    return z.NEVER;
+  }
   return Date.parse(value);
 });
 const code=z.string().trim().min(1);
@@ -147,11 +150,12 @@ export type Action = z.infer<typeof actions>;
 
 function schemaIssue(error:z.ZodError, tool=false, nextKind?:unknown) {
   const first=error.issues[0];
+  const fieldPath=(path:PropertyKey[])=>path.map((k,i)=>typeof k==="number"?"["+k+"]":(i?".":"")+String(k)).join("");
   if(!tool && (first.path[0]==="monitors" || first.path[0]==="next")){
     const path=[...first.path];
     if(first.code==="unrecognized_keys")path.push(first.keys[0]);
     const nested=path[0]==="monitors";
-    const field=path.map((k,i)=>typeof k==="number"?"["+k+"]":(i?".":"")+String(k)).join("");
+    const field=fieldPath(path);
     if(field==="next.monitors")return new AnswerIssue("format","Place monitors at the report root, outside next.",[],"monitor_shape",field);
     const shape=first.code==="unrecognized_keys" || (nested?path[2]!=="condition":nextKind==="monitor");
     const message=field.endsWith("].interval")?"Place interval inside condition. Use seconds at the same cutoff.":
@@ -160,7 +164,7 @@ function schemaIssue(error:z.ZodError, tool=false, nextKind?:unknown) {
     return new AnswerIssue("format",message,[],!nested && nextKind==="scan"?"scan_shape":
       shape?"monitor_shape":"monitor_condition",field);
   }
-  const field=first.path.join(".") || (tool?"arguments":"kind");
+  const field=fieldPath(first.path) || (tool?"arguments":"kind");
   if(first.path[0]==="uses" && first.path[2]==="reason")
     return new AnswerIssue("format","Supply a reason for this use. Explain how material memories affected your judgment.",[],
       "action_schema","uses["+String(first.path[1])+"].reason");

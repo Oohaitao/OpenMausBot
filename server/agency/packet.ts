@@ -1,15 +1,16 @@
 import {fieldOrder} from "./field-order.ts";
 import {soulSystemPrompt} from "../bot-folder.ts";
-import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, Receipt, ResearchTopic, Work } from "../../shared/agency.ts";
+import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, Receipt, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
-import {settledPrices} from "./review-evidence.ts";
+import {packetSnapshot, previouslyShown, settledPrices, type Turn} from "./review-evidence.ts";
+export {packetSnapshot, previouslyShown} from "./review-evidence.ts";
 import { appliedFeedback, authoredDecision, ownerInput, priorCounterexample, privateDecision, workAttention } from "./continuity.ts";
 import { availableMethod, methodCandidates,paperReviews,paperWork,researchTrail,workAuthor } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
-import { evidenceAccess, memoryDirectory, sameCutoff, wakeWindow, type Access } from "./evidence-access.ts";
+import { evidenceAccess, memoryDirectory, sameCutoff, wakeWindow } from "./evidence-access.ts";
 import { efficiencyAdvice, recordUsage, routineWork, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
@@ -58,70 +59,6 @@ export function collaboratorsFor(host:Host,caller:string,hooks:DepartmentHooks){
 
 
 type Call=NonNullable<ProfessionalInferenceResult["toolCalls"]>[number];
-type Turn={role:"system"|"user"|"assistant";content:string;tool_calls?:{id:string;type:"function";function:{name:string;arguments:string}}[]}
-  |{role:"tool";tool_call_id:string;content:string};
-type Snapshot=Fields & {
-  identity?:{botId:string;version:string};
-  access?:Access;
-  available:string[];shown:Fields;topics?:ResearchTopic[];triggered?:Work["hit"];pending:{id:string}[];
-  results:Fields[];prior?:{id:string};cited?:{id:string};capabilities?:{repair:boolean}
-};
-
-// Rebuild only what was delivered, including after restart. A tool response is
-// evidence for its own ref, never for other IDs in an index or a failed call.
-export function packetSnapshot(messages:readonly Turn[]):Snapshot {
-  let state:Fields={};
-  let shown:Fields={};
-  const results=new Map<string,Fields>();
-  for(const message of messages){
-    if(message.role==="system" || message.role==="assistant")continue;
-    const payload=JSON.parse(message.content) as Fields;
-    if(message.role==="tool"){
-      if(typeof payload.ref==="string")results.set(payload.ref,payload);
-      continue;
-    }
-    if(payload.delta!==true){state={};shown={};results.clear();}
-    if(Array.isArray(payload.clear))for(const k of payload.clear)delete state[String(k)];
-    const {shown:sent,results:rows,delta,clear,moreAvailable,memoryDelta,...rest}=payload;
-    if(isRecord(memoryDelta) && isRecord(state.memory)){
-      if(Array.isArray(memoryDelta.clear))for(const k of memoryDelta.clear)delete state.memory[String(k)];
-      if(isRecord(memoryDelta.set))Object.assign(state.memory,memoryDelta.set);
-    }
-    if(Array.isArray(moreAvailable) && Array.isArray(state.available))state.available.push(...moreAvailable);
-    Object.assign(state,rest);
-    if(isRecord(sent))Object.assign(shown,sent);
-    if(Array.isArray(rows))for(const row of rows)if(row?.ref)results.set(row.ref,row);
-  }
-  return {...state,shown,results:[...results.values()]} as Snapshot;
-}
-
-// A stage change can start a new message prefix. The directory alone never proves access.
-export function previouslyShown(m:Mandate,w:Work,row:Receipt,packet:Snapshot,read:Ledger["read"],
-  permitted?:(r:Receipt)=>boolean){
-  const recovered:Fields=Object.create(null);
-  if(row.work!==w.id || !row.promptBoundary || row.kind!=="model" || row.status!=="received")return recovered;
-  const readBefore=Array.isArray(packet.readPreviously)?packet.readPreviously:[];
-  const candidates=new Set((w.expanded??[]).filter(k=>readBefore.includes(k) && packet.available.includes(k)));
-  const memory=isRecord(packet.memory) && Array.isArray(packet.memory.reportRefs)?packet.memory.reportRefs:[];
-  for(const i of w.recall?.items??[]){
-    if(i.sent && i.original && !i.invalid && memory.includes(i.ref))candidates.add(i.ref);
-  }
-  for(const key of Object.keys(packet.shown))candidates.delete(key);
-  if(!candidates.size)return recovered;
-  for(const prior of m.receipts){
-    if(prior.id===row.id)return recovered;
-    if(prior.work!==w.id || prior.kind!=="model" || prior.status!=="received" || !prior.input || prior.recallSuppressed ||
-      prior.trigger==="intake" || prior.at>row.at || prior.promptBoundary!==row.promptBoundary || permitted && !permitted(prior))continue;
-    const historical=(prior as {originals?:Record<string,string>}).originals;
-    if(historical && Object.entries(historical).some(([ref,hash])=>
-      !m.work.some(job=>job.id===ref && job.parent===w.id && job.state==="done" && job.artifact===hash)))continue;
-    const history=packetSnapshot(read<{messages:Turn[]}>(prior.input).messages);
-    if(history.identity?.botId!==packet.identity?.botId || history.identity?.version!==packet.identity?.version)continue;
-    for(const ref of candidates)if(Object.hasOwn(history.shown,ref))recovered[ref]=history.shown[ref];
-  }
-  return {};
-}
-
 const sameValue=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 
 

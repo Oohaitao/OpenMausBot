@@ -2,7 +2,7 @@ import { assetKey } from "../../shared/investment-scope.ts";
 import type { Mandate, MarketHit, Observation, Work } from "../../shared/agency.ts";
 import type { Host } from "./host.ts";
 import {current, receipt, type Ledger} from "./ledger.ts";
-import { authorizationDomain } from "./monitor-policy.ts";
+import { authorizationDomain, monitorKey } from "./monitor-policy.ts";
 
 export const CLOSE_RETRY_MS=30_000;
 
@@ -20,6 +20,31 @@ export function validMarketHit(w:Work,context:Observation["scope"],hit:MarketHit
     (width>900 || hit.close_at%width===0);
 }
 
+// Scheduling boundaries are separate commitments. Once each probe has
+// independently confirmed the same event, equivalent rules can share research.
+function sameMarketReview(m:Mandate,a:Work,w:Work){
+  const eligible=(row:Work)=>row.wakeCause==="market" && !!row.hit?.evidence && !row.snapshot && !row.stage && !row.parent &&
+    !row.once && !row.revisit && !row.scenario && !row.riskReview && row.trigger!=="risk" &&
+    !row.manualRetry && !row.probeGap && !row.anchors?.length && !row.dependency && !row.dependencies?.length &&
+    !row.scanEvents?.length && !row.evidenceProducts?.length && !row.savedReport && !row.correction;
+  const hit=w.hit,other=a.hit;
+  if(!hit || !other || !a.wake || !w.wake || !eligible(a) || !eligible(w) ||
+    a.trigger!==w.trigger || a.topic!==w.topic || a.topicVersion!==w.topicVersion || a.question!==w.question ||
+    a.probeRevision!==w.probeRevision || a.assessmentScope!==w.assessmentScope ||
+    !(a.topic || a.question || a.original && a.original===w.original) ||
+    other.product!==hit.product || other.close_at!==hit.close_at || other.available_at!==hit.available_at ||
+    other.version!==hit.version || other.source!==hit.source || other.observed!==hit.observed ||
+    JSON.stringify(other.observations)!==JSON.stringify(hit.observations) || JSON.stringify(other.units)!==JSON.stringify(hit.units) ||
+    authorizationDomain(m,a)!==authorizationDomain(m,w) || JSON.stringify(a.wakeScope)!==JSON.stringify(w.wakeScope) ||
+    JSON.stringify(a.replyTo)!==JSON.stringify(w.replyTo) || JSON.stringify(a.requestScope)!==JSON.stringify(w.requestScope) ||
+    JSON.stringify(a.tradeList)!==JSON.stringify(w.tradeList) || JSON.stringify(a.targetMarkets)!==JSON.stringify(w.targetMarkets))return false;
+  if((a.wakeAfter??a.at)===(w.wakeAfter??w.at) && a.wake.deadline===w.wake.deadline)return true;
+  return !!hit.version && !!hit.source && !!a.wakeScope &&
+    [a,w].every(row=>(row.wakeAfter??row.at)<hit.close_at*1000 &&
+      (row.wake?.deadline==null || hit.available_at*1000<=row.wake.deadline)) &&
+    monitorKey(m,a,{condition:a.wake,scope:a.wakeScope})===monitorKey(m,w,{condition:w.wake,scope:w.wakeScope});
+}
+
 // A topic timer adds no authority. Only a separately triggered close from the
 // same decision can carry its review. A missing close must not stall the timer.
 function reviewAtClose(m:Mandate,review:Work,due:Work[]){
@@ -28,7 +53,8 @@ function reviewAtClose(m:Mandate,review:Work,due:Work[]){
       review.anchors?.length || review.snapshot || review.once || review.revisit || review.scenario)return;
   const source=m.views.find(v=>v.id===review.original && v.revision===review.revision && !v.withdrawn && !v.scenario);
   if(source?.next.kind!=="bar")return;
-  return due.find(bar=>bar.state==="ready" && bar.wakeCause==="market" && bar.wake?.kind==="bar" &&
+  return due.find(bar=>bar.state==="ready" && !bar.riskReview && bar.trigger!=="risk" && !bar.anchors?.length &&
+    bar.wakeCause==="market" && bar.wake?.kind==="bar" &&
     bar.hit && !bar.probeGap && bar.hit.close_at*1000===review.wake?.at &&
     bar.revision===review.revision && bar.tradeListRevision===review.tradeListRevision &&
     bar.original===review.original && bar.topic===review.topic && bar.topicVersion===review.topicVersion &&
@@ -121,28 +147,23 @@ export function marketWakes(ledger:Ledger,host:Host){
             const product=ledger.read<Observation>(prior.snapshot).instruments.find(i=>i.product.id===w.hit!.product)?.product;
             const matches=product && edits.filter(t=>t.asset===assetKey(product));
             if(matches?.length===1 && m.topics?.some(t=>t.id===matches[0].id && ["active","waiting"].includes(t.status) &&
-               t.questionId===matches[0].questionId)){
+               t.version===matches[0].version && t.questionId===matches[0].questionId)){
               w.topic=matches[0].id;
               w.topicVersion=matches[0].version;
             }
           }
         }
         if(w.topic && !w.question){
-          const ref=m.topics?.find(t=>t.id===w.topic)?.questionId;
-          if(ref && m.questions.some(q=>q.id===ref && !q.disposition))w.question=ref;
+          const ref=m.topics?.find(t=>t.id===w.topic && t.version===w.topicVersion && ["active","waiting"].includes(t.status))?.questionId;
+          if(ref && m.questions.some(q=>q.id===ref && !q.disposition && !["answered","abandoned","merged"].includes(q.state??"")))w.question=ref;
         }
         const hit=w.hit;
-        const same=!hit ? reviewAtClose(m,w,due) : m.work.find(a=>a!==w && a.revision===w.revision && a.state==="ready" && !a.snapshot &&
-          !a.dependency && !a.dependencies?.length && a.wake && a.hit?.product===hit.product &&
-          a.hit.close_at===hit.close_at && a.hit.version===hit.version && a.hit.available_at===hit.available_at &&
-          !!a.observationOnly===!!w.observationOnly && a.topic===w.topic && a.topicVersion===w.topicVersion &&
-          a.question===w.question && (a.topic || a.question || a.original && a.original===w.original) &&
-          authorizationDomain(m,a,{scope:a.wakeScope,observationOnly:!!a.observationOnly,revision:a.revision})===
-            authorizationDomain(m,w,{scope:w.wakeScope,observationOnly:!!w.observationOnly,revision:w.revision}) &&
-          a.hit.source===hit.source && (a.wakeAfter??a.at)===(w.wakeAfter??w.at) &&
-          JSON.stringify(a.wakeScope)===JSON.stringify(w.wakeScope));
+        const same=!hit ? reviewAtClose(m,w,due) : m.work.find(a=>a!==w && a.state==="ready" &&
+          !!(originals.get(a)??a).observationOnly===!!(originals.get(w)??w).observationOnly && sameMarketReview(m,a,w));
         if(same){
           remember(same);
+          const decisions=[...w.original?[w.original]:[],...w.linkedViews??[]].filter(id=>id!==same.original);
+          if(decisions.length)same.linkedViews=[...new Set([...same.linkedViews??[],...decisions])];
           same.alsoTriggered=[...same.alsoTriggered??[],{work:w.id,topic:w.topic,topicVersion:w.topicVersion,
             question:w.question,reason:hit?w.task:w.wake!.reason,condition:w.wake,hit}];
           w.state="done";w.finished=now;

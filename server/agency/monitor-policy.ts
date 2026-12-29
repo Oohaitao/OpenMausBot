@@ -39,6 +39,8 @@ export type MonitorPolicyGroup = {
 
 export type MonitorPolicyDecision = {
   allowed: boolean;
+  /** Only the follow-up is redundant. No other constraint failed. */
+  deferredReason?: "monitor_cooldown" | "monitor_duplicate";
   reasons: string[];
   groups: MonitorPolicyGroup[];
   duplicateOf: Record<number, string>;
@@ -142,6 +144,7 @@ export function evaluateMonitorPolicy({mandate, work, candidates, nowMs = Date.n
   const retained = existing.filter(row => !replaced.has(row.id!));
   const all = [...retained];
   const reasons = new Set<string>();
+  let cooldown=false, equivalent=false, otherFailure=false;
   const groups = new Map<string, MonitorPolicyGroup>();
   const previousCounts = new Map<string, number>();
   const duplicateOf: Record<number, string> = {};
@@ -167,6 +170,7 @@ export function evaluateMonitorPolicy({mandate, work, candidates, nowMs = Date.n
     if (candidate.id) {
       const old = byId.get(candidate.id);
       if (!old || edited.has(candidate.id)) {
+        otherFailure=true;
         reasons.add(`monitor[${index}] references an inactive or repeated monitor`);
         continue;
       }
@@ -186,9 +190,16 @@ export function evaluateMonitorPolicy({mandate, work, candidates, nowMs = Date.n
       continue;
     }
     const last = hits.get(monitorKey(mandate, work, item));
-    if (last !== undefined && cooling(last, nowMs)) reasons.add(`monitor[${index}] is inside the 900 second cooldown`);
-    if (all.some(other => comparablePrice(mandate, other, item)))
+    if (last !== undefined && cooling(last, nowMs)) {
+      cooldown=true;
+      reasons.add(`monitor[${index}] is inside the 900 second cooldown`);
+    }
+    for (const other of all) if(comparablePrice(mandate, other, item)){
+      if(other.topic===item.topic && other.topicVersion===item.topicVersion && other.question===item.question &&
+        stable(other.scope)===stable(item.scope) && monitorKey(mandate,other.work,other)===monitorKey(mandate,work,item))equivalent=true;
+      else otherFailure=true;
       reasons.add(`price monitors for ${productOf(item)} are closer than 0.35%`);
+    }
     all.push(item);
   }
 
@@ -206,10 +217,13 @@ export function evaluateMonitorPolicy({mandate, work, candidates, nowMs = Date.n
   }
   for (const group of groups.values()) {
     group.overflow = group.active > MAX_CONDITION_MONITORS_PER_PRODUCT;
-    if (group.proposed && !monitorCap(previousCounts.get(group.key) ?? 0, group.active))
+    if (group.proposed && !monitorCap(previousCounts.get(group.key) ?? 0, group.active)){
+      otherFailure=true;
       reasons.add(`product ${group.product} already exceeds the condition-monitor cap`);
+    }
   }
-  return {allowed: !reasons.size, reasons:[...reasons], groups:[...groups.values()], duplicateOf};
+  const deferredReason=otherFailure?undefined:cooldown?"monitor_cooldown":equivalent?"monitor_duplicate":undefined;
+  return {allowed: !reasons.size, deferredReason, reasons:[...reasons], groups:[...groups.values()], duplicateOf};
 }
 
 export function monitorCap(active: number, next: number) {

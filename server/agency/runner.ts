@@ -116,12 +116,14 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
   const observations=observationService(ledger,host,jobs,memory);
   let timer:NodeJS.Timeout|undefined;
 
-  function requireLead(m:Mandate){
+  function requireLead(m:Mandate,w:Work){
     const agent=current(m).profile.agent;
     const actor=host.agents().find(a=>a.id===agent);
     const member=actor && departmentMember(actor,hooks);
     if(!authorizedLead(host,agent) || !member || !hooks.canMutateInvestmentPortfolio?.(member))
       throw new AnswerIssue("plan","Only the authorized investment lead can propose targets or change monitors.",[],"denied","agent");
+    if((host.defaults?.()?.tradeListRevision??0)!==(w.tradeListRevision??0))
+      throw new AnswerIssue("plan","The trade list changed. Recheck the current scope.",[],"denied","tradeListRevision");
   }
 
   function effectiveSelection(m:Mandate,w?:Work){
@@ -154,7 +156,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
   }
 
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>,
-    enter:(stage:FailureStage)=>void,directory:string[],memoryRefs?:string[],applicationQuestion?:string,reviewQuestion?:string) {
+    enter:(stage:FailureStage)=>void,directory:string[],shown:Record<string,unknown>,memoryRefs?:string[],applicationQuestion?:string,reviewQuestion?:string) {
     const action=decision.action;
     checkReportReferences(m,w,decision,known,directory,memoryRefs);
     if(w.trigger==="paper")return finishPaper(m,w,decision);
@@ -177,9 +179,10 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     });
     const mutates=!!obs && (action==="propose" || decision.monitors.length>0 || decision.topics.length>0 ||
       decision.changes.length>0 || !["none","scan"].includes(decision.next.kind));
-    const applyPlan=preparePlan(m,w,decision,known,obs,directory,memoryRefs,{read:ledger.read,reviewQuestion});
+    const applyPlan=preparePlan(m,w,decision,known,obs,directory,memoryRefs,{read:ledger.read,reviewQuestion,shown});
     const requiresLead=()=>mutates || m.domain==="investment" && applyPlan.changesWork();
-    if(requiresLead())requireLead(m);
+    const checkAuthority=()=>{if(requiresLead())requireLead(m,w);};
+    checkAuthority();
     const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)).filter(o=>obs && sameCutoff(obs,o)),applyPlan);
     const next=watch?.next??decision.next;
     if(next.kind==="monitor")throw new AnswerIssue("plan","A one-off or historical report cannot link a monitor.",[],"monitor_condition","next.ref");
@@ -188,7 +191,22 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       thesis:decision.thesis,claim:decision.claim,counter:decision.counter,change:decision.change,invalidation:decision.invalidation,
       uses:decision.uses,action,next,learning:decision.learning,finding:decision.finding,notify:decision.notify,assessments:decision.assessments,
     };
-    watch?.validate(view.at);
+    const urgent=!!w.riskReview || w.trigger==="risk" || !!w.hit && !!w.probeGap ||
+      view.assessments?.some(a=>a.positionInvalidated) ||
+      w.scanEvents?.some(e=>e.kind==="portfolio" || e.kind==="news" && e.severity==="HIGH" && !e.upcoming);
+    let deferred:AnswerIssue|undefined;
+    const validateWatch=()=>{
+      if(!watch || deferred)return;
+      try{watch.validate(view.at);}
+      catch(error){
+        // Only an otherwise valid redundant follow-up may be separated from
+        // urgent work. Every target has already passed the signed-lot checks.
+        const protective=view.intent?.targets.every(t=>["close","reduce","protect"].includes(t.intent??""));
+        if(!(error instanceof AnswerIssue) || !["monitor_cooldown","monitor_duplicate"].includes(error.code) ||
+          !(view.intent?protective:urgent || decision.notify===true))throw error;
+        deferred=error;
+      }
+    };
     if(obs) {
       const {pool,interval,products,include}=obs.scope;
       const bars=decision.reviewBars??1;
@@ -210,6 +228,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         view.intent={id:id(),pool:obs.scope.pool,targets,protocol:INTENT_PROTOCOL,expiresAt:decision.expiresAt,
           accounts:obs.portfolio.accounts.map(a=>a.id)};
       }
+      validateWatch();
       enter("risk");
       view.risk=await jobs.assess(m,w,view.intent?.targets??[],view.intent?.expiresAt);
       if(!ready(m,w))return;
@@ -227,6 +246,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         if(revoked?.length || view.uses.some(u=>w.experienceRefs?.includes(u.ref) && !host.experiences?.visible(current(m).profile.agent,u.ref)))throw new AnswerIssue("reference","Memory was withdrawn during risk checks.",[],"revoked","memory");
       };
       checkMemory();
+      checkAuthority();
+      validateWatch();
       enter("execution");
       if(view.intent)await executeProposal(m,w,view,obs,jobs,host,ledger,checkMemory);
 
@@ -235,11 +256,12 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         return;
       }
     } else if(decision.targets.length || ["propose","hold"].includes(action))throw new Error("个人事项没有投资授权");
+    else validateWatch();
     enter("commit");
-    if(requiresLead() && !authorizedLead(host,current(m).profile.agent)){
+    try{checkAuthority();}catch(error){
       // Never lose the venue receipt even if the original role changed in flight.
       if(view.execution){m.views.push(view);ledger.save(m);}
-      throw new AnswerIssue("plan","Investment lead binding changed. Recheck the owner.",[],"denied","agent");
+      throw error;
     }
     const p=current(m).profile;
     const previous=m.views.find(v=>v.id===w.original);
@@ -274,9 +296,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       const experiment=jobs.requestExperiment(m,w,view,decision.paperExperiment);
       receipt(m,w,{kind:"event",action:"Paper experiment",status:experiment?"queued":"unavailable",ref:experiment?.id});
     }
-    const invalidation=!!obs && !simulation && linkPositionReview(m,w,view,obs,ledger,
-      host.investmentOwner?.()===m.owner && authorizedLead(host,p.agent));
     const canLearn=!simulation && (m.domain!=="investment" || reportEvidenceDomain(m,view,undefined,ledger.all())==="live");
+    const invalidation=!!obs && !simulation && linkPositionReview(m,w,view,obs,ledger,
+      canLearn && host.investmentOwner?.()===m.owner && authorizedLead(host,p.agent));
     if(canLearn && host.experiences && !decision.experience && !decision.ownerCorrection)offerReview(m,w,view);
     if(!w.scenario && !w.revisit) {
       if(w.once) {
@@ -286,7 +308,25 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         const retry=enqueue(m,"risk:"+view.id,"Proposal rejected. Recheck capital and market data, revise or wait. "+reasons.join(", "),
           {original:view.id,override:w.override,context:w.requestScope,replyTo:w.replyTo,trigger:"risk",observationOnly:!formal});
         question(m,retry,retry.task,view.id);
-      } else watch?.(view.id,view.at);
+      } else if(!deferred){
+        try{watch?.(view.id,view.at);}
+        catch(error){
+          // A watch may change during preflight or dispatch. Never reopen the
+          // order path or lose its receipt to retry a stale follow-up.
+          if(!(error instanceof AnswerIssue))throw error;
+          deferred=error;
+        }
+      }
+      if(deferred){
+        const original=m.receipts.findLast(r=>r.work===w.id && r.kind==="model" && r.trigger!=="intake");
+        const diagnosis=diagnose(deferred,"monitor",original?.id);
+        const pending={id:id(),event:"monitor:deferred:"+view.id,at:Date.now(),view:view.id,
+          text:"Recheck the deferred monitor request against the original decision and current scope.",state:"investigating" as const};
+        m.questions.push(pending);
+        const event=receipt(m,w,{kind:"event",action:"Monitor change deferred",status:"deferred",ref:view.id,
+          input:original?.result,result:ledger.artifact({diagnosis,question:pending.id,next:decision.next,monitors:decision.monitors})});
+        Object.assign(event,{diagnosis});
+      }
       if(!w.once && m.domain==="investment" && decision.followup){
         const q=applyPlan.additions.find(q=>q.text===decision.followup);
         if(q){
@@ -307,9 +347,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       const channel=w.replyTo??(w.once && w.trigger==="ask"?undefined:p.delivery);
       const assigned=w.once || w.replyTo || ["ask","revise","resume","owner"].includes(w.trigger??"") ||
         !w.trigger && !w.wake && !!w.question && !w.original;
-      const important=invalidation || !!view.assessments?.some(a=>a.positionInvalidated) ||
-        !!view.intent || !!w.hit && !!w.probeGap || newConflict || view.execution && view.execution.status!=="OBSERVATION" ||
-        w.scanEvents?.some(e=>e.kind==="portfolio" || e.kind==="news" && e.severity==="HIGH" && !e.upcoming) || w.trigger==="risk";
+      const important=invalidation || urgent || !!view.intent || newConflict || view.execution && view.execution.status!=="OBSERVATION";
       const notify=m.domain!=="investment"?decision.notify!==false:decision.notify===true || important;
       if(channel && (assigned || notify))schedule(m,{view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel});
       else if(m.domain==="investment" && channel)receipt(m,w,{kind:"event",action:"保留在决策记录",status:"silent",ref:view.id});
@@ -477,14 +515,14 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
             [required],"review_original","assessments["+index+"].ref");
         }
         stage="plan";
-        await finish(m,w,action,obs,known,value=>{stage=value;},directory,access?.memory,review?.application?review.question:undefined,review?.question);
+        await finish(m,w,action,obs,known,value=>{stage=value;},directory,shown,access?.memory,review?.application?review.question:undefined,review?.question);
         delete w.savedReport;
       } else if(action.kind==="repair") {
         if(!allowRepair)throw new Error("本次范围不支持正式修复");
         checkRefs(action.refs,known,"refs",available,access?.memory);
         repair.request(m,w,action);
       } else if(action.kind==="plan") {
-        if(obs)requireLead(m);
+        if(obs)requireLead(m,w);
         preparePlan(m,w,action,known,obs,available,access?.memory,{read:ledger.read})();
         receipt(m,w,{kind:"event",action:"计划变更",status:"recorded",ref:fingerprint(action),result:answer});
         w.state="ready";
