@@ -53,6 +53,7 @@ deploy/podman/.env.*
 /integration/
 /local-test/
 /native/release/
+/native/backups/
 /native/edge/caddy
 /native/edge/Caddyfile
 /native/bridge/secrets/
