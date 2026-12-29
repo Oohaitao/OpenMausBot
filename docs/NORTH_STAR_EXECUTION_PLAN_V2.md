@@ -297,6 +297,8 @@ expect(modelAllowed("gpt-6.3-astra")).toBe(true)
 
 ### T02　紧急通知与原业务自愈
 
+**原单核验细节（2026-12-30 04:19，UTC+8）**　本地 `04c841038` 以交易所原编号和客户编号核对保护条件。挂单和单笔条件单接口对未触发的一侧均明确返回空字符串 `actualOrderId` 和零 `actualQty`。缺字段、空白、空值或正成交量不能证明未成交。已成交侧须核实实际委托、条件单和逐笔数量一致，方向、只减仓和单向持仓属性正确，逐笔编号唯一且费用可核。现场只读复算已通过。首次编号固定、替换后撤单证据迟到和入场手续费后补仍须回归。
+
 **保护对账补充**　2026-12-29 现场复核发现，旧程序用下单和撤单路径读取条件单，交易所返回 HTTP 405。根据 [Binance 组合保证金单笔条件单查询](https://developers.binance.com/en/docs/catalog/advanced-trading-derivatives-trading-portfolio-margin/api/rest-api/trade#query-current-um-open-algo-order)，签名只读查询使用 `GET /papi/v1/um/algo/algoOrder`。核对原条件单编号、客户端编号、合约、方向、类型、只减仓、数量、触发价和终态，再关联实际委托、逐笔成交、费用与剩余仓位。缺项或矛盾维持未决。空仓、挂单消失或对账 HTTP 200 均不足以证明止损或止盈成交。
 
 **现场复核（2026-12-30 04:04，UTC+8）**　在授权仍关闭的情况下，通过现有账户绑定与签名 GET 交叉核对原条件单、实际只减仓委托和逐笔记录。成交侧的条件单实际量、原保护量、实际委托原量、执行量以及逐笔合计一致，费用可核，另一侧仍有挂单。旧账本没有逐笔账户绑定表，不能据此补造历史绑定。旧版 Quant 依旧记作未决。未发出新订单、撤单或授权请求。
@@ -448,6 +450,10 @@ expect(liveEvidenceOnly([])).toBe(false)
 
 ### T06　行情、因子、信号与情报的可用性
 
+**中断与恢复观察（2026-12-30 04:20，UTC+8）**　用 `audit_market_closes.py` 复核截至 04:15 的最近 96 个十五分钟收盘，诊断延迟仍为 15 秒。K 线、成交量流、盘口和线上因子各 88 个及时，衍生品 70 个及时、18 个时序异常、8 个缺失。五类同时及时 70 个，常见因子集合 69 个，原输入可复核 62 个。此窗口与上一窗口重叠，不能相加。
+
+近三小时中，02:49 至 03:49 的 61 个一分钟收盘缺少按时 K 线和线上因子，盘口和衍生品缺口在 02:50 至 03:50。采集服务日志在 02:50 至 03:49 记录了 361 次 SSL 错误。两者时间重叠，尚不能据此认定根因。随后 K 线已补到，最长延迟 4,265 秒。缺失盘口不能从补到的 K 线还原。因子进程有心跳并且计算失败数为零时，仍可能有输入不完整的周期。
+
 **收盘复核（12 月 29 日 20:54，UTC+8）**　在 Quant 现有读取配置下，从 `quant/` 运行 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. /opt/openmausbot/quant/.venv/bin/python scripts/audit_market_closes.py --period 15m --windows 96 --grace 15 --through 2026-12-29T12:00:00Z`。按在役产品逐项核对当前保留版本，输出摘要、异常区间与时间，禁止用最新修订倒推历史全量可见性。对照窗口为 12 月 28 日 20:00 至 29 日 20:00，收盘左开右闭。15 秒仅供本次诊断。以 K 线、同源等量成交流、末分钟盘口与资产指标、在线因子五类都在观察线内为对齐。因子名称集合另与窗口最常见集合比对，不作为准入名单。
 
 | 周期 | 收盘数 | 五类对齐 | 再匹配常见因子集合 | 再通过五项输入复算 | 末分钟资产指标时序存疑 |
@@ -535,6 +541,8 @@ expect(limitFor(1.5)).toBeNull()
 
 ### T08　研究方法和现实反馈
 
+**已提交研究证据（2026-12-30 04:15，UTC+8）**　按正式水位 6571 逐条读回方法、报告和输入原件。43 条均能还原冻结记录，42 次采用、1 次拒用，全部采用 `recomputable_output_only_v1` 判据。按方法、版本、输入签名和判据归并得 41 组，其中两组各出现两次。两组均有共同根引用，输入时间重叠，第二次输入起点早于首次冻结，独立合格配对为零。那次拒用有实际工作、理由和后续结果，未证明在另一独立问题上识别并拒用旧方法。历史数字仅限明确范围，不能把本段的全账本与 B 窗口相加。
+
 **改动**　`server/agency/research-jobs.ts`、`server/agency/method-proof.ts`、`server/agency/learning.ts`、`server/agency/feedback.ts`、`server/agency/outcome.ts`、`server/agency/continuity.ts`、`server/agency/work-review.ts`、`quant/investment/api.py`。新增 `server/agency/method-trial.ts`。
 
 **测试**　`server/agency/method-proof.test.ts`、`server/agency/feedback.test.ts`、`server/agency/investment-memory.test.ts`、`quant/tests/test_research_script_reuse.py`、`quant/tests/test_investment_autonomy.py`。
@@ -561,6 +569,12 @@ expect(windowReady({fromMs: 0, untilMs: 30, knownMs: 31},
 <a id="v2-t09"></a>
 
 ### T09　独立审计、完整成本与投资能力分账
+
+**复算前的差异（2026-12-30 04:15，UTC+8）**　对第 2.1 节 B 窗口、正式水位 6571，TypeScript 与 Python 均读到 138 次请求、2,501,106 个 Token、26 个原问题、37 份判断和 1,098 个摘要相符的原件。138 次均无已报告金额。旧版 TypeScript 只计 2 个有效问题，Python 按工作完成、送达与结算字段计 23 个。两者有效分母不同，不能直接采用较高值或计算单位成本。
+
+- TypeScript 未按运行时规则还原当次输入的短编号。以原始输入、原工作和同一修订的子任务复核，28 份均能唯一还原且与已存判断中的关键字段一致。引用能还原不表示结算、交付和授权已通过。
+- Python 使用委托问题代替当时自选研究问题，30 份方法和 26 份对照的身份核验失败。独立复核还发现衍生品序列有一项采集时刻晚于可用时刻 1 秒，旧 Python 检查未覆盖这一来源。保留原始值和异常，禁止迁移或改写历史来消除差异。
+- B 窗口含 30 份冻结方法、27 份冻结对照，零独立合格配对。方法使用、工程成本和实际投资收益分别报告。
 
 **改动**　`server/usage-ledger.ts`、`server/agency/audit-source.ts`、`server/agency/request-accounting.ts`、`server/agency/cost-audit.ts`、`server/agency/quality-comparison.ts`、`server/agency/gain-audit.ts`、`server/agency/integration-audit.ts`、`quant/scripts/verify_l4_evidence.py`。新增 `server/agency/business-score.ts`、`server/agency/business-score.test.ts`。
 
