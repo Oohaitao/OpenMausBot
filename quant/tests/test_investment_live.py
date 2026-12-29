@@ -19,6 +19,7 @@ class Venue:
 
     def __init__(self):
         self.sent, self.protection, self.lookups = [], [], []
+        self.algo_history = {}
         self.positions, self.regular = {}, []
         self.failure = None
         self.next_algo = 42
@@ -54,7 +55,8 @@ class Venue:
             raise TimeoutError()
         self.protection.append(dict(symbol=symbol, side=side, quantity=str(quantity), triggerPrice=str(stop_price),
                                     clientAlgoId=client_algo_id, algoId=self.next_algo, algoStatus="NEW",
-                                    reduceOnly=True, orderType=order_type))
+                                    actualOrderId="", actualQty="0",
+                                    positionSide="BOTH", closePosition=False, reduceOnly=True, orderType=order_type))
         self.next_algo += 1
         if self.failure == "take_ack" and order_type == "TAKE_PROFIT_MARKET":
             raise TimeoutError()
@@ -63,10 +65,16 @@ class Venue:
         return [o for o in self.protection if o["symbol"] == symbol]
 
     def cancel_algo_order(self, symbol, order_id):
-        self.protection.remove(next(o for o in self.protection if o["symbol"] == symbol and o["algoId"] == order_id))
+        order = next(o for o in self.protection if o["symbol"] == symbol and o["algoId"] == order_id)
+        self.protection.remove(order)
+        self.algo_history[str(order_id)] = dict(order, algoStatus="CANCELED", actualOrderId=0, actualQty="0")
+        return {"algoId": order_id}
 
     def _request(self, method, endpoint, args, signed):
         assert method == "GET"
+        if endpoint == "/papi/v1/um/algo/algoOrder":
+            assert signed
+            return self.algo_history[str(args["algoId"])]
         if endpoint.endswith("positionRisk"):
             symbol = args["symbol"]
             return [dict(symbol=symbol, positionSide="BOTH", positionAmt=str(self.positions.get(symbol, 0)))]
@@ -451,6 +459,36 @@ class LiveExecution(unittest.TestCase):
             self.assertEqual(self.j.entries("next")[0]["state"], "PROTECTION_UNKNOWN")
         self.assertEqual(len(self.venue.sent), 1)
 
+    def test_replacement_never_retires_old_protection_on_cancel_ack_alone(self):
+        old = self.managed_position()
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, exit="stop")]
+        cancel = self.venue.cancel_algo_order
+        def unverified_cancel(symbol, order_id):
+            ack = cancel(symbol, order_id)
+            del self.venue.algo_history[str(order_id)]["actualQty"]
+            return ack
+        with patch.object(self.venue, "cancel_algo_order", side_effect=unverified_cancel):
+            result = self.run_order()
+        self.assertEqual(result["status"], "TRIPPED")
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTED")
+        self.assertEqual(self.j.entries("next")[0]["state"], "PROTECTION_UNKNOWN")
+        self.assertFalse(self.j.grant()["enabled"])
+        self.assertNotIn(old, self.venue.protection)
+        self.assertEqual(len(self.venue.protection), 1)
+        self.assertFalse(ex.reconcile(11)["ok"])
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+
+    def test_old_leg_already_missing_at_replacement_cannot_hide_partial_execution(self):
+        old = self.managed_position()
+        self.venue.protection.clear()
+        self.venue.algo_history[str(old["algoId"])] = dict(old, algoStatus="EXPIRED", actualOrderId=0, actualQty=".1")
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, exit="stop")]
+        with patch.object(self.venue, "cancel_algo_order") as cancel:
+            self.assertEqual(self.run_order()["status"], "TRIPPED")
+            cancel.assert_not_called()
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTED")
+        self.assertFalse(self.j.grant()["enabled"])
+
     def test_second_reduce_rechecks_position_without_retiring_any_existing_protection(self):
         self.enable()
         self.account["positions"] = [dict(venue_symbol=symbol, quantity="1", position_side="BOTH", mark_price=100)
@@ -497,6 +535,109 @@ class LiveExecution(unittest.TestCase):
                 with self.assertRaisesRegex(ex.Refused, "STOP_QUERY_UNKNOWN"):
                     ex.query_protection(self.venue, plan, "stop")
 
+    def test_duplicate_or_rebound_open_leg_cannot_prove_protection_or_retirement(self):
+        stop = self.managed_position()
+        self.venue.algo_history[str(stop["algoId"])] = dict(stop, algoStatus="EXPIRED", actualOrderId=0, actualQty="0")
+        for orders in ([stop, stop], [stop, dict(stop, algoId=99)], [dict(stop, clientAlgoId="other")],
+                       [dict(stop, algoId=99)], [dict(stop, actualQty=".5")], [dict(stop, actualOrderId=88)]):
+            with self.subTest(orders=orders), patch.object(self.venue, "cancel_algo_order") as cancel:
+                self.venue.protection = orders
+                self.assertFalse(ex.reconcile(11)["ok"])
+                self.venue.positions["BTCUSDT"] = D(0)
+                self.assertFalse(ex.reconcile(11)["ok"])
+                self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+                cancel.assert_not_called()
+                self.venue.positions["BTCUSDT"] = D(1)
+
+    def test_disappeared_leg_needs_explicit_zero_quantity_and_order_id_even_when_flat(self):
+        stop = self.managed_position()
+        self.venue.protection.clear()
+        self.venue.positions["BTCUSDT"] = D(0)
+        del stop["actualQty"], stop["actualOrderId"]
+        for terms in ({}, dict(actualOrderId=0), dict(actualQty="0"), dict(actualQty=None, actualOrderId="0"),
+                      dict(actualQty="0", actualOrderId=False), dict(actualQty=".1", actualOrderId=0),
+                      dict(actualQty="0", actualOrderId=0, triggerPrice="97")):
+            with self.subTest(terms=terms):
+                self.venue.algo_history[str(stop["algoId"])] = dict(stop, algoStatus="CANCELED", **terms)
+                self.assertFalse(ex.reconcile(11)["ok"])
+                self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+        self.venue.algo_history[str(stop["algoId"])] = dict(stop, algoStatus="EXPIRED", actualOrderId="0", actualQty=0)
+        self.assertTrue(ex.reconcile(11)["ok"])
+        self.assertEqual(self.j.entries("work")[0]["state"], "CLOSED")
+        self.assertFalse(self.j.grant()["enabled"])
+
+    def test_untriggered_leg_can_echo_an_empty_actual_id_but_requires_explicit_zero_on_retirement(self):
+        stop = self.managed_position()
+        stop.update(actualOrderId="", actualQty="0.000")
+        self.assertTrue(ex.reconcile(11)["ok"])
+        for key in ("actualOrderId", "actualQty"):
+            with self.subTest(key=key), patch.dict(stop):
+                del stop[key]
+                self.assertFalse(ex.reconcile(11)["ok"])
+        self.assertTrue(ex.reconcile(11)["ok"])
+        self.venue.protection.clear()
+        self.venue.positions["BTCUSDT"] = D(0)
+        for change in ({}, dict(algoStatus="EXPIRED", actualQty=None), dict(algoStatus="CANCELED", actualQty=".1"),
+                       dict(algoStatus="CANCELED", actualOrderId=" "), dict(algoStatus="EXPIRED", actualOrderId=None)):
+            with self.subTest(change=change):
+                self.venue.algo_history[str(stop["algoId"])] = dict(stop, **change)
+                self.assertFalse(ex.reconcile(11)["ok"])
+        self.venue.algo_history[str(stop["algoId"])] = dict(stop, algoStatus="CANCELED")
+        self.assertTrue(ex.reconcile(11)["ok"])
+        self.assertEqual(self.j.entries("work")[0]["state"], "CLOSED")
+
+    def test_finished_protection_requires_a_full_one_way_close_and_original_valid_trades(self):
+        stop = self.managed_position()
+        self.venue.protection.clear()
+        self.venue.positions["BTCUSDT"] = D(0)
+        receipt = dict(stop, algoStatus="FINISHED", actualOrderId="88", actualQty="1")
+        order = dict(symbol="BTCUSDT", orderId=88, side="SELL", status="FILLED", executedQty="1",
+                     origQty="1", positionSide="BOTH", reduceOnly=True)
+        trade = dict(id=11, orderId=88, symbol="BTCUSDT", side="SELL", positionSide="BOTH", price="96",
+                     realizedPnl="-4", qty="1", commissionAsset="USDT", commission="0")
+        def check(algo=receipt, close=order, trades=None):
+            self.venue.algo_history[str(stop["algoId"])] = algo
+            query = self.venue._request
+            def read(method, path, params, signed):
+                if path.endswith("/userTrades"):
+                    self.assertEqual((method, params, signed), ("GET", {"symbol": "BTCUSDT", "orderId": "88"}, True))
+                    return [trade] if trades is None else trades
+                return query(method, path, params, signed)
+            with (patch.object(self.venue, "_request", side_effect=read),
+                  patch.object(self.venue, "get_order", return_value=close)):
+                return ex.reconcile(11)["ok"]
+        for key in ("actualOrderId", "actualQty", "positionSide", "closePosition", "reduceOnly"):
+            with self.subTest(algo=key):
+                self.assertFalse(check(algo={k: v for k, v in receipt.items() if k != key}))
+        for key in ("origQty", "positionSide", "reduceOnly", "executedQty", "status", "orderId"):
+            with self.subTest(order=key):
+                self.assertFalse(check(close={k: v for k, v in order.items() if k != key}))
+        for change in (dict(status="PARTIALLY_FILLED"), dict(side="BUY"), dict(orderId=87), dict(symbol="ETHUSDT"),
+                       dict(reduceOnly=False), dict(closePosition=True), dict(positionSide="SHORT"),
+                       dict(origQty=".5"), dict(executedQty=".5")):
+            with self.subTest(change=change):
+                self.assertFalse(check(close=dict(order, **change)))
+        self.assertFalse(check(dict(receipt, actualQty=".5"), dict(order, executedQty=".5"), [dict(trade, qty=".5")]))
+        for change in (dict(id=None), dict(id=""), dict(id=" "), dict(id=True), dict(id=0), dict(id="abc"),
+                       dict(id="1.5"), dict(id=-1), dict(commissionAsset=" "), dict(commission=None),
+                       dict(commission="NaN"), dict(qty=".8"), dict(qty="1.1"), dict(side="BUY"), dict(positionSide="LONG")):
+            with self.subTest(trade=change):
+                self.assertFalse(check(trades=[dict(trade, **change)]))
+        for key in ("id", "commission", "commissionAsset", "realizedPnl", "price", "qty", "orderId", "symbol",
+                    "side", "positionSide"):
+            with self.subTest(trade_missing=key):
+                self.assertFalse(check(trades=[{k: v for k, v in trade.items() if k != key}]))
+        self.assertFalse(check(trades=[dict(trade, qty=".5"), dict(trade, id="11", qty=".5")]))
+        self.assertFalse(check(trades=[trade, dict(trade, id=12, orderId=87)]))
+        self.assertFalse(check(trades=[trade, dict(trade, id=12, symbol="ETHUSDT")]))
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+        self.assertTrue(check(trades=[dict(trade, qty=".4"), dict(trade, id="12", qty=".6")]))
+        row = self.j.entries("work")[0]
+        self.assertEqual(row["state"], "STOPPED")
+        self.assertEqual(row["stopFill"]["trades"], ["11", "12"])
+        self.assertEqual(row["stopFill"]["fees"], {"USDT": "0"})
+        self.assertFalse(self.j.grant()["enabled"])
+
     def test_verified_stop_resolves_unknown_once_keeps_take_and_never_reauthorizes(self):
         self.enable()
         self.req.targets[0].take_profit = 112
@@ -509,7 +650,8 @@ class LiveExecution(unittest.TestCase):
         prior = self.j.grant()
         self.assertFalse(prior["enabled"])
         receipt = dict(stop, algoStatus="FINISHED", actualOrderId="88", actualQty="1")
-        order = dict(symbol="BTCUSDT", orderId="88", side="SELL", status="FILLED", executedQty="1", reduceOnly=True)
+        order = dict(symbol="BTCUSDT", orderId="88", side="SELL", status="FILLED", executedQty="1",
+                     origQty="1", positionSide="BOTH", reduceOnly=True)
         query = self.venue._request
         def read(method, path, params, signed):
             self.assertTrue(signed)
@@ -518,7 +660,7 @@ class LiveExecution(unittest.TestCase):
                 self.assertEqual(str(params["algoId"]), str(stop["algoId"]))
                 return receipt
             if path == "/papi/v1/um/userTrades":
-                return [dict(id=88, orderId=88, symbol="BTCUSDT", price="96", realizedPnl="-4",
+                return [dict(id=88, orderId=88, symbol="BTCUSDT", side="SELL", positionSide="BOTH", price="96", realizedPnl="-4",
                              qty="1", commissionAsset="USDT", commission=".04")]
             return query(method, path, params, signed)
         with patch.object(self.venue, "_request", side_effect=read), patch.object(self.venue, "get_order", return_value=order):
@@ -544,13 +686,19 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(len(self.venue.sent), 1)
         self.assertEqual(len(self.venue.protection), 1)
         sibling = self.venue.protection.pop()
+        del sibling["actualOrderId"], sibling["actualQty"]
         # Disappearance alone is not proof of cancellation.
         self.assertFalse(ex.reconcile(11)["ok"])
         self.assertEqual(self.j.entries("work")[0]["remainingProtection"], "take")
-        for status, qty in [("NEW","0"), ("CANCELED","1"), ("CANCELED","0")]:
-            with patch.object(self.venue, "_request", return_value=dict(sibling, algoStatus=status, actualQty=qty)):
+        for evidence in [dict(algoStatus="NEW", actualQty="0", actualOrderId=0),
+                         dict(algoStatus="CANCELED", actualQty="1", actualOrderId=0),
+                         dict(algoStatus="CANCELED", actualQty="0"),
+                         dict(algoStatus="EXPIRED", actualOrderId=0),
+                         dict(algoStatus="CANCELED", actualQty="0", actualOrderId=None),
+                         dict(algoStatus="CANCELED", actualQty="0", actualOrderId="0")]:
+            with patch.object(self.venue, "_request", return_value=dict(sibling, **evidence)):
                 state = ex.reconcile(11)
-                confirmed = status == "CANCELED" and qty == "0"
+                confirmed = evidence.get("actualOrderId") == "0"
                 self.assertEqual(state["ok"], confirmed)
                 self.assertEqual(state["remainingProtection"], int(not confirmed))
         self.assertNotIn("remainingProtection", self.j.entries("work")[0])
@@ -591,19 +739,25 @@ class LiveExecution(unittest.TestCase):
                 self.assertEqual(self.venue.protection, [manual] if source == "conditional" else [])
         self.assertFalse(self.venue.sent)
 
-    def test_sibling_cleanup_requires_both_ids_and_an_empty_reread(self):
+    def recorded_sibling(self):
         self.enable()
         sibling = dict(symbol="BTCUSDT", side="SELL", quantity="1", triggerPrice="96", clientAlgoId="stop-client",
-                       algoId=91, algoStatus="NEW", reduceOnly=True, orderType="STOP_MARKET")
+                       algoId=91, algoStatus="NEW", actualOrderId="", actualQty="0",
+                       positionSide="BOTH", closePosition=False, reduceOnly=True,
+                       orderType="STOP_MARKET")
         prior = dict(client="prior", amount="100", symbol="BTCUSDT", stopClient="stop-client", stopOrder="91",
                      stopSide="SELL", stop="96", stopQuantity="1", remainingProtection="stop")
         with self.j.locked():
             self.j.reserve("prior", "mandate", [prior])
             self.j.mark(prior, "TAKE_PROFIT")
             self.j.finish("prior", "EXECUTED")
-        self.venue.protection = [dict(sibling, clientAlgoId="manual")]
         self.account["orders"] = [dict(venue_symbol="BTCUSDT", order_id="91", order_scope="ALGO",
                                         reduce_only=True, close_position=False)]
+        return sibling
+
+    def test_sibling_cleanup_requires_both_ids_and_an_empty_reread(self):
+        sibling = self.recorded_sibling()
+        self.venue.protection = [dict(sibling, clientAlgoId="manual")]
         self.assertEqual(self.run_order()["reason"], "INTENT_OPEN_RESIDUAL_ORDER")
         self.assertEqual(self.venue.protection[0]["clientAlgoId"], "manual")
         self.venue.protection = [sibling]
@@ -616,6 +770,37 @@ class LiveExecution(unittest.TestCase):
             self.assertEqual(self.run_order()["reason"], "INTENT_OPEN_RESIDUAL_ORDER")
         self.assertFalse(self.venue.protection)
         self.assertEqual(self.venue.regular[0]["orderId"], 92)
+        self.assertFalse(self.venue.sent)
+
+    def test_new_entry_keeps_sibling_until_original_is_verified_after_cancel_or_disappearance(self):
+        sibling = self.recorded_sibling()
+        plan = dict(symbol="BTCUSDT", before="0", reduce=False)
+        self.venue.protection = [sibling, sibling]
+        with patch.object(self.venue, "cancel_algo_order") as cancel:
+            with self.assertRaises(ex.Refused):
+                ex.clear_flat_protection(self.j, self.venue, plan, lambda: None)
+            cancel.assert_not_called()
+        self.venue.protection = [sibling]
+        cancel_order = self.venue.cancel_algo_order
+        def cancel_then_fill(symbol, order_id):
+            ack = cancel_order(symbol, order_id)
+            self.venue.algo_history[str(order_id)].update(algoStatus="FINISHED", actualOrderId=82, actualQty="1")
+            return ack
+        with patch.object(self.venue, "cancel_algo_order", side_effect=cancel_then_fill) as cancel:
+            with self.assertRaises(ex.Refused):
+                ex.clear_flat_protection(self.j, self.venue, plan, lambda: None)
+            cancel.assert_called_once_with("BTCUSDT", 91)
+        self.assertEqual(self.j.entries("prior")[0]["remainingProtection"], "stop")
+        del sibling["actualOrderId"], sibling["actualQty"]
+        for evidence in (dict(actualOrderId=0), dict(actualQty="0"), dict(actualOrderId=0, actualQty=".1"),
+                         dict(actualOrderId=0, actualQty="0", clientAlgoId="stale")):
+            self.venue.algo_history["91"] = dict(sibling, algoStatus="CANCELED", **evidence)
+            with self.subTest(evidence=evidence), self.assertRaises(ex.Refused):
+                ex.clear_flat_protection(self.j, self.venue, plan, lambda: None)
+            self.assertEqual(self.j.entries("prior")[0]["remainingProtection"], "stop")
+        self.venue.algo_history["91"] = dict(sibling, algoStatus="EXPIRED", actualOrderId=0, actualQty="0.0")
+        ex.clear_flat_protection(self.j, self.venue, plan, lambda: None)
+        self.assertNotIn("remainingProtection", self.j.entries("prior")[0])
         self.assertFalse(self.venue.sent)
 
     def test_unverified_fees_block_any_add_in_same_pool_but_not_protection_or_close(self):
@@ -1125,9 +1310,8 @@ class LiveExecution(unittest.TestCase):
         old = self.venue.protection.pop()
         query = self.venue._request
         def auto_canceled(method, path, params, signed):
-            if path == "/papi/v1/um/algo/algoOrder":
-                self.assertEqual(str(params["algoId"]), str(old["algoId"]))
-                return dict(old, algoStatus="CANCELED")
+            if path == "/papi/v1/um/algo/algoOrder" and str(params["algoId"]) == str(old["algoId"]):
+                return dict(old, algoStatus="CANCELED", actualQty="0", actualOrderId=0)
             return query(method, path, params, signed)
         with patch.object(self.venue, "_request", side_effect=auto_canceled):
             self.assertEqual(self.run_order()["status"], "EXECUTED")
@@ -1158,8 +1342,9 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(result["status"], "EXECUTED", result)
         self.assertEqual([o["side"] for o in self.venue.protection], ["BUY", "BUY"])
         take = self.venue.protection.pop()
-        receipt = dict(take, actualOrderId="88", algoStatus="FINISHED")
-        order = dict(symbol="BTCUSDT", orderId="88", side="BUY", status="FILLED", executedQty="1")
+        receipt = dict(take, actualOrderId="88", actualQty="1", algoStatus="FINISHED")
+        order = dict(symbol="BTCUSDT", orderId="88", side="BUY", status="FILLED", executedQty="1",
+                     origQty="1", positionSide="BOTH", reduceOnly=True)
         self.venue.positions["BTCUSDT"] = D(0)
         with (patch.object(self.venue, "_request", side_effect=[receipt, [dict(symbol="BTCUSDT", positionSide="BOTH", positionAmt="0")]]),
               patch.object(self.venue, "get_order", return_value=order),

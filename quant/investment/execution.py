@@ -307,9 +307,21 @@ def confirm_order(client, plan, response=None):
     return filled
 
 
-def commission(client, symbol, order, quantity):
+def venue_id(value):
+    # Compare canonical exchange IDs only. In particular, bool is a subclass of int.
+    raw = str(value)
+    return type(value) in (str, int) and raw.isascii() and raw.isdecimal() and not raw.startswith("0")
+
+
+def commission(client, symbol, order, quantity, *, protection_side=None):
     trades = client._request("GET", "/papi/v1/um/userTrades", {"symbol": symbol, "orderId": order}, signed=True)
+    require(isinstance(trades, list) and all(isinstance(t, dict) for t in trades), "FILL_FEES_UNCONFIRMED")
     fills = [t for t in trades if str(t["orderId"]) == str(order) and t["symbol"] == symbol]
+    if protection_side is not None:
+        require(len(fills) == len(trades) and all(
+                venue_id(t.get("id")) and t.get("side") == protection_side and t.get("positionSide") == "BOTH"
+                and isinstance(t.get("commissionAsset"), str) and t["commissionAsset"].split() == [t["commissionAsset"]]
+                and t.get("commission") is not None for t in fills), "FILL_FEES_UNCONFIRMED")
     require(fills and len({str(t["id"]) for t in fills}) == len(fills)
             and all(t["commissionAsset"] and dec(t["qty"]) > 0 and dec(t["price"]) > 0 for t in fills)
             and sum(dec(t["qty"]) for t in fills) == dec(quantity), "FILL_FEES_UNCONFIRMED")
@@ -324,18 +336,41 @@ def commission(client, symbol, order, quantity):
 def protection_terms_match(row, plan, leg):
     profit = leg == "take"
     expected = plan.get(leg + "Order")
-    return (plan.get(leg + "Client") and row.get("clientAlgoId") == plan[leg + "Client"] and row.get("algoId") and
-            (not expected or str(row["algoId"]) == expected) and
+    kind = "TAKE_PROFIT_MARKET" if profit else "STOP_MARKET"
+    return (plan.get(leg + "Client") and row.get("clientAlgoId") == plan[leg + "Client"] and venue_id(row.get("algoId")) and
+            (expected is None or str(row["algoId"]) == str(expected)) and
             row.get("symbol") == plan["symbol"] and row.get("side") == plan["stopSide"] and
-            row.get("positionSide", "BOTH") == "BOTH" and
-            row.get("reduceOnly") in (True, "true") and row.get("closePosition", False) in (False, "false") and
-            (row.get("orderType") or row.get("type")) == ("TAKE_PROFIT_MARKET" if profit else "STOP_MARKET") and
-            dec(row.get("quantity") or 0) == dec(plan["stopQuantity"]) and
-            dec(row.get("triggerPrice") or 0) == dec(plan["takeProfit" if profit else "stop"]))
+            row.get("positionSide") == "BOTH" and str(row.get("reduceOnly")).lower() == "true" and
+            str(row.get("closePosition")).lower() == "false" and
+            row.get("orderType", row.get("type")) == kind and row.get("type", kind) == kind and
+            dec(row.get("quantity") or 0) == dec(plan["stopQuantity"]) > 0 and
+            dec(row.get("triggerPrice") or 0) == dec(plan["takeProfit" if profit else "stop"]) > 0)
+
+
+def untriggered(order):
+    # PAPI explicitly returns an empty actualOrderId for untriggered legs. Missing fields are unknown.
+    return (str(order.get("actualOrderId")) in ("", "0")
+            and order.get("actualQty") is not None and dec(order["actualQty"]) == 0)
 
 
 def protection_matches(row, plan, leg):
-    return row.get("algoStatus") in ("NEW", "WORKING") and protection_terms_match(row, plan, leg)
+    return (row.get("algoStatus") in ("NEW", "WORKING") and protection_terms_match(row, plan, leg)
+            and untriggered(row))
+
+
+def open_protection(current, plan, leg):
+    # Either identity ties a row to the original. A stale or duplicate echo is not absence.
+    expected = plan.get(leg + "Order")
+    client = plan.get(leg + "Client")
+    require(isinstance(current, list) and client, "PROTECTION_UNCONFIRMED")
+    rows = [o for o in current if o.get("clientAlgoId") == client or
+            (expected is not None and str(o.get("algoId")) == str(expected))]
+    if not rows:
+        return None
+    require(len(rows) == 1 and protection_matches(rows[0], plan, leg)
+            and sum(str(o.get("algoId")) == str(rows[0]["algoId"]) for o in current) == 1,
+            "PROTECTION_UNCONFIRMED")
+    return rows[0]
 
 
 def protection_legs(plan):
@@ -344,21 +379,25 @@ def protection_legs(plan):
 
 def confirm_protection(plan, current):
     for leg in protection_legs(plan):
-        matches = [row for row in current if protection_matches(row, plan, leg)]
-        if len(matches) != 1:
+        match = open_protection(current, plan, leg)
+        if not match:
             return False
-        plan[leg + "Order"] = str(matches[0]["algoId"])
+        plan[leg + "Order"] = str(match["algoId"])
     return True
 
 
 def query_protection(client, plan, leg):
     order_id = plan.get(leg+"Order")
-    require(order_id, "STOP_QUERY_UNKNOWN")
+    require(venue_id(order_id), "STOP_QUERY_UNKNOWN")
     # PAPI UM uses /algo/order for POST and DELETE only. A single-order
     # lookup (including terminal orders) is GET /algo/algoOrder.
     order = client._request("GET", "/papi/v1/um/algo/algoOrder", {"algoId": order_id}, signed=True)
     require(isinstance(order, dict) and protection_terms_match(order, plan, leg), "STOP_QUERY_UNKNOWN")
     return order
+
+
+def unfilled_terminal(order):
+    return order.get("algoStatus") in ("CANCELED", "EXPIRED") and untriggered(order)
 
 
 def update_protection(j, client, p, residual, guard):
@@ -383,7 +422,7 @@ def update_protection(j, client, p, residual, guard):
                                         client_algo_id=p[leg + "Client"])
             except Exception:
                 # A missing ACK is not a rejection. Query by the original ID, never repost.
-                if not any(protection_matches(o, p, leg) for o in client.get_open_algo_orders(symbol)):
+                if not open_protection(client.get_open_algo_orders(symbol), p, leg):
                     raise Refused("PROTECTION_UNCONFIRMED") from None
     current = client.get_open_algo_orders(symbol)
     if residual:
@@ -396,24 +435,23 @@ def update_protection(j, client, p, residual, guard):
         confirm_binding(j, row["work"], old, j.grant()["binding"])
         for leg in reversed(protection_legs(old)):
             # Both IDs must belong to this journal. Never cancel an owner's manual order.
-            if old.get(leg+"Order") and any(protection_matches(o, old, leg) for o in current):
+            if venue_id(old.get(leg+"Order")) and open_protection(current, old, leg):
                 cancel.append((old, leg))
                 continue
-            result = query_protection(client, old, leg)
-            require(result.get("algoStatus") in ("CANCELED", "EXPIRED") and
-                    str(result.get("actualOrderId") or 0) == "0", "PROTECTION_UNCONFIRMED")
+            require(unfilled_terminal(query_protection(client, old, leg)), "PROTECTION_UNCONFIRMED")
         replaced.append(old)
     for old, leg in cancel:
         guard()
         current = client.get_open_algo_orders(symbol)
-        require(any(protection_matches(o, old, leg) for o in current), "PROTECTION_UNCONFIRMED")
         require(not residual or confirm_protection(p, current), "PROTECTION_UNCONFIRMED")
-        confirm_position(client, symbol, residual)
-        client.cancel_algo_order(symbol, int(old[leg+"Order"]))
+        if open_protection(current, old, leg):
+            confirm_position(client, symbol, residual)
+            client.cancel_algo_order(symbol, int(old[leg+"Order"]))
+        require(unfilled_terminal(query_protection(client, old, leg)), "PROTECTION_UNCONFIRMED")
     if replaced:
         final = client.get_open_algo_orders(symbol)
-        retired = {old[k+"Order"] for old in replaced for k in protection_legs(old)}
-        require(not any(str(o.get("algoId")) in retired for o in final), "PROTECTION_UNCONFIRMED")
+        require(not any(open_protection(final, old, leg) for old in replaced for leg in protection_legs(old)),
+                "PROTECTION_UNCONFIRMED")
         require(not residual or confirm_protection(p, final), "PROTECTION_UNCONFIRMED")
     confirm_position(client, symbol, residual)
     with j.locked():
@@ -425,26 +463,28 @@ def update_protection(j, client, p, residual, guard):
 
 def protection_outcome(client, p, current):
     symbol = p["symbol"]
+    quantity = dec(p["stopQuantity"])
     open_legs, fills = [], []
     for leg in protection_legs(p):
-        if any(protection_matches(o, p, leg) for o in current):
+        require(venue_id(p.get(leg+"Order")), "STOP_QUERY_UNKNOWN")
+        if open_protection(current, p, leg):
             open_legs.append(leg)
             continue
         order = query_protection(client, p, leg)
-        actual = order.get("actualOrderId")
-        if not actual or str(actual) == "0":
-            require(order.get("algoStatus") in ("CANCELED", "EXPIRED") and not dec(order.get("actualQty") or 0),
-                    "STOP_QUERY_UNKNOWN")
+        if unfilled_terminal(order):
             continue
-        require(order.get("algoStatus") == "FINISHED", "STOP_FILL_UNKNOWN")
+        actual = order.get("actualOrderId")
+        require(order.get("algoStatus") == "FINISHED" and venue_id(actual)
+                and order.get("actualQty") is not None and dec(order["actualQty"]) == quantity > 0, "STOP_FILL_UNKNOWN")
         close = client.get_order(symbol, order_id=actual)
-        require(compatible_order(close, reduce=True, quantity=p["stopQuantity"])
-                and close.get("status") == "FILLED" and str(close.get("orderId")) == str(actual) and
-                close.get("symbol") == symbol and close.get("side") == p["stopSide"] and
-                0 < dec(close["executedQty"]) <= dec(p["stopQuantity"]) and
-                ("actualQty" not in order or dec(order["actualQty"]) == dec(close["executedQty"])), "STOP_FILL_UNKNOWN")
+        require(isinstance(close, dict) and close.get("status") == "FILLED" and str(close.get("orderId")) == str(actual)
+                and close.get("symbol") == symbol and close.get("side") == p["stopSide"]
+                and close.get("positionSide") == "BOTH" and str(close.get("reduceOnly")).lower() == "true"
+                and str(close.get("closePosition", False)).lower() == "false"
+                and close.get("origQty") is not None and close.get("executedQty") is not None
+                and dec(close["origQty"]) == dec(close["executedQty"]) == quantity, "STOP_FILL_UNKNOWN")
         fills.append((leg, dict(order=str(actual), quantity=str(close["executedQty"]),
-                                **commission(client, symbol, actual, close["executedQty"]))))
+                                **commission(client, symbol, actual, quantity, protection_side=p["stopSide"]))))
     require(len(fills) <= 1, "STOP_FILL_UNKNOWN")
     confirm_position(client, symbol, D(0))
     if open_legs:
@@ -478,23 +518,25 @@ def clear_flat_protection(j, client, plan, guard):
         prior = json.loads(row["detail"])
         confirm_binding(j, row["work"], prior, j.grant()["binding"])
         leg = prior["remainingProtection"]
+        require(leg in protection_legs(prior) and venue_id(prior.get(leg+"Order")), "PROTECTION_UNCONFIRMED")
         siblings.append((prior, leg, row["state"]))
     require(isinstance(current, list) and all(any(protection_matches(o, prior, leg) for prior, leg, _ in siblings)
             for o in current), "INTENT_OPEN_RESIDUAL_ORDER")
-    for prior, leg, state in siblings:
-        if any(protection_matches(o, prior, leg) for o in current):
+    for prior, leg, _ in siblings:
+        if open_protection(current, prior, leg):
             guard()
             confirm_position(client, symbol, D(0))
             client.cancel_algo_order(symbol, int(prior[leg+"Order"]))
             current = client.get_open_algo_orders(symbol)
-            require(not any(str(o.get("algoId")) == prior[leg+"Order"] for o in current),
-                    "PROTECTION_UNCONFIRMED")
-        del prior["remainingProtection"]
-        with j.locked():
-            j.mark(prior, state)
+            require(not open_protection(current, prior, leg), "PROTECTION_UNCONFIRMED")
+        require(unfilled_terminal(query_protection(client, prior, leg)), "PROTECTION_UNCONFIRMED")
     if siblings:
         no_regular_orders()
         require(client.get_open_algo_orders(symbol) == [], "INTENT_OPEN_RESIDUAL_ORDER")
+        with j.locked():
+            for prior, _, state in siblings:
+                del prior["remainingProtection"]
+                j.mark(prior, state)
 
 
 def send(j, client, p, guard, gate):
@@ -803,15 +845,11 @@ def reconcile_one(j, row, client):
     symbol = p["symbol"]
     changed = False
     sibling = p.get("remainingProtection")
-    if sibling:
-        require(sibling in protection_legs(p) and p.get(sibling+"Order"), "STOP_QUERY_UNKNOWN")
+    if sibling is not None:
+        require(sibling in protection_legs(p) and venue_id(p.get(sibling+"Order")), "STOP_QUERY_UNKNOWN")
         open_orders = client.get_open_algo_orders(symbol)
-        if not any(protection_matches(o, p, sibling) for o in open_orders):
-            require(not any(str(o.get("algoId")) == p[sibling+"Order"] for o in open_orders), "STOP_QUERY_UNKNOWN")
-            original = query_protection(client, p, sibling)
-            require(original.get("algoStatus") in ("CANCELED", "EXPIRED") and
-                    str(original.get("actualOrderId") or 0) == "0" and not dec(original.get("actualQty") or 0),
-                    "STOP_QUERY_UNKNOWN")
+        if not open_protection(open_orders, p, sibling):
+            require(unfilled_terminal(query_protection(client, p, sibling)), "STOP_QUERY_UNKNOWN")
             del p["remainingProtection"]
             with j.locked():
                 j.mark(p, state)
@@ -838,14 +876,13 @@ def reconcile_one(j, row, client):
             elif not actual:
                 # A flat account alone cannot prove a stop or a take-profit fill.
                 for leg in protection_legs(p):
-                    match = next((o for o in current if protection_matches(o, p, leg)), None)
+                    match = open_protection(current, p, leg)
                     if match:
                         p[leg+"Order"] = str(match["algoId"])
                 if all(p.get(leg+"Order") for leg in protection_legs(p)) and not confirm_protection(p, current):
                     state, changed = protection_outcome(client, p, current), True
-                elif not current and not p.get("stopOrder") and not p.get("takeOrder") and not expected_position(p):
-                    state, changed = "CLOSED", True
-        elif not actual and not expected_position(p):
+        elif (not actual and not expected_position(p)
+              and not any(p.get(k) for k in ("stopOrder", "takeOrder", "takeClient"))):
             state, changed = "CLOSED", True
     elif state in ("PROTECTED", "REPLACEMENT", "PROTECTION_UNKNOWN"):
         current = client.get_open_algo_orders(symbol)
