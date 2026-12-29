@@ -58,6 +58,20 @@ it("does not promote a list price to reported cost or merge it with a provider r
 
 const db=process.env.OMB_L4_AUDIT_DB;
 const from=Date.parse("2026-12-26T15:39:26Z"),until=Date.parse("2026-12-26T17:49:08Z");
+it.runIf(db)("ignores later administrative cancellation only with a completed in-window investigation",()=>{
+  const source=auditSource(db!),m=source.mandate;
+  const event=m.receipts.find(r=>r.at>=from && r.at<until && r.status==="attention")!;
+  const original=m.receipts.find(r=>r.id===event.ref)!;
+  const origin=m.work.find(w=>w.id===original.work)!;
+  expect(original.status).toBe("blocked");
+  expect(costAudit(source,from,until).summary.crosses).toBe(0);
+  if(origin.state!=="cancelled" || !origin.finished || origin.finished<until)return;
+  const withoutLink={...m,receipts:m.receipts.filter(r=>r!==event)};
+  expect(costAudit({...source,mandate:withoutLink},from,until).summary.crosses).toBeGreaterThan(0);
+  const tool=m.receipts.find(r=>r.work===origin.id && r.kind==="tool")!;
+  const outside={...m,receipts:m.receipts.map(r=>r===tool?{...tool,at:until,startedAtMs:until}:r)};
+  expect(costAudit({...source,mandate:outside},from,until).summary.crosses).toBeGreaterThan(0);
+});
 it.runIf(db)("counts all calls exactly once including the blocked origin and overlapping investigation",()=>{
   const source=auditSource(db!);
   const audit=costAudit(source,from,until);

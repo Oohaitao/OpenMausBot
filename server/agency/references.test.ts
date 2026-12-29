@@ -109,7 +109,8 @@ it.runIf(db)("keeps the last repair after removing a self-citation but never off
     return {steps,prior};
   }
   const first=replay("2026-12-26T17:22:06Z","2026-12-26T17:24:00Z");
-  expect(first.steps).toEqual(["unknown_ref/allow","memory_stance/allow","memory_stance/repeated"]);
+  // Removing a self-citation is progress, but cannot buy a third correction.
+  expect(first.steps).toEqual(["unknown_ref/allow","memory_stance/allow","memory_stance/limit"]);
   expect(first.prior[1].reviewProgress?.selfCited).toBe(true);
   expect(first.prior[2].reviewProgress?.selfCited).toBe(false);
   const second=replay("2026-12-26T18:22:34Z","2026-12-26T18:24:06Z");
@@ -121,8 +122,16 @@ it.runIf(db)("keeps the last repair after removing a self-citation but never off
   expect(correctionGate([after],before)).toBe("repeated");
   expect(correctionGate([{correctionKey:before.correctionKey}],after)).toBe("repeated");
   expect(correctionGate([before],{...after,reviewProgress:{basis:"different",selfCited:false}})).toBe("repeated");
-  expect(correctionGate([before,first.prior[0]],after)).toBe("allow");
+  expect(correctionGate([before,first.prior[0]],after)).toBe("limit");
   expect(correctionGate([after,first.prior[0]],after)).toBe("repeated");
+});
+
+it("distinguishes repeated errors from an exhausted correction budget",()=>{
+  const a={correctionKey:"a"},b={correctionKey:"b"},c={correctionKey:"c"};
+  expect(correctionGate([],a)).toBe("allow");
+  expect(correctionGate([a],b)).toBe("allow");
+  expect(correctionGate([a,b],a)).toBe("repeated");
+  expect(correctionGate([a,b],c)).toBe("limit");
 });
 
 it.runIf(db)("distinguishes the news item identifier from the report ref for an actual rejected citation",async()=>{

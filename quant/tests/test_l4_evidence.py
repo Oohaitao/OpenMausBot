@@ -1018,6 +1018,32 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertEqual(veto["loss_new"], 40)
         self.assertTrue(veto["risk_degraded"])
 
+    def test_later_cancellation_does_not_move_a_completed_investigation_across_windows(self):
+        start = 1_798_300_000_000
+        m = self._base_mandate(base_ms=start)
+        m["work"] = [
+            dict(id="origin", revision=3, state="cancelled", finished=start+100),
+            dict(id="review", revision=3, state="done", trigger="attention", finished=start+48),
+        ]
+        m["receipts"] = [
+            dict(id="read", work="origin", kind="tool", status="returned", at=start+10),
+            dict(id="block", work="origin", kind="event", status="blocked", at=start+15),
+            dict(id="link", work="review", kind="event", status="attention", ref="block", at=start+21),
+            dict(id="final", work="review", kind="event", status="recorded", ref="report", at=start+44),
+        ]
+        m["views"] = [dict(id="report", work="review", revision=3, at=start+44)]
+        def crosses():
+            return vle.recompute_window_accounting(m, {}, start, start+50)["counts"]["cross_window_works"]
+        self.assertNotIn("origin", crosses())
+        m["work"][1]["finished"] = start+50
+        self.assertIn("origin", crosses())
+        m["work"][1]["finished"] = start+48
+        m["receipts"][2]["ref"] = "unrelated"
+        self.assertIn("origin", crosses())
+        m["receipts"][2]["ref"] = "block"
+        m["receipts"].append(dict(id="late", work="origin", kind="tool", status="returned", at=start+51))
+        self.assertIn("origin", crosses())
+
     def test_blocked_before_cancellation_keeps_earlier_charges_and_distinct_cache_states(self):
         start = 1_798_300_000_000
         m = self._base_mandate(base_ms=start)

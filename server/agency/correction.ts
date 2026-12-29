@@ -107,7 +107,7 @@ export function correctionGate(prior:readonly CorrectionTrace[],attempt:Correcti
     const before=match.reviewProgress,after=attempt.reviewProgress;
     if(!before?.selfCited || after?.selfCited!==false || before.basis!==after.basis)return "repeated";
   }
-  return "allow";
+  return prior.length>=2?"limit":"allow";
 }
 
 export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:string[],ledger:Ledger,stage:FailureStage="parse"){
@@ -121,10 +121,9 @@ export function queueCorrection(m:Mandate,work:Work,issue:AnswerIssue,available:
   if(["authorization","identity","evidence","external","risk","upstream"].includes(diagnosis.category))return false;
   const trace=correctionTrace(issue,work,row,available);
   const gate=correctionGate(prior as (Receipt & CorrectionTrace)[],trace);
-  const defect=gate!=="allow" || prior.length>=2;
-  if(defect){
+  if(gate!=="allow"){
     issue.repeated=true;
-    const reason=gate!=="allow"?"Same semantic error repeated after self-correction.":"Semantic correction budget exhausted for this work.";
+    const reason=gate==="repeated"?"Same semantic error repeated after self-correction.":"Semantic correction budget exhausted for this work.";
     const problem={kind:"monitor_protocol_defect",reason,diagnosis,attempts:prior.length,original:row.id};
     work.correction={attempt:prior.length,kind:"defect",reason,read:[],original:row.id};
     work.problem=reason;

@@ -1223,6 +1223,35 @@ def recompute_window_accounting(
         ):
             orphan_usage_in_window += 1
 
+    # A later mandate revision cancels blocked roots and rewrites their finish
+    # time. Check the original in-window handoff and recorded judgment instead.
+    recorded = {
+        (r.get("work"), r.get("ref")): r["at"]
+        for r in mandate.get("receipts") or []
+        if r.get("kind") == "event" and r.get("status") == "recorded"
+        and _is_nonneg_int(r.get("at")) and within(r["at"])
+    }
+    completed_reviews = {}
+    for view in mandate.get("views") or []:
+        review = work_by_id.get(view.get("work"))
+        if (review and review.get("trigger") == "attention" and review.get("state") == "done"
+                and review.get("revision") == view.get("revision") and not view.get("withdrawn")
+                and not view.get("scenario") and not review.get("revisit")
+                and _is_nonneg_int(view.get("at")) and within(view["at"])
+                and _is_nonneg_int(review.get("finished")) and view["at"] <= review["finished"] < until_ms
+                and recorded.get((review["id"], view.get("id")), -1) >= view["at"]):
+            completed_reviews[review["id"]] = view["at"]
+    investigated = set()
+    for link in mandate.get("receipts") or []:
+        if link.get("kind") != "event" or link.get("status") != "attention" or link.get("work") not in completed_reviews:
+            continue
+        block = _receipt_by_id.get(link.get("ref"))
+        if (block and block.get("kind") == "event" and block.get("status") == "blocked"
+                and _links.get(link["work"]) == block.get("work")
+                and _is_nonneg_int(block.get("at")) and _is_nonneg_int(link.get("at"))
+                and from_ms <= block["at"] <= link["at"] <= completed_reviews[link["work"]]):
+            investigated.add(block["work"])
+
     # Separate cross-window works across ALL measured receipts & owner finished timestamp
     cross_window_work_ids: set[str] = set()
     unfinished_work_ids: set[str] = set()
@@ -1235,7 +1264,8 @@ def recompute_window_accounting(
             wid in work_has_billed_outside
             or any(s < from_ms for s in starts)
             or any(e >= until_ms for e in ends)
-            or (_is_finite_num(finished) and int(finished) >= until_ms)
+            or (_is_finite_num(finished) and int(finished) >= until_ms
+                and not (wobj.get("state") == "cancelled" and wid in investigated))
         ):
             cross_window_work_ids.add(wid)
         if (

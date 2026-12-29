@@ -5,6 +5,24 @@ import { drillCommand, drillLease, checkDrillScope, visibleBars, drillPermitHash
 const db=process.env.OMB_L4_AUDIT_DB;
 const source=()=>auditSource(db!);
 
+// Use the actual revision history up to the last frozen observation. No
+// operator permission or current authorization is granted by this projection.
+function historicalSource(){
+  const s=source();
+  const observed=s.mandate.views.find(v=>v.snapshot?.startsWith("ef29f91327e9"))!;
+  const revisions=s.mandate.revisions.filter(c=>c.at<=observed.at);
+  expect(revisions.at(-1)?.version).toBe(3);
+  return {...s,mandate:{...s.mandate,revisions}};
+}
+
+it.runIf(db)("rejects old observation work under the current mandate after revision",()=>{
+  const s=source(),m=s.mandate;
+  const view=m.views.find(v=>v.snapshot?.startsWith("0c71309d9722"))!;
+  const now=m.revisions.at(-1)!.version;
+  expect(()=>checkDrillScope(m,m.owner!,now===3?4:now,view.work,s.original)).toThrow();
+  if(now!==3)expect(()=>checkDrillScope(m,m.owner!,3,view.work,s.original)).toThrow();
+});
+
 it("rejects arbitrary destinations and disallows arming a second effect in one run",()=>{
   const allowed={action:"prepare",version:3,rootWork:crypto.randomUUID(),question:"Check the observation.",effect:"hide_fields"};
   expect(drillCommand.safeParse(allowed).success).toBe(true);
@@ -34,7 +52,7 @@ it("binds a single consumption to the original scope and worker lifetime",()=>{
 });
 
 it.runIf(db)("restricts drills to owned completed observations and enforces the real arrival boundary",()=>{
-  const s=source(),m=s.mandate;
+  const s=historicalSource(),m=s.mandate;
   const view=m.views.find(v=>v.snapshot?.startsWith("0c71309d9722"))!;
   const observation=checkDrillScope(m,m.owner!,3,view.work,s.original);
   expect(observation.as_of).toBe(Date.parse("2026-12-27T02:18:16Z")/1000);
@@ -59,7 +77,7 @@ it("binds local authorization to the exact command and rejects multiple effects"
 
 it.runIf(db)("keeps the account, future metadata and later sources out of every read projection",async()=>{
   const {drillProjection}=await import("./drill-research.ts");
-  const s=source(),m=s.mandate;
+  const s=historicalSource(),m=s.mandate;
   const view=m.views.find(v=>v.snapshot?.startsWith("0c71309d9722"))!;
   const obs=checkDrillScope(m,m.owner!,3,view.work,s.original);
   const early=Date.parse("2026-12-27T02:15:02Z")/1000;
@@ -91,7 +109,7 @@ it.runIf(db)("validates the investment selection even when the default chat driv
 it.runIf(db)("never substitutes the previous bar for a named close or crosses a gap in a volume baseline",async()=>{
   const {volumeEvidence}=await import("./bar-evidence.ts");
   const {factsForAgent}=await import("./reasoning.ts");
-  const s=source(),m=s.mandate;
+  const s=historicalSource(),m=s.mandate;
   const view=m.views.find(v=>v.snapshot?.startsWith("0c71309d9722"))!;
   const obs=checkDrillScope(m,m.owner!,3,view.work,s.original);
   const bars=obs.instruments[0].data.bars!,at=bars.at(-1)!.close_at,interval=obs.scope.interval;
@@ -129,7 +147,7 @@ it("publishes stable field limits and diagnoses bounded reads without echoing ra
 
 it.runIf(db)("renders the same calendar close on both frozen routes and validates all displayed timestamps",async()=>{
   const {timedBars}=await import("./bar-evidence.ts");
-  const s=source(),view=s.mandate.views.find(v=>v.snapshot?.startsWith("ef29f91327e9"))!;
+  const s=historicalSource(),view=s.mandate.views.find(v=>v.snapshot?.startsWith("ef29f91327e9"))!;
   const obs=checkDrillScope(s.mandate,s.mandate.owner!,3,view.work,s.original);
   const last=timedBars(obs.instruments[0].data.bars!.slice(-2));
   expect(last.map(b=>b.closedUTC)).toEqual(["2026-12-27T07:00:00.000Z","2026-12-27T07:15:00.000Z"]);
@@ -140,7 +158,7 @@ it.runIf(db)("renders the same calendar close on both frozen routes and validate
 it.runIf(db)("separates open, close and publication times and keeps study inputs bounded to visible market data",async()=>{
   const {drillBars,studyInput}=await import("./drill-study.ts");
   const {drillTools}=await import("./drill-research.ts");
-  const s=source(),m=s.mandate;
+  const s=historicalSource(),m=s.mandate;
   const v=m.views.find(v=>v.snapshot?.startsWith("ef29f91327e9"))!;
   const obs=checkDrillScope(m,m.owner!,3,v.work,s.original),id=obs.instruments[0].product.id;
   const bars=obs.instruments[0].data.bars!;
@@ -230,7 +248,7 @@ it("allows one optional review of a finished answer only in a standalone control
 
 it.runIf(db)("shows only the visible history size, never the original size at an earlier cutoff",async()=>{
   const {drillProjection,historyCatalog}=await import("./drill-research.ts");
-  const s=source(),m=s.mandate;
+  const s=historicalSource(),m=s.mandate;
   const v=m.views.find(v=>v.snapshot?.startsWith("ef29f91327e9"))!;
   const obs=checkDrillScope(m,m.owner!,3,v.work,s.original);
   const early=historyCatalog(drillProjection(obs,1798353005,"withhold_later"))[0];

@@ -84,10 +84,14 @@ it.runIf(db)("follows autonomous evidence acquisition, silent delivery, and cloc
 
 it.runIf(db)("anchors a review to the original decision and discloses only settled market data",async()=>{
   const {boundReview,checkDrillAssessment}=await import("./review-evidence.ts");
-  const s=auditSource(db!),m=s.mandate;
-  const earlier=m.views.find(v=>v.snapshot?.startsWith("c8493de74b42"))!;
-  const next=m.views.find(v=>v.snapshot?.startsWith("0c71309d9722"))!;
+  const s=auditSource(db!);
+  const earlier=s.mandate.views.find(v=>v.snapshot?.startsWith("c8493de74b42"))!;
+  const next=s.mandate.views.find(v=>v.snapshot?.startsWith("0c71309d9722"))!;
   const obs=s.original<Observation>(next.snapshot!);
+  const m={...s.mandate,revisions:s.mandate.revisions.filter(c=>c.at<=next.at)};
+  expect(m.revisions.at(-1)?.version).toBe(earlier.revision);
+  if(s.mandate.revisions.at(-1)?.version!==earlier.revision)
+    expect(()=>boundReview(s.mandate,earlier.work,next.work,obs,obs.as_of,s.original)).toThrow();
   const at=earlier.outcome!.assessedAt/1000;
   const reads:string[]=[];
   const read=<T>(hash:string)=>{reads.push(hash);return s.original<T>(hash);};

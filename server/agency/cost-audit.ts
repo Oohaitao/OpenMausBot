@@ -140,8 +140,20 @@ export function costAudit(source:AuditSource,from:number,until:number){
     const other=all.filter(r=>measured(r) && !billed(r));
     const starts=[...calls.map(c=>c.start),...other.map(started)];
     const ends=[...calls.map(c=>c.end),...other.map(completed)];
+    // Revising a mandate cancels old blocked work, overwriting its finished
+    // timestamp. Only a linked, completed investigation can close that gap.
+    // Billed or measured activity outside the window still counts below.
+    const investigated=(w:Work)=>w.state==="cancelled" && receipts.some(link=>{
+      if(link.kind!=="event" || link.status!=="attention" || !link.ref)return false;
+      const blocked=receipts.find(r=>r.id===link.ref && r.work===w.id && r.kind==="event" && r.status==="blocked");
+      const review=work.get(link.work);
+      return !!blocked && blocked.at<=link.at && !!review && review.trigger==="attention" &&
+        review.revision===w.revision && review.state==="done" && review.finished!=null && review.finished<until &&
+        judgments.some(v=>v.work===review.id && v.revision===w.revision && link.at<=v.at && v.at<=review.finished! &&
+          receipts.some(r=>r.kind==="event" && r.status==="recorded" && r.work===review.id && r.ref===v.id && r.at>=v.at));
+    });
     const crosses=all.some(r=>billed(r) && !billedIds.has(r.id)) ||
-      starts.some(t=>t<from) || ends.some(t=>t>=until) || owners.some(w=>w.finished!=null && w.finished>=until);
+      starts.some(t=>t<from) || ends.some(t=>t>=until) || owners.some(w=>w.finished!=null && w.finished>=until && !investigated(w));
     const unfinished=members.some(w=>["ready","waiting","running","unknown"].includes(w.state) &&
       all.some(r=>r.work===w.id && measured(r) && r.at<until)) || receipts.some(r=>r.status==="requested" || r.status==="unknown");
     const spanMs=ends.length && !crosses && !unfinished?Math.max(...ends)-Math.min(...starts):null;
