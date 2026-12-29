@@ -197,7 +197,7 @@ export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):
     const {key,status,items,hints,timeline,candidates,cutoff,tokens,budget}=w.recall;
     const kept=items.filter(i=>!unavailable.has(i.ref));
     const pointers=hints?.filter(h=>h.local?!unavailable.has(h.local):!blockedRef(h.ref));
-    const allowed=new Set(pointers?.map(h=>h.ref));
+    const allowed=new Set(pointers?.filter(h=>!h.local).map(h=>h.ref));
     const documents=candidates?.filter(c=>c.status!=="ignored" && !restricted.denies(c.slug,c.revision) && !unavailable.has(c.ref));
     return {...w,recall:kept.length || pointers?.length || documents?.length?
       {key,status,items:kept,hints:pointers,candidates:documents,cutoff,tokens,budget,
