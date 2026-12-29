@@ -32,6 +32,7 @@ function accessVersion(m:Mandate,related:readonly Mandate[]=[]):string {
     m.knowledge.filter(unavailableKnowledge).map(k=>[k.id,k.state,k.withdrawn,k.reviewRequired]),m.ignoredMemory,
     related.filter(b=>b.id!==m.id && b.domain===m.domain && b.owner===m.owner && m.owner!==undefined)
       .map(b=>accessVersion(b)).sort(),
+    m.work.filter(w=>w.recallSuppressed).map(w=>w.id),
     m.work.flatMap(w=>w.recall?[
       ...w.recall.items.filter(revokedRecall).map(i=>[w.id,i.ref,i.invalid,sharedKey(i),i.external?.revision]),
       ...w.recall.candidates?.filter(i=>i.status==="ignored").map(i=>[w.id,i.ref,i.status,i.slug])??[]
@@ -131,30 +132,9 @@ export function decisionPreview(source:Mandate,owner:number,id:string):DecisionP
 // Owner-facing projections only. The ledger retains all historical evidence,
 // including the original sequence, for reconciliation and withdrawal receipts.
 export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):MandateHistory {
-  const removed=m.views.filter(v=>v.withdrawn);
-  const views=new Set(removed.map(v=>v.id));
-  const hidden=new Set(removed.map(v=>v.work));
   const restricted=recallRestrictions(m,[m,...related]);
-  if(!removed.length && restricted.empty)return m;
-  if(hidden.size){
-    let size;
-    do{
-      size=hidden.size;
-      for(const w of m.work)if(w.parent && hidden.has(w.parent))hidden.add(w.id);
-    }while(size!==hidden.size);
-  }
-  for(const v of m.views)if(hidden.has(v.work))views.add(v.id);
-  const unavailable=new Set([...restricted.local,...views,...hidden]);
-  for(const w of m.work){
-    for(const item of w.recall?.items??[])if(restricted.deniesItem(item))unavailable.add(item.ref);
-  }
-  let prior;
-  do{
-    prior=unavailable.size;
-    for(const k of m.knowledge)if(views.has(k.view) || k.evidence?.work && hidden.has(k.evidence.work) ||
-      k.evidence?.parents?.some(p=>unavailable.has(p)) ||
-      k.evidence?.sources.some(p=>unavailable.has(p)))unavailable.add(k.id);
-  }while(prior!==unavailable.size);
+  if(restricted.empty)return m;
+  const {local:unavailable,hidden,views,deniesRef:blockedRef}=restricted;
   const blockedFiles=new Set(m.work.flatMap(w=>hidden.has(w.id)?w.attached??[]:[]));
   for(const w of m.work)if(!hidden.has(w.id))for(const ref of w.attached??[])blockedFiles.delete(ref);
   const affected=new Set<string>();
@@ -167,8 +147,8 @@ export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):
     affected.add(v.work);
     return {...v,knowledge:undefined,finding:undefined};
   });
-  const blockedRef=(ref:string)=>unavailable.has(ref) || ref.startsWith("fact:") && restricted.denies("fact/"+ref.slice(5));
   for(const w of m.work){
+    if(w.recallSuppressed)affected.add(w.id);
     const recall=w.recall;
     if(!recall)continue;
     if(recall.items.some(i=>unavailable.has(i.ref)) ||
@@ -178,7 +158,7 @@ export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):
       affected.add(w.id);
   }
   const work=m.work.filter(w=>!hidden.has(w.id)).map(source=>{
-    const w=redactedReports.has(source.id)?{...source,artifact:undefined}:source;
+    const w=redactedReports.has(source.id) || source.recallSuppressed?{...source,artifact:undefined}:source;
     if(w.parent && affected.has(w.parent) && (w.stage==="memory_read" || w.stage==="memory_search")){
       affected.add(w.id);
       return {...w,recall:undefined,inputs:undefined,artifact:undefined};

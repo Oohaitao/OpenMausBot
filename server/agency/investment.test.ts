@@ -419,9 +419,16 @@ it("ties private status replies to exactly one current mandate without changing 
       {kind:"message",status:"sent",channel:old,ref:"past",action:"Telegram",work:"past"},
       {kind:"message",status:"unknown",channel,ref:"recent",action:"Telegram",work:"recent"},
     ]} as unknown as Mandate;
-  const tool=vi.fn(async()=>({items:[{pool:"one",supported:true,enabled:true}]}));
+  let owner=1,onCatalog:(()=>void)|undefined;
+  const tool=vi.fn(async(_user:number,name:string)=>{
+    if(name==="catalog"){
+      onCatalog?.();
+      return {pools:[{id:"second",markets:["CRYPTO"]}],products:[{id:"asset",market:"CRYPTO",venue:"market",symbol:"ASSET"}]};
+    }
+    return {items:[{pool:"one",supported:true,enabled:true}]};
+  });
   const host={investmentLead:()=>ROLE_IDS.investChief,agents:()=>[{id:ROLE_IDS.investChief}],models:()=>[],channels:()=>[channel,old],tool};
-  const open=()=>agency(dir,host as never,{} as never,()=>true,()=>1);
+  const open=()=>agency(dir,host as never,{} as never,()=>true,()=>owner);
   try {
     newLedger(dir).save(item);
     const api=open();
@@ -448,11 +455,15 @@ it("ties private status replies to exactly one current mandate without changing 
     expect((await open().incoming(apply))?.text).toContain("仍暂停跟踪");
     expect(persisted().revisions.at(-1)?.profile).toMatchObject({executionPolicy:"account",constraints:"保留现金。\n留意流动性"});
     expect(persisted().work).toHaveLength(0);
-    const work=[1,2,3].map(n=>({id:"work"+n,event:"event"+n,task:"task "+n,at:n,state:"done" as const,revision:1,
-      parent:n===2?"work1":undefined}));
+    const work:Work[]=[1,2,3,4].map(n=>({id:"work"+n,event:"event"+n,task:"task "+n,at:n,state:"done" as const,revision:1,
+      parent:n%2===0?"work1":undefined}));
     const views=work.map((w,i):Report=>({id:"v"+(i+1),at:i+1,work:w.id,revision:1,claim:"判断"+(i+1),withdrawn:i===0?5:undefined,
       counter:"Risk",change:"No change",invalidation:"New evidence",uses:[],action:"wait",next:{kind:"none",reason:"Wait."}}));
-    newLedger(dir).save({...item,id:"bbbb2222",work,views});
+    const hidden=work.slice(0,2).map(w=>({...w,id:"other-"+w.id,parent:w.parent && "other-"+w.parent}));
+    newLedger(dir).save({...persisted(),work:hidden,views:views.slice(0,2).map((v,i)=>({...v,id:"other-"+v.id,work:hidden[i].id}))});
+    work.push({id:"pending",event:"waiting",task:"new task",at:5,state:"blocked",revision:1,problem:"new problem"});
+    const revised={...profile,market:{...profile.market,pool:"second",products:["asset"]}} as Mandate["revisions"][number]["profile"];
+    newLedger(dir).save({...item,id:"bbbb2222",work,views,revisions:[{...item.revisions[0],profile:revised}]});
     const other=open();
     const both=await other.incoming({channel,event:"status2",text:"投资 状态"});
     expect(both && "reference" in both?both.reference:undefined).toBeUndefined();
@@ -468,7 +479,44 @@ it("ties private status replies to exactly one current mandate without changing 
     expect((await history("状态","bbbb2222/v3"))?.text).toContain("bbbb2222/3");
     expect((await history("状态","bbbb2222?work=work2"))?.text).not.toContain("task 2");
     for(const call of tool.mock.calls)expect(call).toEqual([1,"live",{action:"list"}]);
-  } finally { rmSync(dir,{recursive:true,force:true}); }
+    for(const [text,reference] of [["/cases"],["/case bbbb2222"],["/case ffffffff"],["","bbbb2222?work=pending"]]){
+      const result=await other.incoming({channel:old,event:"former",text,reference});
+      expect.soft(result?.text).not.toMatch(/跟踪风险|new task|new problem|task 3/);
+    }
+    expect((await history("/cases"))?.text).toContain("跟踪风险");
+    expect((await history("","bbbb2222?work=pending"))?.text).toContain("new task");
+
+    vi.stubEnv("QUANT_ENGINE_ACCOUNT_BINDINGS",'{"local":1}');
+    async function post(path:string,body:object,afterRead?:()=>void){
+      let status=0;
+      await other.route({path:"/api/agency/"+path,method:"POST",req:{},res:{setHeader:vi.fn()},auth:{kind:"loopback"},
+        readBody:async()=>{afterRead?.();return body;},json:(_:unknown,code:number)=>{status=code;}} as never);
+      return status;
+    }
+    const action="mandates/bbbb2222/action";
+    const submitted=()=>newLedger(dir).persisted("bbbb2222");
+    expect.soft(await post(action,{action:"ask",once:true,event:"default",text:"Check the evidence"})).toBe(200);
+    expect.soft(submitted().work.find(w=>w.event==="default")?.original).toBe("v3");
+    expect.soft(await post("mandates/aaaa1111/action",{action:"ask",once:true,event:"first",text:"Check"})).toBe(200);
+    expect.soft(persisted().work.find(w=>w.event==="first")).toBeDefined();
+    expect.soft(persisted().work.find(w=>w.event==="first")?.original).toBeUndefined();
+    expect(await post(action,{action:"ask",once:true,event:"expired",text:"Check again",view:"v4"})).toBe(409);
+    expect(submitted().work.some(w=>w.event==="expired")).toBe(false);
+    for(const switchScope of [()=>{owner=2;},()=>{vi.stubEnv("QUANT_ENGINE_ACCOUNT_BINDINGS",'{"local":2}');}]){
+      expect.soft(await post("signal-links",{ids:[1]},switchScope)).toBe(403);
+      owner=1;vi.stubEnv("QUANT_ENGINE_ACCOUNT_BINDINGS",'{"local":1}');
+      onCatalog=switchScope;
+      for(const op of ["revise","resume"]){
+        const calls=tool.mock.calls.length;
+        const status=await post(action,{action:op,version:1,event:"race-"+op,...op==="revise" && {profile:revised}});
+        expect(tool.mock.calls.slice(calls)).toEqual([[1,"catalog",undefined]]);
+        expect.soft([403,409]).toContain(status);
+        owner=1;vi.stubEnv("QUANT_ENGINE_ACCOUNT_BINDINGS",'{"local":1}');
+        expect.soft(submitted().status).toBe("paused");
+        expect.soft(submitted().revisions).toHaveLength(1);
+      }
+    }
+  } finally { vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true}); }
 });
 
 it("blocks indirect paper and unverifiable investment sources before any memory write",async()=>{

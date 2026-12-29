@@ -424,6 +424,8 @@ export type Work = {
     chief?:string;proof:string;report?:string;job?:NativeJob;next?:number};
   dependencies?: string[];
   recall?: WorkRecall;
+  /** Removed recall pointers can invalidate model payloads even after a fresh search. */
+  recallSuppressed?:true;
   experienceRefs?:string[];
   feedbackRef?:string;
   correctionVersion?:string;

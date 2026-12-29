@@ -239,18 +239,35 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     runtime.changedReserve(m,profile.sharedWith);
     return result;
   }
-  async function change(m:Mandate,input:unknown,original?:string,replyTo?:Topic,trace?:StartReceipt) {
+  async function change(m:Mandate,input:unknown,{original,replyTo,trace,auth}:{
+    original?:string;replyTo?:Topic;trace?:StartReceipt;auth?:RequestAuth
+  }={}) {
     const cmd=command.parse(input);
+    const operator=m.owner;
+    const checkOwner=()=>{
+      if(m.domain==="investment" && (!operator || m.owner!==operator || owner()!==operator ||
+        auth && accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS)!==operator))throw new ExpiredTimeline();
+    };
+    checkOwner();
     const previous=m.work.find(w=>w.event===cmd.event) ??
       (cmd.action==="retry" && m.receipts.find(r=>r.ref===cmd.event && r.action==="本人要求续做"));
     if(previous)return {id:m.id,work:"revision" in previous?previous.id:previous.work,version:"revision" in previous?previous.revision:current(m).version};
     const profile=current(m).profile;
-    const view=cmd.view?m.views.find(v=>v.id===cmd.view):latest(m);
-    if(cmd.view && !view)throw new Error("原观点已失效，请从历史重新选择");
+    function defaultView(){
+      if(m.domain!=="investment" || !["ask","revise","resume"].includes(cmd.action))return latest(m);
+      const safe=ledger.presentation(m).visible;
+      const views=safe.views.filter(v=>replyTo?visibleDecision(safe,v,replyTo):
+        safe.work.some(w=>w.id===v.work && w.revision===v.revision));
+      // Only carry the reference across. The committed projection is read-only.
+      const id=latest({...safe,views})?.id;
+      return id?m.views.find(v=>v.id===id):undefined;
+    }
+    const view=cmd.view!==undefined?m.views.find(v=>v.id===cmd.view):defaultView();
+    if(cmd.view!==undefined && !view)throw new Error("原观点已失效，请从历史重新选择");
     const checkReference=()=>{
       if(m.domain!=="investment")return;
-      if(!m.owner || owner()!==m.owner)throw new ExpiredTimeline();
-      if(["ask","retry","publish","correct","notify"].includes(cmd.action)){
+      checkOwner();
+      if(["ask","retry","publish","correct","notify","resume","revise"].includes(cmd.action)){
         requireHistoryReference(ledger.presentation(m).visible,
           {...cmd,view:cmd.action==="retry"?cmd.view:view?.id});
       }
@@ -267,7 +284,11 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       knowledge.ignore(m,cmd.knowledge??"");
       return {id:m.id,knowledge:cmd.knowledge};
     }
-    if(cmd.action==="recall")return knowledge.recall(m,cmd.text || profile.goal);
+    if(cmd.action==="recall"){
+      const record=await knowledge.recall(m,cmd.text || profile.goal);
+      checkOwner();
+      return record;
+    }
     if(cmd.action==="publish" || cmd.action==="correct" || cmd.action==="withdraw") {
       if(!view)throw new Error("缺少原观点");
       const entry=m.knowledge.find(k=>k.id===cmd.knowledge && k.view===view.id);
@@ -337,10 +358,12 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       validate(profile,m);
       if(m.status!=="paused")throw new Error("这项委托仍在进行");
       await checkScope(profile.market);
+      checkReference();
       if(m.status!=="paused" || cmd.version!==current(m).version)throw new Error("委托状态已变化，请刷新");
+      validate(profile,m);
+      const last=cmd.view===undefined?view:defaultView();
       m.status="active";
       m.signalSince=Date.now();
-      const last=latest(m);
       // Restoring an input wait is a state change, not a reason to buy a new opinion.
       if(last?.next.kind==="input" && !last.next.deadline && !cmd.file && !cmd.text &&
           !last.uses.some(item=>m.knowledge.some(k=>k.id===item.ref && k.withdrawn))) {
@@ -353,6 +376,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     }
     if(cmd.action==="revise" && m.status==="paused" && cmd.profile){
       await checkScope(cmd.profile.market);
+      checkReference();
       if(m.status!=="paused" || cmd.version!==current(m).version)throw new Error("委托状态已变化，请刷新");
       validate(cmd.profile,m);
       revise(m,cmd.profile,cmd.text||"暂停期间修订",Date.now(),cmd.useAccount);
@@ -396,7 +420,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       throw new Error("复核旧输入需保持原委托范围");
     if(cmd.context && cmd.context.pool!==profile.market?.pool)throw new Error("本次范围不能变更资金池");
     if(!cmd.revisit && cmd.action!=="resume")await checkScope(cmd.context??cmd.profile?.market??profile.market);
-    checkReference();
+    if(cmd.action!=="resume")checkReference();
     if(profile!==current(m).profile || (m.status!=="active" && !single))throw new Error("委托状态已变化，请刷新");
     if(cmd.topic && !m.topics?.some(t=>t.id===cmd.topic))throw new Error("研究课题已变化，请刷新");
     if(cmd.evidenceProducts?.length && (!profile.market || cmd.revisit || cmd.action!=="ask"))
@@ -443,8 +467,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const job=(async()=>{
       const {profile,domain,trace,existing,context,evidenceProducts}=await understand(host,ledger,input,()=>tool<Catalog>("catalog"),list(),channel);
       if(existing) {
-        await change(existing,{action:"ask",once:input.once,event:input.event,text:input.text,view:latest(existing)?.id,context,evidenceProducts,file},
-          file?.original,channel,trace);
+        await change(existing,{action:"ask",once:input.once,event:input.event,text:input.text,context,evidenceProducts,file},
+          {original:file?.original,replyTo:channel,trace});
         return {id:existing.id};
       }
       return create({event:input.event,domain,profile,once:input.once},trace,file,{context,evidenceProducts});
@@ -495,8 +519,11 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     }
     const records=text.match(/^\/records(?:@\w+)?(?:\s+([\s\S]*))?$/i);
     if(records)return {text:recentDecisions(refs,channel,records[1]?.trim()??"")};
+    const historical="历史会话，只可查看当时的判断。请在当前委托会话或 Web 继续。";
     const listText=()=>refs.slice(0,10).map(m=>"/case "+m.id.slice(0,8)+" · "+
-      ({active:"跟进中",paused:"已暂停",closed:"已结束"})[m.status]+" · "+current(m).profile.goal.slice(0,32)).join("\n");
+      (sameTopic(current(m).profile.delivery,channel)
+        ?({active:"跟进中",paused:"已暂停",closed:"已结束"})[m.status]+" · "+current(m).profile.goal.slice(0,32)
+        :"历史会话，可用 /records 查已收到的判断。")).join("\n");
     if(!file && /^\/(?:cases|mandates)(?:@\w+)?$|^我的委托$/i.test(text))
       return {text:listText() || "此处尚无投资委托。发送「/trade」和你的投资目标即可开始。"};
     const [path,query]=(reference??"").split("?");
@@ -598,13 +625,17 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     }
     if(m && !file && (!line || /^(进度|状态|查看|\/status)$/.test(simple))){
       if(v && (!original || question?.answer===v.id))return {text:digest(m,v,channel.chat<0),reference:link};
-      const w=original || m.work.findLast(item=>!item.parent);
+      if(!sameTopic(current(m).profile.delivery,channel))return {text:historical};
+      const here=(w:Mandate["work"][number])=>sameTopic(w.replyTo??(isOneOffQuestion(w)?undefined:
+        m.revisions.find(r=>r.version===w.revision)?.profile.delivery),channel);
+      if(original && !here(original))return {text:"本会话找不到原工作，请在 Web 查看。"};
+      const w=original || m.work.findLast(item=>!item.parent && here(item));
       return {text:w?[w.task.slice(0,140),w.problem||w.wake?.reason||w.state].join("\n"):"暂无工作回执。",reference:link};
     }
     const apply=!single && !file && simple.match(/^按账户边界执行\s*第(\d+)版$/);
     if(apply && !m)return {text:"请用 /cases 选择原委托，再发送 /case 委托编号 状态 核对版本。"};
     if(m && !investmentHistory(current(m).profile.delivery,channel)){
-      return {text:"历史会话只可查看当时的判断。请在当前委托会话或 Web 继续。"};
+      return {text:historical};
     }
     try {
       if(!file && !single && !line.startsWith("/")){
@@ -626,7 +657,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(apply && m.domain==="investment"){
         const next={...p,constraints:withoutObservationClauses(p.constraints)};
         const active=activeFor(m);
-        await change(active,{event,action:"revise",version:Number(apply[1]),profile:next,useAccount:true},undefined,channel);
+        await change(active,{event,action:"revise",version:Number(apply[1]),profile:next,useAccount:true},{replyTo:channel});
         return {text:"第 "+current(active).version+" 版已保存。"+(active.status==="paused"?"仍暂停跟踪。":"新工作按账户现有授权和硬风控核验。")+
           " 未变更账户授权。",reference:m.id};
       }
@@ -638,7 +669,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const scope=action==="ask" && line?resolveInvestmentScope(line,await tool<Catalog>("catalog"),refs,channel,m,ids):undefined;
       const active=activeFor(m);
       await change(active,{event,action,once:!!single,text:line,view:v?.id,version:current(m).version,profile,file,topic:topic?.id,
-        replyQuestion:question?.id,context:scope?.context,evidenceProducts:scope?.evidenceProducts},file?.original,channel);
+        replyQuestion:question?.id,context:scope?.context,evidenceProducts:scope?.evidenceProducts},{original:file?.original,replyTo:channel});
       const work=active.work.find(w=>w.event===event);
       return {text:(action==="pause"?"已暂停":action==="close"?"已结束":action==="revise"?"已保存第 "+current(active).version+" 版，保留原有约束。"+(channel.chat>0?liveReadOnlyConflicts(current(active).profile).join(""):""):
         scope?.evidenceProducts?"已提交关联补查，保留原目标和名单":"已收到补充")+" · "+m.id.slice(0,8),
@@ -655,6 +686,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const [, , ,kind,key,sub,ref]=path.split("/");
     const binding=accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
     const bound=!!binding && binding===owner();
+    const stillBound=()=>bound && binding===owner() && binding===accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
     if(kind==="live" || kind==="live-audit" || kind==="live-notices" || kind==="repairs" ||
       kind==="records" || kind==="trading" || kind==="efficiency" || kind==="signal-links" ||
       kind==="frozen-balance" || kind==="balance" || kind==="lab" || kind==="defaults"){
@@ -679,6 +711,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(kind==="trading" && method==="GET")return json(res,200,desk(true));
       if(kind==="signal-links" && method==="POST"){
         const {ids}=z.object({ids:z.array(z.number().int().positive()).max(50)}).parse(await readBody(req));
+        if(!stillBound())return json(res,403,{error:"本人账户绑定已变化"});
         const wanted=new Set(ids.map(String));
         const links=investments().map(m=>ledger.presentation(m).visible).flatMap(m=>m.work.flatMap(w=>
           (w.scanEvents??[]).filter(e=>e.kind==="signal" && e.ref && wanted.has(e.ref)).map(e=>({
@@ -688,7 +721,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       }
       if(kind==="records" && method==="POST"){
         const body=await readBody(req);
-        if(binding!==owner())return json(res,403,{error:"本人账户绑定已变化"});
+        if(!stillBound())return json(res,403,{error:"本人账户绑定已变化"});
         return json(res,200,searchInvestments(investments().map(m=>ledger.presentation(m).visible),body));
       }
       if(kind==="home" && method==="GET")return json(res,200,desk(false,bound));
@@ -738,7 +771,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       }
       if(kind==="frozen-balance" && method==="POST"){
         const {pool}=z.object({pool:z.string().min(1)}).parse(await readBody(req));
-        if(binding!==owner())throw new ExpiredTimeline();
+        if(!stillBound())throw new ExpiredTimeline();
         const view=investments().filter(m=>current(m).profile.market?.pool===pool).map(m=>latest(ledger.presentation(m).visible))
           .filter((v):v is Report=>!!v?.snapshot).sort((a,b)=>b.at-a.at)[0];
         const obs=view?.snapshot?ledger.read<Observation>(view.snapshot):undefined;
@@ -852,7 +885,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         if((body as {action?:string}|null)?.action==="repair" &&
           (!m.owner || m.owner!==owner() || m.owner!==accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS)))
           return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
-        return json(res,200,await change(m,body));
+        if(m.domain==="investment" && !stillBound())return json(res,403,{error:"本人账户绑定已变化"});
+        return json(res,200,await change(m,body,{auth}));
       }
       if(sub==="artifacts" && ref && method==="GET"){
         if(knownArtifact(history(),ref))return json(res,200,ledger.read(ref));

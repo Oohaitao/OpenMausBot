@@ -9,6 +9,7 @@ import {memoryEpoch} from "../memory-epoch.ts";
 import {question,recallService} from "./recall.ts";
 import {newLedger} from "./ledger.ts";
 import type {Host} from "./host.ts";
+import {knownArtifact,readableMandate,requireHistoryReference,resultVersions} from "./result-view.ts";
 
 function sample(){
   const at=Date.now()-10000;
@@ -28,6 +29,59 @@ it("uses short English retrieval cues from the active thesis, symbol and visible
   expect(q).toMatch(/BTCUSDT.*scan.*breakout.*open interest.*Check spread.*funding.*ETF/);
   expect(q).not.toMatch(/DO_NOT_INDEX|SENSITIVE_GOAL|future|[^\x20-\x7e]/);
   expect(q.length).toBeLessThanOrEqual(440);
+});
+
+it("keeps old model payloads suppressed after removing the only withdrawn hint, including after reload",async()=>{
+  const {m,w}=sample();
+  Object.assign(m,{studies:[],attachments:[]});
+  m.ignoredMemory=[{slug:"fact/8",at:1}];
+  w.recall={key:"history",status:"indexed",items:[],hints:[{ref:"fact:8",summary:"removed hint"}],
+    timeline:[{at:"1",stage:"removed stage",refs:["fact:8"]}]};
+  m.receipts=[{id:"r",at:1,work:w.id,kind:"model",action:"read",status:"received",input:"prompt",result:"response"}];
+  const service=recallService({all:()=>[m]} as never,{configured:true} as never,undefined,()=>[]);
+  const before=resultVersions(m).access;
+  expect(knownArtifact(readableMandate(m),"prompt")).toBe(false);
+  await service.verify(m,w);
+  expect(JSON.stringify(w.recall)).not.toContain("removed");
+  expect(resultVersions(m).access).not.toBe(before);
+  const loaded=JSON.parse(JSON.stringify(m)) as Mandate;
+  // A later rescan can replace the whole directory for this work.
+  delete loaded.work[0].recall;
+  delete loaded.ignoredMemory;
+  const safe=readableMandate(loaded);
+  expect(knownArtifact(safe,"prompt")).toBe(false);
+  expect(knownArtifact(safe,"response")).toBe(false);
+  expect(()=>requireHistoryReference(safe,{work:w.id,replay:"r"})).toThrow();
+  expect(loaded.receipts[0].result).toBe("response");
+});
+
+it("rechecks world hints, timeline and originals after an expansion revokes a source",async()=>{
+  const {m,w,at}=sample();
+  const time=new Date(at-1000).toISOString();
+  const ids=["8","9","10"];
+  const client={configured:true,
+    search:async()=>({items:ids.map(id=>({id,kind:"fact",entity:"topic",visibility:"world",text:"body "+id,createdAt:time}))}),
+    worldIndex:async()=>({skills:[],items:ids.map(id=>({id:"fact:"+id,entity_slug:"topic",summary:"hint "+id,score:1,ingested_at:time}))}),
+    dialecticRecall:async()=>({mode:"deterministic_zero_llm",llmCalls:0,
+      citations:ids.map(id=>({kind:"fact",ref:"fact:"+id})),
+      evolutionTimeline:ids.map(id=>({at:time,stage:"review "+id,refs:["fact:"+id]}))}),
+    expandMemories:async()=>{
+      m.ignoredMemory=[{slug:"fact/8",at:Date.now()}];
+      return {items:ids.map(id=>({id:"fact:"+id,level:"L2",
+        anchor:{entity_slug:"topic",fact_id:id,is_withdrawn:id==="10"},full_content:"body "+id}))};
+    }};
+  const service=recallService({all:()=>[m],save:vi.fn(),artifact:()=>"hash"} as never,client as never,undefined,()=>[]);
+  const direct=await service.recall(m,"news");
+  expect(direct.items.map(i=>i.remote)).toEqual(["9"]);
+  expect(direct.hints?.map(h=>h.ref)).toEqual(["fact:9"]);
+  delete m.ignoredMemory;
+  w.trigger="ask";
+  w.recall={key:"earlier",status:"empty",cutoff:at,items:[],
+    calls:[{status:"empty",query:"first",reserved:100,charged:0,estimated:0,dropped:0,refs:[]}]};
+  await service.supplement(m,w,{kind:"memory_search",query:"review changes",complex:true});
+  expect(w.recall.items.map(i=>i.remote)).toEqual(["9"]);
+  expect(w.recall.hints?.map(h=>h.ref)).toEqual(["fact:9"]);
+  expect(w.recall.timeline?.map(t=>t.refs)).toEqual([["fact:9"]]);
 });
 
 it("uses only L0 on patrol, opens an exact verified original on demand and preserves the notice",async()=>{

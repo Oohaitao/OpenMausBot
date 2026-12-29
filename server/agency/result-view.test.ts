@@ -293,6 +293,37 @@ it("invalidates a cursor and hides a remote fact revoked from another mandate of
   expect(readableMandate(m,range.related).work[1].recall).toBeDefined();
 });
 
+it("follows aliases and derived lessons across mandates only within the same owner and domain",()=>{
+  const source=mandate(1),intermediate=mandate(1),m=mandate(3);
+  source.id="source";intermediate.id="intermediate";
+  const fact={ref:"denied",remote:"71",source:"topic",text:"removed body",at:1,
+    external:{kind:"fact" as const,slug:"topic",title:"Topic",revision:"v1"}};
+  source.work[0].recall={key:"s",status:"read",items:[{...fact,invalid:"withdrawn"}]};
+  intermediate.work[0].recall={key:"i",status:"read",items:[{...fact,ref:"alias"}]};
+  intermediate.knowledge=[{id:"root",state:"committed",view:"v1",text:"removed root",evidence:{sources:["alias"]}}] as Mandate["knowledge"];
+  m.knowledge=[
+    {id:"leaf",state:"committed",view:"v2",text:"removed leaf",evidence:{sources:["middle"]}},
+    {id:"middle",state:"committed",view:"v2",text:"removed middle",evidence:{sources:[],parents:["root"]}},
+    {id:"independent",state:"committed",view:"v3",text:"keep"},
+  ] as Mandate["knowledge"];
+  m.views[1].knowledge="leaf";m.views[1].finding="removed leaf";
+  m.work[1].recall={key:"k",status:"read",items:[
+    {ref:"root",remote:"4",source:"a",text:"removed root",at:1},
+    {ref:"independent",remote:"71",source:"b",text:"keep",at:1,domain:"account"}],
+    hints:[{ref:"fact:4",local:"root",summary:"removed hint"},{ref:"fact:71",local:"independent",summary:"keep"}]};
+  m.receipts=[{id:"r",work:"w2",at:5,kind:"model",action:"read",status:"received",input:"removed prompt",result:"removed result"}];
+  const safe=readableMandate(m,[intermediate,source]);
+  expect(safe.knowledge.map(k=>k.id)).toEqual(["independent"]);
+  expect(safe.work[1].recall?.items.map(i=>i.ref)).toEqual(["independent"]);
+  expect(safe.work[1].recall?.hints?.map(h=>h.local)).toEqual(["independent"]);
+  expect(JSON.stringify(safe)).not.toContain("removed");
+  expect(()=>requireHistoryReference(safe,{work:"w2",replay:"r"})).toThrow();
+  for(const other of [{...source,owner:8},{...source,domain:"life" as const}]){
+    expect(readableMandate(m,[intermediate,other])).toEqual(m);
+    expect(readableMandate(m,[source,{...intermediate,owner:other.owner,domain:other.domain}]).knowledge).toEqual(m.knowledge);
+  }
+});
+
 const db=process.env.OMB_L4_AUDIT_DB;
 it.runIf(db)("omits every withdrawn public fact from other work on the committed ledger",()=>{
   const {mandate:m}=readCommittedMandate(db!);

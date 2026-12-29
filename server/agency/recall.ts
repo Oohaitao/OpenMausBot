@@ -13,7 +13,7 @@ import {macroEntity, sharedSources} from "./memory-sources.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
 type Ranked=RecallItem & {relevance?:number};
-type Batch={items:Ranked[];linked?:Set<string>;remote?:number;dropped?:number;degraded?:boolean;unverified?:number;outside?:number};
+type Batch={items:Ranked[];linked?:Set<string>;deniedHints?:Set<string>;remote?:number;dropped?:number;degraded?:boolean;unverified?:number;outside?:number};
 const priority={DISTANT_TERM:0,LONG_TERM:1,MEDIUM_TERM:2};
 const rank=(i:RecallItem)=>priority[i.layer??"MEDIUM_TERM"];
 const same=(a:RecallItem,b:RecallItem)=>a.ref===b.ref || a.domain===b.domain && a.remote===b.remote &&
@@ -97,13 +97,46 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     if(!enabled(m))return false;
     const item=w?.recall?.items.find(i=>i.ref===ref);
     if(item?.invalid || item && item.at>(w?.recall?.cutoff??Infinity))return false;
-    if(item?.external)return !shared.ignored(m,shared.keyOf(item)!,item.external.revision);
+    const rules=shared.restrictions(m);
+    if(item?.external)return !rules.deniesItem(item);
+    if(rules.local.has(ref))return false;
     return candidatesFor(m).some(k=>k.id===ref && (!item ||
       k.remote===item.remote && k.source===item.source && k.text===item.text &&
       k.at<=(w?.recall?.cutoff??Infinity) && (!item.domain || item.domain===(k.evidence?.domain??"account"))));
   }
   type Hint=NonNullable<WorkRecall["hints"]>[number];
   const notice="Verify original IDs and current evidence before relying on history.";
+  // A remote lookup can outlive an ignore, a withdrawal or a change of
+  // account scope. Recheck the directory together with its originals.
+  function recheck(m:Mandate,record:WorkRecall,w?:Work,deniedHints?:ReadonlySet<string>){
+    const rules=shared.restrictions(m);
+    const active=enabled(m);
+    const local=active && record.hints?.some(h=>h.local)?candidatesFor(m):[];
+    for(const item of record.items){
+      if(!rules.deniesItem(item) || item.invalid==="ignored" || item.invalid==="withdrawn")continue;
+      item.invalid=item.external && rules.denies(shared.keyOf(item)!)?"ignored":"withdrawn";
+    }
+    for(const c of record.candidates??[]){
+      if(rules.denies(c.slug))c.status="ignored";
+      else if(rules.denies(c.slug,c.revision))c.status="changed";
+    }
+    const pointers=(record.hints?.length??0)+(record.timeline?.length??0);
+    if(record.hints){
+      const kept=record.hints.filter(h=>active && (h.local?!rules.local.has(h.local) &&
+        local.some(k=>k.id===h.local && h.ref==="fact:"+k.remote):!deniedHints?.has(h.ref) && !rules.deniesRef(h.ref)));
+      record.hints=kept;
+    }
+    if(record.timeline){
+      const allowed=new Set(record.hints?.filter(h=>!h.local).map(h=>h.ref));
+      const kept=record.timeline.filter(t=>t.refs.length && t.refs.every(ref=>allowed.has(ref)));
+      record.timeline=kept;
+    }
+    if(pointers>(record.hints?.length??0)+(record.timeline?.length??0)){
+      if(w)w.recallSuppressed=true;
+      delete record.notice;
+    }
+    return rules;
+  }
   function addHint(record:WorkRecall,call:RecallCall,hint:Hint,remaining:number) {
     if(record.hints?.some(h=>h.ref===hint.ref))return remaining;
     const size=textTokens(JSON.stringify(hint));
@@ -224,11 +257,15 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     const selected=anchors.filter(h=>!matches(h)).slice(0,4);
     const expansion=selected.length?await client.expandMemories({ids:selected.map(h=>"fact:"+h.id),
       level:"L2",asOf:time,knownAsOf:time}).catch(()=>undefined):undefined;
+    const deniedHints=new Set<string>();
     for(const hit of anchors){
       if(!matches(hit)){
         const entry=expansion?.items.find(e=>e.id==="fact:"+hit.id && e.level==="L2");
-        const anchor=entry?.anchor as {entity_slug?:string;is_invalidated?:boolean}|undefined;
-        if(!entry || !anchor || anchor.is_invalidated || anchor.entity_slug!==hit.entity || hit.text!==entry.full_content){
+        const anchor=entry?.anchor as Record<string,unknown>|undefined;
+        if(!entry || !anchor || anchor.is_invalidated || anchor.is_withdrawn || anchor.superseded_by || anchor.expired_at ||
+          anchor.visibility==="private" || anchor.entity_slug!==hit.entity || String(anchor.fact_id)!==hit.id ||
+          hit.text!==entry.full_content){
+          if(entry || selected.includes(hit) && expansion?.deniedCount)deniedHints.add("fact:"+hit.id);
           if(selected.includes(hit))unverified++;
           continue;
         }
@@ -246,7 +283,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       } catch {unverified++;return undefined;}
     }));
     for(const item of originals)if(item)items.push(item);
-    return {items,linked:new Set(linked.flatMap(h=>h.id?[h.id]:[])),remote:result?.budgetUsed??index?.budgetUsed,
+    return {items,deniedHints,linked:new Set(linked.flatMap(h=>h.id?[h.id]:[])),remote:result?.budgetUsed??index?.budgetUsed,
       dropped:(result?.droppedCount??index?.droppedCount??0)+Math.max(0,docs.length-4),
       degraded:result?.degraded,unverified,outside};
   }
@@ -308,6 +345,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     if(call.reserved<80){reservation.settle(0);call.status=record.status="budget";return call;}
     const until=record.cutoff!;
     let failed=0,remoteKnown=true,remote=0,unverified=0,outside=0;
+    let deniedHints:Set<string>|undefined;
     const pending=[...groups.entries()].slice(0,Math.floor(call.reserved/80));
     call.dropped+=groups.size-pending.length;
     // Reserve once, then split across the actual sources. No branch gets a second full allowance.
@@ -320,6 +358,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
           :directory?await localIndex(m,frozen,rows,anchor,tokens,record,call)
           :await anchored(m,query,anchor,rows,tokens,until);
         if(batch.degraded)call.status="degraded";
+        if(batch.deniedHints)deniedHints=batch.deniedHints;
         unverified+=batch.unverified??0;
         outside+=batch.outside??0;
         if(batch.remote==null)remoteKnown=false;
@@ -333,7 +372,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       } catch {failed++;remoteKnown=false;return [];}
     }));
     const skip=(message:string)=>{call.dropped++;(call.skipped??=[]).push(message);};
-    const restrictions=shared.restrictions(m);
+    const restrictions=recheck(m,record,w,deniedHints);
     for(const {item} of batches.flat().sort((a,b)=>rank(a.item)-rank(b.item) || a.index-b.index)) {
       if(!enabled(m) || record.items.some(i=>same(i,item)))continue;
       if(restrictions.deniesItem(item) || !item.external && !visibleRef(m,item.ref))continue;
@@ -372,6 +411,12 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
   async function recall(m:Mandate,query:string) {
     const record=initial(m,Date.now());
     record.status=(await search(m,record,query)).status;
+    const rules=recheck(m,record);
+    // This standalone record is returned directly, without a history projection.
+    record.items=record.items.filter(i=>enabled(m) && !i.invalid && (i.external || visibleRef(m,i.ref)));
+    record.candidates=record.candidates?.filter(c=>enabled(m) && !rules.denies(c.slug,c.revision));
+    const allowed=new Set(record.items.map(i=>i.ref));
+    for(const call of record.calls??[])call.refs=call.refs.filter(ref=>allowed.has(ref));
     return record;
   }
   async function openLocal(m:Mandate,hint:Hint,k:Knowledge,cutoff:number){
@@ -402,18 +447,8 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       if(!fresh?.complete || String(fresh.entry.version)!==active.version || String(fresh.entry.revision)!==active.revision ||
         JSON.stringify(fresh.entry.files)!==JSON.stringify(active.files))delete w.recall.referenceSkill;
     }
-    const restrictions=shared.restrictions(m);
-    for(const c of w.recall.candidates??[]){
-      if(restrictions.denies(c.slug))c.status="ignored";
-      else if(restrictions.denies(c.slug,c.revision))c.status="changed";
-    }
+    recheck(m,w.recall,w);
     const visible=candidatesFor(m);
-    if(w.recall.hints)w.recall.hints=w.recall.hints.filter(h=>h.local?visible.some(k=>k.id===h.local &&
-      h.ref==="fact:"+k.remote):!h.ref.startsWith("fact:") || !restrictions.denies("fact/"+h.ref.slice(5)));
-    if(w.recall.timeline){
-      const allowed=new Set(w.recall.hints?.map(h=>h.ref));
-      w.recall.timeline=w.recall.timeline.filter(step=>step.refs.every(ref=>allowed.has(ref)));
-    }
     const owned=w.recall.items.filter(i=>!i.external && (!i.invalid || i.invalid==="unverified"));
     const groups=new Map<string,RecallItem[]>();
     for(const item of owned){
@@ -458,6 +493,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
         else {delete item.invalid;item.accountEntity=match.accountEntity;}
       }
     }));
+    recheck(m,w.recall,w);
   }
   async function prepare(m:Mandate,w:Work,obs?:Observation) {
     const cutoff=Math.min(Date.now(),obs?obs.as_of*1000+999:Infinity);
@@ -485,6 +521,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
         }
       }
     }
+    recheck(m,w.recall,w);
     return w.recall;
   }
   async function supplement(m:Mandate,w:Work,job:{kind:"memory_search";query:string;complex?:boolean}|{kind:"memory_read";ref:string;next?:boolean}) {
@@ -539,6 +576,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       return {status:"read",ref:item.ref};
     }
     const result=job.kind==="memory_search"?await search(m,record,job.query,w,job.complex):await expand(job.ref,!!job.next);
+    recheck(m,record,w);
     receipt(m,w,{kind:"memory",action:job.kind==="memory_read"?"读取共享原文":"自主补查记忆",
       status:result.status,result:ledger.artifact(result)});
 
