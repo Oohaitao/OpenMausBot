@@ -580,6 +580,15 @@ export type Mandate = {
 };
 export type OperationStatus = { tracking:string; healthy:boolean; protection:string; delivery:string; unknown:number;
   uncertainWork?:string; pendingCommit?:boolean };
+// Only a filtered owner response needs this map. Never write it to the ledger.
+export type MandateHistory = Mandate & {viewNumbers?:Record<string,number>};
+export function decisionNumber(m:MandateHistory,v:Report) {
+  return m.viewNumbers?.[v.id]??m.views.findIndex(row=>row.id===v.id)+1;
+}
+export function numberedDecision(m:MandateHistory,n:number) {
+  if(!Number.isSafeInteger(n) || n<1)return;
+  return m.viewNumbers?m.views.find(v=>m.viewNumbers![v.id]===n):m.views[n-1];
+}
 export type DecisionRow = Pick<Report,"id"|"at"|"action"|"claim"|"revision"> & {
   sequence:number; kind:"regular"|"once"|"scenario"|"revisit"|"paper";
   risk?:string; execution?:string; next:Condition["kind"];

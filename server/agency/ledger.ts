@@ -139,8 +139,8 @@ export function attach(m: Mandate, w: Work, name: string, body: string, original
   (w.attached ??= []).push(existing?.id ?? file.id);
 }
 
-export function summarizeMandate(source: Mandate): Summary {
-  const m=readableMandate(source);
+export function summarizeMandate(source: Mandate,related?:readonly Mandate[]): Summary {
+  const m=readableMandate(source,related);
   const view=latest(m);
   const latestScope=view && (m.work.find(w=>w.id===view.work)?.context ??
     m.revisions.find(c=>c.version===view.revision)?.profile.market);
@@ -151,7 +151,7 @@ export function summarizeMandate(source: Mandate): Summary {
   const retry=pending.filter(w=>w.retryAfter).sort((a,b)=>a.retryAfter!-b.retryAfter!)[0];
   return { id: m.id, domain: m.domain, status: m.status, created: m.created, updated: m.updated,
     operation:m.domain==="investment"?operationStatus(source):undefined,
-    history:m.domain==="investment"?resultVersions(source):undefined,
+    history:m.domain==="investment"?resultVersions(source,related):undefined,
     inference:{success:success?.at,failure:failure?.at,error:failure?.status,retry:retry?.retryAfter,
       pending:pending.filter(w=>w.problem || w.state==="blocked" || w.state==="unknown").length},
     pendingRepairs:m.work.filter(w=>w.repair?.status==="pending").map(w=>({id:w.id,problem:w.repair!.problem})),
@@ -288,7 +288,9 @@ export function newLedger(dataDir: string) {
       if(item.updated!==watermark)throw new ExpiredTimeline();
       return item;
     });
-    return {...result,pending:result.pending || failed.has(m.id)};
+    const related=all().filter(book=>book.id!==m.id && book.owner===m.owner && book.domain===m.domain);
+    return {...result,related,pending:result.pending || failed.has(m.id),
+      get visible(){return readableMandate(result.mandate,related);}};
   }
   return { all, save, summary:summarizeMandate, artifact, read, persisted, hostIssues, compatibilitySnapshot, close,noticeCursor,saveNoticeCursor,
     presentation,get: (key: string) => entries.get(key) };

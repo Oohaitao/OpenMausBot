@@ -1,5 +1,6 @@
 import type { Mandate, MemoryEvidence, Report, Work } from "../../shared/agency.ts";
 import { paperRef, paperSource } from "./records.ts";
+import { recallRestrictions } from "./recall-visibility.ts";
 
 export type EvidenceDomain = "live" | "paper" | "reconstructed" | "unverified";
 type EvidenceInput = Pick<Report,"work"|"uses"|"assessments"|"withdrawn"|"scenario"|"corrections"> & {id?:string};
@@ -26,6 +27,7 @@ export function liveEvidenceOnly(roots: readonly EvidenceDomain[]) {
 // Local field keys such as "0.bars" inherit their work. checkReportReferences verifies visibility.
 export function evidenceReader(m: Mandate, related: readonly Mandate[] = []) {
   const books=[...related.filter(b=>b!==m && b.owner===m.owner && b.domain===m.domain),m];
+  const restrictions=recallRestrictions(m,books);
   const works = new Map(books.flatMap(b=>b.work.map(w=>[w.id,w] as const)));
   const views = new Map(books.flatMap(b=>b.views.map(v=>[v.id,v] as const)));
   const questions = new Map(books.flatMap(b=>b.questions?.map(q=>[q.id,q.view] as const)??[]));
@@ -98,6 +100,9 @@ export function evidenceReader(m: Mandate, related: readonly Mandate[] = []) {
       }
     }
     function reference(ref:string,origin?:Work) {
+      const recalled=origin?.recall?.items.find(item=>item.ref===ref);
+      if(recalled && (recalled.invalid || restrictions.deniesItem(recalled)))return unverified();
+      if(ref.startsWith("fact:") && restrictions.denies("fact/"+ref.slice(5)))return unverified();
       if (paperRef(ref)) {domains.add("paper");return;}
       if (ref.startsWith("history/")) return work(ref.slice(8));
       if (ref.startsWith("work/")) {
@@ -125,7 +130,7 @@ export function evidenceReader(m: Mandate, related: readonly Mandate[] = []) {
       if (ref.startsWith("outcome:") || questions.get(ref)) return unverified();
       if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(ref) && !attachments.has(ref) &&
         !questions.has(ref) && !origin?.experienceRefs?.includes(ref) &&
-        !origin?.recall?.items.some(i=>i.ref===ref && !i.invalid && !!i.external)) unverified();
+        !recalled?.external) unverified();
     }
 
     view(report);

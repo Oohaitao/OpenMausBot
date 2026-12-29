@@ -19,7 +19,7 @@ it("renders a private Chinese conclusion with a structured next step and keeps i
   const v={id:"v",revision:1,work:"w",at:1,claim:"等待确认。",change:"internal change",action:"wait",
     next:{kind:"price",reason:"internal reason",price:10,direction:"above"},risk:{status:"NO_INTENT",blockers:[]},
     execution:{status:"REJECTED",orders:[]}} as unknown as Report;
-  const m={id:"m",domain:"investment",work:[{id:"w"}],views:[v],revisions:[{version:1,profile:{market:{products:[]}}}]} as unknown as Mandate;
+  const m={id:"m",domain:"investment",work:[{id:"w",revision:1}],views:[v],revisions:[{version:1,profile:{market:{products:[]}}}]} as unknown as Mandate;
   expect(digest(m,v,false)).toContain("价格触发时复核");
   expect(digest(m,v,false)).toContain("执行核验未通过");
   expect(digest(m,v,false)).not.toMatch(/internal|REJECTED/);

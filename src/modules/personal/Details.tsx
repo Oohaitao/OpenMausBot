@@ -1,7 +1,7 @@
 import { executionReasons, executionSummary, modeText, reviewTiming, riskLabel } from "../../../shared/agency";
 import { useState,useEffect } from "react";
 import { ArrowLeft, Paperclip, Send, SlidersHorizontal } from "lucide-react";
-import { currentDecision, investmentDestination } from "../../../shared/agency";
+import { currentDecision, decisionNumber, investmentDestination } from "../../../shared/agency";
 import type { Desk, Mandate, Product, Report } from "../../../shared/agency";
 import { detailHref, domains, PageList, Raw, stamp, state, subject, verdicts } from "./common";
 import { DecisionNotes, DecisionPath, evidenceName, MarketEvidence, OutcomeDetails, Receipts, Research, useName, useProvided } from "./Evidence";
@@ -96,7 +96,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     {params.has("topic") && !topic && <p role="alert">该课题已不可用。请在 AI 课题中重新选择。</p>}
     {tab==="report" && <div className="om-split">
       <div>{v?<section className="om-paper om-letter">
-        <p className="om-kicker">{verdicts[v.action]} · 判断第 {m.views.indexOf(v)+1} 版 · {stamp(v.at)}</p>
+        <p className="om-kicker">{verdicts[v.action]} · 判断第 {decisionNumber(m,v)} 版 · {stamp(v.at)}</p>
         {v.scenario && <p className="om-alert">本次仅测算最低现金 {v.scenario.reserve*100}% 的影响，未改变长期约定。</p>}
         <h2>{subject(v.claim)}</h2>
         {subject(v.claim)!==v.claim && v.claim.length>subject(v.claim).length+1 && <p>{v.claim}</p>}
@@ -184,9 +184,9 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     {tab==="work" && <div id="tx-log" className="om-paper"><h3>全过程回执</h3>{selected && <a href={detailHref(m.id,v?.id,"log")}>查看委托全部回执</a>}
       <Receipts m={m} rows={selected?m.receipts.filter(r=>r.work===selected):m.receipts}/></div>}
     {tab==="versions" && <div className="om-split"><div className="om-paper"><h3>历次判断</h3>
-      <PageList items={[...m.views].reverse()} render={(item,i)=>
+      <PageList items={[...m.views].reverse()} render={item=>
         <a href={"#"+m.id+"/"+item.id} key={item.id} className="om-mini">
-          <small>{m.work.some(w=>w.id===item.work && w.trigger==="paper")?"模拟复盘 · ":""}第 {m.views.length-i} 版 · {stamp(item.at)}</small><strong>{item.claim}</strong></a>}/></div>
+          <small>{m.work.some(w=>w.id===item.work && w.trigger==="paper")?"模拟复盘 · ":""}第 {decisionNumber(m,item)} 版 · {stamp(item.at)}</small><strong>{item.claim}</strong></a>}/></div>
       <div className="om-paper"><h3>委托修订</h3><PageList items={[...m.revisions].reverse()} render={c=>
         <Raw key={c.version} value={c.profile} title={"第 "+c.version+" 版 · "+c.reason+" · "+stamp(c.at)}/>}/></div></div>}
     {tab==="versions" && <Memory key={v?.id} m={m} view={v} act={act} busy={busy}/>}

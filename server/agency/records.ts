@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { executionSummary, nextLabels, riskLabel, type Mandate } from "../../shared/agency.ts";
+import { executionSummary, nextLabels, riskLabel, type Mandate, type MandateHistory } from "../../shared/agency.ts";
 import { current,topicFocus } from "./ledger.ts";
 import { readableMandate } from "./result-view.ts";
 import type {Observation,Work} from "../../shared/agency.ts";
@@ -177,7 +177,7 @@ const codes=(keys:string[])=>keys.map(key=>key.split("/").at(-1)).join(" · ");
 
 // The journal indexes the original version of the mandate. Changing the current
 // product selection must never relabel an older decision.
-export function searchInvestments(list:Mandate[],input:unknown) {
+export function searchInvestments(list:MandateHistory[],input:unknown) {
   const filter=query.parse(input);
   const entries:Entry[]=[];
   const contains=(value:string,term:string)=>value.toLowerCase().includes(term.toLowerCase());
@@ -212,11 +212,13 @@ export function searchInvestments(list:Mandate[],input:unknown) {
         symbol:codes(w.context?.products??[]),pool:scope.pool,detail:w.repair!});
     }else if(filter.kind==="decisions" || filter.kind==="outcomes") {
       const safe=m.views && m.knowledge ? readableMandate(m) : m;
-      const visible=new Set(safe.views);
+      const visible=new Map(safe.views.map(v=>[v.id,v]));
       const jobs=new Map(safe.work.map(w=>[w.id,w]));
-      for(const [index,v] of raw.views.entries()){
+      for(const [index,source] of raw.views.entries()){
+        const v=visible.get(source.id);
+        if(!v)continue;
         const work=jobs.get(v.work);
-        if(!visible.has(v) || work && work.revision!==undefined && work.revision!==v.revision)continue;
+        if(!work || work.revision!==v.revision)continue;
         const profile=m.revisions.find(c=>c.version===v.revision)?.profile;
         const original=work?.context ?? profile?.market;
         if(filter.kind==="outcomes" && !v.outcome)continue;
@@ -224,7 +226,7 @@ export function searchInvestments(list:Mandate[],input:unknown) {
         entries.push({id:v.id,at:filter.kind==="outcomes"?v.outcome!.assessedAt:v.at,mandate,view:v.id,
           title:profile?.goal??"投资判断",claim:v.claim,symbol:codes(original?.products??[]),...scopeInfo(original),pool:original?.pool,
           status:filter.kind==="outcomes"?v.outcome!.status:work?.trigger==="paper"?"paper":v.scenario?"scenario":work?.revisit?"revisit":v.action,
-          version:index+1,once:work?.once,risk:v.risk?.status,riskText:v.risk && riskLabel(v.risk),
+          version:raw.viewNumbers?.[v.id]??index+1,once:work?.once,risk:v.risk?.status,riskText:v.risk && riskLabel(v.risk),
           orders:execution.orders,executionText:execution.label,
           issues:v.risk && v.risk.blockers.length-(v.risk.warnings?.length??0),warnings:v.risk?.warnings?.length,
           outcome:v.outcome?.status,next:nextLabels[v.next.kind],detail:filter.kind==="outcomes"?v.outcome!:v});

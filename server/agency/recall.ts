@@ -97,7 +97,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     if(!enabled(m))return false;
     const item=w?.recall?.items.find(i=>i.ref===ref);
     if(item?.invalid || item && item.at>(w?.recall?.cutoff??Infinity))return false;
-    if(item?.external)return !shared.ignored(m,shared.keyOf(item)!);
+    if(item?.external)return !shared.ignored(m,shared.keyOf(item)!,item.external.revision);
     return candidatesFor(m).some(k=>k.id===ref && (!item ||
       k.remote===item.remote && k.source===item.source && k.text===item.text &&
       k.at<=(w?.recall?.cutoff??Infinity) && (!item.domain || item.domain===(k.evidence?.domain??"account"))));
@@ -179,9 +179,10 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     // inventory into the prompt. Keep the semantic document results and linked reports.
     const rankable=new Map(index?.items.map(h=>[String(h.id),h]));
     const historical=new Set(history?.citations.filter(c=>c.kind==="fact").map(c=>c.ref));
+    const rules=shared.restrictions(m);
     const hits=[...linked,...found.filter(i=>!matches(i) && (i.kind==="document" ||
       (index?rankable.has("fact:"+i.id) && (Number(rankable.get("fact:"+i.id)?.score)>0 || historical.has("fact:"+i.id)):
-        i.relevance!=null)))].filter(i=>shared.admissible(m,i) &&
+        i.relevance!=null)))].filter(i=>shared.admissible(m,i,rules) &&
       !(i.kind==="fact" && i.id && managed.has(i.id)));
     if(index){
       let available=indexBudget;
@@ -191,7 +192,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
         const skill=ref.startsWith("skill:");
         const at=skill?until:Date.parse(String(h.ingested_at));
         if(!skill && (!(at>=memoryStartMs && at<=until) || managed.has(ref.slice(5)) ||
-          /\/investment-\d+$/.test(String(h.entity_slug)) || shared.ignored(m,"fact/"+ref.slice(5)) ||
+          /\/investment-\d+$/.test(String(h.entity_slug)) || rules.denies("fact/"+ref.slice(5)) ||
           !(Number(h.score)>0 || historical.has(ref))))continue;
         const hint={ref,summary:englishCue(String(h.summary??""),120)||"Read the original",at,...skill?{version:String(h.version)}:
           {counter:h.is_counterexample===true,entity:String(h.entity_slug)}};
@@ -332,9 +333,10 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       } catch {failed++;remoteKnown=false;return [];}
     }));
     const skip=(message:string)=>{call.dropped++;(call.skipped??=[]).push(message);};
+    const restrictions=shared.restrictions(m);
     for(const {item} of batches.flat().sort((a,b)=>rank(a.item)-rank(b.item) || a.index-b.index)) {
       if(!enabled(m) || record.items.some(i=>same(i,item)))continue;
-      if(item.external?shared.ignored(m,shared.keyOf(item)!):!visibleRef(m,item.ref))continue;
+      if(restrictions.deniesItem(item) || !item.external && !visibleRef(m,item.ref))continue;
       const size=estimate(item);
       const doc=item.external?.kind==="document";
       const over=call.estimated+size>call.reserved;
@@ -400,10 +402,14 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       if(!fresh?.complete || String(fresh.entry.version)!==active.version || String(fresh.entry.revision)!==active.revision ||
         JSON.stringify(fresh.entry.files)!==JSON.stringify(active.files))delete w.recall.referenceSkill;
     }
-    for(const c of w.recall.candidates??[])if(shared.ignored(m,c.slug))c.status="ignored";
+    const restrictions=shared.restrictions(m);
+    for(const c of w.recall.candidates??[]){
+      if(restrictions.denies(c.slug))c.status="ignored";
+      else if(restrictions.denies(c.slug,c.revision))c.status="changed";
+    }
     const visible=candidatesFor(m);
     if(w.recall.hints)w.recall.hints=w.recall.hints.filter(h=>h.local?visible.some(k=>k.id===h.local &&
-      h.ref==="fact:"+k.remote):!h.ref.startsWith("fact:") || !shared.ignored(m,"fact/"+h.ref.slice(5)));
+      h.ref==="fact:"+k.remote):!h.ref.startsWith("fact:") || !restrictions.denies("fact/"+h.ref.slice(5)));
     if(w.recall.timeline){
       const allowed=new Set(w.recall.hints?.map(h=>h.ref));
       w.recall.timeline=w.recall.timeline.filter(step=>step.refs.every(ref=>allowed.has(ref)));

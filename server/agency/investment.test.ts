@@ -448,12 +448,25 @@ it("ties private status replies to exactly one current mandate without changing 
     expect((await open().incoming(apply))?.text).toContain("仍暂停跟踪");
     expect(persisted().revisions.at(-1)?.profile).toMatchObject({executionPolicy:"account",constraints:"保留现金。\n留意流动性"});
     expect(persisted().work).toHaveLength(0);
-    newLedger(dir).save({...item,id:"bbbb2222"});
+    const work=[1,2,3].map(n=>({id:"work"+n,event:"event"+n,task:"task "+n,at:n,state:"done" as const,revision:1,
+      parent:n===2?"work1":undefined}));
+    const views=work.map((w,i):Report=>({id:"v"+(i+1),at:i+1,work:w.id,revision:1,claim:"判断"+(i+1),withdrawn:i===0?5:undefined,
+      counter:"Risk",change:"No change",invalidation:"New evidence",uses:[],action:"wait",next:{kind:"none",reason:"Wait."}}));
+    newLedger(dir).save({...item,id:"bbbb2222",work,views});
     const other=open();
     const both=await other.incoming({channel,event:"status2",text:"投资 状态"});
     expect(both && "reference" in both?both.reference:undefined).toBeUndefined();
     expect(both?.text).toContain("/case bbbb2222 按账户边界执行 第1版");
     expect((await other.incoming({...apply,reference:undefined}))?.text).toContain("/case");
+    const history=(text:string,reference?:string)=>other.incoming({channel,event:"history",text,reference});
+    const records=await history("/records");
+    expect(records?.text).not.toMatch(/bbbb2222\/[12]/);
+    expect(records?.text).toContain("bbbb2222/3");
+    expect((await history("/case bbbb2222/2"))?.text).toContain("没有这一版判断");
+    expect((await history("/case bbbb2222/3"))?.text).toContain("bbbb2222/3");
+    expect((await history("状态","bbbb2222/v2"))?.text).not.toContain("判断2");
+    expect((await history("状态","bbbb2222/v3"))?.text).toContain("bbbb2222/3");
+    expect((await history("状态","bbbb2222?work=work2"))?.text).not.toContain("task 2");
     for(const call of tool.mock.calls)expect(call).toEqual([1,"live",{action:"list"}]);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });

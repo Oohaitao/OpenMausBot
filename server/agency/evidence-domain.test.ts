@@ -18,6 +18,20 @@ it("keeps paper, reconstructed and mixed roots out of live evidence",()=>{
   expect(liveEvidenceOnly(["reconstructed","live"])).toBe(false);
 });
 
+it("does not certify an alias of a revoked world fact or any memory derived from it",()=>{
+  const ref="4a78c0b5-c60f-4442-81c8-111111111111";
+  const item={ref,remote:"7",source:"shared",at:1,text:"source",
+    external:{kind:"fact",slug:"shared",revision:"r",title:"Title"}};
+  const snapshot={id:"first",owner:1,domain:"investment",views:[{id:"v",work:"w",uses:[{ref}]}],
+    work:[{id:"w",recall:{items:[item]}}],knowledge:[{id:"k1",view:"v",state:"committed"}]} as unknown as Mandate;
+  const prior={id:"prior",owner:1,domain:"investment",views:[],knowledge:[],
+    work:[{id:"before",recall:{items:[{...item,ref:"alias",invalid:"withdrawn"}]}}]} as unknown as Mandate;
+  const classify=evidenceReader(snapshot,[prior]);
+  expect(classify(snapshot.views[0])).toBe("unverified");
+  expect(classify({work:"w",uses:[{ref:"k1"}]} as Report)).toBe("unverified");
+  expect(evidenceReader(snapshot,[{...prior,owner:2}])(snapshot.views[0])).toBe("live");
+});
+
 it("requires resolvable work, assessment, method and memory roots, including transitive parents",()=>{
   const book={
     work:[{id:"w"},{id:"other",trigger:"paper"},{id:"job",parent:"w",inputs:{fromMethod:"other"}},

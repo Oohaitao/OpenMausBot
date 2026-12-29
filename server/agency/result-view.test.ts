@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
-import type { Mandate, Report, Work } from "../../shared/agency.ts";
+import { decisionNumber, numberedDecision, type Mandate, type Report, type Work } from "../../shared/agency.ts";
 import { readCommittedMandate } from "./mandate-db.ts";
-import { committedResults, decisionPreview, resultPage, resultVersions, timelineQuery, readableMandate, knownArtifact, settingsVersion } from "./result-view.ts";
+import { committedResults, decisionPreview, resultPage, resultVersions, timelineQuery, readableMandate, knownArtifact, settingsVersion, requireHistoryReference } from "./result-view.ts";
 import { searchInvestments } from "./records.ts";
+import { sharedSources } from "./memory-sources.ts";
 
 const scope={owner:7,listRevision:4,watermark:80};
 function entry(n:number){
@@ -139,7 +140,170 @@ it("invalidates pending withdrawals and blocks dependent memory, attachments and
   expect(resultVersions(m).access).not.toEqual(access);
 });
 
+it("blocks all local aliases of a withdrawn shared fact, including index hints, without hiding the entity or account",()=>{
+  const m=mandate(6);
+  const fact={ref:"first",text:"withdrawn-body",source:"topic",at:1,remote:"71",domain:"shared" as const,
+    external:{kind:"fact" as const,slug:"topic",title:"Topic",revision:"a"}};
+  const record={key:"key",status:"read",items:[fact]};
+  m.work[0].recall={...record,items:[{...fact,invalid:"withdrawn"}]};
+  m.work[1].recall={...record,items:[{...fact,ref:"alias",external:{...fact.external,revision:"b"}}]};
+  m.work[2].recall={...record,items:[],hints:[{ref:"fact:71",summary:"withdrawn-hint"}]};
+  m.work[3].recall={...record,items:[{...fact,ref:"still",remote:"72",text:"other-fact"}]};
+  m.work[4].recall={...record,items:[{...fact,ref:"owned",external:undefined,domain:"account",text:"private-fact"}],
+    hints:[{ref:"fact:71",local:"owned",summary:"account-hint"}]};
+  m.work[5].parent="w2";m.work[5].stage="memory_read";m.work[5].artifact="child-body";
+  m.receipts.push({id:"r",at:1,kind:"model",work:"w2",status:"received",action:"read",input:"prompt-body"});
+  const safe=readableMandate(m);
+  expect(safe.work.filter(w=>w.recall).map(w=>w.id)).toEqual(["w4","w5"]);
+  expect(JSON.stringify(safe)).not.toMatch(/withdrawn-body|withdrawn-hint|child-body|prompt-body/);
+  expect(knownArtifact(safe,"prompt-body")).toBe(false);
+  expect(knownArtifact(safe,"child-body")).toBe(false);
+  expect(decisionPreview(m,scope.owner,"v2").receipts).toEqual([]);
+  expect(m.work[1].recall.items[0].text).toBe("withdrawn-body");
+});
+
+it("rechecks remote identity before accepting a new shared hit in the same owner and domain",()=>{
+  const m=mandate(1),other=mandate(1);
+  other.id="prior";
+  other.work[0].recall={key:"key",status:"read",items:[{ref:"ref",source:"topic",text:"old",remote:"9",
+    external:{kind:"fact",slug:"topic",title:"Topic",revision:"v1"},at:1,invalid:"withdrawn"}]};
+  const shared=sharedSources({all:()=>[m,other]} as never,{} as never);
+  const hit={kind:"fact",id:"9",entity:"topic",visibility:"world",text:"old",slug:null,title:null,provenance:null} as const;
+  expect(shared.admissible(m,hit)).toBe(false);
+  expect(shared.admissible(m,{...hit,id:"10"})).toBe(true);
+  expect(shared.admissible({...m,owner:8},hit)).toBe(true);
+  expect(shared.admissible({...m,domain:"life"},hit)).toBe(true);
+});
+
+it("matches a withdrawn document by revision, and a personal ignore by the whole slug",()=>{
+  const m=mandate(3);
+  const external={kind:"document" as const,slug:"doc",title:"Draft",revision:"v1"};
+  const item={ref:"first",source:"doc",text:"old",at:1,remote:"doc",external};
+  const record={key:"key",status:"read",items:[item]};
+  m.work[0].recall={...record,items:[{...item,invalid:"withdrawn"}]};
+  m.work[1].recall={...record,items:[{...item,ref:"alias"}]};
+  m.work[2].recall={...record,items:[{...item,ref:"other",text:"new",external:{...external,revision:"v2"}}]};
+  expect(readableMandate(m).work.filter(w=>w.recall).map(w=>w.id)).toEqual(["w3"]);
+  m.ignoredMemory=[{slug:"doc",at:2}];
+  expect(readableMandate(m).work.some(w=>w.recall)).toBe(false);
+});
+
+it("invalidates all versions of dependent memory during review and removes source work and view references",()=>{
+  const m=mandate(5);
+  m.knowledge=[
+    {id:"k1",view:"v1",state:"committed",text:"source"},
+    {id:"k2",view:"v2",state:"committed",text:"derived",evidence:{sources:["k1"]}},
+    {id:"k3",view:"v3",state:"committed",text:"observation",evidence:{sources:["v1"]}},
+    {id:"k4",view:"v4",state:"committed",text:"method",evidence:{sources:["w1"]}},
+    {id:"k5",view:"v5",state:"committed",text:"independent",evidence:{sources:["v5"]}},
+  ] as Mandate["knowledge"];
+  const before=resultVersions(m);
+  m.knowledge[0].reviewRequired="pending";
+  expect(resultVersions(m).access).not.toBe(before.access);
+  expect(readableMandate(m).knowledge.map(k=>k.id)).toEqual(["k3","k4","k5"]);
+  m.views[0].withdrawn=55;
+  expect(readableMandate(m).knowledge.map(k=>k.id)).toEqual(["k5"]);
+});
+
+it("keeps original decision numbers across filtered history, including searches of an already filtered page",()=>{
+  const m=mandate(4);
+  m.views[0].withdrawn=5;
+  m.work[2].parent="w1";
+  const safe=readableMandate(m);
+  expect(searchInvestments([safe],{kind:"decisions"}).items.map(r=>r.version)).toEqual([4,2]);
+  expect(numberedDecision(safe,1)).toBeUndefined();
+  expect(numberedDecision(safe,3)).toBeUndefined();
+  expect(numberedDecision(safe,4)?.id).toBe("v4");
+  expect(decisionNumber(safe,safe.views[0])).toBe(2);
+  expect(readableMandate(safe)).toEqual(safe);
+  expect(m.views).toHaveLength(4);
+});
+
+it("rejects stale action links and suppressed replay payloads even if their receipt is still retained",()=>{
+  const m=mandate(4);
+  m.views[0].withdrawn=9;
+  m.work[1].parent="w1";
+  m.work[2].recall={key:"raw",status:"read",items:[{ref:"r",source:"s",remote:"f",text:"hidden",at:4,invalid:"withdrawn"}]};
+  m.receipts=[3,4].map(n=>({id:"r"+n,work:"w"+n,at:5,kind:"model",action:"read",input:"prompt"+n,result:"answer"+n,status:"received"}));
+  const safe=readableMandate(m);
+  for(const ref of [{view:"v1"},{view:"v2"},{work:"w2"},{work:"w3",replay:"r3"},{work:"w3",replay:"r4"},
+     {replyQuestion:"unknown"},{topic:"retired"}])expect(()=>requireHistoryReference(safe,ref)).toThrow();
+  expect(()=>requireHistoryReference(safe,{view:"v3"})).not.toThrow();
+  expect(()=>requireHistoryReference(safe,{work:"w4",replay:"r4"})).not.toThrow();
+});
+
+it("does not list a decision without a matching work and revision",()=>{
+  const m=mandate(3);
+  m.work.shift();
+  m.work[0].revision=17;
+  expect(searchInvestments([m],{kind:"decisions"}).items.map(row=>row.version)).toEqual([3]);
+});
+
+it("removes the blocked finding and its raw report without suppressing the owner's decision",()=>{
+  const m=mandate(3);
+  m.knowledge=[{id:"k",view:"v2",state:"withdrawn",text:"barred lesson"}] as Mandate["knowledge"];
+  m.views[1].knowledge="k";m.views[1].finding="barred lesson";
+  m.work[1].artifact="report-hash";
+  m.receipts.push({id:"r2",work:"w2",at:5,action:"report",kind:"model",status:"received",result:"report-hash"});
+  const safe=readableMandate(m);
+  expect(JSON.stringify(safe)).not.toMatch(/barred lesson|report-hash/);
+  expect(knownArtifact(safe,"report-hash")).toBe(false);
+  expect(decisionPreview(m,scope.owner,"v2").view.finding).toBeUndefined();
+  const row=searchInvestments([m],{kind:"decisions",row:"v2"}).items[0];
+  expect(row).toMatchObject({version:2,claim:"判断 2"});
+  expect(JSON.stringify(row)).not.toContain("barred lesson");
+  expect(resultPage(m,scope,{limit:3}).items.map(item=>item.sequence)).toEqual([3,2,1]);
+  expect(m.views[1].finding).toBe("barred lesson");
+  expect(m.work[1].artifact).toBe("report-hash");
+});
+
+it("retains independent material in mixed recalls and withholds the indivisible original prompt",()=>{
+  const m=mandate(1);
+  const item={ref:"first",text:"removed",source:"topic",at:1,remote:"71",
+    external:{kind:"fact" as const,slug:"topic",title:"Topic",revision:"a"}};
+  m.work[0].recall={key:"key",status:"read",items:[{...item,invalid:"withdrawn"},
+    {...item,ref:"second",remote:"72",text:"verified"}],
+    hints:[{ref:"fact:71",summary:"removed"},{ref:"fact:72",summary:"keep"}],
+    calls:[{query:"removed",status:"recalled",refs:["first","second"],charged:10,estimated:10,reserved:20,dropped:0}],
+    timeline:[{at:"1",stage:"removed",refs:["fact:71"]},{at:"2",stage:"valid",refs:["fact:72"]}]};
+  m.receipts.push({id:"r",work:"w1",at:1,action:"read",kind:"model",status:"received",input:"mixed-prompt"});
+  const safe=readableMandate(m);
+  expect(safe.work[0].recall?.items.map(i=>i.text)).toEqual(["verified"]);
+  expect(safe.work[0].recall?.hints?.map(i=>i.summary)).toEqual(["keep"]);
+  expect(safe.work[0].recall?.timeline?.map(i=>i.stage)).toEqual(["valid"]);
+  expect(JSON.stringify(safe)).not.toMatch(/removed|mixed-prompt/);
+  expect(m.work[0].recall.items.length).toBe(2);
+});
+
+it("invalidates a cursor and hides a remote fact revoked from another mandate of the same owner",()=>{
+  const m=mandate(3),other=mandate(1);
+  other.id="other";
+  const item={ref:"ref",source:"topic",text:"private",remote:"9",at:1,
+    external:{kind:"fact" as const,slug:"topic",title:"Topic",revision:"v1"}};
+  m.work[1].recall={key:"active",status:"read",items:[item]};
+  other.work[0].recall={key:"before",status:"read",items:[{...item,ref:"prior"}]};
+  const range={...scope,related:[other]};
+  const {cursor}=resultPage(m,range,{limit:1});
+  const access=resultVersions(m,range.related).access;
+  other.work[0].recall.items[0].invalid="withdrawn";
+  expect(resultVersions(m,range.related).access).not.toBe(access);
+  expect(()=>resultPage(m,range,{limit:1,cursor})).toThrow();
+  expect(readableMandate(m,range.related).work[1].recall).toBeUndefined();
+  other.owner=11;
+  expect(readableMandate(m,range.related).work[1].recall).toBeDefined();
+});
+
 const db=process.env.OMB_L4_AUDIT_DB;
+it.runIf(db)("omits every withdrawn public fact from other work on the committed ledger",()=>{
+  const {mandate:m}=readCommittedMandate(db!);
+  const blocked=new Set(m.work.flatMap(w=>w.recall?.items.filter(i=>i.external?.kind==="fact" &&
+    (i.invalid==="withdrawn" || i.invalid==="ignored")).map(i=>i.remote)??[]));
+  const safe=readableMandate(m);
+  const copies=safe.work.flatMap(w=>w.recall?.items??[]).filter(i=>i.external?.kind==="fact" && blocked.has(i.remote));
+  expect(copies.length).toBe(0);
+  const visible=new Set(safe.knowledge.map(k=>k.id));
+  expect(safe.views.filter(v=>v.knowledge && !visible.has(v.knowledge) && v.finding).length).toBe(0);
+});
 it.runIf(db)("uses one committed version for history and blocks in-flight access changes before a save",()=>{
   const {mandate:active,head}=readCommittedMandate(db!);
   let reads=0;

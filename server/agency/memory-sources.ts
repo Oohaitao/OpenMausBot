@@ -4,6 +4,7 @@ import type {SharedMemoryHit} from "../../shared/shared-memory.ts";
 import type {createSharedMemory} from "../shared-memory.ts";
 import {memoryEpoch,memoryStartMs} from "../memory-epoch.ts";
 import {id, type Ledger} from "./ledger.ts";
+import {recallRestrictions,sharedKey as keyOf} from "./recall-visibility.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
 const revisionOf=(text:string)=>createHash("sha256").update(text).digest("hex");
@@ -12,9 +13,8 @@ const windowSize=3200;
 export const macroEntity="openmausbot/memory/medium-term/macro-"+memoryEpoch;
 
 export function sharedSources(ledger:Ledger,client:Client) {
-  const keyOf=(item:RecallItem)=>item.external?.kind==="fact"?"fact/"+item.remote:item.external?.slug;
-  const ignored=(m:Mandate,slug:string)=>ledger.all().some(other=>other.owner===m.owner &&
-    other.domain===m.domain && other.ignoredMemory?.some(row=>row.slug===slug));
+  const restrictions=(m:Mandate)=>recallRestrictions(m,[m,...ledger.all().filter(b=>b!==m)]);
+  const ignored=(m:Mandate,slug:string,revision?:string)=>restrictions(m).denies(slug,revision);
   function ignore(m:Mandate,ref:string) {
     const item=m.work.flatMap(w=>w.recall?.items??[]).find(i=>i.ref===ref);
     const slug=item && keyOf(item);
@@ -30,12 +30,12 @@ export function sharedSources(ledger:Ledger,client:Client) {
 
   // Documents must belong to the shared namespace. Native world facts may
   // be anchored to a subject rather than a layer; never import private hits.
-  function admissible(m:Mandate,hit:SharedMemoryHit) {
+  function admissible(m:Mandate,hit:SharedMemoryHit,rules=restrictions(m)) {
     const slug=hit.entity??hit.slug;
     if(!slug || hit.visibility==="private" || /\/investment-\d+$/.test(slug))return false;
-    if(hit.kind==="fact")return hit.visibility==="world" && !!hit.id && !ignored(m,"fact/"+hit.id);
+    if(hit.kind==="fact")return hit.visibility==="world" && !!hit.id && !rules.denies("fact/"+hit.id);
     // 宏观实体页只承载身份，不能当作一篇共享原文；它关联的公开事实单独核对。
-    return hit.kind==="document" && slug!==macroEntity && !!hit.memoryLayer && slug.startsWith("openmausbot/memory/") && !ignored(m,slug);
+    return hit.kind==="document" && slug!==macroEntity && !!hit.memoryLayer && slug.startsWith("openmausbot/memory/") && !rules.denies(slug);
   }
   function fact(hit:SharedMemoryHit,until:number):RecallItem|undefined {
     const at=Date.parse(hit.createdAt??"");
@@ -74,7 +74,7 @@ export function sharedSources(ledger:Ledger,client:Client) {
   async function read(m:Mandate,record:WorkRecall,ref:string,next:boolean,charge:(item:RecallItem)=>boolean) {
     const prior=record.items.find(i=>i.ref===ref && !i.invalid)?.external;
     const source=prior??record.candidates?.find(c=>c.ref===ref && (c.status==="available" || c.status==="too_large"));
-    if(!source || prior?.kind==="fact" || ignored(m,source.slug))return {status:"unavailable"};
+    if(!source || prior?.kind==="fact" || ignored(m,source.slug,source.revision))return {status:"unavailable"};
     if(next && (!prior?.more || !prior.end))return {status:"no_next_window"};
     const offset=next?prior!.end!:0;
     const item=await windowAt(source.slug,offset,record.cutoff!).catch(()=>undefined);
@@ -82,7 +82,7 @@ export function sharedSources(ledger:Ledger,client:Client) {
     const found=record.items.find(i=>i.external?.slug===source.slug && i.external.revision===source.revision &&
       i.external.start===offset);
     if(found)return {status:"already_read",ref:found.ref};
-    if(ignored(m,source.slug))return {status:"unavailable"};
+    if(ignored(m,source.slug,source.revision))return {status:"unavailable"};
     const original={...item,original:true};
     if(!charge(original))return {status:"budget",reason:"本次余额不足以放入整段原文"};
     record.items.push(original);
@@ -96,6 +96,7 @@ export function sharedSources(ledger:Ledger,client:Client) {
       const source=item.external;
       if(!source || item.invalid && item.invalid!=="unverified")continue;
       if(ignored(m,keyOf(item)!)){item.invalid="ignored";continue;}
+      if(source.kind==="document" && ignored(m,source.slug,source.revision)){item.invalid="withdrawn";continue;}
       const key=source.kind+":"+item.remote;
       if(!checks.has(key))checks.set(key,(async()=>{
         if(source.kind==="document")return (await windowAt(source.slug,0,Date.now()))?.external.revision;
@@ -104,7 +105,8 @@ export function sharedSources(ledger:Ledger,client:Client) {
       })());
       try {
         const revision=await checks.get(key);
-        if(revision===source.revision)delete item.invalid;
+        if(ignored(m,keyOf(item)!,source.revision))item.invalid=source.kind==="document"?"withdrawn":"ignored";
+        else if(revision===source.revision)delete item.invalid;
         else item.invalid=revision?"changed":"withdrawn";
       } catch (error) {
         item.invalid=error instanceof Error && error.message==="gbrain_page_not_found"?"withdrawn":"unverified";
@@ -117,5 +119,5 @@ export function sharedSources(ledger:Ledger,client:Client) {
     const {slug,title,revision}=row.external!;
     return {ref:id(),slug,title,revision,layer:row.layer!,at:row.at,status};
   }
-  return {admissible,ignore,ignored,keyOf,fact,document,check,read,candidate};
+  return {admissible,ignore,ignored,keyOf,fact,document,check,read,candidate,restrictions};
 }

@@ -1,8 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { executionSummary, riskLabel, type DecisionPreview, type DecisionRow, type DecisionTimeline,
-  type InvestmentDefaults, type Mandate, type ResultVersions, type Report, type Work } from "../../shared/agency.ts";
+  type InvestmentDefaults, type Mandate, type MandateHistory, type ResultVersions, type Report, type Work } from "../../shared/agency.ts";
+import { recallRestrictions, revokedRecall, sharedKey, unavailableKnowledge } from "./recall-visibility.ts";
 
-type Scope={owner:number;watermark:number;listRevision:number;settings?:string};
+type Scope={owner:number;watermark:number;listRevision:number;settings?:string;related?:readonly Mandate[]};
 type Query={limit:number;cursor?:string};
 const signingKey=randomBytes(32);
 const fingerprint=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("base64url");
@@ -24,22 +25,23 @@ function requireOwner(m:Mandate,owner:number) {
     !m.revisions.at(-1)?.profile.market?.pool)throw new ExpiredTimeline();
 }
 
-function accessVersion(m:Mandate){
+function accessVersion(m:Mandate,related:readonly Mandate[]=[]):string {
   const current=m.revisions.at(-1);
   return fingerprint([m.owner,m.id,m.domain,m.status,current?.version,current?.profile.agent,current?.profile.market?.pool,
     m.views.filter(v=>v.withdrawn).map(v=>[v.id,v.withdrawn]),
-    m.knowledge.filter(k=>k.withdrawn || k.state==="withdrawn" || k.state==="withdrawal_pending")
-      .map(k=>[k.id,k.state,k.withdrawn]),m.ignoredMemory,
+    m.knowledge.filter(unavailableKnowledge).map(k=>[k.id,k.state,k.withdrawn,k.reviewRequired]),m.ignoredMemory,
+    related.filter(b=>b.id!==m.id && b.domain===m.domain && b.owner===m.owner && m.owner!==undefined)
+      .map(b=>accessVersion(b)).sort(),
     m.work.flatMap(w=>w.recall?[
-      ...w.recall.items.filter(i=>i.invalid==="withdrawn" || i.invalid==="ignored").map(i=>[w.id,i.ref,i.invalid]),
-      ...w.recall.candidates?.filter(i=>i.status==="ignored").map(i=>[w.id,i.ref,i.status])??[]
+      ...w.recall.items.filter(revokedRecall).map(i=>[w.id,i.ref,i.invalid,sharedKey(i),i.external?.revision]),
+      ...w.recall.candidates?.filter(i=>i.status==="ignored").map(i=>[w.id,i.ref,i.status,i.slug])??[]
     ]:[])]);
 }
 
 // Cursor-only scan progress never invalidates the result pane. A withdrawal
 // also invalidates any open raw material, even at the same timestamp.
-export function resultVersions(m:Mandate):ResultVersions {
-  const access=accessVersion(m);
+export function resultVersions(m:Mandate,related?:readonly Mandate[]):ResultVersions {
+  const access=accessVersion(m,related);
   const results=fingerprint([access,m.views.map(v=>[v.id,v.at,v.action,v.claim,v.next.kind,v.risk?.status,
     v.execution?.status,v.executions?.at(-1)?.event,v.outcome?.assessedAt,v.corrections?.length])]);
   return {access,results};
@@ -95,11 +97,14 @@ export function resultPage(m:Mandate,scope:Scope,{limit,cursor}:Query):DecisionT
   if(![watermark,through,before,scope.watermark,scope.listRevision].every(Number.isSafeInteger) ||
     watermark<1 || scope.listRevision<0 || watermark>scope.watermark || through>m.views.length || before>through)
     throw new ExpiredTimeline();
-  const safe=readableMandate(m);
+  const safe=readableMandate(m,scope.related);
   const work=new Map(safe.work.map(w=>[w.id,w]));
-  const included=new Set(safe.views);
-  const visible=m.views.slice(0,through).flatMap((v,i)=>included.has(v) && work.get(v.work)?.revision===v.revision?[{v,sequence:i+1}]:[]);
-  const prefix=fingerprint([accessVersion(m),scope.listRevision,scope.settings,watermark,through,
+  const included=new Map(safe.views.map(v=>[v.id,v]));
+  const visible=m.views.slice(0,through).flatMap((row,i)=>{
+    const v=included.get(row.id);
+    return v && work.get(v.work)?.revision===v.revision?[{v,sequence:i+1}]:[];
+  });
+  const prefix=fingerprint([accessVersion(m,scope.related),scope.listRevision,scope.settings,watermark,through,
     visible.map(({v})=>[v.id,v.work,v.revision])]);
   const signature=(pos:number)=>createHmac("sha256",signingKey).update(prefix+"."+pos).digest("base64url");
   if(match && !timingSafeEqual(Buffer.from(match[4]),Buffer.from(signature(before))))throw new ExpiredTimeline();
@@ -125,16 +130,12 @@ export function decisionPreview(source:Mandate,owner:number,id:string):DecisionP
 
 // Owner-facing projections only. The ledger retains all historical evidence,
 // including the original sequence, for reconciliation and withdrawal receipts.
-export function readableMandate(m:Mandate):Mandate {
+export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):MandateHistory {
   const removed=m.views.filter(v=>v.withdrawn);
   const views=new Set(removed.map(v=>v.id));
   const hidden=new Set(removed.map(v=>v.work));
-  const withdrawn=m.knowledge.filter(k=>k.withdrawn || k.state==="withdrawn" ||
-    k.state==="withdrawal_pending" || views.has(k.view));
-  const ignored=new Set(m.ignoredMemory?.map(row=>row.slug));
-  if(!removed.length && !withdrawn.length && !ignored.size &&
-    !m.work.some(w=>w.recall?.items.some(i=>i.invalid==="withdrawn" || i.invalid==="ignored") ||
-      w.recall?.candidates?.some(c=>c.status==="ignored")))return m;
+  const restricted=recallRestrictions(m,[m,...related]);
+  if(!removed.length && restricted.empty)return m;
   if(hidden.size){
     let size;
     do{
@@ -143,27 +144,62 @@ export function readableMandate(m:Mandate):Mandate {
     }while(size!==hidden.size);
   }
   for(const v of m.views)if(hidden.has(v.work))views.add(v.id);
-  const unavailable=new Set(withdrawn.map(k=>k.id));
+  const unavailable=new Set([...restricted.local,...views,...hidden]);
+  for(const w of m.work){
+    for(const item of w.recall?.items??[])if(restricted.deniesItem(item))unavailable.add(item.ref);
+  }
   let prior;
   do{
     prior=unavailable.size;
-    for(const k of m.knowledge)if(views.has(k.view) || k.evidence?.parents?.some(p=>unavailable.has(p)) ||
+    for(const k of m.knowledge)if(views.has(k.view) || k.evidence?.work && hidden.has(k.evidence.work) ||
+      k.evidence?.parents?.some(p=>unavailable.has(p)) ||
       k.evidence?.sources.some(p=>unavailable.has(p)))unavailable.add(k.id);
   }while(prior!==unavailable.size);
   const blockedFiles=new Set(m.work.flatMap(w=>hidden.has(w.id)?w.attached??[]:[]));
   for(const w of m.work)if(!hidden.has(w.id))for(const ref of w.attached??[])blockedFiles.delete(ref);
   const affected=new Set<string>();
-  const work=m.work.filter(w=>!hidden.has(w.id)).map(w=>{
-    if(!w.recall)return w;
-    const removed=w.recall.items.some(i=>unavailable.has(i.ref) || i.invalid==="withdrawn" || i.invalid==="ignored" ||
-      ignored.has(i.external?.slug??"") || ignored.has("fact/"+i.remote));
-    if(!removed && !w.recall.candidates?.some(c=>c.status==="ignored" || ignored.has(c.slug) || unavailable.has(c.ref)) &&
-       !w.recall.hints?.some(h=>unavailable.has(h.ref) || h.local && unavailable.has(h.local) ||
-         h.ref.startsWith("fact:") && ignored.has("fact/"+h.ref.slice(5))))return w;
-    affected.add(w.id);
-    return {...w,recall:undefined};
+  const redactedReports=new Set<string>();
+  const withheld=m.knowledge.filter(k=>unavailable.has(k.id));
+  const visible=m.views.filter(v=>!v.withdrawn && !hidden.has(v.work)).map(v=>{
+    if(!(v.knowledge && unavailable.has(v.knowledge)) &&
+      !(v.finding && withheld.some(k=>k.view===v.id && k.text===v.finding)))return v;
+    redactedReports.add(v.work);
+    affected.add(v.work);
+    return {...v,knowledge:undefined,finding:undefined};
   });
-  return {...m,work,views:m.views.filter(v=>!v.withdrawn && !hidden.has(v.work)),
+  const blockedRef=(ref:string)=>unavailable.has(ref) || ref.startsWith("fact:") && restricted.denies("fact/"+ref.slice(5));
+  for(const w of m.work){
+    const recall=w.recall;
+    if(!recall)continue;
+    if(recall.items.some(i=>unavailable.has(i.ref)) ||
+       recall.candidates?.some(c=>c.status==="ignored" || restricted.denies(c.slug,c.revision) || unavailable.has(c.ref)) ||
+       recall.hints?.some(h=>h.local?unavailable.has(h.local):blockedRef(h.ref)) ||
+       recall.timeline?.some(s=>s.refs.some(blockedRef)) || recall.calls?.some(c=>c.refs.some(blockedRef)))
+      affected.add(w.id);
+  }
+  const work=m.work.filter(w=>!hidden.has(w.id)).map(source=>{
+    const w=redactedReports.has(source.id)?{...source,artifact:undefined}:source;
+    if(w.parent && affected.has(w.parent) && (w.stage==="memory_read" || w.stage==="memory_search")){
+      affected.add(w.id);
+      return {...w,recall:undefined,inputs:undefined,artifact:undefined};
+    }
+    if(!affected.has(w.id) || !w.recall)return w;
+    // Keep individually attributable rows. The original model payload,
+    // query and free-form notice cannot be split safely.
+    const {key,status,items,hints,timeline,candidates,cutoff,tokens,budget}=w.recall;
+    const kept=items.filter(i=>!unavailable.has(i.ref));
+    const pointers=hints?.filter(h=>h.local?!unavailable.has(h.local):!blockedRef(h.ref));
+    const allowed=new Set(pointers?.map(h=>h.ref));
+    const documents=candidates?.filter(c=>c.status!=="ignored" && !restricted.denies(c.slug,c.revision) && !unavailable.has(c.ref));
+    return {...w,recall:kept.length || pointers?.length || documents?.length?
+      {key,status,items:kept,hints:pointers,candidates:documents,cutoff,tokens,budget,
+        timeline:timeline?.filter(t=>t.refs.length && t.refs.every(ref=>allowed.has(ref)))}:undefined};
+  });
+  const viewNumbers=visible.length===m.views.length?m.viewNumbers:Object.fromEntries(
+    m.views.flatMap((v,i)=>views.has(v.id)?[]:[[v.id,m.viewNumbers?.[v.id]??i+1]]));
+  return {...m,work,views:visible,...viewNumbers && {viewNumbers},
+    delivery:m.delivery && !views.has(m.delivery.view)?m.delivery:undefined,
+    pendingDeliveries:m.pendingDeliveries?.filter(d=>!views.has(d.view)),
     attachments:m.attachments.filter(a=>!blockedFiles.has(a.id)),
     knowledge:m.knowledge.filter(k=>!unavailable.has(k.id)),
     receipts:m.receipts.filter(r=>!hidden.has(r.work)).map(r=>affected.has(r.work)?
@@ -179,4 +215,17 @@ export function knownArtifact(m:Mandate,ref:string){
   return m.work.some(w=>w.artifact===ref || w.snapshot===ref || w.evidence?.includes(ref)) ||
     m.skills?.some(s=>s.sample===ref) || m.receipts.some(r=>r.input===ref || r.result===ref) ||
     m.views.some(v=>v.outcome?.evidence===ref) || m.studies.some(s=>s.review===ref);
+}
+
+// An old link is not authority to reuse its original model input. A
+// suppressed receipt is kept for accounting, never for replay.
+export function requireHistoryReference(safe:Mandate,ref:{
+  view?:string;work?:string;replyQuestion?:string;topic?:string;replay?:string
+}) {
+  if(ref.view && !safe.views.some(v=>v.id===ref.view && safe.work.some(w=>w.id===v.work && w.revision===v.revision)) ||
+    ref.work && !safe.work.some(w=>w.id===ref.work) ||
+    ref.replyQuestion && !safe.questions.some(q=>q.id===ref.replyQuestion) ||
+    ref.topic && !safe.topics?.some(t=>t.id===ref.topic) ||
+    ref.replay && !safe.receipts.some(r=>r.work===ref.work && r.id===ref.replay && r.kind==="model" &&
+      r.status==="received" && r.input && r.result))throw new ExpiredTimeline();
 }

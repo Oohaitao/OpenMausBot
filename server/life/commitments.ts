@@ -1,5 +1,5 @@
 import type { Mandate, Profile, Report } from "../../shared/agency.ts";
-import { executionLabels, nextLabels, riskLabel } from "../../shared/agency.ts";
+import { decisionNumber, executionLabels, nextLabels, riskLabel } from "../../shared/agency.ts";
 import { current } from "../agency/ledger.ts";
 
 export function householdReserve(m: Mandate, entries: Mandate[], at: number) {
@@ -21,7 +21,7 @@ export function digest(m: Mandate, v: Report, group: boolean) {
   const what = work?.trigger==="paper"?"模拟复盘":{investment:"投资观察",life:"生活安排",work:"工作进展",learning:"学习反馈"}[m.domain];
   // Group messages must be safe even when a summary quotes private source material.
   if (group) return what+" · 新的结果已保存，请在本人页面查看。";
-  const number = m.views.findIndex(x=>x.id===v.id)+1;
+  const number = decisionNumber(m,v);
   const first = what+" · "+m.id.slice(0,8)+" · 第 "+number+" 版";
   const actual = v.risk ? (v.execution?"执行 · "+(executionLabels[v.execution.status]??"待核实")+"。":"观察 · ")+riskLabel(v.risk)+"。" : "";
   const once=work?.once;
