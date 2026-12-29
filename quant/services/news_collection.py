@@ -84,19 +84,26 @@ def _mirror_fields(record):
     return [int(record[2].timestamp() * 1000), *record[3:-1]]
 
 
+def _mirror_record(row, version):
+    published = row['published_at'] or row['fetched_at']
+    if published is None:
+        return None
+    published = published.replace(tzinfo=published.tzinfo or timezone.utc)
+    key = sha256(row['source_url'].encode()).hexdigest()
+    symbols = article_symbols(row['symbols'])
+    sentiment = {'bullish': 1., 'bearish': -1., 'neutral': 0.}.get(row['sentiment'])
+    fields = (row['source_domain'], row['source_url'], key, row['title'], row['summary'] or '',
+              symbols, [], sentiment, 'unknown', row['ai_summary'] or '', row['sentiment_source'] or '')
+    return key, published, published, *fields, version
+
+
 def mirror_news(rows):
     records, pending = {}, {}
     for row in rows:
-        published = row['published_at'] or row['fetched_at']
-        if published is None:
+        record = _mirror_record(row, time.time_ns())
+        if not record:
             continue
-        published = published.replace(tzinfo=published.tzinfo or timezone.utc)
-        key = sha256(row['source_url'].encode()).hexdigest()
-        symbols = article_symbols(row['symbols'])
-        sentiment = {'bullish': 1., 'bearish': -1., 'neutral': 0.}.get(row['sentiment'])
-        fields = (row['source_domain'], row['source_url'], key, row['title'], row['summary'] or '',
-                  symbols, [], sentiment, 'unknown', row['ai_summary'] or '', row['sentiment_source'] or '')
-        record = (key, published, published, *fields, time.time_ns())
+        key = record[0]
         version = digest(_mirror_fields(record))
         if pending.get(key, _mirrored.get(key)) == version:
             if key in _mirrored:
@@ -251,6 +258,48 @@ def collection_health(owner):
                 schedule=dict(schedule) if schedule else None, as_of=now)
 
 
+def _revision_coverage(evidence, originals, mirror, citations):
+    """Keep changed rows pending until the feed observes that revision."""
+    missing, absent, superseded, downstream, source_only = [], [], [], [], []
+    confirmed, repeated, versions, links = {}, {}, {}, {}
+    for key, (article, url, fetched) in sorted(evidence.items()):
+        row = originals.get(article)
+        if not row or not row["fetched_at"] or digest((row["source_domain"], row["source_url"])) != key:
+            missing.append(key)
+            continue
+        if int(row["fetched_at"].replace(tzinfo=timezone.utc).timestamp()) != fetched:
+            superseded.append(key)
+            continue
+        record = _mirror_record(row, 0)
+        latest, duplicates = mirror.get(url, (None, 0))
+        if not record or record[0] != url or latest != digest(_mirror_fields(record)):
+            absent.append(key)
+            continue
+        confirmed[key] = str(article)
+        versions[key] = latest
+        if duplicates:
+            repeated[key] = duplicates
+        # Compare exactly the fields frozen in the macro input. A later AI
+        # classification need not change the underlying source article.
+        published = row["published_at"]
+        fields = dict(id=str(article), source=row["source_domain"], url=row["source_url"],
+                      title=row["title"], summary=(row["summary"] or "")[:450], available_at=fetched,
+                      published_at=int(published.replace(tzinfo=timezone.utc).timestamp()) if published else None)
+        cited = [(ref, at, fact) for ref, at, fact in citations.get(str(article), [])
+                 if all(k in fact and fact[k] == value for k, value in fields.items()) and at >= fetched]
+        classification = dict(symbols=article_symbols(row["symbols"]), sentiment=row["sentiment"],
+                              classified=row["classified"])
+        exact = next(((ref, at) for ref, at, fact in cited
+                      if all(k in fact and fact[k] == v for k, v in classification.items())), None)
+        if exact:
+            downstream.append(key)
+            links[key] = list(exact)
+        elif cited:
+            source_only.append(key)
+    return dict(missing=missing, absent=absent, superseded=superseded, confirmed=confirmed, versions=versions,
+                repeated=repeated, downstream=downstream, source_only=source_only, citations=links)
+
+
 def publication_coverage(owner):
     """Correlate a real feed batch with its post-commit index, mirror and downstream receipts.
     Keep URLs, article content, and account identifiers out of the host issue ledger.
@@ -266,43 +315,53 @@ def publication_coverage(owner):
     active = {source_id(f)[1] for f in feeds if f.get("enabled", True)}
     statuses = {k: s for k, s in worker.get("sources", {}).items() if k in active and s.get("coverage")
                 and s.get("error") in (None, "coverage", "mirror") and s.get("checked")}
-    targets = {v[1] for s in statuses.values() for v in s["coverage"].get("evidence", {}).values()}
-    mirror, downstream = {}, set()
+    evidence_rows = [v for s in statuses.values() for v in s["coverage"].get("evidence", {}).values()
+                     if isinstance(v, list) and len(v) == 3 and type(v[0]) is int and isinstance(v[1], str)]
+    targets = {v[1] for v in evidence_rows}
+    mirror, citations, originals = {}, {}, {}
     if targets:
         # Multiple revisions are legitimate. Detect physically repeated identical versions
         # without merging the table or equating a sentiment update with a duplicate.
         rows = get_clickhouse_client().query("""
-            SELECT url_hash, count() - uniqExact(tuple(published_at,source,url,title,content,symbols,
+            SELECT url_hash, argMax(tuple(toUnixTimestamp64Milli(published_at), source, url, url_hash,
+                title, content, symbols, categories, sentiment_score, impact_level, ai_summary, sentiment_source), version),
+                count() - uniqExact(tuple(published_at,source,url,title,content,symbols,
                    categories,sentiment_score,impact_level,ai_summary,sentiment_source)) AS repeated
             FROM market_news WHERE url_hash IN {keys:Array(String)} GROUP BY url_hash
         """, parameters={"keys": list(targets)}).result_rows
-        mirror = {key: int(n) for key, n in rows}
+        mirror = {key: (digest(list(fields)), int(n)) for key, fields, n in rows}
         with read_engine().connect() as conn:
-            downstream = set(conn.execute(text("""
-                SELECT DISTINCT cited.id FROM (
-                    SELECT summary FROM macro_digest_versions WHERE owner_id=:owner AND available_at<=:now
-                    ORDER BY available_at DESC LIMIT 8
-                ) AS d CROSS JOIN LATERAL (
-                    SELECT json_array_elements_text(CAST(d.summary AS json)->'source_ids') AS id
-                    UNION ALL
-                    SELECT json_array_elements_text(event->'source_ids') AS id
-                    FROM json_array_elements(CAST(d.summary AS json)->'events') AS event
-                ) AS cited
-            """), dict(owner=owner, now=now)).scalars())
+            originals = {r["id"]: r for r in conn.execute(text(f"""
+                SELECT {NEWS_FIELDS}, classified FROM news_articles WHERE id=ANY(:ids)
+            """), {"ids": list({v[0] for v in evidence_rows})}).mappings()}
+            reports = conn.execute(text("""
+                SELECT id, summary, facts, available_at FROM macro_digest_versions d
+                WHERE owner_id=:owner AND available_at<=:now AND NOT EXISTS (
+                    SELECT 1 FROM macro_digest_versions n WHERE n.owner_id=d.owner_id AND n.available_at<=:now
+                      AND n.summary->'revision'->>'original'=d.id)
+                ORDER BY available_at DESC, id DESC LIMIT 8
+            """), dict(owner=owner, now=now)).mappings()
+            for report in reports:
+                summary = report["summary"]
+                cited = set(map(str, summary.get("source_ids") or []))
+                for event in summary.get("events") or []:
+                    cited.update(map(str, event.get("source_ids") or []))
+                for fact in report["facts"]:
+                    article = str(fact.get("id"))
+                    if article in cited and type(fact.get("available_at")) is int and 0 < fact["available_at"] <= report["available_at"]:
+                        citations.setdefault(article, []).append((str(report["id"]), report["available_at"], fact))
     result = []
     for feed, status in statuses.items():
         coverage = status["coverage"]
         evidence = coverage.get("evidence", {})
-        if len(evidence) != coverage["stored"] or any(len(v) != 3 for v in evidence.values()):
+        if len(evidence) != coverage["stored"] or any(not isinstance(v, list) or len(v) != 3 or
+                type(v[0]) is not int or not isinstance(v[1], str) or type(v[2]) is not int for v in evidence.values()):
             continue
-        missing = set(coverage["missing"])
-        absent = {key for key, (_, url, _) in evidence.items() if url not in mirror}
-        complete = {key: str(article) for key, (article, url, _) in evidence.items() if url in mirror}
+        checked = _revision_coverage(evidence, originals, mirror, citations)
+        checked["missing"] = sorted(set(coverage["missing"]).union(checked["missing"]))
         result.append(dict(feed=feed, checked=status["checked"], eligible=coverage["eligible"],
-                           missing=sorted(missing), absent=sorted(absent), confirmed=complete,
-                           repeated={key: mirror[url] for key, (_, url, _) in evidence.items() if mirror.get(url)},
+                           **checked,
                            fetched={key: v[2] for key, v in evidence.items()},
-                           downstream=[key for key, article in complete.items() if article in downstream],
                            last_change=status.get("last_change")))
     return result
 

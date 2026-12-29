@@ -6,6 +6,28 @@ import { capitalRecovery } from "./capital-recovery.ts";
 import { nativeExecution } from "./native.ts";
 import { recoveryAudit } from "./recovery-audit.ts";
 import { stallEvidence } from "./continuity.ts";
+import {publicationProof, type Coverage} from "../host/publication-recovery.ts";
+
+it("requires two stable mirror checks and a later exact citation to confirm recovery",()=>{
+  const before:Coverage={feed:"feed",checked:120,eligible:1,missing:[],absent:[],confirmed:{original:"1"},
+    versions:{original:"a".repeat(64)},repeated:{original:1},fetched:{original:60},downstream:[]};
+  const latest:Coverage={...before,checked:180,eligible:2,confirmed:{original:"1",fresh:"2"},
+    versions:{...before.versions,fresh:"b".repeat(64)},fetched:{original:60,fresh:140},
+    downstream:["fresh"],citations:{fresh:["digest",175]}};
+  const verify=(changes:Partial<Coverage>={},prior=before)=>publicationProof(prior,{...latest,...changes},["original"],100_000,200);
+  expect(verify()).toMatchObject({feed:"feed",originals:[["original","1","a".repeat(64)]],
+    downstream:[["fresh","2",140,"b".repeat(64),"digest",175]]});
+  expect(verify({}, {...before,versions:undefined})).toBeUndefined();
+  expect(verify({versions:{...latest.versions,original:"c".repeat(64)}})).toBeUndefined();
+  expect(verify({repeated:{original:2}})).toBeUndefined();
+  expect(verify({source_only:["fresh"]})).toBeUndefined();
+  expect(verify({superseded:["original"]})).toBeUndefined();
+  expect(verify({citations:{fresh:["digest",139]}})).toBeUndefined();
+  expect(verify({citations:{fresh:["digest",201]}})).toBeUndefined();
+  expect(verify({checked:120})).toBeUndefined();
+  expect(verify({feed:"other"})).toBeUndefined();
+  expect(verify({fetched:{original:60,fresh:181}})).toBeUndefined();
+});
 
 it("does not recreate a missing native task during reconciliation",async()=>{
   const createTask=vi.fn(),send=vi.fn();

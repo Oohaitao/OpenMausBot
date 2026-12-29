@@ -8,8 +8,28 @@ import type {HostIssues} from "./repair-coordination.ts";
 type Job={id:string;labels:boolean;state:string;verified:boolean;created_at?:string;applied?:boolean;finished_at:string;error_code?:string;digest_id?:string};
 export type Coverage={feed:string;checked:number;eligible:number;missing:string[];absent:string[];
   confirmed:Record<string,string>;repeated:Record<string,number>;downstream:string[];
+  versions?:Record<string,string>;citations?:Record<string,[string,number]>;source_only?:string[];superseded?:string[];
   fetched:Record<string,number>;last_change?:number};
 export type NewsReadings={agent:string;as_of:number;jobs:Job[];coverage?:Coverage[]|null;revisions?:PublicationChange[]};
+
+// Old URL-only observations remain readable but cannot prove a revision or a fresh downstream use.
+export function publicationProof(prior:Coverage,row:Coverage,targets:string[],after:number,asOf:number){
+  const exact=(key:string)=>!!row.confirmed[key] && /^[a-f0-9]{64}$/.test(row.versions?.[key]??"");
+  if(prior.feed!==row.feed || !targets.length || prior.checked*1000<=after || row.checked<=prior.checked ||
+    row.checked>asOf || row.missing.length || row.absent.length || row.superseded?.length ||
+    Object.keys(row.repeated).some(k=>row.repeated[k]>(prior.repeated[k]??0)) ||
+    !targets.every(k=>exact(k) && prior.confirmed[k]===row.confirmed[k] && prior.versions?.[k]===row.versions?.[k]))return;
+  const downstream=row.downstream.flatMap(k=>{
+    const citation=row.citations?.[k],fetched=row.fetched[k];
+    if(!exact(k) || !citation?.[0] || !Number.isSafeInteger(citation[1]) || !Number.isSafeInteger(fetched) ||
+      fetched*1000<=after || fetched>row.checked || citation[1]<fetched || citation[1]>asOf ||
+      targets.includes(k) || row.source_only?.includes(k) || row.repeated[k])return [];
+    return [[k,row.confirmed[k],fetched,row.versions![k],...citation]];
+  });
+  if(!downstream.length)return;
+  return {feed:row.feed,originals:targets.map(k=>[k,row.confirmed[k],row.versions![k]]),
+    downstream,mirror:"same original versions with no new duplicates in successive polls"};
+}
 
 function inspectFeed(ledger:Ledger,book:HostIssues,reading:NewsReadings,row:Coverage){
   const feeds=book.feeds??={};
@@ -25,15 +45,10 @@ function inspectFeed(ledger:Ledger,book:HostIssues,reading:NewsReadings,row:Cove
   const currentGaps=[...missing,...absent,...repeated];
   if(previous && c){
     const targets=(previous.inputs?.originals as string[] | undefined)??[];
-    const covered=targets.length>0 && targets.every(k=>row.confirmed[k]);
+    const covered=targets.length>0 && targets.every(k=>row.confirmed[k] && row.versions?.[k]);
     if(c.status==="restored" && c.followup?.state!=="completed"){
-      const after=previous.finished??Infinity;
-      const fresh=row.downstream.filter(k=>row.confirmed[k] && row.fetched[k]*1000>after && !targets.includes(k));
-      const stable=targets.every(k=>prior.confirmed[k] && (row.repeated[k]??0)<=(prior.repeated[k]??0));
-      if(covered && stable && fresh.length && prior.checked*1000>after && !row.missing.length &&
-          !row.absent.length && !repeated.length && fresh.every(k=>!row.repeated[k])){
-        const proof={feed:row.feed,originals:targets.map(k=>[k,row.confirmed[k]]),
-          downstream:fresh.map(k=>[k,row.confirmed[k],row.fetched[k]]),mirror:"no new duplicates in successive polls"};
+      const proof=publicationProof(prior,row,targets,previous.finished??Infinity,reading.as_of);
+      if(proof){
         if(c.followup && previous.publicationCheck?.proof!==ledger.artifact(proof)){
           c.followup={state:"pending",delivery:"received"};
           handBack(ledger,book,previous,proof);
@@ -57,7 +72,7 @@ function inspectFeed(ledger:Ledger,book:HostIssues,reading:NewsReadings,row:Cove
   }
   if(!currentGaps.length)return;
   const fault=missing.length?"missing":absent.length?"mirror":"duplicate";
-  const problem={missing:"同源连续两批有合格原稿未入库",mirror:"同源连续两批原稿已入库但缺镜像",
+  const problem={missing:"同源连续两批有合格原稿未入库",mirror:"同源连续两批原稿已入库但缺少对应版本的镜像",
     duplicate:"同一原稿的同一镜像版本新增重复记录"}[fault];
   const workId=id(),at=row.checked*1000;
   const change:RepairChange={id:workId,problem,status:"pending",service:"openmausbot-quant-worker@news.service",
@@ -67,7 +82,7 @@ function inspectFeed(ledger:Ledger,book:HostIssues,reading:NewsReadings,row:Cove
     incident:{agent:reading.agent,key:JSON.stringify([book.owner,reading.agent,row.feed,fault]),first:prior.checked*1000,last:at,count:2}};
   const pick=(r:Coverage)=>({checked:r.checked,eligible:r.eligible,
     evidence:change.refs.map(key=>({key,missing:r.missing.includes(key),absent:r.absent.includes(key),
-      article:r.confirmed[key],repeated:r.repeated[key]??0}))});
+      article:r.confirmed[key],version:r.versions?.[key],repeated:r.repeated[key]??0}))});
   investigate(ledger,book,{id:workId,at,state:"waiting",revision:1,stage:"repair",task:problem,
     event:"collection:"+row.feed+":"+at,inputs:{publication:"collection",feed:row.feed,fault,originals:[...change.refs]}},
     change,{feed:row.feed,previous:pick(prior),current:pick(row)});

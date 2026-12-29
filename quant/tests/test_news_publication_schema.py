@@ -19,6 +19,46 @@ from services.news.base import NewsItem
 from services.news_collection import _store, mirror_news
 
 
+class RevisionEvidenceTests(unittest.TestCase):
+    def test_old_mirror_or_an_older_citation_cannot_confirm_the_current_revision(self):
+        from services.news_collection import _mirror_record, _mirror_fields, _revision_coverage, digest
+        stamp = datetime(2026, 12, 21, 9, 0, 0, 125000, timezone.utc)
+        at = int(stamp.timestamp())
+        row = dict(id=1, source_domain="example.org", source_url="https://example.org/a",
+                   title="Release", summary="Revision two", published_at=stamp, fetched_at=stamp,
+                   symbols='["BTC"]', sentiment="neutral", ai_summary=None, classified=True, sentiment_source="ai")
+        key = digest((row["source_domain"], row["source_url"]))
+        url = _mirror_record(row, 1)[0]
+        evidence = {key: [1, url, at]}
+        fact = dict(id="1", source=row["source_domain"], url=row["source_url"], title=row["title"],
+                    summary=row["summary"], published_at=at, available_at=at, symbols=["BTC"],
+                    sentiment="neutral", classified=True)
+
+        def check(mirror=row, original=row, cited=fact):
+            version = digest(_mirror_fields(_mirror_record(mirror, 1)))
+            return _revision_coverage(evidence, {1: original}, {url: (version, 2)}, {"1": [("report", at+1, cited)]})
+
+        verified = check()
+        self.assertEqual(verified["confirmed"], {key: "1"})
+        self.assertEqual(verified["downstream"], [key])
+        self.assertEqual(verified["citations"], {key: ["report", at+1]})
+        self.assertEqual(verified["repeated"], {key: 2})
+        self.assertNotIn("example.org", str(verified))
+        self.assertNotIn(row["title"], str(verified))
+        stale = check(mirror={**row, "summary": "Revision one"})
+        self.assertEqual(stale["absent"], [key])
+        self.assertFalse(stale["confirmed"] or stale["downstream"])
+        self.assertFalse(check(cited={**fact, "summary": "Revision one"})["downstream"])
+        self.assertFalse(check(cited={**fact, "available_at": at-1})["downstream"])
+        revised = check(cited={**fact, "sentiment": "bullish"})
+        self.assertEqual(revised["source_only"], [key])
+        self.assertFalse(revised["downstream"])
+        later = check(original={**row, "fetched_at": stamp.replace(minute=1)})
+        self.assertEqual(later["superseded"], [key])
+        self.assertFalse(later["confirmed"] or later["absent"])
+        self.assertEqual(_revision_coverage(evidence, {}, {}, {})["missing"], [key])
+
+
 def _contains_key(node, target):
     if isinstance(node, dict):
         if target in node:
