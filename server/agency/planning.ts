@@ -5,6 +5,7 @@ import { AnswerIssue, checkRefs } from "./correction.ts";
 import { validWake, type Action, type Judgment } from "./reasoning.ts";
 import { evaluateMonitorPolicy, reusableMonitor, type MonitorCandidate } from "./monitor-policy.ts";
 import { questionDisposition } from "./outcome.ts";
+import type { ReviewProof } from "./outcome-proof.ts";
 
 type Plan=Extract<Action,{kind:"plan"|"report"}>;
 export const activeWork=(w:Work)=>!["cancelled","done","unknown"].includes(w.state);
@@ -97,7 +98,8 @@ export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unk
 
 // Validate the whole change set first. An unrelated pending question is never
 // implicitly answered just because the model saw it in the same context.
-export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation,available:readonly string[]=[],memory:readonly string[]=[]) {
+export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation,available:readonly string[]=[],memory:readonly string[]=[],
+  evidence?:Pick<ReviewProof,"read"|"reviewQuestion">) {
   if(w.riskReview && (plan.topics.length || plan.changes.some(c=>c.question_id!==w.question || c.state==="merged") ||
     (plan.kind==="plan"?plan.questions.length:plan.followup || plan.retireSkills?.length)))
     throw new AnswerIssue("plan","Position reviews may resolve only their own question. Use next for a read-only check.",[],"denied","changes");
@@ -107,7 +109,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   const historical=w.scenario || w.revisit || w.once;
   const dispositionFor=(q:Question)=>{
     const assessment=plan.kind==="report"?plan.assessments?.findLast(a=>a.ref===q.id || a.ref===q.view):undefined;
-    return questionDisposition(m,q,w,assessment);
+    return questionDisposition(m,q,w,assessment,evidence && {...evidence,known,uses:plan.kind==="report"?plan.uses:[]});
   };
   const ensureQuestionCanClose=(q:Question,index:string)=>{
     if(!q.event.startsWith("outcome:"))return;
@@ -177,11 +179,15 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(q.disposition) {
         // Preserve late obligations without failing a report after dispatch.
         const original=m.questions.find(item=>item.id===key)!;
-        if(original.event.startsWith("outcome:") && !dispositionFor(original).canClose){
-          receipt(m,w,{kind:"event",action:"Outcome still pending",status:"deferred",ref:key});
-          continue;
-        }
         q.answer=q.state==="answered"?view:undefined;
+        if(original.event.startsWith("outcome:")){
+          const status=dispositionFor(original);
+          if(!status.canClose){
+            receipt(m,w,{kind:"event",action:"Outcome still pending",status:"deferred",ref:key});
+            continue;
+          }
+          if(q.state==="answered" && status.review)q.answer=status.review;
+        }
         if(!w.riskReview)for(const row of m.work)if(row!==w && row.question===key)stopBranch(m,row,q.reason!);
       }
       Object.assign(m.questions.find(x=>x.id===key)!,q);

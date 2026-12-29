@@ -2,6 +2,44 @@ import { expect, it } from "vitest";
 import type { Condition, Mandate, MarketContext, Work } from "../../shared/agency.ts";
 import { cooling, evaluateMonitorPolicy, monitorCap, type MonitorCandidate } from "./monitor-policy.ts";
 import { questionDisposition } from "./outcome.ts";
+import {auditSource} from "./audit-source.ts";
+import {conditionSchema,modelAction,monitorSchema} from "./reasoning.ts";
+
+it("uses one condition definition for standalone and nested rules, with actionable error paths",()=>{
+  const report=(next:object,monitors:object[]=[])=>modelAction({text:JSON.stringify({
+    kind:"report",action:"wait",claim:"继续观察",next,monitors,
+  })},"investment");
+  const missing={kind:"condition",reason:"Check the close"};
+  expect(conditionSchema.safeParse(missing).success).toBe(false);
+  expect(monitorSchema.safeParse({key:"x",condition:missing}).success).toBe(false);
+  expect(()=>report(missing)).toThrow(expect.objectContaining({code:"monitor_condition",field:"next.product"}));
+  const scan={kind:"scan",reason:"Wait for news"};
+  expect(()=>report(scan,[{key:"x",condition:{...missing,product:"BTC"}}])).toThrow(
+    expect.objectContaining({code:"monitor_condition",field:"monitors[0].condition.rule"}));
+  expect(()=>report(scan,[{interval:900,condition:condition(10)}])).toThrow(
+    expect.objectContaining({code:"monitor_shape",field:"monitors[0].interval"}));
+  expect(()=>report(scan,[{id:"x",condition:condition(10)},{id:"x",cancel:true}])).toThrow(
+    expect.objectContaining({code:"monitor_shape",field:"monitors[1].id"}));
+  expect(()=>report(scan,[{id:"x",cancel:true,condition:condition(10)}])).toThrow(
+    expect.objectContaining({code:"monitor_shape",field:"monitors[0].cancel"}));
+  expect(()=>report({...condition(10),ref:"x"})).toThrow(expect.objectContaining({field:"next.ref"}));
+  expect(()=>report({kind:"price",product:"BTC",reason:"Read the close",price:10})).toThrow(
+    expect.objectContaining({field:"next.direction"}));
+  expect(report({kind:"monitor",ref:"a",reason:"Trigger"},[{key:"a",condition:condition(10)}])).toMatchObject({next:{ref:"a"}});
+});
+
+const db=process.env.OMB_L4_AUDIT_DB;
+it.runIf(db)("rejects all three ambiguous reports of the blocked B scan without guessing a watch",()=>{
+  const {mandate:m,original}=auditSource(db!);
+  const w=m.work.find(w=>w.trigger==="scan" && w.at===Date.parse("2026-12-28T07:15:10.061Z"))!;
+  const rows=m.receipts.filter(r=>r.work===w.id && r.kind==="model" && r.status==="received");
+  expect(rows).toHaveLength(4);
+  for(const row of rows.slice(1)){
+    const raw=original<Parameters<typeof modelAction>[0]>(row.result!);
+    expect(JSON.parse(raw.text).monitors).toHaveLength(3);
+    expect(()=>modelAction(raw,"investment")).toThrow(expect.objectContaining({code:"monitor_condition",field:"next.product"}));
+  }
+});
 
 const scope: MarketContext = {pool:"account-1", products:["BTC"], interval:900, lookback:12, include:["bars"], required:[]};
 const condition = (threshold:number, kind:Condition["kind"]="condition"): Condition => kind === "price"
@@ -101,7 +139,8 @@ it("keeps incomplete and inconclusive outcome questions open",()=>{
   base.views[1].assessments=[{ref:pending.id,result:"inconclusive",reason:"missing",refs:["e"]}];
   expect(questionDisposition(base,pending)).toMatchObject({kind:"inconclusive",canClose:false});
   base.views[1].assessments=[{ref:pending.id,result:"refuted",reason:"contrary",refs:["e"]}];
-  expect(questionDisposition(base,pending)).toMatchObject({kind:"answered",canClose:true});
+  // A string matching the outcome hash is not a verified original.
+  expect(questionDisposition(base,pending)).toMatchObject({kind:"missing_evidence",canClose:false});
   base.work.push(monitor("watch",condition(1),{question:pending.id}));
   expect(questionDisposition(base,pending)).toMatchObject({kind:"obligation_pending",canClose:false});
   base.work[0].state="cancelled";

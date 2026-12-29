@@ -1,5 +1,6 @@
 import type { Bar, Mandate, Observation, Outcome, PoolHit, Question, Report, SignalComparison, SignalReview, Work } from "../../shared/agency.ts";
 import {receipt, type Ledger} from "./ledger.ts";
+import {outcomeProof,type ReviewProof} from "./outcome-proof.ts";
 import type {Lesson} from "./learning.ts";
 
 function observed(b:Bar, cutoff:number, width:number) {
@@ -7,35 +8,47 @@ function observed(b:Bar, cutoff:number, width:number) {
     Number.isFinite(b.c) && b.c>0;
 }
 
-export type QuestionDisposition = "answered" | "inconclusive" | "missing_evidence" | "owner_pending" | "obligation_pending" | "unresolved";
+export type QuestionDisposition = "disposed" | "answered" | "inconclusive" | "missing_evidence" |
+  "owner_pending" | "obligation_pending" | "domain_restricted" | "unresolved";
 type Assessment = NonNullable<Report["assessments"]>[number];
 
-/** Classify an outcome question without mutating the ledger. A question is
- * closable only when its own settlement and a later explicit assessment are
- * both present. Missing data and inconclusive assessments stay open. */
-export function questionDisposition(m:Mandate,q:Question,reviewer?:Work,assessment?:Assessment):
-    {kind:QuestionDisposition;canClose:boolean;reason:string} {
+/** No mutation or inferred answers. Read the late obligations again at commit. */
+export function questionDisposition(m:Mandate,q:Question,reviewer?:Work,assessment?:Assessment,proof?:ReviewProof):
+    {kind:QuestionDisposition;canClose:boolean;reason:string;review?:string} {
   if(q.disposition || q.state==="answered" || q.state==="abandoned" || q.state==="merged")
-    return {kind:"answered",canClose:true,reason:q.disposition??q.reason??"already disposed"};
-  if(!q.event.startsWith("outcome:") || !q.view)
-    return {kind:"unresolved",canClose:false,reason:"The question has no settled outcome record."};
+    return {kind:"disposed",canClose:false,reason:"The original question was already disposed."};
+  if(!q.view || q.event!=="outcome:"+q.view)
+    return {kind:"unresolved",canClose:false,reason:"The question has no matching outcome record."};
   const valid=(v:Report)=>!v.withdrawn && !v.scenario && !v.corrections?.some(c=>c.effect!=="same");
   const view=m.views.find(v=>v.id===q.view && valid(v));
   if(!view?.outcome?.evidence || view.outcome.status!=="MARKET_ONLY")
     return {kind:"missing_evidence",canClose:false,reason:"The market outcome is incomplete or its evidence is missing."};
   const matches=(a:Assessment)=>a.ref===q.id || a.ref===q.view;
   const settled=view.outcome.assessedAt;
-  const latest=assessment && matches(assessment)?assessment:m.views.findLast(v=>
-    v.at>view.at && v.at>=settled && valid(v) && v.assessments?.some(matches))?.assessments?.findLast(matches);
+  const review=assessment?undefined:m.views.findLast(v=>
+    v.at>view.at && v.at>=settled && v.at>=q.at && v.assessments?.some(matches));
+  const latest=assessment??review?.assessments?.findLast(matches);
   if(!latest)return {kind:"owner_pending",canClose:false,reason:"The settled outcome still needs the owner's explicit assessment."};
-  if(latest.result==="inconclusive")return {kind:"inconclusive",canClose:false,reason:"The assessment is inconclusive and must remain open."};
-  if(!latest.refs.some(ref=>ref!==q.id && ref!==q.view && !m.questions.some(a=>a.id===ref && a.view===q.view)))
-    return {kind:"missing_evidence",canClose:false,reason:"An independent result is missing."};
+  const pending=(kind:QuestionDisposition,reason:string)=>({kind,canClose:false,reason,review:review?.id});
+  if(!matches(latest) || review && (!valid(review) || review.assessments!.filter(matches).length!==1))
+    return pending("missing_evidence","The last assessment is invalid or ambiguous.");
+  if(latest.result==="inconclusive")return pending("inconclusive","The assessment is inconclusive and must remain open.");
   if(m.work.some(w=>w.id!==reviewer?.id && w.state!=="done" && w.state!=="cancelled" &&
     (w.question===q.id || w.anchors?.includes(q.id) || w.alsoTriggered?.some(a=>a.question===q.id) ||
-      w.original===q.view && (w.riskReview || w.wake || w.trigger==="risk"))))
-    return {kind:"obligation_pending",canClose:false,reason:"A separate obligation linked to this outcome is still open."};
-  return {kind:"answered",canClose:true,reason:"The outcome and explicit assessment are complete."};
+      w.riskReview?.prior===view.id || w.linkedViews?.includes(view.id) ||
+      w.original===view.id && (w.riskReview || w.wake || w.trigger==="risk"))))
+    return pending("obligation_pending","A separate obligation linked to this outcome is still open.");
+  try{
+    const error=proof?outcomeProof(m,q,view,latest,review,reviewer,proof):"original";
+    if(error==="domain")return pending("domain_restricted","The assessment includes paper, reconstructed or unverified sources.");
+    if(error==="scope")return pending("domain_restricted","The original revision, product, scope or review cutoff does not match.");
+    if(error==="reference")return pending("missing_evidence","Cite the matching reviewResult or the observed bars for the original window.");
+    if(error==="receipt")return pending("missing_evidence","The original assessment receipt is missing or inconsistent.");
+    if(error)return pending("missing_evidence","The original decision or market evidence cannot be verified.");
+    return {kind:"answered",canClose:true,review:review?.id,reason:"The original outcome and explicit assessment are verified."};
+  }catch{
+    return pending("missing_evidence","An original could not be read or verified.");
+  }
 }
 
 /** A change in a quoted price can test a claim. It is never an account return. */

@@ -1,6 +1,7 @@
 import type { Bar, Mandate, Observation, Report, ResearchTopic, Work } from "../../shared/agency.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { assessmentGap, reviewBasis } from "./feedback.ts";
+import {visibleBars} from "./bar-evidence.ts";
 
 type Sample={product:string;baseline?:Bar;closes:Bar[]};
 type Proof={snapshot:string;decision:string;interval:number;observedThrough:number;first:number;until:number;samples:Sample[]};
@@ -12,21 +13,28 @@ export function marketProof(source:Pick<AuditSource,"original">,prior:Report,asO
   const original=source.original<Observation>(prior.snapshot);
   const basis=source.original<Proof>(outcome.evidence);
   const width=window.interval;
-  if(original.scope.pool!==window.pool || original.scope.interval!==width || basis.interval!==width ||
+  if(!Number.isSafeInteger(width) || width<=0 || !Number.isSafeInteger(window.bars) || window.bars<=0 ||
+    !Number.isSafeInteger(original.as_of) || original.as_of*1000>prior.at || !Number.isSafeInteger(basis.observedThrough) ||
+    original.scope.pool!==window.pool || original.scope.interval!==width || basis.interval!==width ||
     basis.decision!==prior.id || basis.snapshot!==prior.snapshot || basis.until!==window.until ||
     basis.first!==(Math.floor(Math.max(original.as_of,prior.at/1000)/width)+1)*width ||
     basis.observedThrough*1000!==outcome.assessedAt || basis.observedThrough<basis.until ||
-    !window.products.length || basis.samples.length!==window.products.length)return false;
+    basis.first+(window.bars-1)*width!==basis.until || !window.products.length ||
+    new Set(window.products).size!==window.products.length || outcome.findings.length!==window.products.length ||
+    basis.samples.length!==window.products.length)return false;
   return window.products.every(id=>{
     const product=original.instruments.find(i=>i.product.id===id), sample=basis.samples.find(r=>r.product===id);
     const baseline=sample?.baseline;
-    if(!baseline || !sample || sample.closes.length!==window.bars || !product?.data.bars?.some(b=>
-      b.close_at===baseline.close_at && b.c===baseline.c && b.available_at===baseline.available_at &&
-      b.source===baseline.source && b.quote_unit===baseline.quote_unit && b.available_at<=original.as_of))return false;
+    const last=visibleBars(product?.data.bars??[],original.as_of).findLast(b=>
+      b.t+width===b.close_at && Number.isFinite(b.c) && b.c>0);
+    if(!baseline || !sample || sample.closes.length!==window.bars || !last ||
+      last.t!==baseline.t || last.close_at!==baseline.close_at || last.c!==baseline.c ||
+      last.available_at!==baseline.available_at || last.source!==baseline.source || last.quote_unit!==baseline.quote_unit)return false;
     const finding=outcome.findings.find(f=>f.product===id);
     return finding?.state==="MARKET_ONLY" && finding.realizedReturn===null && finding.actualFill===null &&
       finding.marketChange===sample.closes.at(-1)!.c/baseline.c-1 &&
-      sample.closes.every((b,i)=>b.close_at===basis.first+i*width && b.t+width===b.close_at && b.c>0 &&
+      sample.closes.every((b,i)=>b.close_at===basis.first+i*width && b.t+width===b.close_at &&
+        Number.isSafeInteger(b.available_at) && Number.isFinite(b.c) && b.c>0 &&
         b.close_at<=b.available_at && b.available_at<=basis.observedThrough && b.close_at<=basis.until &&
         (!b.quote_unit || !baseline.quote_unit || b.quote_unit===baseline.quote_unit));
   });

@@ -8,7 +8,7 @@ type Read=<T>(hash:string)=>T;
 type Settlement={samples:{product:string;baseline:Bar;closes:Bar[]}[]};
 const price=({close_at,available_at,c,source,quote_unit}:Bar)=>({close_at,available_at,c,source,quote_unit});
 
-function verifiedRead(read:Read):Read {
+export function verifiedRead(read:Read):Read {
   return <T>(hash:string)=>{
     const data=read<T>(hash);
     if(proofHash(data)!==hash)throw Error("原件摘要不一致");

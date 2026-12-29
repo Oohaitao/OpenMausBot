@@ -177,7 +177,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     });
     const mutates=!!obs && (action==="propose" || decision.monitors.length>0 || decision.topics.length>0 ||
       decision.changes.length>0 || !["none","scan"].includes(decision.next.kind));
-    const applyPlan=preparePlan(m,w,decision,known,obs,directory,memoryRefs);
+    const applyPlan=preparePlan(m,w,decision,known,obs,directory,memoryRefs,{read:ledger.read,reviewQuestion});
     const requiresLead=()=>mutates || m.domain==="investment" && applyPlan.changesWork();
     if(requiresLead())requireLead(m);
     const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)).filter(o=>obs && sameCutoff(obs,o)),applyPlan);
@@ -485,7 +485,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         repair.request(m,w,action);
       } else if(action.kind==="plan") {
         if(obs)requireLead(m);
-        preparePlan(m,w,action,known,obs,available,access?.memory)();
+        preparePlan(m,w,action,known,obs,available,access?.memory,{read:ledger.read})();
         receipt(m,w,{kind:"event",action:"计划变更",status:"recorded",ref:fingerprint(action),result:answer});
         w.state="ready";
       } else {

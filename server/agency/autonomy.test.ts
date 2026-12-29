@@ -439,14 +439,8 @@ it("keeps a separate obligation open even when this report answers the outcome",
   delete m.views[0].outcome!.evidence;
   expect(close).toThrow(/evidence/i);
   m.views[0].outcome!.evidence="e";
-  const before=close();
-  m.work.push(sibling);
-  before("during-risk");
+  expect(close).toThrow(/evidence/i);
   expect(m.questions[0].disposition).toBeUndefined();
-  expect(sibling.state).toBe("waiting");
-  m.work.pop();
-  close()("review");
-  expect(m.questions[0]).toMatchObject({state:"answered",answer:"review"});
   expect(sibling.state).toBe("waiting");
 });
 

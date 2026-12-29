@@ -2,6 +2,7 @@ import type { Mandate, MemoryEvidence, Report, Work } from "../../shared/agency.
 import { paperRef, paperSource } from "./records.ts";
 
 export type EvidenceDomain = "live" | "paper" | "reconstructed" | "unverified";
+type EvidenceInput = Pick<Report,"work"|"uses"|"assessments"|"withdrawn"|"scenario"|"corrections"> & {id?:string};
 
 // "live" identifies the origin of observations. Execution still requires a venue receipt.
 export function evidenceDomainForWork(work: Pick<Work, "trigger" | "stage" | "revisit" | "scenario"> | undefined,
@@ -41,7 +42,7 @@ export function evidenceReader(m: Mandate, related: readonly Mandate[] = []) {
   // One report may share most of its evidence with hundreds of descendants.
   // Cache only the immutable ledger nodes in this read, never an incoming draft.
   const memo = new Map<string,Set<EvidenceDomain>>();
-  return function domain(report: Report | undefined, evidence?: MemoryEvidence): EvidenceDomain {
+  return function domain(report: EvidenceInput | undefined, evidence?: MemoryEvidence): EvidenceDomain {
     if (!report || !works.has(report.work)) return "unverified";
     let domains = new Set<EvidenceDomain>();
     const active = new Set<string>();
@@ -73,8 +74,8 @@ export function evidenceReader(m: Mandate, related: readonly Mandate[] = []) {
         if (Array.isArray(inputs?.refs)) for(const ref of inputs.refs)if(typeof ref==="string")reference(ref,source);
       });
     }
-    function view(v: Report) {
-      visit("view:"+v.id,()=>{
+    function view(v: EvidenceInput) {
+      visit(v.id?"view:"+v.id:"draft",()=>{
         if (v.withdrawn || v.scenario || v.corrections?.some(c=>c.effect!=="same")) unverified();
         work(v.work);
         const origin=works.get(v.work);
@@ -85,7 +86,7 @@ export function evidenceReader(m: Mandate, related: readonly Mandate[] = []) {
           else view(target);
           for (const ref of a.refs) reference(ref,origin);
         }
-      },v===views.get(v.id));
+      },!!v.id && v===views.get(v.id));
     }
     function proof(e:MemoryEvidence,origin?:Work) {
       if (e.work) work(e.work);

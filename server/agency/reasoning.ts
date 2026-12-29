@@ -26,8 +26,23 @@ export const conditionSchema = z.object({
   kind: z.enum(["time","input","bar","price","condition","scan","none"]), reason: z.string(),
   interval:z.number().int().positive().optional(),
   at: optionalTime, deadline: optionalTime, rule:rule.optional(), and:z.array(rule).optional(), price: z.number().positive().optional(),
-  direction: z.enum(["above","below"]).optional(), product: z.string().optional(),
-}).strict();
+  direction: z.enum(["above","below"]).optional(), product: code.optional(),
+}).strict().superRefine((c,ctx)=>{
+  const issue=(field:string,message:string)=>ctx.addIssue({code:"custom",path:[field],message});
+  if(c.kind==="condition" || c.kind==="price"){
+    if(!c.product)issue("product","Supply the exact product. To reuse a watch use kind=monitor with ref and reason.");
+    if(c.kind==="condition" && !c.rule)issue("rule","Supply a rule or reference one existing or newly keyed monitor.");
+    if(c.kind==="price" && c.price==null)issue("price","Supply the trigger price.");
+    if(c.kind==="price" && !c.direction)issue("direction","Choose above or below.");
+  }
+  if(c.kind==="time" && !c.at)issue("at","Specify a time with an offset.");
+  if(c.kind!=="time" && c.at!=null)issue("at","Only a time watch uses at.");
+  if(c.kind!=="condition" && (c.rule || c.and?.length))issue(c.rule?"rule":"and","Only a condition watch uses rules.");
+  if(c.kind!=="price" && (c.price!=null || c.direction))issue(c.price!=null?"price":"direction","Only a price watch uses price and direction.");
+  if(c.interval!=null && !["bar","price","condition"].includes(c.kind))issue("interval","Use an interval only on a market watch.");
+  if(c.kind==="scan" && (!c.reason.trim() || Object.keys(c).some(k=>k!=="kind" && k!=="reason")))
+    issue("kind","For scan use only kind and reason. Put separate monitors at report level.");
+});
 const use = z.object({ ref:z.string(), use:z.enum(["adopt","reject","cite"]), reason:z.string() });
 const change=z.object({
   question_id:code, state:z.enum(["answered","investigating","waiting","abandoned","merged"]),
@@ -40,9 +55,24 @@ const topic=z.object({
 });
 export const monitorSchema = z.object({
   id:code.optional(), key:code.optional(), topic:code.optional(), condition:conditionSchema.optional(), cancel:z.boolean().optional(),
-}).strict();
+}).strict().superRefine((row,ctx)=>{
+  if(row.cancel && (!row.id || row.key || row.condition || row.topic))
+    ctx.addIssue({code:"custom",path:["cancel"],message:"Cancel by id only."});
+  if(!row.cancel && (!row.condition || ["none","scan"].includes(row.condition.kind)))
+    ctx.addIssue({code:"custom",path:["condition"],message:"Supply a monitor condition or cancel by id."});
+  if(row.id && row.key)ctx.addIssue({code:"custom",path:["key"],message:"Use a key only for a new monitor."});
+});
+const monitors=z.array(monitorSchema).superRefine((rows,ctx)=>{
+  const seen=new Set<string>();
+  for(const [i,row] of rows.entries()){
+    const ref=row.id??row.key;
+    if(!ref)continue;
+    if(seen.has(ref))ctx.addIssue({code:"custom",path:[i,row.id?"id":"key"],message:"Use each monitor id or key once."});
+    seen.add(ref);
+  }
+});
 const monitorReference = z.object({kind:z.literal("monitor"), ref:code, reason:code}).strict();
-const nextStep = z.union([conditionSchema,monitorReference]);
+const nextStep = z.discriminatedUnion("kind",[conditionSchema,monitorReference]);
 const judgment = z.object({
   kind: z.literal("report"), action: z.enum(["wait","hold","propose","deliver","learn","unresolved"]),
   thesis:code.optional(), claim: z.string().trim().min(1), counter: z.string().default(""), change: z.string().default(""),
@@ -54,7 +84,7 @@ const judgment = z.object({
   expiresAt: optionalTime, targets: z.array(target).default([]),
   learning: z.object({ exercise: z.string(), feedback: z.string(), issue: z.string() }).optional(),
   changes:z.array(change).default([]), topics:z.array(topic).default([]),
-  monitors:z.array(monitorSchema).default([]),
+  monitors:monitors.default([]),
   notify:z.boolean().optional(),
   retireSkills:z.array(z.object({name:code,version:code,reason:code,refs:z.array(code).min(1)})).optional(),
   assessments:z.array(z.object({ref:code,result:z.enum(["supported","refuted","inconclusive"]),positionInvalidated:code.optional(),
@@ -115,8 +145,21 @@ const actions=z.discriminatedUnion("kind",[
 ]);
 export type Action = z.infer<typeof actions>;
 
-function schemaIssue(error:z.ZodError, tool=false) {
+function schemaIssue(error:z.ZodError, tool=false, nextKind?:unknown) {
   const first=error.issues[0];
+  if(!tool && (first.path[0]==="monitors" || first.path[0]==="next")){
+    const path=[...first.path];
+    if(first.code==="unrecognized_keys")path.push(first.keys[0]);
+    const nested=path[0]==="monitors";
+    const field=path.map((k,i)=>typeof k==="number"?"["+k+"]":(i?".":"")+String(k)).join("");
+    if(field==="next.monitors")return new AnswerIssue("format","Place monitors at the report root, outside next.",[],"monitor_shape",field);
+    const shape=first.code==="unrecognized_keys" || (nested?path[2]!=="condition":nextKind==="monitor");
+    const message=field.endsWith("].interval")?"Place interval inside condition. Use seconds at the same cutoff.":
+      nextKind==="monitor" && !nested?"Use only kind=monitor, ref (existing id or new key) and reason.":
+      first.code==="unrecognized_keys"?"Remove fields outside the chosen monitor definition.":first.message;
+    return new AnswerIssue("format",message,[],!nested && nextKind==="scan"?"scan_shape":
+      shape?"monitor_shape":"monitor_condition",field);
+  }
   const field=first.path.join(".") || (tool?"arguments":"kind");
   if(first.path[0]==="uses" && first.path[2]==="reason")
     return new AnswerIssue("format","Supply a reason for this use. Explain how material memories affected your judgment.",[],
@@ -150,19 +193,10 @@ export function parseAction(answer:string, domain?:Mandate["domain"]):Action {
         parsed.reviewBars=next.reviewBars;
         delete next.reviewBars;
       }
-      if(next && typeof next==="object" && Object.hasOwn(next,"monitors"))
-        throw new AnswerIssue("format","Place monitors at the report root, outside next.",[],"monitor_shape","next.monitors");
-      if(next?.kind==="monitor" && !monitorReference.safeParse(next).success)
-        throw new AnswerIssue("format","Use only kind=monitor, ref (existing id or new key) and reason.",[],"monitor_shape","next.ref");
-      if(next?.kind==="condition" && (!next.product || !next.rule))
-        throw new AnswerIssue("format","Specify product and rule or use kind=monitor with a single ref and reason.",
-          [],"monitor_condition",next.product?"next.rule":"next.product");
-      if(next?.kind==="scan" && (typeof next.reason!=="string" || !next.reason.trim() || Object.keys(next).some(k=>k!=="kind" && k!=="reason")))
-        throw new AnswerIssue("format","For scan use only kind and reason. Put separate monitors at report level.",[],"scan_shape","next");
     }
   }
   const action=actions.safeParse(parsed);
-  if(!action.success)throw schemaIssue(action.error);
+  if(!action.success)throw schemaIssue(action.error,false,parsed?.next?.kind);
   return action.data;
 }
 
@@ -504,11 +538,11 @@ export const styleGuide = {
 };
 export const investmentGuide = `
 Final: kind=${reportKind}, action=${actionChoices}, thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. notify material changes only. Honor liveMode, tradeList and scope. Observation blocks live execution. Propose: expiresAt, targets. Propose/measure: full product ID, intent, stop, take_profit?, max_risk, exit. One signed final quantity or equity weight (decimal string, exact lots). open from flat. increase/reduce keep direction. Omit size for close (zero) or protect (change protection only). Only reverse crosses zero, stages:["close","open"]. Never widen stops. Check orders and caps. No mandatory measure or extra bar. Revisit commitments and open views.
-Only if a refutation invalidates a held position, set assessment.positionInvalidated to its product ID and cite capital and independent evidence in refs. A separate risk review rechecks account and protection.
+Only on refuting a held position set assessment.positionInvalidated to its product ID. Cite capital and independent evidence in refs. Risk review rechecks account and protection.
 State researchQuestion. Plan/research topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?,revision?:progress|changed}]. Update by id. New hypothesis: changed. Reuse, adapt or reject methods and history. memory_read only for access.memory, never directory or question IDs. Verify originals. Skills are references.
-Prefer conditions or scan to idle timers. Ongoing waits need next: scan(kind,reason only), bar(close), price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input(owner), time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio (previous N bars), taker_buy_ratio (0..1), oi_change_pct, funding_pct. Operators gt|gte|lt|lte. Other intervals need same-cutoff evidence in seconds. monitors:[{key?,topic?,condition}] to add, [{id,condition}] to replace, [{id,cancel:true}] to cancel. Reuse a market watch: next:{kind:"monitor",ref,reason}. ref=existing id or unique new key. Schedule reviews. Deadlines are not hits. Root reviewBars sets feedback.
+Wait with next: scan(kind,reason only), bar(close), price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input(owner), time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio (previous N bars), taker_buy_ratio (0..1), oi_change_pct, funding_pct. Operators gt|gte|lt|lte. condition.interval in seconds needs same-cutoff data. monitors:[{key?,topic?,condition}] to add, [{id,condition}] to replace, [{id,cancel:true}] to cancel. To reuse, set next:{kind:"monitor",ref,reason}. ref=existing id or unique new key. Schedule reviews. Deadlines are not hits. Root reviewBars sets feedback.
 Assess trigger.news timing and impact separately. Adopt/reject signals (ref="trigger") with window and counterevidence. Verify venue, source, gaps, units, UTC availability, exact close_at. Never substitute earlier bars. OI cannot show intent. Series: constants, columns, values. Read deferred counts. Separate later events. Stress is not realized cost.
-Adopt/reject exact memory.reportRefs with reasons. Omit ambient or nested IDs. Distinguish authors. Read reviewResult.readBeforeAssessment first if set. Use independent results in assessments:[{ref,result:supported|refuted|inconclusive,reason,refs,lesson?}]. Inconclusive: gap:missing_evidence|immature|untestable|other. Refuted: next test, revision or rejection. Cite topic-changing counterexamples in topics.refs. Compare each due close to its baseline. Separate direction and conditions. Moves are not fills. Own evidence: experience:{before,after,boundary,invalidIf,refs,supersedes?}. Explicit owner guidance with privateCorrection only: ownerCorrection:{quote,lesson,replaces?}. Use finding for bounded lessons.
+Adopt/reject exact memory.reportRefs with reasons. Omit ambient or nested IDs. Distinguish authors. Read reviewResult.readBeforeAssessment first if set. Cite reviewResult or matching bars to close outcomes. Keep mixed sources open. assessments:[{ref,result:supported|refuted|inconclusive,reason,refs,lesson?}]. Inconclusive: gap:missing_evidence|immature|untestable|other. Refuted: next test, revision or rejection. Cite topic-changing counterexamples in topics.refs. Compare each due close to its baseline. Separate direction and conditions. Moves are not fills. Own evidence: experience:{before,after,boundary,invalidIf,refs,supersedes?}. Explicit owner guidance with privateCorrection only: ownerCorrection:{quote,lesson,replaces?}. Use finding for bounded lessons.
 For evidenced system faults use {"kind":"repair","problem":"...","impact":"...","scope":"...","interruption":"...","refs":[],"service":"...","check":{"source":"...","field":"..."}}. Exclude quota or missing inputs.`;
 
 export const lifeGuide = `
