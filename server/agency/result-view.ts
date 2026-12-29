@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { executionSummary, riskLabel, type DecisionPreview, type DecisionRow, type DecisionTimeline,
   type InvestmentDefaults, type Mandate, type ResultVersions, type Report, type Work } from "../../shared/agency.ts";
 
-type Scope={owner:number;watermark:number;listRevision:number};
+type Scope={owner:number;watermark:number;listRevision:number;settings?:string};
 type Query={limit:number;cursor?:string};
 const signingKey=randomBytes(32);
 const fingerprint=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("base64url");
@@ -29,7 +29,11 @@ function accessVersion(m:Mandate){
   return fingerprint([m.owner,m.id,m.domain,m.status,current?.version,current?.profile.agent,current?.profile.market?.pool,
     m.views.filter(v=>v.withdrawn).map(v=>[v.id,v.withdrawn]),
     m.knowledge.filter(k=>k.withdrawn || k.state==="withdrawn" || k.state==="withdrawal_pending")
-      .map(k=>[k.id,k.state,k.withdrawn]),m.ignoredMemory]);
+      .map(k=>[k.id,k.state,k.withdrawn]),m.ignoredMemory,
+    m.work.flatMap(w=>w.recall?[
+      ...w.recall.items.filter(i=>i.invalid==="withdrawn" || i.invalid==="ignored").map(i=>[w.id,i.ref,i.invalid]),
+      ...w.recall.candidates?.filter(i=>i.status==="ignored").map(i=>[w.id,i.ref,i.status])??[]
+    ]:[])]);
 }
 
 // Cursor-only scan progress never invalidates the result pane. A withdrawal
@@ -39,6 +43,34 @@ export function resultVersions(m:Mandate):ResultVersions {
   const results=fingerprint([access,m.views.map(v=>[v.id,v.at,v.action,v.claim,v.next.kind,v.risk?.status,
     v.execution?.status,v.executions?.at(-1)?.event,v.outcome?.assessedAt,v.corrections?.length])]);
   return {access,results};
+}
+
+// Keep at most one read-only, committed snapshot per active mandate. The live
+// object may have changed before a save, or a save may have failed completely.
+export function committedResults(){
+  const cache=new Map<string,{key:string;versions:ResultVersions;mandate:Mandate}>();
+  return (active:Mandate,watermark:number,key:string,load:()=>Mandate)=>{
+    requireOwner(active,active.owner!);
+    if(!Number.isSafeInteger(watermark) || watermark<1 || !key)throw new ExpiredTimeline();
+    let record=cache.get(active.id);
+    if(record?.key!==key){
+      cache.delete(active.id);
+      const mandate=load();
+      if(mandate===active || mandate.id!==active.id)throw new ExpiredTimeline();
+      record={key,mandate,versions:resultVersions(mandate)};
+      cache.set(active.id,record);
+    }
+    const current=resultVersions(active);
+    if(current.access!==record.versions.access){
+      cache.delete(active.id);
+      throw new ExpiredTimeline();
+    }
+    const {mandate}=record;
+    const pending=current.results!==record.versions.results || active.updated!==mandate.updated ||
+      active.scan?.at!==mandate.scan?.at || active.receipts.length!==mandate.receipts.length ||
+      active.work.length!==mandate.work.length;
+    return {watermark,mandate,pending};
+  };
 }
 
 function decisionRow(v:Report,work:Work|undefined,sequence:number):DecisionRow {
@@ -63,9 +95,11 @@ export function resultPage(m:Mandate,scope:Scope,{limit,cursor}:Query):DecisionT
   if(![watermark,through,before,scope.watermark,scope.listRevision].every(Number.isSafeInteger) ||
     watermark<1 || scope.listRevision<0 || watermark>scope.watermark || through>m.views.length || before>through)
     throw new ExpiredTimeline();
-  const work=new Map(m.work.map(w=>[w.id,w]));
-  const visible=m.views.slice(0,through).flatMap((v,i)=>v.withdrawn?[]:[{v,sequence:i+1}]);
-  const prefix=fingerprint([accessVersion(m),scope.listRevision,watermark,through,
+  const safe=readableMandate(m);
+  const work=new Map(safe.work.map(w=>[w.id,w]));
+  const included=new Set(safe.views);
+  const visible=m.views.slice(0,through).flatMap((v,i)=>included.has(v) && work.get(v.work)?.revision===v.revision?[{v,sequence:i+1}]:[]);
+  const prefix=fingerprint([accessVersion(m),scope.listRevision,scope.settings,watermark,through,
     visible.map(({v})=>[v.id,v.work,v.revision])]);
   const signature=(pos:number)=>createHmac("sha256",signingKey).update(prefix+"."+pos).digest("base64url");
   if(match && !timingSafeEqual(Buffer.from(match[4]),Buffer.from(signature(before))))throw new ExpiredTimeline();
@@ -76,8 +110,9 @@ export function resultPage(m:Mandate,scope:Scope,{limit,cursor}:Query):DecisionT
     cursor:pos?[watermark,through,pos,signature(pos)].join("."):undefined};
 }
 
-export function decisionPreview(m:Mandate,owner:number,id:string):DecisionPreview {
-  requireOwner(m,owner);
+export function decisionPreview(source:Mandate,owner:number,id:string):DecisionPreview {
+  requireOwner(source,owner);
+  const m=readableMandate(source);
   const view=m.views.find(v=>v.id===id && !v.withdrawn);
   if(!view || !m.work.some(w=>w.id===view.work && w.revision===view.revision))throw new ExpiredTimeline();
   const work=m.work.filter(w=>w.id===view.work || w.parent===view.work)
@@ -98,7 +133,8 @@ export function readableMandate(m:Mandate):Mandate {
     k.state==="withdrawal_pending" || views.has(k.view));
   const ignored=new Set(m.ignoredMemory?.map(row=>row.slug));
   if(!removed.length && !withdrawn.length && !ignored.size &&
-    !m.work.some(w=>w.recall?.items.some(i=>i.invalid==="withdrawn" || i.invalid==="ignored")))return m;
+    !m.work.some(w=>w.recall?.items.some(i=>i.invalid==="withdrawn" || i.invalid==="ignored") ||
+      w.recall?.candidates?.some(c=>c.status==="ignored")))return m;
   if(hidden.size){
     let size;
     do{
@@ -106,23 +142,36 @@ export function readableMandate(m:Mandate):Mandate {
       for(const w of m.work)if(w.parent && hidden.has(w.parent))hidden.add(w.id);
     }while(size!==hidden.size);
   }
+  for(const v of m.views)if(hidden.has(v.work))views.add(v.id);
   const unavailable=new Set(withdrawn.map(k=>k.id));
+  let prior;
+  do{
+    prior=unavailable.size;
+    for(const k of m.knowledge)if(views.has(k.view) || k.evidence?.parents?.some(p=>unavailable.has(p)) ||
+      k.evidence?.sources.some(p=>unavailable.has(p)))unavailable.add(k.id);
+  }while(prior!==unavailable.size);
+  const blockedFiles=new Set(m.work.flatMap(w=>hidden.has(w.id)?w.attached??[]:[]));
+  for(const w of m.work)if(!hidden.has(w.id))for(const ref of w.attached??[])blockedFiles.delete(ref);
   const affected=new Set<string>();
   const work=m.work.filter(w=>!hidden.has(w.id)).map(w=>{
     if(!w.recall)return w;
     const removed=w.recall.items.some(i=>unavailable.has(i.ref) || i.invalid==="withdrawn" || i.invalid==="ignored" ||
       ignored.has(i.external?.slug??"") || ignored.has("fact/"+i.remote));
-    if(!removed && !w.recall.hints?.some(h=>unavailable.has(h.ref) || h.local && unavailable.has(h.local)))return w;
+    if(!removed && !w.recall.candidates?.some(c=>c.status==="ignored" || ignored.has(c.slug) || unavailable.has(c.ref)) &&
+       !w.recall.hints?.some(h=>unavailable.has(h.ref) || h.local && unavailable.has(h.local) ||
+         h.ref.startsWith("fact:") && ignored.has("fact/"+h.ref.slice(5))))return w;
     affected.add(w.id);
     return {...w,recall:undefined};
   });
   return {...m,work,views:m.views.filter(v=>!v.withdrawn && !hidden.has(v.work)),
+    attachments:m.attachments.filter(a=>!blockedFiles.has(a.id)),
     knowledge:m.knowledge.filter(k=>!unavailable.has(k.id)),
     receipts:m.receipts.filter(r=>!hidden.has(r.work)).map(r=>affected.has(r.work)?
       {...r,input:undefined,result:undefined}:r),
     studies:m.studies.filter(s=>!hidden.has(s.work) && !hidden.has(s.parent)),
     skills:m.skills?.filter(s=>!hidden.has(s.work)),
-    questions:m.questions.filter(q=>!q.view || !views.has(q.view)),
+    questions:m.questions.filter(q=>(!q.view || !views.has(q.view)) && (!q.answer || !views.has(q.answer))),
+    topicHistory:m.topicHistory?.filter(t=>!hidden.has(t.work)),
     topics:m.topics?.filter(t=>!hidden.has(t.work))};
 }
 

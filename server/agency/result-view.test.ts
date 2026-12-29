@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import type { Mandate, Report, Work } from "../../shared/agency.ts";
 import { readCommittedMandate } from "./mandate-db.ts";
-import { decisionPreview, resultPage, resultVersions, timelineQuery, readableMandate, knownArtifact, settingsVersion } from "./result-view.ts";
+import { committedResults, decisionPreview, resultPage, resultVersions, timelineQuery, readableMandate, knownArtifact, settingsVersion } from "./result-view.ts";
+import { searchInvestments } from "./records.ts";
 
 const scope={owner:7,listRevision:4,watermark:80};
 function entry(n:number){
@@ -47,7 +48,7 @@ it("rejects tampering, moved watermarks, scope changes, revocation and stale rev
   const m=mandate(4);
   const {cursor}=resultPage(m,scope,{limit:1});
   const args={limit:1,cursor};
-  for(const update of [{owner:3},{listRevision:9},{watermark:79}])
+  for(const update of [{owner:3},{listRevision:9},{watermark:79},{settings:"rebound"}])
     expect(()=>resultPage(m,{...scope,...update},args)).toThrow();
   for(const change of [{id:"new"},{domain:"life" as const},{owner:undefined},{status:"closed" as const},
     {views:m.views.toReversed()},{revisions:[{...m.revisions[0],version:2}]}])
@@ -110,9 +111,52 @@ it("prevents a withdrawn report or recalled memory from reappearing through deta
   expect(m.views).toHaveLength(3);
   expect(m.knowledge[0].text).toBe("removed-text");
   expect(m.work[1].recall.items).toHaveLength(1);
+  expect(resultPage(m,scope,{limit:3}).items.map(v=>v.sequence)).toEqual([2]);
+  expect(()=>decisionPreview(m,scope.owner,"v3")).toThrow();
+  expect(searchInvestments([m],{kind:"decisions"}).items.map(r=>r.version)).toEqual([2]);
+  expect(searchInvestments([m],{kind:"decisions",row:"v3"}).items).toEqual([]);
+});
+
+it("invalidates pending withdrawals and blocks dependent memory, attachments and recall hints",()=>{
+  const m=mandate(3);
+  m.work[1].parent="w1";
+  m.work[1].attached=["private","shared"];
+  m.work[2].attached=["shared"];
+  m.attachments=["private","shared"].map(id=>({id,at:1,name:id,body:id,sha256:id}));
+  m.knowledge=[
+    {id:"k1",view:"v2",state:"committed",text:"parent private"},
+    {id:"k2",view:"v3",state:"committed",text:"child private",evidence:{parents:["k1"],sources:[]}},
+  ] as Mandate["knowledge"];
+  const original=resultVersions(m);
+  m.views[0].withdrawn=201;
+  const safe=readableMandate(m);
+  expect(resultVersions(m).access).not.toEqual(original.access);
+  expect(safe.views.map(v=>v.id)).toEqual(["v3"]);
+  expect(safe.knowledge).toEqual([]);
+  expect(safe.attachments.map(a=>a.id)).toEqual(["shared"]);
+  const access=resultVersions(m).access;
+  m.work[2].recall={key:"raw",status:"read",items:[{ref:"external",source:"s",at:9,text:"private",remote:"r",invalid:"ignored"}]};
+  expect(resultVersions(m).access).not.toEqual(access);
 });
 
 const db=process.env.OMB_L4_AUDIT_DB;
+it.runIf(db)("uses one committed version for history and blocks in-flight access changes before a save",()=>{
+  const {mandate:active,head}=readCommittedMandate(db!);
+  let reads=0;
+  const read=()=>{reads++;return readCommittedMandate(db!).mandate;};
+  const history=committedResults();
+  const version=String(head.version);
+  const first=history(active,head.version,version,read);
+  expect(first.pending).toBe(false);
+  const original=first.mandate.views.at(-1)!.claim;
+  active.views.at(-1)!.claim="未保存";
+  const second=history(active,head.version,version,read);
+  expect(second.pending).toBe(true);
+  expect(second.mandate.views.at(-1)!.claim===original).toBe(true);
+  expect(reads).toBe(1);
+  active.views.at(-1)!.withdrawn=Date.now();
+  expect(()=>history(active,head.version,version,read)).toThrow();
+});
 it.runIf(db)("walks the committed ledger once with no missing, duplicated or withdrawn reports",()=>{
   const {mandate:m,head}=readCommittedMandate(db!);
   const binding={owner:m.owner!,watermark:head.version,listRevision:0};

@@ -30,6 +30,7 @@ export function OverviewStatus({summary:m,settingsError}:{summary:Summary;settin
     <section className="tx-card om-attention" aria-label="需要处理">
       <div className="tx-line"><h2>需要处理</h2><a href={href+"?tab=work"}>查看工作和问题 <ArrowUpRight/></a></div>
       {settingsError && <p role="alert">{settingsError}</p>}
+      {op?.pendingCommit && <p className="om-alert" role="alert">尚有未确认保存的变化。判断和历史记录仅显示最近一次提交，请核对保护与通知回执。</p>}
       <p>待处理工作 {m.inference?.pending??0} 项 · 未结问题 {m.questions} 个 · 送达未知 {op?.unknown??0} 条</p>
       {next?.kind==="input" && <a className="tx-request" href={href+"?tab=report"}>等待本人补充资料，打开原判断回复</a>}
       {!!op?.unknown && <a href={href+"?tab=work"+(op.uncertainWork?"&work="+encodeURIComponent(op.uncertainWork):"")}>核对未确认的原投递记录</a>}
@@ -131,6 +132,6 @@ export function MandateOverview({summary:m,settingsError,busy,change}:{
     <div><h1>{subject(m.current.profile.goal)}</h1>
       <small>委托第 {m.current.version} 版 · {state(m.status)} · 更新于 {stamp(m.updated)}（新加坡时间）</small></div>
     <OverviewStatus summary={m} settingsError={settingsError}/>
-    {m.history?<Timeline key={m.history.access} summary={m}/>:<a href={"#"+m.id+"?tab=versions"}>查看历次判断和记忆</a>}
+    {m.history?<Timeline key={m.history.access+"."+m.history.settings} summary={m}/>:<a href={"#"+m.id+"?tab=versions"}>查看历次判断和记忆</a>}
   </div>;
 }

@@ -47,7 +47,7 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
   const [result,set]=useState<{query:string;rows:Results}>(),[error,fail]=useState(false);
   const active=desk.mandates.filter(m=>m.status!=="closed" && (!m.latest || m.active));
   const version=JSON.stringify(desk.mandates.map(m=>[m.id,m.history?.results??m.updated]));
-  const access=JSON.stringify(desk.mandates.map(m=>[m.id,m.history?.access]));
+  const access=JSON.stringify(desk.mandates.map(m=>[m.id,m.history?.access,m.history?.settings]));
   const saved=Object.fromEntries(params);
   const query=JSON.stringify({kind:"decisions",q:saved.q,symbol:saved.symbol,status:saved.status,
     period:saved.period?Number(saved.period):undefined,exchange:saved.exchange,market:saved.market,...dateFilters(saved),page});

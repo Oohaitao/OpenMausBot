@@ -41,6 +41,14 @@ it("shows unresolved work, current protection and paused monitoring before recen
   expect(html).not.toContain("已经成交");
 });
 
+it("identifies an uncommitted update separately from the last saved judgment",()=>{
+  const data={...summary,operation:{...summary.operation!,pendingCommit:true,tracking:"保存待核实"}};
+  const html=renderToStaticMarkup(createElement(OverviewStatus,{summary:data}));
+  expect(html).toContain("尚有未确认保存的变化");
+  expect(html.indexOf("尚有未确认保存的变化")).toBeLessThan(html.indexOf("最近判断"));
+  expect(html).toContain("最近回执含止损单");
+});
+
 it("retains original positions and marks paper results without claiming a live execution",()=>{
   const page:DecisionTimeline={mandate:"m",revision:1,watermark:1,total:1,
     items:[{id:"v",sequence:7,revision:1,at:1600000000000,kind:"paper",claim:"核对结果",action:"wait",next:"scan"}]};

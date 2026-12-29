@@ -135,7 +135,18 @@ export class MandateDatabase {
 
   persisted(){return this.read().mandate;}
 
-  committedVersion(){return this.head?.version;}
+  committedVersion(){
+    const head=this.current();
+    if(!this.head || !isDeepStrictEqual({...head},{...this.head}))
+      throw new Error("Committed mandate changed. Reload before serving results.");
+    return head.version;
+  }
+
+  resultsAt(version:number){
+    const {head,mandate}=this.read();
+    if(head.version!==version)throw new Error("Committed mandate changed during read.");
+    return mandate;
+  }
 
   compatibilitySnapshot(){
     const {head,mandate}=this.read();

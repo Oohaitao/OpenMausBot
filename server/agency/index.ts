@@ -20,7 +20,7 @@ import type { createSharedMemory } from "../shared-memory.ts";
 import { investmentAgenda, macroConsumption, ownerRequest, personalDecision } from "./continuity.ts";
 import type { Host } from "./host.ts";
 import { knowledgeBase } from "./knowledge.ts";
-import { attach, cancelActive, creation, current, enqueue, id, latest, market, newLedger,
+import { attach, cancelActive, creation, current, enqueue, id, latest, market, newLedger, operationStatus,
   profileSchema, question, receipt, revise, selection, topic } from "./ledger.ts";
 import { request, understand, resolveInvestmentScope, type StartReceipt } from "./intake.ts";
 import { runner, type InvestmentHooks } from "./runner.ts";
@@ -157,7 +157,10 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     });
   }
   function summary(m:Mandate,settings?:string){
-    const row=ledger.summary(m);
+    const committed=m.domain==="investment"?ledger.presentation(m):undefined;
+    const row=ledger.summary(committed?.mandate??m);
+    // Preserve an urgent live warning even while the timeline is pinned to the last commit.
+    if(committed?.pending)row.operation={...operationStatus(m),pendingCommit:true,healthy:false,tracking:"保存待核实"};
     if(row.history)row.history.settings=settings;
     return row;
   }
@@ -640,13 +643,17 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(kind==="signal-links" && method==="POST"){
         const {ids}=z.object({ids:z.array(z.number().int().positive()).max(50)}).parse(await readBody(req));
         const wanted=new Set(ids.map(String));
-        const links=investments().flatMap(m=>m.work.flatMap(w=>
+        const links=investments().map(m=>readableMandate(ledger.presentation(m).mandate)).flatMap(m=>m.work.flatMap(w=>
           (w.scanEvents??[]).filter(e=>e.kind==="signal" && e.ref && wanted.has(e.ref)).map(e=>({
             ref:e.ref,mandate:m.id,work:w.id,view:m.views.find(v=>v.work===w.id)?.id,state:w.state
           }))));
         return json(res,200,links);
       }
-      if(kind==="records" && method==="POST")return json(res,200,searchInvestments(investments(),await readBody(req)));
+      if(kind==="records" && method==="POST"){
+        const body=await readBody(req);
+        if(binding!==owner())return json(res,403,{error:"本人账户绑定已变化"});
+        return json(res,200,searchInvestments(investments().map(m=>ledger.presentation(m).mandate),body));
+      }
       if(kind==="home" && method==="GET")return json(res,200,desk(false,bound));
       if(kind==="live-audit" && method==="GET" && key){
         const result=await tool<{journals:unknown[];error?:string}>("live",{action:"audit",pool:key});
@@ -782,7 +789,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         if(!consumeDrillPermit(m.id,body))return json(res,403,{error:"缺少本次操作的有效确认"});
         return json(res,200,await drills(m,operator,cmd));
       }
-      if(!sub && method==="GET")return json(res,200,readableMandate(m));
+      const history=()=>m.domain==="investment"?ledger.presentation(m).mandate:m;
+      if(!sub && method==="GET")return json(res,200,readableMandate(history()));
       if(sub==="brief" && method==="GET"){
         const saved=m.domain==="investment"?defaults():undefined;
         const version=m.domain==="investment"?settingsVersion(saved,settingsProblem??bindingError(saved)):undefined;
@@ -792,11 +800,12 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         const query=timelineQuery(url.searchParams);
         const saved=defaults();
         if(settingsProblem)throw new Error(settingsProblem);
-        return json(res,200,resultPage(m,{owner:m.owner,watermark:ledger.watermark(m),
-          listRevision:saved?.tradeListRevision??0},query));
+        const {mandate,watermark}=ledger.presentation(m);
+        return json(res,200,resultPage(mandate,{owner:binding!,watermark,
+          listRevision:saved?.tradeListRevision??0,settings:settingsVersion(saved,bindingError(saved))},query));
       }
       if(sub==="decisions" && method==="GET" && ref && m.domain==="investment" && m.owner){
-        const visible=readableMandate(m);
+        const visible=readableMandate(history());
         if(!visible.views.some(v=>v.id===ref))return json(res,404,{error:"未找到可查看的判断"});
         return json(res,200,decisionPreview(visible,m.owner,ref));
       }
@@ -808,7 +817,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         return json(res,200,await change(m,body));
       }
       if(sub==="artifacts" && ref && method==="GET"){
-        if(knownArtifact(readableMandate(m),ref))return json(res,200,ledger.read(ref));
+        if(knownArtifact(readableMandate(history()),ref))return json(res,200,ledger.read(ref));
       }
       return json(res,404,{error:"未找到原件"});
     } catch (e) {

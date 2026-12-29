@@ -4,8 +4,8 @@ import { riskLabels } from "../../../shared/agency";
 import { api } from "../../state/api";
 import type { Domain, Mandate, Source, Report } from "../../../shared/agency";
 
-export function get<T>(path: string, data?: object) {
-  return api<T>("/api/agency/"+path, data ? {method:"POST",body:JSON.stringify(data)} : undefined);
+export function get<T>(path: string, data?: object, signal?:AbortSignal) {
+  return api<T>("/api/agency/"+path, data ? {method:"POST",body:JSON.stringify(data),signal} : {signal});
 }
 // 从某版判断进入子工作时保留判断编号和列表筛选，避免回到最新判断。
 export function detailHref(mandate:string,view?:string,tab?:string,work?:string) {

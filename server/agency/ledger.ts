@@ -4,7 +4,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { digest, installMandateDatabase, MandateDatabase } from "./mandate-db.ts";
 import { checkedSource, sourceVersion } from "./legacy-source.ts";
-import { readableMandate, resultVersions } from "./result-view.ts";
+import { committedResults, ExpiredTimeline, readableMandate, resultVersions } from "./result-view.ts";
 import { join } from "node:path";
 import { z } from "zod";
 import { canRun, currentDecision, revisionPolicy, restrictionText, disciplines, sources, styles, type Attachment, type Mandate, type Profile, type Receipt, type Report, type Summary, type Work } from "../../shared/agency.ts";
@@ -165,6 +165,8 @@ export function newLedger(dataDir: string) {
   const objects = join(root, "objects");
   const entries = new Map<string, Mandate>();
   const databases=new Map<string,MandateDatabase>();
+  const results=committedResults();
+  const failed=new Set<string>();
   const legacy=new Map<string,ReturnType<typeof sourceVersion>>();
   const file=(key:string,suffix:string)=>{
     if(!/^[a-zA-Z0-9_-]+$/.test(key))throw new Error("Invalid mandate key");
@@ -232,7 +234,7 @@ export function newLedger(dataDir: string) {
     if(!db && existsSync(file(m.id,".sqlite")))throw new Error("Mandate was migrated by another writer");
     m.updated=Date.now();
     try{
-      if(db){checkSource(m.id);db.save(m,progress);}
+      if(db){checkSource(m.id);db.save(m,failed.has(m.id)?undefined:progress);}
       else if(m.domain==="investment" && (progress?.length ||
         m.work.some(w=>w.probeRevision!==undefined || w.checkedThrough!==undefined || w.probeGap || w.hit))){
         const db=installMandateDatabase(file(m.id,".sqlite"),m,()=>checkSource(m.id));
@@ -243,7 +245,8 @@ export function newLedger(dataDir: string) {
         legacy.set(m.id,sourceVersion(path,digest(raw)));
       }
       entries.set(m.id,m);
-    }catch(error){m.updated=updated;throw error;}
+      failed.delete(m.id);
+    }catch(error){failed.add(m.id);m.updated=updated;throw error;}
   }
   function artifact(value: unknown) {
     const json = JSON.stringify(value);
@@ -254,7 +257,9 @@ export function newLedger(dataDir: string) {
   }
   function read<T>(key: string): T {
     if (!/^[0-9a-f]{64}$/.test(key)) throw new Error("原件编号无效");
-    return JSON.parse(readFileSync(join(objects,key), "utf8")) as T;
+    const raw=readFileSync(join(objects,key), "utf8");
+    if(digest(raw)!==key)throw new Error("原件摘要与引用不匹配");
+    return JSON.parse(raw) as T;
   }
   const all = () => [...entries.values()].sort((a,b) => b.updated-a.updated);
   const persisted=(key:string):Mandate=>{
@@ -270,8 +275,22 @@ export function newLedger(dataDir: string) {
     return db.compatibilitySnapshot();
   }
   function close(){for(const db of databases.values())db.close();}
-  const watermark=(m:Mandate)=>databases.get(m.id)?.committedVersion()??m.updated;
+  function presentation(m:Mandate){
+    const db=databases.get(m.id);
+    const baseline=checkSource(m.id);
+    const watermark=db?.committedVersion()??m.updated;
+    if(!db && (!baseline || existsSync(file(m.id,".sqlite"))))throw new ExpiredTimeline();
+    const result=results(m,watermark,db?"sqlite/"+watermark:"json/"+baseline,()=>{
+      if(db)return db.resultsAt(watermark);
+      const raw=readFileSync(file(m.id,".json"),"utf8");
+      if(digest(raw)!==baseline)throw new ExpiredTimeline();
+      const item=JSON.parse(raw) as Mandate;
+      if(item.updated!==watermark)throw new ExpiredTimeline();
+      return item;
+    });
+    return {...result,pending:result.pending || failed.has(m.id)};
+  }
   return { all, save, summary:summarizeMandate, artifact, read, persisted, hostIssues, compatibilitySnapshot, close,noticeCursor,saveNoticeCursor,
-    watermark,get: (key: string) => entries.get(key) };
+    presentation,get: (key: string) => entries.get(key) };
 }
 export type Ledger = ReturnType<typeof newLedger>;

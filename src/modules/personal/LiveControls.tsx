@@ -23,7 +23,12 @@ export function LiveProvider({children}:{children:ReactNode}){
   useEffect(()=>{
     refresh();
     const timer=setInterval(()=>{if(!document.hidden)refresh();},15000);
-    const visible=()=>{if(!document.hidden)refresh();};
+    const visible=()=>{
+      if(!document.hidden){refresh();return;}
+      ticket.current++;
+      set(undefined);
+      setNotices(undefined);
+    };
     document.addEventListener("visibilitychange",visible);
     window.addEventListener("focus",refresh);
     return ()=>{ticket.current++;clearInterval(timer);document.removeEventListener("visibilitychange",visible);window.removeEventListener("focus",refresh);};

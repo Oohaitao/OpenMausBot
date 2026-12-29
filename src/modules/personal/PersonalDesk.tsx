@@ -29,6 +29,7 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
   const [desk,show]=useState<Desk>(),[m,display]=useState<Mandate>();
   const [error,fail]=useState(""),[busy,setBusy]=useState(false);
   const [readError,readFailed]=useState("");
+  const [checking,check]=useState(false);
   const [draft,prepare]=useState<{goal:string;domain:"investment";market:MarketContext;existing?:Summary;evidenceProducts?:string[];evidenceTitle?:string}|undefined>();
   const [sheet,open]=useState<"create"|"edit"|"once"|"settings">();
   const [refresh,update]=useState(0);
@@ -46,15 +47,16 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
     return ()=>window.removeEventListener("hashchange",hash);
   },[]);
   useEffect(()=>{
-    let live=true,running=false,snapshot:Desk|undefined,loaded=false;
+    let live=true,running:AbortController|undefined,snapshot:Desk|undefined,loaded=false;
     if(!full)display(undefined);
     const fetchData=async()=>{
       if(running || document.hidden)return;
-      running=true;
+      const request=running=new AbortController();
+      const valid=()=>live && running===request && !document.hidden && !request.signal.aborted;
       try{
         const prior=snapshot?.mandates.find(row=>row.id===key);
-        const brief=mandate && prior?await get<Summary>("mandates/"+key+"/brief"):undefined;
-        if(!live)return;
+        const brief=mandate && prior?await get<Summary>("mandates/"+key+"/brief",undefined,request.signal):undefined;
+        if(!valid())return;
         const change=brief && prior?overviewRefresh(prior,brief):undefined;
         if(change==="reject")throw Object.assign(Error("无法确认当前委托范围"),{status:403});
         if(change==="reset"){
@@ -62,36 +64,44 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
           if(full){location.hash=key;return;}
         }
         const data:Desk=snapshot && brief && change==="brief"?
-          {...snapshot,mandates:snapshot.mandates.map(row=>row.id===key?brief:row)}:await get<Desk>("trading");
-        if(!live)return;
+          {...snapshot,mandates:snapshot.mandates.map(row=>row.id===key?brief:row)}:await get<Desk>("trading",undefined,request.signal);
+        if(!valid())return;
+        if(snapshot && !brief && snapshot.mandates.some(row=>{
+          const updated=data.mandates.find(v=>v.id===row.id);
+          return !updated || overviewRefresh(row,updated)!=="brief";
+        })){open(undefined);prepare(undefined);display(undefined);}
         const current=data.mandates.find(row=>row.id===key && row.domain==="investment");
         if(mandate && !current)throw Object.assign(Error("未找到可查看的交易委托"),{status:404});
         snapshot=data;show(data);
         if(full && !loaded){
-          const entry=await get<Mandate>("mandates/"+key);
-          if(!live)return;
+          const entry=await get<Mandate>("mandates/"+key,undefined,request.signal);
+          if(!valid())return;
           if(entry.id!==key || entry.domain!=="investment" || entry.status!==current?.status ||
              entry.revisions.at(-1)?.version!==current?.current.version)
             throw Object.assign(Error("委托范围已变化，请重新读取"),{status:403});
           loaded=true;
           display(entry);
         }
-        readFailed("");
+        readFailed("");check(false);
       }catch(e){
-        if(!live)return;
-        if([401,403,404].includes((e as {status?:number})?.status??0)){
+        if(!valid())return;
+        if([401,403,404,409].includes((e as {status?:number})?.status??0)){
           snapshot=undefined;loaded=false;
-          display(undefined);show(undefined);open(undefined);prepare(undefined);
+          display(undefined);show(undefined);open(undefined);prepare(undefined);check(false);
         }
         readFailed(e instanceof Error?e.message:"当前无法连接投资服务");
       }
-      finally {running=false;}
+      finally {if(request===running)running=undefined;}
     };
-    const visible=()=>{if(!document.hidden)void fetchData();};
+    const visible=()=>{
+      if(!document.hidden){void fetchData();return;}
+      running?.abort();running=undefined;
+      check(true);
+    };
     void fetchData();
     const job=mandate || home || journal?setInterval(visible,mandate?15000:30000):undefined;
     document.addEventListener("visibilitychange",visible);
-    return ()=>{live=false;clearInterval(job);document.removeEventListener("visibilitychange",visible);};
+    return ()=>{live=false;running?.abort();clearInterval(job);document.removeEventListener("visibilitychange",visible);};
   },[key,refresh,mandate,home,journal,full]);
   useEffect(()=>{
     if(!record || record.status==="closed" || !new URLSearchParams(route.split("?")[1]).has("edit"))return;
@@ -121,7 +131,8 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
   }
   const act=(data:Record<string,unknown>)=>send("mandates/"+key+"/action",{version:record?.revisions.at(-1)?.version??summary?.current.version,...data});
   const errorBox=(error || readError) && <div className="om-alert" role="alert">{error||readError}<button onClick={()=>{fail("");readFailed("");update(n=>n+1);}}>重新读取</button></div>;
-  return <LiveProvider><div className="om-desk tx" data-embedded={embedded || undefined} lang="zh-CN"><button className="om-skip" onClick={()=>document.getElementById("desk-content")?.focus()}>跳到主要内容</button><header className="om-mast"><div>
+  return <LiveProvider>{checking && (errorBox || <p role="status">正在重新核对账户和查看范围…</p>)}
+    <div className="om-desk tx" style={checking?{display:"none"}:undefined} data-embedded={embedded || undefined} lang="zh-CN"><button className="om-skip" onClick={()=>document.getElementById("desk-content")?.focus()}>跳到主要内容</button><header className="om-mast"><div>
     {!embedded && <a href="/trade" className="om-brand"><ChartCandlestick/>OpenMausBot</a>}
     <nav aria-label="交易"><a href="#home" aria-current={home?"page":undefined}>交易概览</a>
       <a href="#records" aria-current={journal||mandate?"page":undefined}>决策记录</a>
@@ -135,6 +146,8 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
   </div></header>
   <main id="desk-content" tabIndex={-1}>{!sheet && errorBox}
     <LiveNotices/>
+    {desk?.mandates.some(row=>row.operation?.pendingCommit) && (!summary || full) &&
+      <p role="alert" className="om-alert">尚有未确认保存的变化。历史页只显示已提交记录。</p>}
     {!desk && !errorBox && <p role="status">读取账户目录…</p>}
     {desk?.hostRepairs?.filter(c=>key==="repairs" || c.status==="pending" || c.status==="deferred").map(c=>
       <details key={c.id} open={key==="repairs"}><summary className="tx-request">

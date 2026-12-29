@@ -578,7 +578,8 @@ export type Mandate = {
   delivery?: Delivery;
   pendingDeliveries?: Delivery[];
 };
-export type OperationStatus = { tracking:string; healthy:boolean; protection:string; delivery:string; unknown:number; uncertainWork?:string };
+export type OperationStatus = { tracking:string; healthy:boolean; protection:string; delivery:string; unknown:number;
+  uncertainWork?:string; pendingCommit?:boolean };
 export type DecisionRow = Pick<Report,"id"|"at"|"action"|"claim"|"revision"> & {
   sequence:number; kind:"regular"|"once"|"scenario"|"revisit"|"paper";
   risk?:string; execution?:string; next:Condition["kind"];

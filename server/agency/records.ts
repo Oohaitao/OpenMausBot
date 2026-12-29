@@ -181,11 +181,9 @@ export function searchInvestments(list:Mandate[],input:unknown) {
   const filter=query.parse(input);
   const entries:Entry[]=[];
   const contains=(value:string,term:string)=>value.toLowerCase().includes(term.toLowerCase());
-  for(const raw of list){
-    if(raw.domain!=="investment")continue;
-    // Preserve original ledger positions for decisions. Other searches
-    // include work and receipt payloads and need the withdrawal projection.
-    const m=filter.kind==="decisions" || filter.kind==="outcomes"?raw:readableMandate(raw);
+  const scoped=list.filter(raw=>raw.domain==="investment").map(raw=>({raw,
+    m:filter.kind==="decisions" || filter.kind==="outcomes" ? raw : readableMandate(raw)}));
+  for(const {raw,m} of scoped){
     const mandate=m.id,scope=current(m).profile.market!;
     if(filter.kind==="program" || filter.kind==="skill" || filter.kind==="intelligence"){
       for(const w of m.work) {
@@ -197,7 +195,7 @@ export function searchInvestments(list:Mandate[],input:unknown) {
         const source=typeof input?.source==="string"?m.work.find(a=>a.id===input.source):undefined;
         const selected=w.context?.products??source?.inputs?.products;
         const products=Array.isArray(selected)?selected.filter((p):p is string=>typeof p==="string"):context?.products??[];
-        const skill=w.stage==="skill"?list.flatMap(a=>(a.skills??[]).filter(s=>s.name===input?.name && s.version===input?.version &&
+        const skill=w.stage==="skill"?scoped.flatMap(({m:a})=>(a.skills??[]).filter(s=>a.owner===m.owner && s.name===input?.name && s.version===input?.version &&
           current(a).profile.market?.pool===scope.pool).map(s=>({mandate:a.id,work:s.work,source:s.source})))[0]:undefined;
         const title=w.stage==="skill"?[input?.name,input?.version,w.task].filter(Boolean).join(" · "):w.task;
         entries.push({id:w.id,work:w.id,at:w.at,mandate,view:view?.id,title,status:w.state,symbol:codes(products),
@@ -213,9 +211,12 @@ export function searchInvestments(list:Mandate[],input:unknown) {
       for(const w of m.work.filter(w=>w.repair))entries.push({id:w.id,work:w.id,at:w.at,mandate,title:w.task,status:w.repair!.decision?.action==="reject"?"rejected":w.repair!.status,
         symbol:codes(w.context?.products??[]),pool:scope.pool,detail:w.repair!});
     }else if(filter.kind==="decisions" || filter.kind==="outcomes") {
-      for(const [index,v] of m.views.entries()){
-        if(v.withdrawn)continue;
-        const work=m.work.find(w=>w.id===v.work);
+      const safe=m.views && m.knowledge ? readableMandate(m) : m;
+      const visible=new Set(safe.views);
+      const jobs=new Map(safe.work.map(w=>[w.id,w]));
+      for(const [index,v] of raw.views.entries()){
+        const work=jobs.get(v.work);
+        if(!visible.has(v) || work && work.revision!==undefined && work.revision!==v.revision)continue;
         const profile=m.revisions.find(c=>c.version===v.revision)?.profile;
         const original=work?.context ?? profile?.market;
         if(filter.kind==="outcomes" && !v.outcome)continue;
