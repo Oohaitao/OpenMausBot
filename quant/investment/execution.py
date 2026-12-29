@@ -6,6 +6,7 @@ from threading import Lock
 from time import time
 
 from database.connection import read_engine
+from services.evidence_hash import digest
 from services.trading_engines.binance_trading_client import BinanceTradingClient
 from services.trading_plans.portfolio_risk import check_limits
 from services.trading_market_capital import binance_other_exposure
@@ -377,13 +378,63 @@ def protection_legs(plan):
     return ("stop", "take") if plan.get("takeProfit") else ("stop",)
 
 
-def confirm_protection(plan, current):
+def placement_identity(ack, plan, leg):
+    """ACKs may omit fields. Conflicting echoes cannot be treated as timeouts."""
+    if ack is None:
+        return None
+    require(isinstance(ack, dict), "PROTECTION_UNCONFIRMED")
+    raw = ack.get("raw_response")
+    require(raw is None or isinstance(raw, dict), "PROTECTION_UNCONFIRMED")
+    expected = plan[leg+"Client"]
+    kind = "STOP_MARKET" if leg == "stop" else "TAKE_PROFIT_MARKET"
+    trigger = dec(plan["stop" if leg == "stop" else "takeProfit"])
+    ids = set()
+    for row in (ack, raw or {}):
+        for key in ("algo_id", "algoId"):
+            if row.get(key) is not None:
+                require(venue_id(row[key]), "PROTECTION_UNCONFIRMED")
+                ids.add(str(row[key]))
+        for key, value in (("client_algo_id", expected), ("clientAlgoId", expected), ("symbol", plan["symbol"]),
+                           ("side", plan["stopSide"]), ("orderType", kind), ("type", kind), ("positionSide", "BOTH")):
+            require(row.get(key) is None or row[key] == value, "PROTECTION_UNCONFIRMED")
+        for key, value in (("quantity", dec(plan["stopQuantity"])), ("triggerPrice", trigger),
+                           ("trigger_price", trigger), ("actualQty", D(0))):
+            require(row.get(key) is None or dec(row[key]) == value, "PROTECTION_UNCONFIRMED")
+        for key, value in (("reduceOnly", "true"), ("reduce_only", "true"), ("closePosition", "false")):
+            require(row.get(key) is None or str(row[key]).lower() == value, "PROTECTION_UNCONFIRMED")
+        require(all(row.get(k) in (None, "NEW", "WORKING") for k in ("status", "algoStatus"))
+                and (row.get("actualOrderId") is None or str(row["actualOrderId"]) in ("", "0")),
+                "PROTECTION_UNCONFIRMED")
+    require(len(ids) <= 1, "PROTECTION_UNCONFIRMED")
+    return next(iter(ids), None)
+
+
+def pin_protection(j, plan, leg, order_id):
+    """Persist each identity before a second venue read, another placement or a possible restart."""
+    key = leg + "Order"
+    require(venue_id(order_id) and plan.get(key) in (None, str(order_id)), "PROTECTION_UNCONFIRMED")
+    with j.locked():
+        row = j.db.execute("SELECT detail,state FROM orders WHERE owner=? AND pool=? AND client=?",
+                           (*j.key, plan["client"])).fetchone()
+        original = json.loads(row["detail"])
+        require(original["client"] == plan["client"] and original[leg+"Client"] == plan[leg+"Client"]
+                and original.get(key) in (None, str(order_id)), "PROTECTION_UNCONFIRMED")
+        original[key] = str(order_id)
+        j.mark(original, row["state"])
+    plan[key] = str(order_id)
+
+
+def recover_protection_ids(j, plan, current):
     for leg in protection_legs(plan):
-        match = open_protection(current, plan, leg)
-        if not match:
-            return False
-        plan[leg + "Order"] = str(match["algoId"])
-    return True
+        if plan.get(leg+"Order") is None:
+            match = open_protection(current, plan, leg)
+            if match:
+                pin_protection(j, plan, leg, match["algoId"])
+
+
+def confirm_protection(plan, current):
+    return all(venue_id(plan.get(leg+"Order")) and open_protection(current, plan, leg)
+               for leg in protection_legs(plan))
 
 
 def query_protection(client, plan, leg):
@@ -400,12 +451,60 @@ def unfilled_terminal(order):
     return order.get("algoStatus") in ("CANCELED", "EXPIRED") and untriggered(order)
 
 
+def replacement_terms(j, old_work, old, new_work, new):
+    """Only two account-bound journal entries can establish a replacement. Exclude mutable fees and states."""
+    active = j.grant()["binding"]
+    require(active and j.original_binding(old_work) == j.original_binding(new_work) == active, "BINDING_CHANGED")
+    require(old["symbol"] == new["symbol"] and old["client"] != new["client"]
+            and old_work != new_work and not old.get("protectionAckConflict") and not new.get("protectionAckConflict"),
+            "PROTECTION_UNCONFIRMED")
+    ids = [str(p.get(leg+"Order")) for p in (old, new) for leg in protection_legs(p)]
+    require(all(venue_id(i) for i in ids) and len(set(ids)) == len(ids), "PROTECTION_UNCONFIRMED")
+    fields = ("client", "symbol", "product", "intent_protocol", "intent", "phase", "protection_only", "order",
+              "side", "before", "quantity", "stopSide", "stopQuantity", "stop", "stopClient", "stopOrder",
+              "takeProfit", "takeClient", "takeOrder")
+    return digest([*j.key, active, old_work, new_work, *[{k: p.get(k) for k in fields} for p in (old, new)]])
+
+
+def bind_replacements(j, previous, new):
+    with j.locked():
+        target = j.db.execute("""SELECT work FROM orders WHERE owner=? AND pool=? AND client=?
+                                 AND state='PROTECTING'""", (*j.key, new["client"])).fetchone()
+        require(target, "PROTECTION_UNCONFIRMED")
+        for old_work, old in previous:
+            terms = replacement_terms(j, old_work, old, target["work"], new)
+            j.db.execute("""INSERT INTO protection_replacements
+                            (owner,pool,old_work,old_client,new_work,new_client,terms_hash)
+                            VALUES (?,?,?,?,?,?,?)""", (*j.key, old_work, old["client"], target["work"], new["client"], terms))
+
+
+def verify_replacement(j, client, row, old, current, link):
+    require(link["old_work"] == row["work"] and old["client"] == row["client"], "PROTECTION_UNCONFIRMED")
+    target = j.db.execute("""SELECT o.detail FROM orders o JOIN intents i USING(owner,pool,work)
+                             WHERE o.owner=? AND o.pool=? AND o.work=? AND o.client=?
+                             AND o.state IN ('PROTECTED','REPLACEMENT','PROTECTION_UNKNOWN','UNPROTECTED')""",
+                          (*j.key, link["new_work"], link["new_client"])).fetchone()
+    require(target, "PROTECTION_UNCONFIRMED")
+    new = json.loads(target["detail"])
+    require(new["client"] == link["new_client"]
+            and replacement_terms(j, row["work"], old, link["new_work"], new) == link["terms_hash"]
+            and confirm_protection(new, current), "PROTECTION_UNCONFIRMED")
+    for leg in protection_legs(old):
+        require(not open_protection(current, old, leg) and unfilled_terminal(query_protection(client, old, leg)),
+                "PROTECTION_UNCONFIRMED")
+    final = client.get_open_algo_orders(new["symbol"])
+    require(confirm_protection(new, final) and not any(open_protection(final, old, leg) for leg in protection_legs(old)),
+            "PROTECTION_UNCONFIRMED")
+    verify_protected_position(new, signed_position(client, new["symbol"]))
+    return "REPLACEMENT_DONE" if old.get("protection_only") else "REPLACED"
+
+
 def update_protection(j, client, p, residual, guard):
     # Keep old protection until the exchange confirms every replacement on the actual remaining size.
     symbol = p["symbol"]
     guard(closing=True)
     confirm_position(client, symbol, residual)
-    previous = j.db.execute("""SELECT work,detail FROM orders WHERE owner=? AND pool=?
+    previous = j.db.execute("""SELECT work,client,detail FROM orders WHERE owner=? AND pool=?
                               AND state IN ('PROTECTED','REPLACEMENT') AND json_extract(detail,'$.symbol')=?""",
                             (*j.key, symbol)).fetchall()
     if residual:
@@ -416,20 +515,32 @@ def update_protection(j, client, p, residual, guard):
             j.mark(p, "PROTECTING")
         for leg in protection_legs(p):
             try:
-                client.place_stop_order(symbol, p["stopSide"], abs(residual),
-                                        dec(p["stop"] if leg == "stop" else p["takeProfit"]),
-                                        order_type="STOP_MARKET" if leg == "stop" else "TAKE_PROFIT_MARKET",
-                                        client_algo_id=p[leg + "Client"])
+                ack = client.place_stop_order(symbol, p["stopSide"], abs(residual),
+                                              dec(p["stop"] if leg == "stop" else p["takeProfit"]),
+                                              order_type="STOP_MARKET" if leg == "stop" else "TAKE_PROFIT_MARKET",
+                                              client_algo_id=p[leg + "Client"])
+            except Refused:
+                raise
             except Exception:
-                # A missing ACK is not a rejection. Query by the original ID, never repost.
-                if not open_protection(client.get_open_algo_orders(symbol), p, leg):
-                    raise Refused("PROTECTION_UNCONFIRMED") from None
+                ack = None
+            try:
+                order_id = placement_identity(ack, p, leg)
+            except Exception:
+                p["protectionAckConflict"] = leg
+                raise Refused("PROTECTION_UNCONFIRMED") from None
+            if order_id is None:
+                # A missing ACK is not a rejection. Query by the original client ID, never repost.
+                match = open_protection(client.get_open_algo_orders(symbol), p, leg)
+                require(match, "PROTECTION_UNCONFIRMED")
+                order_id = match["algoId"]
+            pin_protection(j, p, leg, order_id)
     current = client.get_open_algo_orders(symbol)
     if residual:
         require(confirm_protection(p, current), "PROTECTION_UNCONFIRMED")
     replaced, cancel = [], []
     for row in previous:
         old = json.loads(row["detail"])
+        require(old["client"] == row["client"], "PROTECTION_UNCONFIRMED")
         if old["client"] == p["client"]:
             continue
         confirm_binding(j, row["work"], old, j.grant()["binding"])
@@ -439,7 +550,11 @@ def update_protection(j, client, p, residual, guard):
                 cancel.append((old, leg))
                 continue
             require(unfilled_terminal(query_protection(client, old, leg)), "PROTECTION_UNCONFIRMED")
-        replaced.append(old)
+        replaced.append((row["work"], old))
+    if replaced and residual:
+        guard()
+        confirm_position(client, symbol, residual)
+        bind_replacements(j, replaced, p)
     for old, leg in cancel:
         guard()
         current = client.get_open_algo_orders(symbol)
@@ -450,12 +565,12 @@ def update_protection(j, client, p, residual, guard):
         require(unfilled_terminal(query_protection(client, old, leg)), "PROTECTION_UNCONFIRMED")
     if replaced:
         final = client.get_open_algo_orders(symbol)
-        require(not any(open_protection(final, old, leg) for old in replaced for leg in protection_legs(old)),
+        require(not any(open_protection(final, old, leg) for _, old in replaced for leg in protection_legs(old)),
                 "PROTECTION_UNCONFIRMED")
         require(not residual or confirm_protection(p, final), "PROTECTION_UNCONFIRMED")
     confirm_position(client, symbol, residual)
     with j.locked():
-        for old in replaced:
+        for _, old in replaced:
             j.mark(old, "REPLACEMENT_DONE" if old.get("protection_only") else "REPLACED")
         if residual:
             j.mark(p, "REPLACEMENT" if p.get("protection_only") else "PROTECTED")
@@ -818,7 +933,8 @@ def reconcile(owner):
                     with j.locked():
                         p = json.loads(row["detail"])
                         j.mark(p, "PROTECTION_UNKNOWN")
-                        j.pause("保护单状态无法确认")
+                        if j.grant()["enabled"]:
+                            j.pause("保护单状态无法确认")
                         j.notify(row["work"], row["mandate"], dict(status="TRIPPED", reason="STOP_QUERY_UNKNOWN",
                                  orders=[p]))
             finally:
@@ -844,6 +960,7 @@ def reconcile_one(j, row, client):
     state = row["state"]
     symbol = p["symbol"]
     changed = False
+    require(not p.get("protectionAckConflict"), "PROTECTION_UNCONFIRMED")
     sibling = p.get("remainingProtection")
     if sibling is not None:
         require(sibling in protection_legs(p) and venue_id(p.get(sibling+"Order")), "STOP_QUERY_UNKNOWN")
@@ -870,15 +987,12 @@ def reconcile_one(j, row, client):
         actual = signed_position(client, symbol)
         if p.get("stopClient"):
             current = client.get_open_algo_orders(symbol)
+            recover_protection_ids(j, p, current)
             if actual and confirm_protection(p, current):
                 verify_protected_position(p, actual)
                 state, changed = ("REPLACEMENT" if p.get("protection_only") else "PROTECTED"), True
             elif not actual:
                 # A flat account alone cannot prove a stop or a take-profit fill.
-                for leg in protection_legs(p):
-                    match = open_protection(current, p, leg)
-                    if match:
-                        p[leg+"Order"] = str(match["algoId"])
                 if all(p.get(leg+"Order") for leg in protection_legs(p)) and not confirm_protection(p, current):
                     state, changed = protection_outcome(client, p, current), True
         elif (not actual and not expected_position(p)
@@ -886,7 +1000,13 @@ def reconcile_one(j, row, client):
             state, changed = "CLOSED", True
     elif state in ("PROTECTED", "REPLACEMENT", "PROTECTION_UNKNOWN"):
         current = client.get_open_algo_orders(symbol)
-        if confirm_protection(p, current):
+        link = j.db.execute("""SELECT * FROM protection_replacements WHERE owner=? AND pool=? AND old_client=?""",
+                            (*j.key, row["client"])).fetchone()
+        if state == "PROTECTION_UNKNOWN" and not link:
+            recover_protection_ids(j, p, current)
+        if link:
+            state, changed = verify_replacement(j, client, row, p, current, link), True
+        elif confirm_protection(p, current):
             verify_protected_position(p, signed_position(client, symbol))
             if state == "PROTECTION_UNKNOWN":
                 state, changed = ("REPLACEMENT" if p.get("protection_only") else "PROTECTED"), True
@@ -899,5 +1019,5 @@ def reconcile_one(j, row, client):
                 j.notify(row["work"], row["mandate"], dict(status="TRIPPED", reason="PROTECTION_UNCONFIRMED",
                          orders=[p], pool=j.pool))
             else:
-                j.notify(row["work"], row["mandate"], dict(status=state if state in ("STOPPED", "TAKE_PROFIT") else "RECONCILED",
-                         orders=[p], pool=j.pool))
+                closed = state != row["state"] and state in ("STOPPED", "TAKE_PROFIT")
+                j.notify(row["work"], row["mandate"], dict(status=state if closed else "RECONCILED", orders=[p], pool=j.pool))

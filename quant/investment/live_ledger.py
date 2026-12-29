@@ -60,6 +60,11 @@ def database():
         owner INTEGER, pool TEXT, work TEXT, binding TEXT NOT NULL,
         PRIMARY KEY(owner,pool,work)
       );
+      CREATE TABLE IF NOT EXISTS protection_replacements (
+        owner INTEGER NOT NULL, pool TEXT NOT NULL, old_work TEXT NOT NULL, old_client TEXT NOT NULL,
+        new_work TEXT NOT NULL, new_client TEXT NOT NULL, terms_hash TEXT NOT NULL,
+        PRIMARY KEY(owner,pool,old_client)
+      );
       CREATE TABLE IF NOT EXISTS orders (
         owner INTEGER, pool TEXT, work TEXT, client TEXT PRIMARY KEY, day TEXT,
         amount TEXT, state TEXT, detail TEXT, updated INTEGER

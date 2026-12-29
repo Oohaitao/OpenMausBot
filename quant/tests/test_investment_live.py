@@ -60,6 +60,8 @@ class Venue:
         self.next_algo += 1
         if self.failure == "take_ack" and order_type == "TAKE_PROFIT_MARKET":
             raise TimeoutError()
+        row = self.protection[-1]
+        return dict(algo_id=row["algoId"], client_algo_id=client_algo_id, raw_response=row.copy())
 
     def get_open_algo_orders(self, symbol):
         return [o for o in self.protection if o["symbol"] == symbol]
@@ -459,9 +461,121 @@ class LiveExecution(unittest.TestCase):
             self.assertEqual(self.j.entries("next")[0]["state"], "PROTECTION_UNKNOWN")
         self.assertEqual(len(self.venue.sent), 1)
 
+    def test_replacement_pins_ack_before_any_lookup_and_refuses_substitution(self):
+        old = self.managed_position()
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, take_profit=110, exit="stop")]
+        place = self.venue.place_stop_order
+        def substituted_take(*args, **kwargs):
+            ack = place(*args, **kwargs)
+            if kwargs["order_type"] == "TAKE_PROFIT_MARKET":
+                self.venue.protection[-1]["algoId"] = 99
+            return ack
+        with (patch.object(self.venue, "place_stop_order", side_effect=substituted_take) as send,
+              patch.object(self.venue, "cancel_algo_order") as cancel):
+            result = self.run_order()
+            self.assertEqual(result["status"], "TRIPPED")
+            self.assertEqual(self.j.entries("next")[0]["takeOrder"], "44")
+            self.assertIn(old, self.venue.protection)
+            self.assertEqual(self.run_order(), result)
+            self.assertFalse(ex.reconcile(11)["ok"])
+            self.assertEqual(self.j.entries("next")[0]["takeOrder"], "44")
+            self.assertEqual(send.call_count, 2)
+            cancel.assert_not_called()
+
+    def test_contradictory_placement_ack_is_never_recovered_as_a_timeout(self):
+        self.enable()
+        place = self.venue.place_stop_order
+        def contradictory(*args, **kwargs):
+            ack = place(*args, **kwargs)
+            return dict(ack, client_algo_id="other", algo_id=99)
+        with patch.object(self.venue, "place_stop_order", side_effect=contradictory) as send:
+            result = self.run_order()
+            self.assertEqual(result["status"], "TRIPPED")
+            self.assertFalse(ex.reconcile(11)["ok"])
+            self.assertFalse(ex.reconcile(11)["ok"])
+            self.assertFalse(self.j.grant()["enabled"])
+            self.assertEqual(self.run_order(), result)
+            send.assert_called_once()
+
+    def test_partial_ack_requires_a_full_lookup_and_conflicting_echoes_fail(self):
+        self.enable()
+        place = self.venue.place_stop_order
+        def partial(*args, **kwargs):
+            ack = place(*args, **kwargs)
+            return dict(algo_id=None, client_algo_id=ack["client_algo_id"], raw_response={})
+        with patch.object(self.venue, "place_stop_order", side_effect=partial) as send:
+            self.assertEqual(self.run_order()["status"], "EXECUTED")
+            send.assert_called_once()
+        plan = self.j.entries("work")[0]
+        self.assertEqual(plan["stopOrder"], "42")
+        raw = self.venue.protection[0]
+        for change in (dict(algoId=43), dict(clientAlgoId="other"), dict(quantity=".5"),
+                       dict(orderType="TAKE_PROFIT_MARKET"), dict(triggerPrice="98"), dict(side="BUY"),
+                       dict(reduceOnly=False), dict(actualQty=".5"), dict(actualOrderId=12)):
+            with self.subTest(change=change), self.assertRaises(ex.Refused):
+                ex.placement_identity(dict(algo_id=42, client_algo_id=raw["clientAlgoId"],
+                                           raw_response=dict(raw, **change)), plan, "stop")
+
+    def test_lost_ack_pins_first_lookup_before_next_read_and_never_resubmits(self):
+        self.enable()
+        self.req.targets[0].take_profit = 112
+        self.venue.failure = "take_ack"
+        read = self.venue.get_open_algo_orders
+        calls = []
+        def change_after_first(symbol):
+            rows = read(symbol)
+            if len(rows) == 2:
+                if calls:
+                    rows[1]["algoId"] = 99
+                calls.append(1)
+            return rows
+        with patch.object(self.venue, "get_open_algo_orders", side_effect=change_after_first):
+            result = self.run_order()
+        self.assertEqual(result["status"], "TRIPPED")
+        self.assertEqual(self.j.entries("work")[0]["takeOrder"], "43")
+        self.assertFalse(ex.reconcile(11)["ok"])
+        self.assertEqual(self.run_order(), result)
+        self.assertEqual(len(self.venue.protection), 2)
+        self.assertEqual(len(self.venue.sent), 1)
+
+    def test_first_ack_survives_restart_during_second_placement(self):
+        self.enable()
+        self.req.targets[0].take_profit = 112
+        place = self.venue.place_stop_order
+        def interrupted(*args, **kwargs):
+            ack = place(*args, **kwargs)
+            if kwargs["order_type"] == "TAKE_PROFIT_MARKET":
+                raise KeyboardInterrupt()
+            return ack
+        with patch.object(self.venue, "place_stop_order", side_effect=interrupted), self.assertRaises(KeyboardInterrupt):
+            self.run_order()
+        self.assertEqual(self.j.entries("work")[0]["stopOrder"], "42")
+        self.venue.protection[0]["algoId"] = 99
+        self.assertFalse(ex.reconcile(11)["ok"])
+        self.assertFalse(self.j.grant()["enabled"])
+        self.assertEqual(self.j.entries("work")[0]["stopOrder"], "42")
+        self.assertEqual(len(self.venue.protection), 2)
+
+    def test_first_valid_lookup_during_recovery_is_durable_when_the_other_leg_is_missing(self):
+        self.enable()
+        self.req.targets[0].take_profit = 112
+        place = self.venue.place_stop_order
+        def partial(*args, **kwargs):
+            place(*args, **kwargs)
+            return dict(algo_id=None, client_algo_id=kwargs["client_algo_id"], raw_response={})
+        with (patch.object(self.venue, "place_stop_order", side_effect=partial),
+              patch.object(self.venue, "get_open_algo_orders", return_value=[])):
+            self.assertEqual(self.run_order()["status"], "TRIPPED")
+        self.venue.protection = self.venue.protection[:1]
+        self.assertFalse(ex.reconcile(11)["ok"])
+        self.assertEqual(self.j.entries("work")[0]["stopOrder"], "42")
+        self.venue.protection[0]["algoId"] = 99
+        self.assertFalse(ex.reconcile(11)["ok"])
+        self.assertEqual(self.j.entries("work")[0]["stopOrder"], "42")
+
     def test_replacement_never_retires_old_protection_on_cancel_ack_alone(self):
         old = self.managed_position()
-        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, exit="stop")]
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, take_profit=110, exit="stop")]
         cancel = self.venue.cancel_algo_order
         def unverified_cancel(symbol, order_id):
             ack = cancel(symbol, order_id)
@@ -474,9 +588,110 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(self.j.entries("next")[0]["state"], "PROTECTION_UNKNOWN")
         self.assertFalse(self.j.grant()["enabled"])
         self.assertNotIn(old, self.venue.protection)
-        self.assertEqual(len(self.venue.protection), 1)
+        self.assertEqual(len(self.venue.protection), 2)
         self.assertFalse(ex.reconcile(11)["ok"])
         self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+        self.venue.algo_history[str(old["algoId"])]["actualQty"] = "0"
+        approved = self.j.grant()
+        replacement = self.venue.protection.copy()
+        link = dict(self.db.execute("SELECT * FROM protection_replacements").fetchone())
+        self.assertEqual((link["owner"], link["pool"], link["old_work"], link["new_work"]), (11, "pool", "work", "next"))
+        self.assertEqual(link["old_client"], self.j.entries("work")[0]["client"])
+        self.assertEqual(link["new_client"], self.j.entries("next")[0]["client"])
+        with (patch.object(self.venue, "place_stop_order") as place, patch.object(self.venue, "cancel_algo_order") as cancel,
+              patch.object(self.venue, "submit_ioc") as submit):
+            for orders in (replacement[:1], [replacement[0], dict(replacement[1], clientAlgoId="manual")],
+                           [*replacement, replacement[0]], [dict(replacement[0], algoId=92), replacement[1]]):
+                with self.subTest(orders=orders):
+                    self.venue.protection = orders
+                    self.assertFalse(ex.reconcile(11)["ok"])
+                    self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+            self.venue.protection = replacement
+            for amount in (D("-.5"), D("-1"), D(".5"), D("0")):
+                with self.subTest(amount=amount):
+                    self.venue.positions["BTCUSDT"] = amount
+                    self.assertFalse(ex.reconcile(11)["ok"])
+                    self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+            self.venue.positions["BTCUSDT"] = D("1")
+            for field in ("old_work", "new_work", "new_client", "terms_hash"):
+                with self.subTest(field=field):
+                    with self.j.locked():
+                        self.db.execute(f"UPDATE protection_replacements SET {field}='other'")
+                    self.assertFalse(ex.reconcile(11)["ok"])
+                    self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+                    with self.j.locked():
+                        self.db.execute(f"UPDATE protection_replacements SET {field}=?", (link[field],))
+            for work in ("work", "next"):
+                with self.subTest(work=work):
+                    with self.j.locked():
+                        self.db.execute("UPDATE intent_bindings SET binding='other' WHERE work=?", (work,))
+                    self.assertFalse(ex.reconcile(11)["ok"])
+                    self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+                    with self.j.locked():
+                        self.db.execute("UPDATE intent_bindings SET binding='binding' WHERE work=?", (work,))
+            read = self.venue._request
+            def changed_after_original(method, path, params, signed):
+                if path.endswith("/algoOrder"):
+                    self.venue.protection = replacement[:1]
+                return read(method, path, params, signed)
+            with patch.object(self.venue, "_request", side_effect=changed_after_original):
+                self.assertFalse(ex.reconcile(11)["ok"])
+                self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+            self.venue.protection = replacement
+            before = len(outstanding(11, []))
+            self.assertTrue(ex.reconcile(11)["ok"])
+            self.assertEqual(self.j.entries("work")[0]["state"], "REPLACED")
+            self.assertEqual(self.j.entries("next")[0]["state"], "REPLACEMENT")
+            events = outstanding(11, [])
+            self.assertGreater(len(events), before)
+            self.assertTrue(ex.reconcile(11)["ok"])
+            self.assertEqual(outstanding(11, []), events)
+            self.assertNotIn("binding", str(events))
+            self.assertNotIn(link["terms_hash"], str(events))
+            self.assertEqual(dict(self.db.execute("SELECT * FROM protection_replacements").fetchone()), link)
+            self.assertEqual(self.j.grant(), approved)
+            self.assertEqual(self.run_order(), result)
+            place.assert_not_called()
+            submit.assert_not_called()
+            cancel.assert_not_called()
+
+    def test_interrupted_pair_retirement_requires_both_original_terminal_reads(self):
+        self.req.targets[0].take_profit = 110
+        old = self.managed_position()
+        take = self.venue.protection[1]
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, take_profit=111, exit="stop")]
+        read = self.venue._request
+        def lost_stop_proof(method, path, params, signed):
+            if path.endswith("/algoOrder") and str(params["algoId"]) == str(old["algoId"]):
+                raise TimeoutError()
+            return read(method, path, params, signed)
+        with patch.object(self.venue, "_request", side_effect=lost_stop_proof):
+            self.assertEqual(self.run_order()["status"], "TRIPPED")
+        self.assertEqual(len(self.venue.algo_history), 2)
+        grant = self.j.grant()
+        with patch.object(self.venue, "cancel_algo_order") as cancel:
+            original_take = self.venue.algo_history[str(take["algoId"])]
+            for change in (dict(actualQty=".1"), dict(actualOrderId=88), dict(clientAlgoId="other"), dict(algoStatus="NEW")):
+                with self.subTest(change=change), patch.dict(original_take, change):
+                    self.assertFalse(ex.reconcile(11)["ok"])
+                    self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+            self.assertTrue(ex.reconcile(11)["ok"])
+            self.assertEqual(self.j.entries("work")[0]["state"], "REPLACED")
+            self.assertEqual(self.j.grant(), grant)
+            cancel.assert_not_called()
+
+    def test_nonflat_manual_protection_cannot_archive_a_legacy_original(self):
+        old = self.managed_position()
+        self.venue.protection = [dict(old, algoId=99, clientAlgoId="manual")]
+        self.venue.algo_history[str(old["algoId"])] = dict(old, algoStatus="CANCELED")
+        with self.j.locked():
+            plan = self.j.entries("work")[0]
+            del plan["intent_protocol"]
+            self.j.mark(plan, "PROTECTED")
+            self.db.execute("DELETE FROM intent_bindings WHERE work='work'")
+        self.assertFalse(ex.reconcile(11)["ok"])
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+        self.assertFalse(self.j.grant()["enabled"])
 
     def test_old_leg_already_missing_at_replacement_cannot_hide_partial_execution(self):
         old = self.managed_position()
@@ -702,6 +917,45 @@ class LiveExecution(unittest.TestCase):
                 self.assertEqual(state["ok"], confirmed)
                 self.assertEqual(state["remainingProtection"], int(not confirmed))
         self.assertNotIn("remainingProtection", self.j.entries("work")[0])
+
+    def check_terminal_fee_order(self, *, take, fees_first):
+        self.enable()
+        self.req.targets[0].take_profit = 112
+        with patch.object(ex, "commission", side_effect=TimeoutError()):
+            self.assertEqual(self.run_order()["status"], "EXECUTED")
+        self.assertTrue(self.j.entries("work")[0]["feePending"])
+        if fees_first:
+            self.assertTrue(ex.reconcile(11)["ok"])
+        leg = self.venue.protection.pop(int(take))
+        self.venue.algo_history[str(leg["algoId"])] = dict(leg, algoStatus="FINISHED", actualOrderId=88, actualQty="1")
+        order = dict(symbol="BTCUSDT", orderId=88, side="SELL", status="FILLED", executedQty="1",
+                     origQty="1", positionSide="BOTH", reduceOnly=True)
+        self.venue.positions["BTCUSDT"] = D(0)
+        def only_close(client, symbol, order, quantity, **kwargs):
+            if str(order) != "88":
+                raise TimeoutError()
+            return dict(fees={"USDT": "0"}, average="96", realized="-4", trades=["101"])
+        start = len(outstanding(11, []))
+        with (patch.object(ex, "commission", side_effect=only_close),
+              patch.object(self.venue, "get_order", return_value=order)):
+            self.assertEqual(ex.reconcile(11)["pendingFees"], int(not fees_first))
+        terminal = "TAKE_PROFIT" if take else "STOPPED"
+        self.assertEqual(self.j.entries("work")[0]["state"], terminal)
+        self.assertTrue(ex.reconcile(11)["ok"])
+        self.assertTrue(ex.reconcile(11)["ok"])
+        self.assertNotIn("feePending", self.j.entries("work")[0])
+        self.assertEqual(self.j.entries("work")[0]["state"], terminal)
+        events = [n["result"]["status"] for n in outstanding(11, [])[start:]]
+        self.assertEqual(events, [terminal] if fees_first else [terminal, "RECONCILED"])
+
+    def test_stop_fee_only_update_never_replays_terminal_notice(self):
+        self.check_terminal_fee_order(take=False, fees_first=False)
+
+    def test_take_profit_fee_only_update_never_replays_terminal_notice(self):
+        self.check_terminal_fee_order(take=True, fees_first=False)
+
+    def test_fees_before_take_profit_publish_one_terminal_notice(self):
+        self.check_terminal_fee_order(take=True, fees_first=True)
 
     def test_sweep_cannot_confirm_a_busy_pool_or_another_owner(self):
         self.managed_position()
