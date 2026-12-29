@@ -753,6 +753,7 @@ def reconcile(owner):
         rows = db.execute("""SELECT o.*, i.mandate FROM orders o JOIN intents i USING(owner,pool,work)
              WHERE o.owner=? AND (o.state IN ('UNKNOWN','UNPROTECTED','PROTECTED','REPLACEMENT','PROTECTION_UNKNOWN')
              OR json_extract(o.detail,'$.feePending')=1 OR json_extract(o.detail,'$.remainingProtection') IS NOT NULL)""", (owner,)).fetchall()
+        checked = 0
         for row in rows:
             j = Journal(db, owner, row["pool"])
             lock = pool_lock(j.key)
@@ -768,6 +769,7 @@ def reconcile(owner):
                     confirm_binding(j, row["work"], json.loads(row["detail"]), version)
                 client = client_for(group, wallet)
                 reconcile_one(j, row, client)
+                checked += 1
             except Exception:
                 # No blind retry on a lost stop. Notify once, then continue querying the original order.
                 if row["state"] in ("PROTECTED", "REPLACEMENT"):
@@ -779,6 +781,20 @@ def reconcile(owner):
                                  orders=[p]))
             finally:
                 lock.release()
+        # A complete HTTP request is not necessarily a completed reconciliation.
+        # Never propagate exception text, signed URLs, account IDs or order details.
+        counts = db.execute("""SELECT
+            count(*) FILTER (WHERE state IN ('RESERVED','SENDING','FILLED','PROTECTING','UNKNOWN',
+                                              'UNPROTECTED','PROTECTION_UNKNOWN')) AS unresolved,
+            count(*) FILTER (WHERE json_extract(detail,'$.feePending')=1) AS fees,
+            count(*) FILTER (WHERE json_extract(detail,'$.remainingProtection') IS NOT NULL) AS residual,
+            (SELECT count(*) FROM intents WHERE owner=? AND
+             (result IS NULL OR json_extract(result, '$.status')='PENDING')) AS pending
+            FROM orders WHERE owner=?""", (owner, owner)).fetchone()
+        unresolved = counts["unresolved"] + counts["pending"]
+        return dict(ok=checked == len(rows) and not unresolved and not counts["fees"],
+                    scheduled=len(rows), checked=checked, unresolved=unresolved,
+                    pendingFees=counts["fees"], remainingProtection=counts["residual"])
 
 
 def reconcile_one(j, row, client):
@@ -787,10 +803,18 @@ def reconcile_one(j, row, client):
     symbol = p["symbol"]
     changed = False
     sibling = p.get("remainingProtection")
-    if sibling and not any(str(o.get("algoId")) == p[sibling+"Order"] for o in client.get_open_algo_orders(symbol)):
-        del p["remainingProtection"]
-        with j.locked():
-            j.mark(p, state)
+    if sibling:
+        require(sibling in protection_legs(p) and p.get(sibling+"Order"), "STOP_QUERY_UNKNOWN")
+        open_orders = client.get_open_algo_orders(symbol)
+        if not any(protection_matches(o, p, sibling) for o in open_orders):
+            require(not any(str(o.get("algoId")) == p[sibling+"Order"] for o in open_orders), "STOP_QUERY_UNKNOWN")
+            original = query_protection(client, p, sibling)
+            require(original.get("algoStatus") in ("CANCELED", "EXPIRED") and
+                    str(original.get("actualOrderId") or 0) == "0" and not dec(original.get("actualQty") or 0),
+                    "STOP_QUERY_UNKNOWN")
+            del p["remainingProtection"]
+            with j.locked():
+                j.mark(p, state)
     if state == "UNKNOWN":
         filled = confirm_order(client, p)
         state = "UNPROTECTED" if filled else "UNFILLED"

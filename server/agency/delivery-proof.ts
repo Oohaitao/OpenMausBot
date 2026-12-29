@@ -6,12 +6,23 @@ import { ROLE_IDS } from "./role-bindings.ts";
 export type Notice = {id:number; mandate:string; pool:string; work:string; at:number; result:Execution};
 export type NoticeCursor = {
   owner:number; historicalThrough:number; after:number; retryAfter:number; checkedAt:number; reconciledAt?:number;
+  reconciliation?:LiveDeliveryView["reconciliation"];
   gaps:LiveNoticeItem[];
   inventoryPending?:boolean; moreRecent?:boolean;
   checks?:Record<number,number>;
 };
 export type NoticePage = {through:number; items:Notice[]; more:boolean};
 export type NoticeRef = Pick<Notice,"id"|"mandate"|"pool"|"work">;
+
+export function reconciliationProof(response:unknown,now=Date.now()){
+  if(!response || typeof response!=="object")return;
+  const {ok,scheduled,checked,unresolved,pendingFees,remainingProtection}=response as Record<string,unknown>;
+  const count=(n:unknown):n is number=>typeof n==="number" && Number.isSafeInteger(n) && n>=0;
+  if(typeof ok!=="boolean" || !count(scheduled) || !count(checked) || checked>scheduled ||
+    !count(unresolved) || !count(pendingFees) || !count(remainingProtection))return;
+  return {complete:ok && checked===scheduled && !unresolved && !pendingFees,
+    summary:{at:now,scheduled,checked,unresolved,pendingFees,remainingProtection}};
+}
 
 export function noticeKey(owner:number,id:number) {return "live-"+owner+"-"+id;}
 export function dispatchKey(work:string) {return "live-unknown-"+work;}
@@ -117,5 +128,6 @@ export function liveDeliveryView(mandates:Mandate[],owner:number,cursor?:NoticeC
   for(const gap of state?.gaps??[])items.set(gap.event,gap);
   const rows=[...items.values()].sort((a,b)=>b.event-a.event);
   return {items:rows,dispatches,unresolved:rows.filter(r=>r.status!=="sent").length,checkedAt:state?.checkedAt,
-    reconciledAt:state?.reconciledAt,incomplete:!state?.checkedAt || !!state.inventoryPending || !!state.moreRecent};
+    reconciliation:state?.reconciliation,reconciledAt:state?.reconciliation?.at===state?.reconciledAt?state?.reconciledAt:undefined,
+    incomplete:!state?.checkedAt || !!state.inventoryPending || !!state.moreRecent};
 }

@@ -37,3 +37,13 @@ it("keeps old protection evidence distinct from current reconciliation and dedic
   expect(html).toContain("历史事件缺少专用回执，未补发");
   expect(html).not.toContain("本人私聊已送达");
 });
+
+it("shows residual protection and unverified fees even when no delivery is pending",()=>{
+  const now=Date.now();
+  const html=render({checkedAt:now,items:[],unresolved:0,reconciliation:{at:now,scheduled:2,checked:1,
+    unresolved:1,remainingProtection:1,pendingFees:1}});
+  expect(html).toContain("保护或订单未决 1 项");
+  expect(html).toContain("待核费用 1 项");
+  expect(html).toContain("剩余条件单 1 项");
+  expect(html).not.toContain("专用通知已送达");
+});

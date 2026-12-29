@@ -46,8 +46,10 @@ export function NoticeSummary({notices,items,noticeError}:Pick<Controls,"notices
   if(noticeError)return <p className="om-alert" role="alert">专用交易通知的送达状态暂时无法核实。</p>;
   if(!notices)return null;
   const stale=notices.incomplete || !notices.checkedAt || Date.now()-notices.checkedAt>90_000;
-  const delayed=!notices.reconciledAt || Date.now()-notices.reconciledAt>90_000;
-  if(!notices.items.length && !notices.dispatches?.length && !stale && !delayed)return null;
+  const check=notices.reconciliation;
+  const delayed=!notices.reconciledAt || notices.reconciledAt>Date.now()+5000 || Date.now()-notices.reconciledAt>90_000;
+  const attention=check && (check.remainingProtection>0 || check.unresolved>0 || check.pendingFees>0 || check.checked<check.scheduled);
+  if(!notices.items.length && !notices.dispatches?.length && !stale && !delayed && !attention)return null;
   const pools=[...new Set(notices.items.map(n=>n.pool))];
   return <section aria-label="交易所回执与专用通知">
     {notices.dispatches?.map(d=><p className="om-alert" role="alert" key={d.mandate+"/"+d.work}>
@@ -57,6 +59,11 @@ export function NoticeSummary({notices,items,noticeError}:Pick<Controls,"notices
     </p>)}
     {stale && <p className="om-alert" role="alert">专用通知尚未完成核对，请留意原账本。</p>}
     {delayed && <p className="om-alert" role="alert">近期保护对账未确认，历史回执不能证明当前持仓受保护。</p>}
+    {attention && <p className="tx-request" role="status">
+      {stamp(check.at)} · 最近对账已检查 {check.checked}/{check.scheduled} 项 · 保护或订单未决 {check.unresolved} 项
+      {" · "}待核费用 {check.pendingFees} 项 · 剩余条件单 {check.remainingProtection} 项
+      {check.remainingProtection>0 && "。平仓后仍有条件单记录，按原编号核对。"}
+    </p>}
     {pools.map(pool=>{
       const rows=notices.items.filter(n=>n.pool===pool);
       const unresolved=rows.filter(n=>n.status!=="sent");

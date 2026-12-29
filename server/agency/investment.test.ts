@@ -105,6 +105,24 @@ function noticeStream(m:Mandate, initial:unknown[], first=false){
   return {ledger,events,tool,acknowledged};
 }
 
+it("does not treat an HTTP success, unconfirmed order or skipped check as successful reconciliation",async()=>{
+  const m=active();
+  const {ledger,tool}=noticeStream(m,[]);
+  const ok={ok:true,scheduled:1,checked:1,unresolved:0,pendingFees:0,remainingProtection:1};
+  let response:unknown=ok;
+  const poll=liveReceipts(ledger as never,{available:()=>true,tool:(owner:number,name:string,data:{})=>
+    name==="live-reconcile"?Promise.resolve(response):tool(owner,name,data)} as never,{state:()=>"unavailable"} as never);
+  const status=()=>liveDeliveryView([m],1,ledger.noticeCursor());
+  await poll();
+  expect(status().reconciledAt).toBeGreaterThan(0);
+  expect(status().reconciliation?.remainingProtection).toBe(1);
+  for(response of [{ok:true},{...ok,unresolved:1},{...ok,checked:0},{...ok,checked:-1},{...ok,pendingFees:1},null]){
+    await poll();
+    expect(status().reconciledAt).toBeUndefined();
+    expect(status().checkedAt).toBeGreaterThan(0);
+  }
+});
+
 it("inventories old events without a send and prioritizes a new trip ahead of a blocked page",async()=>{
   const m=active();
   const row=(id:number)=>({id,mandate:m.id,work:"w",pool:"one",at:100+id,result:{status:"TRIPPED" as const,orders:[]}});

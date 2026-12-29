@@ -1,4 +1,4 @@
-import { consistentDelivery, deliveryProof, dispatchKey, noticeBinding, noticeKey, privateRecipient, type Notice, type NoticeCursor, type NoticePage, type NoticeRef } from "./delivery-proof.ts";
+import { consistentDelivery, deliveryProof, dispatchKey, noticeBinding, noticeKey, privateRecipient, reconciliationProof, type Notice, type NoticeCursor, type NoticePage, type NoticeRef } from "./delivery-proof.ts";
 import { isDeepStrictEqual } from "node:util";
 import { ROLE_IDS, authorizedLead } from "./role-bindings.ts";
 import { executionReasons, observationMandate, investmentMode, type Execution, type Holding, type Mandate, type Observation, type Receipt, type Report, type Work } from "../../shared/agency.ts";
@@ -422,9 +422,15 @@ export function liveReceipts(ledger:Ledger,host:Host,memory:KnowledgeBase) {
     }finally{
       // Neither a corrupt cursor nor an unavailable notification path may suppress protection checks.
       try {
-        await host.tool(owner,"live-reconcile",{});
-        if(cursor)cursor.reconciledAt=Date.now();
-      }catch{console.warn("实盘保护对账未完成");}
+        const proof=reconciliationProof(await host.tool(owner,"live-reconcile",{}));
+        if(cursor){
+          cursor.reconciliation=proof?.summary;
+          cursor.reconciledAt=proof?.complete?proof.summary.at:undefined;
+        }
+      }catch{
+        if(cursor)cursor.reconciledAt=undefined;
+        console.warn("实盘保护对账未完成");
+      }
     }
     const ack:NoticeRef[]=[];
     const handle=(page:NoticePage,state:NoticeCursor)=>{

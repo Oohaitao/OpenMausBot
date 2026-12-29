@@ -470,14 +470,15 @@ class LiveExecution(unittest.TestCase):
     def test_reconciliation_never_infers_safe_protection_from_absolute_size_or_order_alone(self):
         old = self.managed_position()
         self.venue.positions["BTCUSDT"] = D(-1)
-        ex.reconcile(11)
+        sweep = ex.reconcile(11)
+        self.assertEqual(sweep, dict(ok=False, scheduled=1, checked=0, unresolved=1, pendingFees=0, remainingProtection=0))
         self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
         self.assertFalse(self.j.grant()["enabled"])
-        ex.reconcile(11)
+        self.assertFalse(ex.reconcile(11)["ok"])
         self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
         self.assertEqual(self.venue.protection, [old])
         self.venue.positions["BTCUSDT"] = D(1)
-        ex.reconcile(11)
+        self.assertEqual(ex.reconcile(11), dict(ok=True, scheduled=1, checked=1, unresolved=0, pendingFees=0, remainingProtection=0))
         self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTED")
         self.assertFalse(self.j.grant()["enabled"])
 
@@ -527,8 +528,10 @@ class LiveExecution(unittest.TestCase):
                 ex.reconcile(11)
                 self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
                 receipt.update(original)
-            ex.reconcile(11)
-            ex.reconcile(11)
+            sweep = ex.reconcile(11)
+            self.assertTrue(sweep["ok"])
+            self.assertEqual(sweep["remainingProtection"], 1)
+            self.assertTrue(ex.reconcile(11)["ok"])
         events = [n["result"] for n in outstanding(11, []) if n["result"]["status"] == "STOPPED"]
         self.assertEqual(len(events), 1)
         row = self.j.entries("work")[0]
@@ -540,6 +543,25 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(self.j.grant(), prior)
         self.assertEqual(len(self.venue.sent), 1)
         self.assertEqual(len(self.venue.protection), 1)
+        sibling = self.venue.protection.pop()
+        # Disappearance alone is not proof of cancellation.
+        self.assertFalse(ex.reconcile(11)["ok"])
+        self.assertEqual(self.j.entries("work")[0]["remainingProtection"], "take")
+        for status, qty in [("NEW","0"), ("CANCELED","1"), ("CANCELED","0")]:
+            with patch.object(self.venue, "_request", return_value=dict(sibling, algoStatus=status, actualQty=qty)):
+                state = ex.reconcile(11)
+                confirmed = status == "CANCELED" and qty == "0"
+                self.assertEqual(state["ok"], confirmed)
+                self.assertEqual(state["remainingProtection"], int(not confirmed))
+        self.assertNotIn("remainingProtection", self.j.entries("work")[0])
+
+    def test_sweep_cannot_confirm_a_busy_pool_or_another_owner(self):
+        self.managed_position()
+        with ex.pool_lock(self.j.key):
+            self.assertEqual(ex.reconcile(11), dict(ok=False, scheduled=1, checked=0, unresolved=0,
+                                                    pendingFees=0, remainingProtection=0))
+        self.assertEqual(ex.reconcile(22), dict(ok=True, scheduled=0, checked=0, unresolved=0,
+                                                pendingFees=0, remainingProtection=0))
 
     def test_reconciliation_refuses_rebound_wallet_without_exposing_binding_in_receipts(self):
         self.enable()

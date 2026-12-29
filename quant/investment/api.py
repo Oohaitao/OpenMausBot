@@ -298,8 +298,7 @@ def acknowledge_notices(x_quant_user_id: Owner, request: NoticeAck):
 
 @router.post("/live-reconcile")
 def live_reconcile(x_quant_user_id: Owner):
-    reconcile(x_quant_user_id)
-    return {"ok": True}
+    return reconcile(x_quant_user_id)
 
 
 @router.post("/live-events", deprecated=True)

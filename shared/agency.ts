@@ -30,8 +30,12 @@ export type LiveDelivery = {
 export type LiveNoticeItem = Pick<LiveDelivery,"status"|"outboxStatus"|"reason"|"checkedAt"> & {
   pool:string; mandate:string; work:string; event:number; at:number; business:Execution["status"]; protectionConfirmed:boolean;
 };
+export type Reconciliation = {
+  at:number; scheduled:number; checked:number; unresolved:number; pendingFees:number; remainingProtection:number;
+};
 export type LiveDeliveryView = {
   items:LiveNoticeItem[]; unresolved:number; checkedAt?:number; reconciledAt?:number; incomplete?:boolean;
+  reconciliation?:Reconciliation;
   dispatches?:{mandate:string;work:string;at:number;pauseConfirmed:boolean;delivery:LiveDelivery["status"]}[];
 };
 
