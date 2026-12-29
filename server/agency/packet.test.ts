@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -7,14 +8,13 @@ import type {ProfessionalInferenceInput} from "../professional-task.ts";
 import {newLedger} from "./ledger.ts";
 import {currentDecision} from "../../shared/agency.ts";
 import {knownArtifact,readableMandate} from "./result-view.ts";
-import {runner} from "./runner.ts";
 import {ROLE_IDS} from "./role-bindings.ts";
 import {question} from "./recall.ts";
 import type {Host} from "./host.ts";
 import {knowledgeBase} from "./knowledge.ts";
 import {collaboratorsFor,compactFields,conversation,departmentMember,executionFeedback,packets,packetSnapshot} from "./packet.ts";
 import {fingerprint,interruptReads,researchJobs} from "./research-jobs.ts";
-import {quietScan} from "./runner.ts";
+import {quietScan,runner} from "./runner.ts";
 import {AnswerIssue,conflictingExample,diagnose} from "./correction.ts";
 import {checkAccess,readDirectory} from "./evidence-access.ts";
 import {instructions,investmentGuide,jobSchema,lifeGuide,modelAction,researchTools,styleGuide,workContext} from "./reasoning.ts";
@@ -124,6 +124,73 @@ it("removes a newly withdrawn hint after personal recall, drops the stale prefix
   late=true;
   await expect(api.ask(m,w,obs)).rejects.toThrow();
   expect(requests).toHaveLength(2);
+});
+
+it("drops an unverified original, its timeline and prefix until fresh verification, preserving owner history",async()=>{
+  const at=Date.now(),scope={pool:"pool",interval:900,products:[],include:[],required:[]};
+  const obs={as_of:Math.floor(at/1000),scope,instruments:[],portfolio:{accounts:[]}} as unknown as Observation;
+  const text="source body",revision=createHash("sha256").update(text).digest("hex");
+  const w:Work={id:"w",event:"ask",trigger:"ask",state:"running",at,revision:1,task:"Review facts",
+    recall:{key:"index",status:"read",cutoff:at,items:[{ref:"alias",source:"topic",remote:"8",text,at,domain:"shared",
+      external:{kind:"fact",slug:"topic",title:"topic",revision}}],
+      hints:[{ref:"fact:8",summary:"source summary"}],timeline:[{at:"prior",stage:"source chronology",refs:["fact:8"]}]}};
+  const m={domain:"investment",id:"m",owner:1,status:"active",work:[w],receipts:[],views:[],knowledge:[],
+    questions:[],attachments:[],studies:[],revisions:[{version:1,profile:{agent:"lead",memory:true,goal:"Review",market:scope}}]} as unknown as Mandate;
+  const objects:unknown[]=[],requests:string[]=[];
+  const ledger={all:()=>[m],artifact:(obj:unknown)=>String(objects.push(obj)),read:(key:string)=>objects[Number(key)-1],save:vi.fn()};
+  const host={defaults:()=>undefined,agents:()=>[{id:"lead",model:{model:"fixture"}}],
+    infer:async(_bot:string,_model:unknown,input:ProfessionalInferenceInput)=>{
+      requests.push(JSON.stringify(input.messages));
+      return {text:"source reply "+requests.length};
+    }} as unknown as Host;
+  const activeWorldFact=vi.fn().mockResolvedValueOnce({text}).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({text});
+  const kb=knowledgeBase(ledger as never,{configured:true,activeWorldFact} as never,host);
+  const api=packets(ledger as never,host,kb,researchJobs(ledger as never,host,kb));
+  await api.ask(m,w,obs);
+  expect(requests[0]).toContain("source body");
+  expect(requests[0]).toContain("source chronology");
+  await api.ask(m,w,obs);
+  expect(requests[1]).not.toMatch(/source body|source summary|source chronology|source reply 1|fact:8/);
+  expect(knownArtifact(readableMandate(m),m.receipts[0].input!)).toBe(true);
+  await api.ask(m,w,obs);
+  expect(requests[2]).toContain("source body");
+  expect(requests[2]).not.toContain("source reply 1");
+  expect(activeWorldFact).toHaveBeenCalledTimes(3);
+});
+
+it("refuses active and restart recovery of an untagged response when its sole body is revoked during verification",async()=>{
+  const at=Date.now(),scope={pool:"pool",interval:900,products:[],include:[],required:[]};
+  const source={ref:"alias",source:"topic",text:"withdrawn body",remote:"8",at,domain:"shared" as const,
+    external:{kind:"fact" as const,slug:"topic",title:"topic",revision:"old"}};
+  const w:Work={id:"w",event:"ask",trigger:"ask",state:"running",at,revision:1,task:"Check evidence",savedReport:"r",
+    recall:{key:"index",status:"read",cutoff:at,items:[source]}};
+  const m={domain:"investment",id:"m",owner:1,status:"active",work:[w],views:[],knowledge:[],
+    receipts:[{id:"r",work:w.id,at,kind:"model",action:"old",status:"received",input:"request",result:"response"}],
+    questions:[],attachments:[],studies:[],revisions:[{version:1,profile:{agent:"lead",memory:true,market:scope}}]} as unknown as Mandate;
+  const payload={messages:[{role:"user",content:JSON.stringify({available:["alias"],shown:{alias:source},pending:[],results:[]})}]};
+  const read=vi.fn((key:string)=>key==="request"?payload:{text:JSON.stringify({kind:"read",refs:["alias"],reason:"Read evidence."})});
+  const ledger={all:()=>[m],save:vi.fn(),read};
+  const host={available:()=>false,defaults:()=>undefined,agents:()=>[]} as unknown as Host;
+  const activeWorldFact=vi.fn(async()=>null);
+  const kb=knowledgeBase(ledger as never,{configured:true,activeWorldFact} as never,host);
+  const api=packets(ledger as never,host,kb,researchJobs(ledger as never,host,kb));
+  await expect(api.recover(m,w)).rejects.toThrow(/Recall scope/);
+  expect(activeWorldFact).toHaveBeenCalledOnce();
+  expect(read.mock.calls.flat()).not.toContain("response");
+  delete m.receipts[0].recallSources;
+  const runtime=runner(ledger as never,host,kb,{tick:vi.fn()} as never);
+  try{
+    runtime.start();
+    expect(w.state).toBe("blocked");
+    expect(w.savedReport).toBeUndefined();
+  } finally {runtime.stop();}
+  expect(m.receipts[0]).toMatchObject({input:"request",result:"response"});
+  delete w.recall;
+  w.savedReport="r";
+  m.receipts[0].recallSuppressed=true;
+  read.mockClear();
+  await expect(api.recover(m,w)).rejects.toThrow(/Recall scope/);
+  expect(read).not.toHaveBeenCalled();
 });
 
 it("preserves the exact prefix and ordered tool IDs through restart, and resets on a boundary change",()=>{

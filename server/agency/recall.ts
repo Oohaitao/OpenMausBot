@@ -3,18 +3,18 @@ import {accountEvidence,accountIndexEntity,confirmAccount} from "./account-memor
 import {topicFocus} from "./ledger.ts";
 import type {Knowledge, Mandate, Observation, RecallCall, RecallItem, Work, WorkRecall} from "../../shared/agency.ts";
 import {routineWork,triggerOf} from "./efficiency.ts";
-import {englishCue,type createSharedMemory} from "../shared-memory.ts";
+import {confirmedScopeDenial,englishCue,type createSharedMemory} from "../shared-memory.ts";
 import {memoryEpoch,memoryStartMs} from "../memory-epoch.ts";
 import {reserveTaskRecall} from "../tool-usage-learning.ts";
 import {textTokens} from "../drivers/chat-context-room.ts";
 import type {Host} from "./host.ts";
 import {current, receipt, type Ledger} from "./ledger.ts";
 import {macroEntity, sharedSources} from "./memory-sources.ts";
-import {pinLegacyRecall,recallSources} from "./recall-visibility.ts";
+import {deniedExchange,pinLegacyRecall,revokedRecall} from "./recall-visibility.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
 type Ranked=RecallItem & {relevance?:number};
-type Batch={items:Ranked[];linked?:Set<string>;deniedHints?:Set<string>;remote?:number;dropped?:number;degraded?:boolean;unverified?:number;outside?:number};
+type Batch={items:Ranked[];linked?:Set<string>;deniedHints?:Set<string>;unverifiedHints?:Set<string>;remote?:number;dropped?:number;degraded?:boolean;unverified?:number;outside?:number};
 const priority={DISTANT_TERM:0,LONG_TERM:1,MEDIUM_TERM:2};
 const rank=(i:RecallItem)=>priority[i.layer??"MEDIUM_TERM"];
 const same=(a:RecallItem,b:RecallItem)=>a.ref===b.ref || a.domain===b.domain && a.remote===b.remote &&
@@ -109,21 +109,31 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
   const notice="Verify original IDs and current evidence before relying on history.";
   // A remote lookup can outlive an ignore, a withdrawal or a change of
   // account scope. Recheck the directory together with its originals.
-  function recheck(m:Mandate,record:WorkRecall,w?:Work,deniedHints?:ReadonlySet<string>){
+  function recheck(m:Mandate,record:WorkRecall,w?:Work,deniedHints?:ReadonlySet<string>,unverifiedHints?:ReadonlySet<string>){
+    if(w)pinLegacyRecall(m,w,record);
     if(deniedHints?.size){
       for(const item of record.items)if(item.external?.kind==="fact" && deniedHints.has("fact:"+item.remote))
         item.invalid="withdrawn";
-      for(const source of w?.retiredRecall??[])if(source.key?.startsWith("fact/") && deniedHints.has("fact:"+source.key.slice(5)))
-        source.invalid="withdrawn";
-      if(w)for(const r of m.receipts)if(r.work===w.id && r.recallSources?.some(s=>
-        s.key?.startsWith("fact/") && deniedHints.has("fact:"+s.key.slice(5))))r.recallSuppressed=true;
+      // A denied L0 entry may be the only occurrence in this mandate. Record
+      // its public key independently of the mutable directory and its aliases.
+      if(w)for(const ref of deniedHints){
+        const key="fact/"+ref.slice(5);
+        if(!w.retiredRecall?.some(s=>s.key===key && s.invalid))
+          (w.retiredRecall??=[]).push({ref,key,invalid:"withdrawn"});
+      }
     }
     const rules=shared.restrictions(m);
     const active=enabled(m);
     const local=active && record.hints?.some(h=>h.local)?candidatesFor(m):[];
+    const unresolved=new Set(unverifiedHints);
     for(const item of record.items){
-      if(!rules.deniesItem(item) || item.invalid==="ignored" || item.invalid==="withdrawn")continue;
-      item.invalid=item.external && rules.denies(shared.keyOf(item)!)?"ignored":"withdrawn";
+      if(revokedRecall(item))continue;
+      if(rules.deniesItem(item))item.invalid=item.external && rules.denies(shared.keyOf(item)!)?"ignored":"withdrawn";
+      else if(item.external?.kind==="fact"){
+        const ref="fact:"+item.remote;
+        if(unverifiedHints?.has(ref))item.invalid="unverified";
+        if(item.invalid)unresolved.add(ref);
+      }
     }
     for(const c of record.candidates??[]){
       if(rules.denies(c.slug))c.status="ignored";
@@ -131,24 +141,21 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     }
     const old=record.hints;
     const timeline=record.timeline;
-    if(record.hints){
-      const kept=record.hints.filter(h=>active && (h.local?!rules.local.has(h.local) &&
-        local.some(k=>k.id===h.local && h.ref==="fact:"+k.remote):!deniedHints?.has(h.ref) && !rules.deniesRef(h.ref)));
-      record.hints=kept;
+    if(old){
+      record.hints=old.filter(h=>active && (h.local?!rules.local.has(h.local) &&
+        local.some(k=>k.id===h.local && h.ref==="fact:"+k.remote):
+        !deniedHints?.has(h.ref) && !unresolved.has(h.ref) && !rules.deniesRef(h.ref)));
     }
-    if(record.timeline){
+    if(timeline){
       const allowed=new Set(record.hints?.filter(h=>!h.local).map(h=>h.ref));
-      const kept=record.timeline.filter(t=>t.refs.length && t.refs.every(ref=>allowed.has(ref)));
-      record.timeline=kept;
+      record.timeline=timeline.filter(t=>t.refs.length && t.refs.every(ref=>allowed.has(ref)));
     }
     if(old?.length!==record.hints?.length || timeline?.length!==record.timeline?.length){
-      if(w){
-        pinLegacyRecall(m,w,{...record,hints:old,timeline});
-        const removed=recallSources(record,[],old?.filter(h=>!record.hints?.includes(h))??[],[],
-          timeline?.filter(t=>!record.timeline?.includes(t))??[]);
-        for(const r of m.receipts)if(r.work===w.id && r.recallSources?.some(s=>removed.some(h=>
-          h.key?s.key===h.key:s.ref===h.ref)))r.recallSuppressed=true;
-      }
+      // Losing one citation removes a compound timeline step, not the
+      // independent exchanges that cited only its remaining public facts.
+      const lost=new Set(old?.filter(h=>h.local && !record.hints?.includes(h)).map(h=>h.local));
+      if(w)for(const r of m.receipts)if(r.work===w.id && (deniedExchange(r,rules) ||
+        r.recallSources?.some(s=>!s.key && lost.has(s.ref))))r.recallSuppressed=true;
       delete record.notice;
     }
     return rules;
@@ -271,18 +278,32 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     const items:Ranked[]=[];
     const anchors=hits.filter(h=>h.kind==="fact");
     const selected=anchors.filter(h=>!matches(h)).slice(0,4);
-    const expansion=selected.length?await client.expandMemories({ids:selected.map(h=>"fact:"+h.id),
-      level:"L2",asOf:time,knownAsOf:time}).catch(()=>undefined):undefined;
-    const deniedHints=new Set<string>();
+    const ids=[...new Set(selected.map(h=>"fact:"+h.id))];
+    const deniedHints=new Set<string>(),unverifiedHints=new Set<string>();
+    const expansion=ids.length?await client.expandMemories({ids,level:"L2",asOf:time,knownAsOf:time}).catch(error=>{
+      // A rejected multi-ID request cannot attribute the denial to one fact.
+      if(ids.length===1 && confirmedScopeDenial(error))deniedHints.add(ids[0]);
+      return undefined;
+    }):undefined;
+    const expanded=expansion?.items??[];
+    const missing=ids.filter(id=>!expanded.some(e=>e?.id===id));
+    const attributed=new Set<string>();
     for(const hit of anchors){
       if(!matches(hit)){
-        const entry=expansion?.items.find(e=>e.id==="fact:"+hit.id && e.level==="L2");
+        const ref="fact:"+hit.id;
+        if(!ids.includes(ref))continue;
+        const rows=expanded.filter(e=>e?.id===ref);
+        const entry=rows.length===1 && rows[0].level==="L2"?rows[0]:undefined;
         const anchor=entry?.anchor as Record<string,unknown>|undefined;
-        if(!entry || !anchor || anchor.is_invalidated || anchor.is_withdrawn || anchor.superseded_by || anchor.expired_at ||
-          anchor.visibility==="private" || anchor.entity_slug!==hit.entity || String(anchor.fact_id)!==hit.id ||
-          hit.text!==entry.full_content){
-          if(entry || selected.includes(hit) && expansion?.deniedCount)deniedHints.add("fact:"+hit.id);
-          if(selected.includes(hit))unverified++;
+        const matchesAnchor=anchor && anchor.entity_slug===hit.entity && String(anchor.fact_id)===hit.id &&
+          anchor.visibility!=="private" && (!anchor.ingested_at || Date.parse(String(anchor.ingested_at))<=until);
+        if(matchesAnchor)attributed.add(ref);
+        if(matchesAnchor && (anchor.is_invalidated || anchor.is_withdrawn || anchor.superseded_by || anchor.expired_at))
+          deniedHints.add(ref);
+        if(!matchesAnchor || deniedHints.has(ref) || hit.text!==entry?.full_content ||
+          (expansion?.deniedCount??0)>missing.length){
+          if(!deniedHints.has(ref))unverifiedHints.add(ref);
+          unverified++;
           continue;
         }
       }
@@ -291,6 +312,10 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       else if(!Number.isFinite(Date.parse(hit.createdAt??"")))unverified++;
       else outside++;
     }
+    // A count attributes missing IDs only when every returned row was tied
+    // to the exact public anchor and no missing row remains ambiguous.
+    if(missing.length && expansion?.deniedCount===missing.length && attributed.size===expanded.length)
+      for(const id of missing)deniedHints.add(id);
     const originals=await Promise.all(docs.slice(0,4).map(async hit=>{
       try {
         const item=await shared.document(hit,until);
@@ -299,7 +324,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       } catch {unverified++;return undefined;}
     }));
     for(const item of originals)if(item)items.push(item);
-    return {items,deniedHints,linked:new Set(linked.flatMap(h=>h.id?[h.id]:[])),remote:result?.budgetUsed??index?.budgetUsed,
+    return {items,deniedHints,unverifiedHints,linked:new Set(linked.flatMap(h=>h.id?[h.id]:[])),remote:result?.budgetUsed??index?.budgetUsed,
       dropped:(result?.droppedCount??index?.droppedCount??0)+Math.max(0,docs.length-4),
       degraded:result?.degraded,unverified,outside};
   }
@@ -343,7 +368,8 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     if(!query || !/[a-z]/i.test(query))return {...call,status:"english_query_required"};
     const calls=record.calls??=[];
     if(!enabled(m))return {...call,status:current(m).profile.memory?"unavailable":"disabled"};
-    if(calls.some(c=>c.query===query && !!c.complex===crossPeriod && c.status!=="unavailable" && c.status!=="budget"))return {...call,status:"reused"};
+    if(record.status!=="unverified" && calls.some(c=>c.query===query && !!c.complex===crossPeriod &&
+      c.status!=="unavailable" && c.status!=="budget" && c.status!=="unverified"))return {...call,status:"reused"};
     const groups=new Map<string,Knowledge[]>();
     if(m.domain==="investment")groups.set("global",[]);
     for(const k of candidatesFor(m)) {
@@ -361,7 +387,8 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     if(call.reserved<80){reservation.settle(0);call.status=record.status="budget";return call;}
     const until=record.cutoff!;
     let failed=0,remoteKnown=true,remote=0,unverified=0,outside=0;
-    let deniedHints:Set<string>|undefined;
+    if(w)pinLegacyRecall(m,w,record);
+    let deniedHints:Set<string>|undefined,unverifiedHints:Set<string>|undefined;
     const pending=[...groups.entries()].slice(0,Math.floor(call.reserved/80));
     call.dropped+=groups.size-pending.length;
     // Reserve once, then split across the actual sources. No branch gets a second full allowance.
@@ -375,6 +402,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
           :await anchored(m,query,anchor,rows,tokens,until);
         if(batch.degraded)call.status="degraded";
         if(batch.deniedHints)deniedHints=batch.deniedHints;
+        if(batch.unverifiedHints)unverifiedHints=batch.unverifiedHints;
         unverified+=batch.unverified??0;
         outside+=batch.outside??0;
         if(batch.remote==null)remoteKnown=false;
@@ -388,7 +416,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       } catch {failed++;remoteKnown=false;return [];}
     }));
     const skip=(message:string)=>{call.dropped++;(call.skipped??=[]).push(message);};
-    const restrictions=recheck(m,record,w,deniedHints);
+    const restrictions=recheck(m,record,w,deniedHints,unverifiedHints);
     for(const {item} of batches.flat().sort((a,b)=>rank(a.item)-rank(b.item) || a.index-b.index)) {
       if(!enabled(m) || record.items.some(i=>same(i,item)))continue;
       if(restrictions.deniesItem(item) || !item.external && !visibleRef(m,item.ref))continue;
@@ -456,6 +484,7 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
   }
   async function verify(m:Mandate,w:Work) {
     if(!w.recall)return;
+    pinLegacyRecall(m,w,w.recall);
     if(enabled(m))await shared.check(m,w.recall);
     const active=w.recall.referenceSkill;
     if(active){
@@ -554,7 +583,9 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       const remaining=w.memoryRecallBudget?(w.memoryRecallBudget.ceiling-w.memoryRecallBudget.used):
         (record.budget??7000)-(record.tokens??0);
       if(remaining<80)return {status:"budget"};
-      const hint=record.hints?.find(h=>h.ref===ref);
+      const previous=record.items.find(i=>i.external?.kind==="fact" && "fact:"+i.remote===ref && i.invalid==="unverified");
+      const hint:Hint|undefined=record.hints?.find(h=>h.ref===ref)??(previous?
+        {ref,summary:"",entity:previous.external?.slug}:undefined);
       if(!hint)return shared.read(m,record,ref,next,item=>charge(estimate(item)));
       if(next || w.revisit && ref.startsWith("skill:") || w.scenario && ref.startsWith("skill:"))return {status:"unavailable"};
       if(hint.local){
@@ -568,12 +599,20 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
         record.items.push(item);
         return {status:"read",ref:item.ref};
       }
-      const opened=await client.expandWorld(ref,"L2",record.cutoff).catch(error=>{
-        if(ref.startsWith("fact:") && error instanceof Error && error.message==="gbrain_scope_denied")
-          recheck(m,record,w,new Set([ref]));
+      let denied=false;
+      const unverified=()=>{
+        if(ref.startsWith("fact:")){
+          record.status="unverified";
+          const refs=new Set([ref]);
+          recheck(m,record,w,denied?refs:undefined,denied?undefined:refs);
+        }
+        return {status:"unverified"};
+      };
+      const opened=await client.expandWorld(ref,"L2",record.cutoff,hint.entity).catch(error=>{
+        denied=confirmedScopeDenial(error);
         return null;
       });
-      if(!opened?.complete || !enabled(m))return {status:"unverified"};
+      if(!opened?.complete || !enabled(m))return unverified();
       record.notice=opened.verificationNotice?.message??record.notice??notice;
       if(opened.kind==="skill"){
         if(!hint.version || hint.version!==String(opened.entry.version))return {status:"changed"};
@@ -584,11 +623,16 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
         return {status:"method_reference",ref};
       }
       const remote=ref.slice(5);
-      const prior=record.items.find(i=>i.remote===remote && i.domain==="shared");
-      if(prior)return {status:prior.invalid??"already_read",ref:prior.ref};
-      if(!hint.entity || opened.anchor.entity_slug!==hint.entity || shared.ignored(m,"fact/"+remote))return {status:"unavailable"};
+      if(!hint.entity || opened.anchor.entity_slug!==hint.entity || String(opened.anchor.fact_id)!==remote ||
+          shared.ignored(m,"fact/"+remote))return unverified();
+      const prior=record.items.find(i=>i.remote===remote && i.external?.kind==="fact");
+      if(prior){
+        if(prior.external?.slug!==hint.entity || prior.text!==opened.entry.full_content)return unverified();
+        if(prior.invalid==="unverified")delete prior.invalid;
+        return {status:prior.invalid??"already_read",ref:prior.ref};
+      }
       const live=await client.activeWorldFact(hint.entity,remote).catch(()=>null);
-      if(!live || !shared.admissible(m,live) || live.text!==opened.entry.full_content)return {status:"unverified"};
+      if(!live || !shared.admissible(m,live) || live.text!==opened.entry.full_content)return unverified();
       const item=shared.fact(live,record.cutoff!);
       if(!item)return {status:"outside"};
       if(!charge(estimate(item)))return {status:"budget"};

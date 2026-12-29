@@ -96,7 +96,8 @@ export function packetSnapshot(messages:readonly Turn[]):Snapshot {
 }
 
 // A stage change can start a new message prefix. The directory alone never proves access.
-export function previouslyShown(m:Mandate,w:Work,row:Receipt,packet:Snapshot,read:Ledger["read"]){
+export function previouslyShown(m:Mandate,w:Work,row:Receipt,packet:Snapshot,read:Ledger["read"],
+  permitted?:(r:Receipt)=>boolean){
   const recovered:Fields=Object.create(null);
   if(row.work!==w.id || !row.promptBoundary || row.kind!=="model" || row.status!=="received")return recovered;
   const readBefore=Array.isArray(packet.readPreviously)?packet.readPreviously:[];
@@ -110,7 +111,7 @@ export function previouslyShown(m:Mandate,w:Work,row:Receipt,packet:Snapshot,rea
   for(const prior of m.receipts){
     if(prior.id===row.id)return recovered;
     if(prior.work!==w.id || prior.kind!=="model" || prior.status!=="received" || !prior.input || prior.recallSuppressed ||
-      prior.trigger==="intake" || prior.at>row.at || prior.promptBoundary!==row.promptBoundary)continue;
+      prior.trigger==="intake" || prior.at>row.at || prior.promptBoundary!==row.promptBoundary || permitted && !permitted(prior))continue;
     const historical=(prior as {originals?:Record<string,string>}).originals;
     if(historical && Object.entries(historical).some(([ref,hash])=>
       !m.work.some(job=>job.id===ref && job.parent===w.id && job.state==="done" && job.artifact===hash)))continue;
@@ -446,6 +447,17 @@ export function executionFeedback(m:Mandate,w:Work,obs:Observation) {
 }
 
 export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,breaker?:InferenceBreaker,hooks:DepartmentHooks={}) {
+  // Recheck also pins the last possible scope of an untagged legacy request.
+  // Temporary verification gaps block replay without revoking owner history.
+  function reusable(m:Mandate,w:Work,r:Receipt){
+    if(r.recallSuppressed)return false;
+    if(w.trigger==="paper")return true;
+    if(!w.recall)return !r.recallSources?.length;
+    if(deniedExchange(r,memory.recheckRecall(m,w)))return false;
+    return !r.recallSources?.some(s=>w.recall?.items.some(i=>i.ref===s.ref && i.invalid) ||
+      s.key?.startsWith("fact/") && s.ref.startsWith("fact:") &&
+      !w.recall?.hints?.some(h=>!h.local && h.ref===s.ref));
+  }
   function outputs(m:Mandate,w:Work,available:string[],shown:Fields,sources:string[],later:string[],base?:Observation) {
     const results:Fields[]=[];
     let sequence=0;
@@ -918,7 +930,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const previous=m.receipts.findLast(r=>r.work===w.id && r.kind==="model" && r.status==="received" && r.trigger!=="intake");
     const prior=(previous as {originals?:Record<string,string>}|undefined)?.originals;
     const replaced=prior && Object.entries(prior).some(([key,hash])=>originals[key]!==hash);
-    const denied=ordinary && previous?.recallSources?.length && deniedExchange(previous,memory.recheckRecall(m,w));
+    const denied=ordinary && previous && !reusable(m,w,previous);
     const turns=obs && !replaced && !denied?conversation(ledger,m,w,guide,packet,boundary):[
       {role:"system" as const,content:guide},{role:"user" as const,content:tail(packet)}];
     // The shared professional schema describes non-interactive tasks. The actionStep
@@ -937,7 +949,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     delete w.activeRead;
     delete w.correction;
     ledger.save(m);
-    if(ordinary?.sourcesSent.length && (ordinary.recall!==w.recall || deniedExchange(r,memory.recheckRecall(m,w)))){
+    if(ordinary?.sourcesSent.length && (ordinary.recall!==w.recall || !reusable(m,w,r))){
       r.recallSuppressed=true;
       r.status="revoked";
       ledger.save(m);
@@ -990,6 +1002,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
   async function recover(m:Mandate,w:Work) {
     const row=m.receipts.findLast(r=>r.work===w.id && r.kind==="model");
     if(!row?.input || !row.result || row.id!==w.savedReport || row.status!=="received")throw new Error("无法核对原始答复");
+    const checkScope=()=>{
+      if(!reusable(m,w,row))throw new AnswerIssue("reference","Recall scope changed.",[],"revoked","memory");
+    };
+    checkScope();
     if(row.model){
       assertModelAllowed(row.model.model);
       assertModelRoute(row.model.model,row.actualModel);
@@ -1005,12 +1021,15 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const shown={...packet.shown};
     // 升级前的普通行情命中展示在顶层 triggered，仍以当时发送的原件为准。
     if(packet.triggered)shown[shown.trigger?"marketHit":"trigger"]=packet.triggered;
-    Object.assign(shown,previouslyShown(m,w,row,packet,ledger.read));
+    if(w.trigger!=="paper"){
+      await memory.verify(m,w);
+      checkScope();
+    }
+    Object.assign(shown,previouslyShown(m,w,row,packet,ledger.read,prior=>reusable(m,w,prior)));
     for(const output of packet.results)if(typeof output.ref==="string")shown[output.ref]??=output;
     for(const q of packet.pending)shown[q.id]??=q;
     if(packet.prior)shown[packet.prior.id]=packet.prior;
     if(packet.cited)shown[packet.cited.id]=packet.cited;
-    if(w.trigger!=="paper")await memory.verify(m,w);
     if(w.experienceRefs?.some(ref=>Object.hasOwn(shown,ref)) && host.experiences){
       const agent=current(m).profile.agent;
       const original=await host.experiences.read(agent,1200,{refs:w.experienceRefs,cutoff:w.recall?.cutoff,liveCorrections:true,ambient:true}).catch(()=>undefined);
@@ -1022,8 +1041,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           delete shown[ref];
       }
     }
-    if(w.trigger!=="paper" && (w.recall || row.recallSources?.length) && deniedExchange(row,memory.recheckRecall(m,w)))
-      throw new AnswerIssue("reference","Recall scope changed.",[],"revoked","memory");
+    checkScope();
     const invisible=new Set<string>();
     for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w)){
       invisible.add(k.ref);
@@ -1072,5 +1090,5 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     }
     return {action,shown,available,access:packet.access,allowRepair:packet.capabilities?.repair,answer:row.result};
   }
-  return {ask,recover};
+  return {ask,recover,reusable};
 }

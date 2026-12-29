@@ -4,6 +4,7 @@ import { readCommittedMandate } from "./mandate-db.ts";
 import { committedResults, decisionPreview, resultPage, resultVersions, timelineQuery, readableMandate, knownArtifact, settingsVersion, requireHistoryReference } from "./result-view.ts";
 import { searchInvestments } from "./records.ts";
 import { sharedSources } from "./memory-sources.ts";
+import { resetRecall } from "./recall-visibility.ts";
 
 const scope={owner:7,listRevision:4,watermark:80};
 function entry(n:number){
@@ -244,10 +245,14 @@ it("removes the blocked finding and its raw report without suppressing the owner
   m.knowledge=[{id:"k",view:"v2",state:"withdrawn",text:"barred lesson"}] as Mandate["knowledge"];
   m.views[1].knowledge="k";m.views[1].finding="barred lesson";
   m.work[1].artifact="report-hash";
-  m.receipts.push({id:"r2",work:"w2",at:5,action:"report",kind:"model",status:"received",result:"report-hash"});
+  m.receipts.push({id:"r2",work:"w2",at:5,action:"report",kind:"model",status:"received",result:"model-hash"},
+    {id:"save",work:"w2",at:6,action:"保存判断",kind:"event",status:"recorded",ref:"v2",result:"report-hash"},
+    {id:"alias",work:"w3",at:7,action:"later",kind:"event",status:"recorded",input:"report-hash",result:"kept"});
   const safe=readableMandate(m);
   expect(JSON.stringify(safe)).not.toMatch(/barred lesson|report-hash/);
   expect(knownArtifact(safe,"report-hash")).toBe(false);
+  expect(knownArtifact(safe,"kept")).toBe(true);
+  expect(readableMandate(safe)).toEqual(safe);
   expect(decisionPreview(m,scope.owner,"v2").view.finding).toBeUndefined();
   const row=searchInvestments([m],{kind:"decisions",row:"v2"}).items[0];
   expect(row).toMatchObject({version:2,claim:"判断 2"});
@@ -339,6 +344,50 @@ it("uses retired keys for replay checks and strips internal associations even on
   expect(JSON.stringify(denied)).not.toMatch(/private-source|old-alias|recallSources|retiredRecall|recallVersion/);
   expect(()=>requireHistoryReference(denied,{work:"w1",replay:"r"})).toThrow();
   expect(m.receipts[0].recallSources).toEqual([source]);
+});
+
+it("blocks a withdrawn exchange on event, replay and artifact aliases while retaining independent evidence",()=>{
+  const m=mandate(2);
+  m.work[0].recall={key:"old",status:"indexed",items:[],hints:[{ref:"fact:8",summary:"removed"}]};
+  const row={work:"w1",at:1,action:"read",kind:"model" as const,status:"received"};
+  m.receipts=[
+    {...row,id:"r",input:"hidden-prompt",result:"hidden-reply"},
+    {...row,id:"error",status:"unavailable",input:"hidden-request",result:"shared-failure"},
+    {...row,id:"other-error",status:"unavailable",work:"w2",input:"other-input",result:"shared-failure"},
+    {...row,id:"correction",kind:"event",ref:"r",input:"hidden-reply",result:"diagnosis"},
+    {...row,id:"plan",kind:"event",ref:"fingerprint",input:"plan-reading",result:"hidden-reply"},
+    {...row,id:"backlink",kind:"event",work:"w2",input:"hidden-prompt",result:"independent"},
+    {...row,id:"retry",kind:"tool",status:"reused",ref:"r",result:"hidden-reply"},
+    {...row,id:"alias",work:"w2",input:"hidden-request",result:"hidden-reply"},
+  ];
+  resetRecall(m,m.work[0]);
+  m.ignoredMemory=[{slug:"fact/8",at:2}];
+  m.work[0].artifact="hidden-reply";
+  m.work[1].snapshot="hidden-prompt";m.work[1].evidence=["hidden-request","kept"];
+  m.views[1].outcome={evidence:"hidden-reply"} as Report["outcome"];
+  m.studies=[{work:"w2",parent:"w2",review:"hidden-prompt"}] as Mandate["studies"];
+  m.skills=[{work:"w2",sample:"hidden-request"}] as Mandate["skills"];
+  const safe=readableMandate(m);
+  expect(safe.receipts.map(r=>r.id)).toEqual(m.receipts.map(r=>r.id));
+  for(const key of ["hidden-reply","hidden-prompt","hidden-request"])expect(knownArtifact(safe,key)).toBe(false);
+  for(const key of ["diagnosis","plan-reading","shared-failure","independent","kept"])expect(knownArtifact(safe,key)).toBe(true);
+  expect(safe.receipts[1].result).toBeUndefined();
+  expect(safe.receipts[2].result).toBe("shared-failure");
+  expect(()=>requireHistoryReference(safe,{work:"w2",replay:"alias"})).toThrow();
+  expect(m.receipts[3].input).toBe("hidden-reply");
+  expect(m.views[1].outcome?.evidence).toBe("hidden-reply");
+});
+
+it("keeps risk, fee and execution originals when a recall in the same work is denied",()=>{
+  const m=mandate(1);
+  m.work[0].recall={key:"old",status:"read",items:[{ref:"removed",remote:"8",text:"removed",at:1,source:"topic",invalid:"withdrawn"}]};
+  m.receipts=["risk","execution","fee","memory","model"].map(id=>({id,work:"w1",at:1,
+    action:id,kind:id==="memory"?"memory":id==="model"?"model":"tool",status:"received",input:id+"-input",result:id+"-result"}));
+  const safe=readableMandate(m);
+  for(const id of ["risk","execution","fee"])for(const suffix of ["-input","-result"])
+    expect(knownArtifact(safe,id+suffix)).toBe(true);
+  for(const id of ["model","memory"])for(const suffix of ["-input","-result"])
+    expect(knownArtifact(safe,id+suffix)).toBe(false);
 });
 
 const db=process.env.OMB_L4_AUDIT_DB;

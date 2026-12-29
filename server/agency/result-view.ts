@@ -158,15 +158,37 @@ export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):
        recall.timeline?.some(s=>s.refs.some(blockedRef)) || recall.calls?.some(c=>c.refs.some(blockedRef)))
       affected.add(w.id);
   }
-  function publicWork(source:Work){
-    if(!source.retiredRecall && !source.recallVersion)return source;
-    const {retiredRecall,recallVersion,...visible}=source;
-    return visible;
+  for(const w of m.work)if(w.parent && affected.has(w.parent) && (w.stage==="memory_read" || w.stage==="memory_search"))
+    affected.add(w.id);
+  // Events can point to a previous model reply without referencing its
+  // receipt ID. Generic failure bodies can also belong to independent calls.
+  const blockedReceipts=new Set<string>(),blockedOriginals=new Set<string>();
+  const failedResults=new Map<string,string>();
+  for(const w of m.work)if(w.artifact && redactedReports.has(w.id))blockedOriginals.add(w.artifact);
+  for(const r of m.receipts){
+    if(!hidden.has(r.work) && !deniedExchange(r,restricted) && !(affected.has(r.work) &&
+      (r.kind==="memory" || r.kind==="model" && (!r.recallSources || redactedReports.has(r.work)))))continue;
+    blockedReceipts.add(r.id);
+    if(r.kind!=="model")continue;
+    if(r.input)blockedOriginals.add(r.input);
+    if(r.result){
+      if(r.status==="received")blockedOriginals.add(r.result);
+      else failedResults.set(r.id,r.result);
+    }
+  }
+  const allowedOriginal=(key?:string)=>key && blockedOriginals.has(key)?undefined:key;
+  function publicWork(source:Work):Work{
+    const artifact=allowedOriginal(source.artifact);
+    const snapshot=allowedOriginal(source.snapshot);
+    const evidence=source.evidence?.filter(key=>!blockedOriginals.has(key));
+    if(!source.retiredRecall && !source.recallVersion && artifact===source.artifact && snapshot===source.snapshot &&
+      evidence?.length===source.evidence?.length)return source;
+    const {retiredRecall,recallVersion,...row}=source;
+    return {...row,artifact,snapshot,evidence};
   }
   const work=m.work.filter(w=>!hidden.has(w.id)).map(source=>{
-    const w=redactedReports.has(source.id)?{...publicWork(source),artifact:undefined}:publicWork(source);
+    const w=publicWork(source);
     if(w.parent && affected.has(w.parent) && (w.stage==="memory_read" || w.stage==="memory_search")){
-      affected.add(w.id);
       return {...w,recall:undefined,inputs:undefined,artifact:undefined};
     }
     if(!affected.has(w.id) || !w.recall)return w;
@@ -183,21 +205,25 @@ export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):
   });
   const viewNumbers=visible.length===m.views.length?m.viewNumbers:Object.fromEntries(
     m.views.flatMap((v,i)=>views.has(v.id)?[]:[[v.id,m.viewNumbers?.[v.id]??i+1]]));
-  const blockedReceipts=new Set(m.receipts.filter(r=>deniedExchange(r,restricted) ||
-    affected.has(r.work) && (!r.recallSources || redactedReports.has(r.work))).map(r=>r.id));
-  return {...m,work,views:visible,...viewNumbers && {viewNumbers},
+  return {...m,work,views:visible.map(v=>v.outcome?.evidence && blockedOriginals.has(v.outcome.evidence)
+    ?{...v,outcome:{...v.outcome,evidence:undefined}}:v),...viewNumbers && {viewNumbers},
     delivery:m.delivery && !views.has(m.delivery.view)?m.delivery:undefined,
     pendingDeliveries:m.pendingDeliveries?.filter(d=>!views.has(d.view)),
     attachments:m.attachments.filter(a=>!blockedFiles.has(a.id)),
     knowledge:m.knowledge.filter(k=>!unavailable.has(k.id)),
     receipts:m.receipts.filter(r=>!hidden.has(r.work)).map(r=>{
-      const withheld=blockedReceipts.has(r.id) || r.kind==="tool" && r.status==="reused" && r.ref && blockedReceipts.has(r.ref);
-      if(!r.recallSources && !r.recallSuppressed && !withheld)return r;
+      const withheld=blockedReceipts.has(r.id);
+      const failed=r.ref && failedResults.get(r.ref);
+      const input=withheld || failed===r.input?undefined:allowedOriginal(r.input);
+      const result=withheld || failed===r.result?undefined:allowedOriginal(r.result);
+      if(!r.recallSources && !r.recallSuppressed && input===r.input && result===r.result)return r;
       const {recallSources,recallSuppressed,...row}=r;
-      return withheld?{...row,input:undefined,result:undefined}:row;
+      return {...row,input,result};
     }),
-    studies:m.studies.filter(s=>!hidden.has(s.work) && !hidden.has(s.parent)),
-    skills:m.skills?.filter(s=>!hidden.has(s.work)),
+    studies:m.studies.filter(s=>!hidden.has(s.work) && !hidden.has(s.parent))
+      .map(s=>s.review && blockedOriginals.has(s.review)?{...s,review:undefined}:s),
+    skills:m.skills?.filter(s=>!hidden.has(s.work))
+      .map(s=>s.sample && blockedOriginals.has(s.sample)?{...s,sample:undefined}:s),
     questions:m.questions.filter(q=>(!q.view || !views.has(q.view)) && (!q.answer || !views.has(q.answer))),
     topicHistory:m.topicHistory?.filter(t=>!hidden.has(t.work)),
     topics:m.topics?.filter(t=>!hidden.has(t.work))};

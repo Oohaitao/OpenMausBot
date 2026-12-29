@@ -426,6 +426,15 @@ function unixRequest(
   });
 }
 
+// Keep the public scope error stable. Missing or inconsistent rows do not
+// prove that a previously accessible fact was withdrawn.
+class UnverifiedExpansion extends Error {
+  constructor(){super("gbrain_scope_denied");}
+}
+export function confirmedScopeDenial(error:unknown){
+  return error instanceof Error && error.message==="gbrain_scope_denied" && !(error instanceof UnverifiedExpansion);
+}
+
 export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
   const config = gbrainInternalConfig(env);
   const anchors = new Set<string>();
@@ -955,12 +964,14 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         (s.source==="shared_skill_heads" || s.source==="host_skill_dir"));
       return {...result,items:entries,skills};
     },
-    async expandWorld(id:string,level:"L1"|"L2",at=Date.now()){
+    async expandWorld(id:string,level:"L1"|"L2",at=Date.now(),expectedEntity?:string){
       if(!/^(?:fact:[1-9]\d*|skill:[a-z0-9][a-z0-9_.-]{0,127})$/i.test(id))throw new Error("gbrain_invalid_params");
       const when=new Date(at).toISOString();
       const response=await this.expandMemories({ids:[id],level,asOf:when,knownAsOf:when});
-      const item=response.items.find(r=>r.id===id && r.level===level);
-      if(!item || response.deniedCount)throw new Error("gbrain_scope_denied");
+      if(!response.items.length && response.deniedCount===1)throw new Error("gbrain_scope_denied");
+      const [item]=response.items;
+      if(response.items.length!==1 || item.id!==id || item.level!==level || response.deniedCount)
+        throw new UnverifiedExpansion();
       if(id.startsWith("skill:")){
         if(item.status!=="active" || item.id!=="skill:"+item.name ||
           (item.source!=="shared_skill_heads" && item.source!=="host_skill_dir"))throw new Error("gbrain_scope_denied");
@@ -969,10 +980,12 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         return {level,id,kind:"skill" as const,complete,entry:item,verificationNotice:response.verificationNotice};
       }
       const anchor=record.parse(item.anchor);
-      if(!anchor.entity_slug || restrictedSlug(String(anchor.entity_slug)) || anchor.is_invalidated || anchor.superseded_by ||
-          anchor.visibility==="private" || anchor.is_withdrawn || anchor.expired_at ||
-          id!=="fact:"+anchor.fact_id || !(Date.parse(String(anchor.ingested_at))<=at) ||
-          String(item.provenance??"").startsWith("omb-self/"))throw new Error("gbrain_scope_denied");
+      if(!anchor.entity_slug || id!=="fact:"+anchor.fact_id || expectedEntity && expectedEntity!==anchor.entity_slug ||
+          restrictedSlug(String(anchor.entity_slug)) || anchor.visibility==="private" ||
+          !(Date.parse(String(anchor.ingested_at))<=at) || String(item.provenance??"").startsWith("omb-self/"))
+        throw new UnverifiedExpansion();
+      if(anchor.is_invalidated || anchor.superseded_by || anchor.is_withdrawn || anchor.expired_at)
+        throw new Error("gbrain_scope_denied");
       return {level,id,kind:"fact" as const,complete:level==="L2" && typeof item.full_content==="string",
         entry:item,anchor,verificationNotice:response.verificationNotice};
     },

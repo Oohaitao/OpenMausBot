@@ -684,7 +684,10 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         // Native tasks have persistent send ids. Recover them by id. A paid
         // request with an unknown outcome must never be silently submitted twice.
         if(w.stage || !pending)w.state="ready";
-        else if(pending.status==="received" && pending.result && pending.input) {
+        else if(!packet.reusable(m,w,pending)){
+          delete w.savedReport;
+          w.state="blocked";w.problem="原答复引用的记忆已撤回或无法核实，请核对后续做";
+        } else if(pending.status==="received" && pending.result && pending.input) {
           w.savedReport=pending.id;w.state="ready";
         } else {
           w.state="blocked";w.problem="推理在交接时中断，已保留请求与成果，请核对后续做";
