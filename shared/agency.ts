@@ -424,8 +424,9 @@ export type Work = {
     chief?:string;proof:string;report?:string;job?:NativeJob;next?:number};
   dependencies?: string[];
   recall?: WorkRecall;
-  /** Removed recall pointers can invalidate model payloads even after a fresh search. */
-  recallSuppressed?:true;
+  /** Keep stable aliases and withdrawals across directory resets, never the body. */
+  retiredRecall?:RecallSource[];
+  recallVersion?:number;
   experienceRefs?:string[];
   feedbackRef?:string;
   correctionVersion?:string;
@@ -477,6 +478,9 @@ export type Receipt = {
   actualModel?: string;
   /** Safety boundary of a resumable, append-only investment conversation. */
   promptBoundary?:string;
+  /** Exact memory dependencies of this model exchange. Absent on legacy requests. */
+  recallSources?:RecallSource[];
+  recallSuppressed?:true;
   identityVersion?:string;
   usage?: { input: number; output: number; cachedInput?: number; reasoning?:number; cacheWrite?:number };
   retry?:{failures:number;after:number;trippedAt?:number};
@@ -490,6 +494,7 @@ export type Receipt = {
   message?: number;
 };
 export type MemoryLayer = import("./shared-memory.ts").DurableMemoryLayer;
+export type RecallSource = {ref:string;key?:string;revision?:string;invalid?:"withdrawn"|"ignored"};
 export type MemorySource = {
   kind:"document"|"fact"; slug:string; revision:string; title:string; provenance?:string;
   chunks?:number[]; start?:number; end?:number; total?:number; more?:boolean;

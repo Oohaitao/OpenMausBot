@@ -324,6 +324,23 @@ it("follows aliases and derived lessons across mandates only within the same own
   }
 });
 
+it("uses retired keys for replay checks and strips internal associations even on an unrestricted read",()=>{
+  const m=mandate(1);
+  const source={ref:"old-alias",key:"private-source",revision:"old-revision"};
+  m.work[0].retiredRecall=[source];
+  m.work[0].recallVersion=2;
+  m.receipts=[{id:"r",work:"w1",at:1,kind:"model",status:"received",action:"read",input:"prompt",result:"reply",
+    recallSources:[source]}];
+  const clean=readableMandate(m);
+  expect(JSON.stringify(clean)).not.toMatch(/private-source|old-alias|recallSources|retiredRecall|recallVersion/);
+  expect(()=>requireHistoryReference(clean,{work:"w1",replay:"r"})).not.toThrow();
+  const other={...mandate(0),id:"other",ignoredMemory:[{slug:source.key,at:2}]};
+  const denied=readableMandate(m,[other]);
+  expect(JSON.stringify(denied)).not.toMatch(/private-source|old-alias|recallSources|retiredRecall|recallVersion/);
+  expect(()=>requireHistoryReference(denied,{work:"w1",replay:"r"})).toThrow();
+  expect(m.receipts[0].recallSources).toEqual([source]);
+});
+
 const db=process.env.OMB_L4_AUDIT_DB;
 it.runIf(db)("omits every withdrawn public fact from other work on the committed ledger",()=>{
   const {mandate:m}=readCommittedMandate(db!);

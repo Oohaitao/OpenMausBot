@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { executionSummary, riskLabel, type DecisionPreview, type DecisionRow, type DecisionTimeline,
   type InvestmentDefaults, type Mandate, type MandateHistory, type ResultVersions, type Report, type Work } from "../../shared/agency.ts";
-import { recallRestrictions, revokedRecall, sharedKey, unavailableKnowledge } from "./recall-visibility.ts";
+import { deniedExchange, recallRestrictions, revokedRecall, sharedKey, unavailableKnowledge } from "./recall-visibility.ts";
 
 type Scope={owner:number;watermark:number;listRevision:number;settings?:string;related?:readonly Mandate[]};
 type Query={limit:number;cursor?:string};
@@ -32,7 +32,8 @@ function accessVersion(m:Mandate,related:readonly Mandate[]=[]):string {
     m.knowledge.filter(unavailableKnowledge).map(k=>[k.id,k.state,k.withdrawn,k.reviewRequired]),m.ignoredMemory,
     related.filter(b=>b.id!==m.id && b.domain===m.domain && b.owner===m.owner && m.owner!==undefined)
       .map(b=>accessVersion(b)).sort(),
-    m.work.filter(w=>w.recallSuppressed).map(w=>w.id),
+    m.receipts.filter(r=>r.recallSuppressed).map(r=>r.id),
+    m.work.filter(w=>w.retiredRecall).map(w=>[w.id,w.retiredRecall]),
     m.work.flatMap(w=>w.recall?[
       ...w.recall.items.filter(revokedRecall).map(i=>[w.id,i.ref,i.invalid,sharedKey(i),i.external?.revision]),
       ...w.recall.candidates?.filter(i=>i.status==="ignored").map(i=>[w.id,i.ref,i.status,i.slug])??[]
@@ -133,7 +134,8 @@ export function decisionPreview(source:Mandate,owner:number,id:string):DecisionP
 // including the original sequence, for reconciliation and withdrawal receipts.
 export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):MandateHistory {
   const restricted=recallRestrictions(m,[m,...related]);
-  if(restricted.empty)return m;
+  if(restricted.empty && !m.work.some(w=>w.retiredRecall || w.recallVersion) &&
+    !m.receipts.some(r=>r.recallSources))return m;
   const {local:unavailable,hidden,views,deniesRef:blockedRef}=restricted;
   const blockedFiles=new Set(m.work.flatMap(w=>hidden.has(w.id)?w.attached??[]:[]));
   for(const w of m.work)if(!hidden.has(w.id))for(const ref of w.attached??[])blockedFiles.delete(ref);
@@ -148,7 +150,6 @@ export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):
     return {...v,knowledge:undefined,finding:undefined};
   });
   for(const w of m.work){
-    if(w.recallSuppressed)affected.add(w.id);
     const recall=w.recall;
     if(!recall)continue;
     if(recall.items.some(i=>unavailable.has(i.ref)) ||
@@ -157,8 +158,13 @@ export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):
        recall.timeline?.some(s=>s.refs.some(blockedRef)) || recall.calls?.some(c=>c.refs.some(blockedRef)))
       affected.add(w.id);
   }
+  function publicWork(source:Work){
+    if(!source.retiredRecall && !source.recallVersion)return source;
+    const {retiredRecall,recallVersion,...visible}=source;
+    return visible;
+  }
   const work=m.work.filter(w=>!hidden.has(w.id)).map(source=>{
-    const w=redactedReports.has(source.id) || source.recallSuppressed?{...source,artifact:undefined}:source;
+    const w=redactedReports.has(source.id)?{...publicWork(source),artifact:undefined}:publicWork(source);
     if(w.parent && affected.has(w.parent) && (w.stage==="memory_read" || w.stage==="memory_search")){
       affected.add(w.id);
       return {...w,recall:undefined,inputs:undefined,artifact:undefined};
@@ -177,13 +183,19 @@ export function readableMandate(m:MandateHistory,related:readonly Mandate[]=[]):
   });
   const viewNumbers=visible.length===m.views.length?m.viewNumbers:Object.fromEntries(
     m.views.flatMap((v,i)=>views.has(v.id)?[]:[[v.id,m.viewNumbers?.[v.id]??i+1]]));
+  const blockedReceipts=new Set(m.receipts.filter(r=>deniedExchange(r,restricted) ||
+    affected.has(r.work) && (!r.recallSources || redactedReports.has(r.work))).map(r=>r.id));
   return {...m,work,views:visible,...viewNumbers && {viewNumbers},
     delivery:m.delivery && !views.has(m.delivery.view)?m.delivery:undefined,
     pendingDeliveries:m.pendingDeliveries?.filter(d=>!views.has(d.view)),
     attachments:m.attachments.filter(a=>!blockedFiles.has(a.id)),
     knowledge:m.knowledge.filter(k=>!unavailable.has(k.id)),
-    receipts:m.receipts.filter(r=>!hidden.has(r.work)).map(r=>affected.has(r.work)?
-      {...r,input:undefined,result:undefined}:r),
+    receipts:m.receipts.filter(r=>!hidden.has(r.work)).map(r=>{
+      const withheld=blockedReceipts.has(r.id) || r.kind==="tool" && r.status==="reused" && r.ref && blockedReceipts.has(r.ref);
+      if(!r.recallSources && !r.recallSuppressed && !withheld)return r;
+      const {recallSources,recallSuppressed,...row}=r;
+      return withheld?{...row,input:undefined,result:undefined}:row;
+    }),
     studies:m.studies.filter(s=>!hidden.has(s.work) && !hidden.has(s.parent)),
     skills:m.skills?.filter(s=>!hidden.has(s.work)),
     questions:m.questions.filter(q=>(!q.view || !views.has(q.view)) && (!q.answer || !views.has(q.answer))),

@@ -3,6 +3,7 @@ import type { Catalog, Discovery, DiscoveryEvent, InvestmentDefaults, Mandate, M
 import { assetKey, listedProduct, researchScope } from "../../shared/investment-scope.ts";
 import type { Host } from "./host.ts";
 import { current, enqueue, latest, question, receipt, type Ledger } from "./ledger.ts";
+import { resetRecall } from "./recall-visibility.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import { memoryFailure } from "../shared-memory.ts";
 import { observeSignals, priorSignals, recordReview } from "./outcome.ts";
@@ -217,7 +218,7 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     w.context=obs.scope;w.snapshot=ledger.artifact(obs);
     if(previousSnapshot){
       // The old requests remain in the ledger. Recompute the recall cutoff for the new facts.
-      delete w.recall;delete w.memoryRecallBudget;
+      resetRecall(m,w);delete w.memoryRecallBudget;
       if(w.wakeEvidence)w.evidence=w.evidence?.filter(id=>id!==w.wakeEvidence);
       delete w.wakeEvidence;
       delete w.experienceRefs;delete w.experienceTokens;delete w.feedbackRef;

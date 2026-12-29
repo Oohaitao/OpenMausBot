@@ -8,6 +8,7 @@ import { canRun, sources, type Topic, type Mandate, type Observation, type Work 
 import { repairScope, componentChecks, type RepairChange, type RepairNotice, type RepairReply, type WebDecision } from "../../shared/telegram.ts";
 import type { Host, NativeRequest } from "./host.ts";
 import { current, enqueue, receipt, type Ledger } from "./ledger.ts";
+import { resetRecall } from "./recall-visibility.ts";
 import { deploymentNote, engineeringReport, interruptedReport, readRecovery, repairServices, runningRelease } from "./repair-runtime.ts";
 import { componentServices, isComponent } from "./component-recovery.ts";
 
@@ -373,7 +374,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void,own
       if(!canContinue || m.domain==="host")continue;
       const parent=m.work.find(x=>x.id===w.parent)!;
       if(parent.state==="done")continue;
-      if(c.check.source==="memory")delete parent.recall;
+      if(c.check.source==="memory")resetRecall(m,parent);
       const q=m.questions.find(x=>x.id===w.question);
       if(q)q.state="investigating";
       parent.state="ready";delete parent.dependency;

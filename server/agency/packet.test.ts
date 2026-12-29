@@ -6,6 +6,7 @@ import type {Mandate,Observation,Work} from "../../shared/agency.ts";
 import type {ProfessionalInferenceInput} from "../professional-task.ts";
 import {newLedger} from "./ledger.ts";
 import {currentDecision} from "../../shared/agency.ts";
+import {knownArtifact,readableMandate} from "./result-view.ts";
 import {runner} from "./runner.ts";
 import {ROLE_IDS} from "./role-bindings.ts";
 import {question} from "./recall.ts";
@@ -81,6 +82,48 @@ it("combines adjacent read requests only and still checks the visible directory"
   if(result.kind==="read")expect(()=>readDirectory(result.refs,["a"])).toThrow(AnswerIssue);
   expect(()=>modelAction({text:read("a")+'{"kind":"report","action":"wait"}'},"investment")).toThrow(AnswerIssue);
   expect(()=>modelAction({text:read("a")+'{"kind":"nautilus_sim","action":"cancel"}'},"investment")).toThrow(AnswerIssue);
+});
+
+it("removes a newly withdrawn hint after personal recall, drops the stale prefix and gates dispatch",async()=>{
+  const at=Date.now(),scope={pool:"pool",interval:900,products:[],include:[],required:[]};
+  const obs={as_of:Math.floor(at/1000),scope,instruments:[],portfolio:{accounts:[]}} as unknown as Observation;
+  const w:Work={id:"w",event:"ask",trigger:"ask",state:"running",at,revision:1,task:"Review changes",
+    recall:{key:"index",status:"indexed",cutoff:at,items:[],
+      hints:[{ref:"fact:8",summary:"withdrawn summary"},{ref:"fact:9",summary:"still allowed"}],
+      timeline:[{at:"earlier",stage:"withdrawn stage",refs:["fact:8"]}]}};
+  const m={domain:"investment",id:"m",owner:1,status:"active",work:[w],receipts:[],views:[],knowledge:[],
+    questions:[],attachments:[],studies:[],revisions:[{version:1,profile:{agent:"lead",memory:true,goal:"Review",market:scope}}]} as unknown as Mandate;
+  const other={...m,id:"other",work:[],receipts:[]};
+  const objects:unknown[]=[];
+  let late=false,reads=0;
+  const ledger={all:()=>[m,other],artifact:(obj:unknown)=>String(objects.push(obj)),read:(id:string)=>objects[Number(id)-1],
+    save:()=>{if(late && m.receipts.at(-1)?.status==="requested")other.ignoredMemory?.push({slug:"fact/9",at});}};
+  const requests:ProfessionalInferenceInput[]=[];
+  const host={defaults:()=>undefined,agents:()=>[{id:"lead",model:{model:"fixture"}}],
+    experiences:{read:async()=>{
+      if(++reads===2)other.ignoredMemory=[{slug:"fact/8",at}];
+      return {items:[],used:0,status:"ready"};
+    },visible:()=>true},
+    infer:async(_bot:string,_model:unknown,input:ProfessionalInferenceInput)=>{
+      requests.push(input);
+      return {text:requests.length===1?"withdrawn reply":"current reply"};
+    }} as unknown as Host;
+  const kb=knowledgeBase(ledger as never,{configured:true} as never,host);
+  const api=packets(ledger as never,host,kb,researchJobs(ledger as never,host,kb));
+  await api.ask(m,w,obs);
+  expect(JSON.stringify(requests[0].messages)).toContain("withdrawn summary");
+  await api.ask(m,w,obs);
+  expect(JSON.stringify(requests[1].messages)).not.toMatch(/withdrawn summary|withdrawn stage|withdrawn reply|fact:8/);
+  expect(JSON.stringify(requests[1].messages)).toContain("still allowed");
+  const safe=readableMandate(m,[other]);
+  expect(knownArtifact(safe,m.receipts[0].input!)).toBe(false);
+  expect(knownArtifact(safe,m.receipts[0].result!)).toBe(false);
+  expect(knownArtifact(safe,m.receipts[1].input!)).toBe(true);
+  expect(knownArtifact(safe,m.receipts[1].result!)).toBe(true);
+  expect(JSON.stringify(m.receipts)).not.toMatch(/withdrawn summary|withdrawn stage/);
+  late=true;
+  await expect(api.ask(m,w,obs)).rejects.toThrow();
+  expect(requests).toHaveLength(2);
 });
 
 it("preserves the exact prefix and ordered tool IDs through restart, and resets on a boundary change",()=>{

@@ -10,6 +10,7 @@ import {question,recallService} from "./recall.ts";
 import {newLedger} from "./ledger.ts";
 import type {Host} from "./host.ts";
 import {knownArtifact,readableMandate,requireHistoryReference,resultVersions} from "./result-view.ts";
+import {observationService} from "./observation.ts";
 
 function sample(){
   const at=Date.now()-10000;
@@ -38,6 +39,7 @@ it("keeps old model payloads suppressed after removing the only withdrawn hint, 
   w.recall={key:"history",status:"indexed",items:[],hints:[{ref:"fact:8",summary:"removed hint"}],
     timeline:[{at:"1",stage:"removed stage",refs:["fact:8"]}]};
   m.receipts=[{id:"r",at:1,work:w.id,kind:"model",action:"read",status:"received",input:"prompt",result:"response"}];
+  m.receipts.push({id:"replay",at:2,work:w.id,kind:"tool",action:"reuse",status:"reused",ref:"r",result:"response"});
   const service=recallService({all:()=>[m]} as never,{configured:true} as never,undefined,()=>[]);
   const before=resultVersions(m).access;
   expect(knownArtifact(readableMandate(m),"prompt")).toBe(false);
@@ -53,6 +55,40 @@ it("keeps old model payloads suppressed after removing the only withdrawn hint, 
   expect(knownArtifact(safe,"response")).toBe(false);
   expect(()=>requireHistoryReference(safe,{work:w.id,replay:"r"})).toThrow();
   expect(loaded.receipts[0].result).toBe("response");
+  expect(loaded.receipts[1].result).toBe("response");
+});
+
+it("keeps non-text source keys across a snapshot refresh before a later withdrawal",async()=>{
+  const {m,w,obs}=sample();
+  const scope={...obs.scope,interval:900,products:[],include:[],required:[],lookback:10};
+  Object.assign(m,{status:"active",studies:[],attachments:[]});
+  w.context=scope;w.snapshot="old";
+  w.recall={key:"before",status:"indexed",items:[],hints:[{ref:"fact:8",summary:"discarded summary"}]};
+  m.receipts=[{id:"old-model",work:w.id,at:1,kind:"model",action:"old request",status:"unavailable",
+    input:"old-input",result:"old-result",retry:{failures:1,after:1}}];
+  const ledger={read:()=>({...obs,scope,as_of:1}),artifact:()=>"fresh",save:vi.fn(),all:()=>[m]};
+  const host={defaults:()=>undefined,tool:async()=>({pools:[{id:scope.pool,markets:[]}],products:[]})};
+  const jobs={tool:async()=>({...obs,scope,instruments:[]})};
+  await observationService(ledger as never,host as never,jobs as never).obtain(m,w);
+  expect(w.recall).toBeUndefined();
+  expect(JSON.stringify(m)).not.toContain("discarded summary");
+  expect(knownArtifact(readableMandate(m),"old-input")).toBe(true);
+  m.ignoredMemory=[{slug:"fact/8",at:2}];
+  expect(knownArtifact(readableMandate(m),"old-input")).toBe(false);
+  expect(knownArtifact(readableMandate(m),"old-result")).toBe(false);
+  expect(m.receipts[0].input).toBe("old-input");
+});
+
+it("binds a legacy timeline to its surviving public source even if the old directory is incomplete",async()=>{
+  const {m,w}=sample();
+  Object.assign(m,{studies:[],attachments:[]});
+  w.recall={key:"legacy",status:"indexed",items:[],timeline:[{at:"old",stage:"removed stage",refs:["fact:8"]}]};
+  m.receipts=[{id:"r",work:w.id,at:1,kind:"model",action:"old",status:"received",input:"old-input",result:"old-reply"}];
+  m.ignoredMemory=[{slug:"fact/8",at:2}];
+  const service=recallService({all:()=>[m]} as never,{configured:true} as never,undefined,()=>[]);
+  await service.verify(m,w);
+  expect(knownArtifact(readableMandate(m),"old-input")).toBe(false);
+  expect(JSON.stringify(m)).not.toContain("removed stage");
 });
 
 it("rechecks world hints, timeline and originals after an expansion revokes a source",async()=>{
@@ -82,6 +118,35 @@ it("rechecks world hints, timeline and originals after an expansion revokes a so
   expect(w.recall.items.map(i=>i.remote)).toEqual(["9"]);
   expect(w.recall.hints?.map(h=>h.ref)).toEqual(["fact:9"]);
   expect(w.recall.timeline?.map(t=>t.refs)).toEqual([["fact:9"]]);
+  Object.assign(m,{attachments:[],studies:[]});
+  w.artifact="clean-report";
+  m.receipts.push({id:"first",work:w.id,at:1,kind:"model",action:"clean",status:"received",input:"clean-input",result:"clean-result"});
+  const clean=readableMandate(m);
+  for(const key of ["clean-report","clean-input","clean-result"])expect(knownArtifact(clean,key)).toBe(true);
+
+  const shared={remote:"10",source:"topic",at:at-1,text:"removed original",
+    external:{kind:"fact" as const,slug:"topic",revision:"v1",title:"Title"}};
+  w.recall.items.push({...shared,ref:"alias1"},{...shared,ref:"alias2"},
+    {ref:"local",remote:"10",source:"owner",at:at-1,text:"private",domain:"account"});
+  await service.supplement(m,w,{kind:"memory_search",query:"recheck original"});
+  expect(w.recall.items.filter(i=>!i.invalid).map(i=>i.remote)).toEqual(["9","10"]);
+  expect(readableMandate(m).work[0].recall?.items.map(i=>i.text)).toEqual(["body 9","private"]);
+});
+
+it("applies explicit L2 scope denial to every matching public alias without treating an outage as withdrawal",async()=>{
+  const {m,w,at}=sample();
+  const item={at,remote:"8",source:"topic",text:"removed",external:{kind:"fact" as const,slug:"topic",title:"topic",revision:"old"}};
+  w.recall={key:"index",status:"read",cutoff:at,hints:[{ref:"fact:8",summary:"removed",entity:"topic"}],
+    items:[{...item,ref:"alias-a"},{...item,ref:"alias-b"},{ref:"private",remote:"8",at,source:"account",text:"keep"}]};
+  const expandWorld=vi.fn().mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("gbrain_scope_denied"));
+  const service=recallService({all:()=>[m],save:vi.fn(),artifact:()=>"hash"} as never,
+    {configured:true,expandWorld} as never,undefined,()=>[]);
+  const read=()=>service.supplement(m,w,{kind:"memory_read",ref:"fact:8"});
+  await read();
+  expect(w.recall.items.some(i=>i.invalid)).toBe(false);
+  await read();
+  expect(w.recall.items.filter(i=>!i.invalid).map(i=>i.ref)).toEqual(["private"]);
+  expect(w.recall.hints).toEqual([]);
 });
 
 it("uses only L0 on patrol, opens an exact verified original on demand and preserves the notice",async()=>{

@@ -17,6 +17,7 @@ import { current, receipt, type Ledger } from "./ledger.ts";
 import { InferenceBreakerError, isRetryableInferenceError, type InferenceBreaker } from "./inference-breaker.ts";
 import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
 import { question } from "./recall.ts";
+import { deniedExchange, recallSources } from "./recall-visibility.ts";
 import { englishCue, paperDomain } from "../shared-memory.ts";
 import { assertModelAllowed, assertModelRoute } from "./model-policy.ts";
 import { toolJob, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
@@ -108,7 +109,7 @@ export function previouslyShown(m:Mandate,w:Work,row:Receipt,packet:Snapshot,rea
   if(!candidates.size)return recovered;
   for(const prior of m.receipts){
     if(prior.id===row.id)return recovered;
-    if(prior.work!==w.id || prior.kind!=="model" || prior.status!=="received" || !prior.input ||
+    if(prior.work!==w.id || prior.kind!=="model" || prior.status!=="received" || !prior.input || prior.recallSuppressed ||
       prior.trigger==="intake" || prior.at>row.at || prior.promptBoundary!==row.promptBoundary)continue;
     const historical=(prior as {originals?:Record<string,string>}).originals;
     if(historical && Object.entries(historical).some(([ref,hash])=>
@@ -150,12 +151,18 @@ function tail(data:Fields){
 export function conversation(ledger:Ledger,m:Mandate,w:Work,guide:string,packet:Fields,boundary:string):Turn[]{
   const start=():Turn[]=>[{role:"system",content:guide},{role:"user",content:tail(packet)}];
   const prior=m.receipts.findLast(r=>r.work===w.id && r.kind==="model" && r.status==="received" && r.trigger!=="intake");
-  if(!prior?.input || !prior.result || prior.promptBoundary!==boundary)return start();
+  if(!prior?.input || !prior.result || prior.recallSuppressed || prior.promptBoundary!==boundary)return start();
   const {messages}=ledger.read<{messages:Turn[]}>(prior.input);
   if(messages[0]?.content!==guide)return start();
   const reply=ledger.read<ProfessionalInferenceResult>(prior.result);
   const previous=packetSnapshot(messages);
   const priorMemory=previous.memory,nextMemory=packet.memory;
+  // A delta can remove a directory entry from the snapshot, but never
+  // removes its text from the actual messages sent to the provider.
+  if(isRecord(priorMemory))for(const key of ["hints","timeline","candidates"]){
+    const before=priorMemory[key],after=isRecord(nextMemory)?nextMemory[key]:undefined;
+    if(Array.isArray(before) && before.some(row=>!Array.isArray(after) || !after.some(item=>sameValue(item,row))))return start();
+  }
   if(isRecord(priorMemory) && Array.isArray(priorMemory.reportRefs) && priorMemory.reportRefs.length &&
     (!isRecord(nextMemory) || !Array.isArray(nextMemory.reportRefs) ||
       priorMemory.reportRefs.some(ref=>!(nextMemory.reportRefs as unknown[]).includes(ref))))return start();
@@ -531,6 +538,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
         for(const item of self.items)memories[item.ref]=item;
       }
     }
+    if(w.recall)memory.recheckRecall(m,w);
     const earlier:{ref:string;text:string;title:string;start?:number;end?:number;more?:boolean}[]=[];
     for(const item of recall.items) {
       if(!memory.visibleRef(m,item.ref,w))continue;
@@ -801,7 +809,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       correction:correcting && {...correcting,
         instruction:"Fix this error using available evidence. Do not repeat work."},
       results,available:[...new Set(available)],readPreviously:w.expanded,now:new Date().toISOString()};
-    return {packet,tools,memories,facts:shown,collaborators};
+    const delivered=new Set([...Object.keys(memories),...earlier.map(i=>i.ref)]);
+    const sourcesSent=p.memory?recallSources(recall,recall.items.filter(i=>delivered.has(i.ref)),
+      directoryMemory.hints??[],directoryMemory.candidates??[]):[];
+    return {packet,tools,memories,facts:shown,collaborators,sourcesSent,recall};
   }
   // A paper task has a separate input allowlist. Never build an account prompt and redact it afterwards.
   function assemblePaper(m:Mandate,w:Work,obs?:Observation) {
@@ -899,7 +910,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       context?.liveMode,context?.evidenceDomain,paper?.packet.capabilities.simulation,context?.capabilities?.experiment,
       context?.goal,context?.limits,context?.tradeListRevision,context?.reserve,
       w.correctionVersion,w.experienceRefs,w.feedbackRef,w.replyTo??p.delivery,p.memory,
-      w.recall?.items.filter(i=>i.invalid).map(i=>i.ref),w.recall?.referenceSkill?.revision,
+      w.recall?.items.filter(i=>i.invalid).map(i=>i.ref),w.recall?.referenceSkill?.revision,w.recallVersion,
       m.ignoredMemory, m.knowledge.filter(k=>k.withdrawn || k.reviewRequired).map(k=>k.id),
       m.views.filter(v=>v.withdrawn).map(v=>v.id),collaborators.map(a=>a.id).sort(),m.domain]);
     const originals=Object.fromEntries(m.work.filter(a=>a.parent===w.id && a.artifact && a.state==="done")
@@ -907,7 +918,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const previous=m.receipts.findLast(r=>r.work===w.id && r.kind==="model" && r.status==="received" && r.trigger!=="intake");
     const prior=(previous as {originals?:Record<string,string>}|undefined)?.originals;
     const replaced=prior && Object.entries(prior).some(([key,hash])=>originals[key]!==hash);
-    const turns=obs && !replaced?conversation(ledger,m,w,guide,packet,boundary):[
+    const denied=ordinary && previous?.recallSources?.length && deniedExchange(previous,memory.recheckRecall(m,w));
+    const turns=obs && !replaced && !denied?conversation(ledger,m,w,guide,packet,boundary):[
       {role:"system" as const,content:guide},{role:"user" as const,content:tail(packet)}];
     // The shared professional schema describes non-interactive tasks. The actionStep
     // OpenAI transport forwards the complete, typed tool conversation verbatim.
@@ -919,11 +931,18 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       recall:bytes({items:memories,memory:context?.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
     const r=receipt(m,w,{kind:"model",agent:agent.id,action:w.correction?"负责人自纠 "+w.correction.attempt:"负责人判断",
       ref:w.correction?.original,status:"requested",source:"api",trigger:triggerOf(w),sections,
-      model:structuredClone(selection),identityVersion:identity?.version,promptBoundary:boundary,input:ledger.artifact(request)});
+      model:structuredClone(selection),identityVersion:identity?.version,promptBoundary:boundary,
+      recallSources:ordinary?.sourcesSent,input:ledger.artifact(request)});
     if(Object.keys(originals).length)Object.assign(r,{originals});
     delete w.activeRead;
     delete w.correction;
     ledger.save(m);
+    if(ordinary?.sourcesSent.length && (ordinary.recall!==w.recall || deniedExchange(r,memory.recheckRecall(m,w)))){
+      r.recallSuppressed=true;
+      r.status="revoked";
+      ledger.save(m);
+      throw new AnswerIssue("reference","Recall scope changed before dispatch.",[],"revoked","memory");
+    }
     let result;
     try {
       result=await host.infer(agent.id,selection,request,{mandate:m.id,work:w.id,question:w.question,event:w.event,
@@ -1003,6 +1022,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           delete shown[ref];
       }
     }
+    if(w.trigger!=="paper" && (w.recall || row.recallSources?.length) && deniedExchange(row,memory.recheckRecall(m,w)))
+      throw new AnswerIssue("reference","Recall scope changed.",[],"revoked","memory");
     const invisible=new Set<string>();
     for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w)){
       invisible.add(k.ref);

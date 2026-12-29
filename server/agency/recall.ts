@@ -10,6 +10,7 @@ import {textTokens} from "../drivers/chat-context-room.ts";
 import type {Host} from "./host.ts";
 import {current, receipt, type Ledger} from "./ledger.ts";
 import {macroEntity, sharedSources} from "./memory-sources.ts";
+import {pinLegacyRecall,recallSources} from "./recall-visibility.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
 type Ranked=RecallItem & {relevance?:number};
@@ -109,6 +110,14 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
   // A remote lookup can outlive an ignore, a withdrawal or a change of
   // account scope. Recheck the directory together with its originals.
   function recheck(m:Mandate,record:WorkRecall,w?:Work,deniedHints?:ReadonlySet<string>){
+    if(deniedHints?.size){
+      for(const item of record.items)if(item.external?.kind==="fact" && deniedHints.has("fact:"+item.remote))
+        item.invalid="withdrawn";
+      for(const source of w?.retiredRecall??[])if(source.key?.startsWith("fact/") && deniedHints.has("fact:"+source.key.slice(5)))
+        source.invalid="withdrawn";
+      if(w)for(const r of m.receipts)if(r.work===w.id && r.recallSources?.some(s=>
+        s.key?.startsWith("fact/") && deniedHints.has("fact:"+s.key.slice(5))))r.recallSuppressed=true;
+    }
     const rules=shared.restrictions(m);
     const active=enabled(m);
     const local=active && record.hints?.some(h=>h.local)?candidatesFor(m):[];
@@ -120,7 +129,8 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       if(rules.denies(c.slug))c.status="ignored";
       else if(rules.denies(c.slug,c.revision))c.status="changed";
     }
-    const pointers=(record.hints?.length??0)+(record.timeline?.length??0);
+    const old=record.hints;
+    const timeline=record.timeline;
     if(record.hints){
       const kept=record.hints.filter(h=>active && (h.local?!rules.local.has(h.local) &&
         local.some(k=>k.id===h.local && h.ref==="fact:"+k.remote):!deniedHints?.has(h.ref) && !rules.deniesRef(h.ref)));
@@ -131,8 +141,14 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
       const kept=record.timeline.filter(t=>t.refs.length && t.refs.every(ref=>allowed.has(ref)));
       record.timeline=kept;
     }
-    if(pointers>(record.hints?.length??0)+(record.timeline?.length??0)){
-      if(w)w.recallSuppressed=true;
+    if(old?.length!==record.hints?.length || timeline?.length!==record.timeline?.length){
+      if(w){
+        pinLegacyRecall(m,w,{...record,hints:old,timeline});
+        const removed=recallSources(record,[],old?.filter(h=>!record.hints?.includes(h))??[],[],
+          timeline?.filter(t=>!record.timeline?.includes(t))??[]);
+        for(const r of m.receipts)if(r.work===w.id && r.recallSources?.some(s=>removed.some(h=>
+          h.key?s.key===h.key:s.ref===h.ref)))r.recallSuppressed=true;
+      }
       delete record.notice;
     }
     return rules;
@@ -552,7 +568,11 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
         record.items.push(item);
         return {status:"read",ref:item.ref};
       }
-      const opened=await client.expandWorld(ref,"L2",record.cutoff).catch(()=>null);
+      const opened=await client.expandWorld(ref,"L2",record.cutoff).catch(error=>{
+        if(ref.startsWith("fact:") && error instanceof Error && error.message==="gbrain_scope_denied")
+          recheck(m,record,w,new Set([ref]));
+        return null;
+      });
       if(!opened?.complete || !enabled(m))return {status:"unverified"};
       record.notice=opened.verificationNotice?.message??record.notice??notice;
       if(opened.kind==="skill"){
@@ -583,5 +603,8 @@ export function recallService(ledger:Ledger,client:Client,host:Host|undefined,ca
     ledger.save(m);
     return result;
   }
-  return {recall,visibleRef,prepare,supplement,verify,ignore:shared.ignore,reportShown,reportCited,reportRefuted,dialectic};
+  function recheckRecall(m:Mandate,w:Work){
+    return w.recall?recheck(m,w.recall,w):shared.restrictions(m);
+  }
+  return {recall,visibleRef,prepare,supplement,verify,recheckRecall,ignore:shared.ignore,reportShown,reportCited,reportRefuted,dialectic};
 }
