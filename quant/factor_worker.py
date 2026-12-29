@@ -138,144 +138,118 @@ def _save_fingerprint_state(completed, source, symbol, period, width, state, *, 
         write_cache(_fingerprint_cache_key(source, symbol, period), state, ttl)
 
 
+def _missing_last_minute(revision, bar_end):
+    """Only a confirmed history read can prove the final minute is absent."""
+    if not isinstance(revision, dict):
+        return False
+    count, last = revision.get('bar_count'), revision.get('last_ts')
+    if type(count) is not int:
+        return False
+    if count == 0:
+        return 'last_ts' in revision and last is None
+    return count > 0 and type(last) is int and last > 0 and last % 60 == 0 and last < bar_end - 60
+
+
 def tick(completed, now, periods, *, persist_fingerprints=True):
     source = get_primary_source()
     symbols = load_watchlist(source)
     if not symbols:
+        completed.clear()
         raise ValueError('FACTOR_WATCHLIST_EMPTY')
-    repository = MarketDataRepository(source=source)
+    return _calculate_cycle(completed, now, periods, source, symbols, MarketDataRepository(source=source),
+                            persist_fingerprints=persist_fingerprints)
+
+
+def _calculate_cycle(completed, now, periods, source, symbols, repository, *, persist_fingerprints=True):
+    # Keep the timer and attempt count with the same source and closed bucket
+    # as its fingerprint. Nothing from an old watchlist may wake this worker.
+    widths = {period: interval_minutes(period) * 60 for period in periods}
+    for key, state in list(completed.items()):
+        if (not isinstance(state, dict) or state.get('source') != source or state.get('symbol') not in symbols
+                or state.get('period') not in widths or key != ('fp', state['symbol'], state['period'])):
+            del completed[key]
+            continue
+        width = widths[state['period']]
+        if state.get('bar_end') != now // width * width:
+            del completed[key]
     with read_engine().connect() as connection:
         definitions = active_custom_factors(connection)
     defs_version = factor_definitions_version(definitions)
     eng_version = factor_engine_version()
     processed = failures = skipped_unchanged = 0
     history = {}
-    for period in periods:
-        width = interval_minutes(period) * 60
+    for period, width in widths.items():
         bar_end = now // width * width
         for symbol in symbols:
-            key = symbol, period
-            retry_key = ('retry', *key)
-            attempt_key = ('attempts', *key, bar_end)
             state = _load_fingerprint_state(
                 completed, source, symbol, period, bar_end, width,
                 persist_fingerprints=persist_fingerprints,
-            )
+            ) or {}
             if (symbol, bar_end) not in history:
                 history[symbol, bar_end] = _safe_history_revision(repository, symbol, bar_end)
             history_rev = history[symbol, bar_end]
-            micro = _micro_revision(repository, symbol, bar_end - width, bar_end) if history_rev else None
+            absent = _missing_last_minute(history_rev, bar_end)
+            micro = _micro_revision(repository, symbol, bar_end - width, bar_end) if history_rev and not absent else None
             current_fp = build_input_fingerprint(
                 source, symbol, period, bar_end, history_rev, defs_version, eng_version,
                 micro_revision=micro,
             ) if micro is not None else None
-
-            # Skip full recomputation when the input fingerprint is confirmed identical
-            # for a completed bar or a bar whose only missing items are deterministic.
-            if (current_fp is not None
-                    and state is not None
-                    and state.get('status') in ('complete', 'stable_missing')
-                    and state.get('fingerprint') == current_fp):
-                completed[key] = bar_end
-                completed.pop(retry_key, None)
-                completed.pop(attempt_key, None)
+            unchanged = current_fp is not None and current_fp == state.get('fingerprint')
+            if unchanged and state.get('status') in ('complete', 'stable_missing'):
                 skipped_unchanged += 1
                 continue
 
-            # Respect bounded retry timer for retryable gaps unless inputs/definitions changed.
-            retry_due = completed.get(retry_key, 0)
-            if retry_due > now:
-                if (state is None
-                        or state.get('status') != 'retryable_gap'
-                        or current_fp is None
-                        or state.get('fingerprint') == current_fp):
-                    continue
-
+            # A late last minute, microstructure revision or definition change
+            # can release the wait immediately. Missing evidence is not a hit.
+            # Even without all fingerprint components a known revision
+            # change invalidates a retry timer, never a completed result.
+            probe = (history_rev, defs_version, eng_version) if current_fp is None else None
+            changed = (absent != state.get('absent', False) or current_fp is not None and not unchanged
+                       or state.get('probe') != probe)
+            if state.get('retry_at', 0) > now and not changed:
+                continue
+            result = dict(source=source, symbol=symbol, period=period, bar_end=bar_end, fingerprint=current_fp)
             try:
-                # Aggregation and full-history indicators can be slow. Do not hold the catalog lock
-                # while reading ClickHouse. Only publish when the definitions still match.
-                rows, missing = calculate_latest(repository, symbol, period, bar_end, definitions)
-                with factor_write_engine().begin() as connection:
-                    lock_factor_catalog(connection)
-                    if active_custom_factors(connection) != definitions:
-                        completed[retry_key] = now + 15
-                        continue
-                    written = persist_latest(connection, rows)
+                if absent:
+                    rows, missing, written = [], [{'reason': 'missing_closed_bucket'}], 0
+                else:
+                    rows, missing = calculate_latest(repository, symbol, period, bar_end, definitions)
+                    # Do not hold the catalog lock while reading ClickHouse.
+                    with factor_write_engine().begin() as connection:
+                        lock_factor_catalog(connection)
+                        if active_custom_factors(connection) != definitions:
+                            completed[('fp', symbol, period)] = dict(result, status='retryable_gap', retry_at=now+15, probe=probe)
+                            continue
+                        written = persist_latest(connection, rows)
             except (ClickHouseError, SQLAlchemyError, ValueError) as error:
                 failures += 1
-                completed[retry_key] = now + 15
+                completed[('fp', symbol, period)] = dict(result, status='retryable_gap', retry_at=now+15, probe=probe)
                 log.warning('Factor computation failed for %s/%s/%s (%s)', source, symbol, period, type(error).__name__)
                 continue
 
             processed += int(bool(rows))
-            gaps = {item['reason'] for item in missing}
-            classified = classify_missing_gaps(missing)
+            gaps = sorted({item['reason'] for item in missing})
+            result.update(computed_count=len(rows), missing_count=len(missing), missing_reasons=gaps)
             log.info('Factor observation %s/%s/%s closed_at=%d computed=%d stored=%d missing=%d reasons=%s',
-                     source, symbol, period, bar_end, len(rows), written, len(missing), sorted(gaps))
-
-            if rows and not missing:
-                completed[key] = bar_end
-                completed.pop(retry_key, None)
-                completed.pop(attempt_key, None)
-                if current_fp is not None:
-                    _save_fingerprint_state(completed, source, symbol, period, width, {
-                        'source': source,
-                        'symbol': symbol,
-                        'period': period,
-                        'bar_end': bar_end,
-                        'fingerprint': current_fp,
-                        'status': 'complete',
-                        'computed_count': len(rows),
-                        'missing_count': 0,
-                        'missing_reasons': [],
-                    }, persist_fingerprints=persist_fingerprints)
-            elif rows and not classified['retryable_gap']:
-                completed[key] = bar_end
-                completed.pop(retry_key, None)
-                completed.pop(attempt_key, None)
-                if current_fp is not None:
-                    _save_fingerprint_state(completed, source, symbol, period, width, {
-                        'source': source,
-                        'symbol': symbol,
-                        'period': period,
-                        'bar_end': bar_end,
-                        'fingerprint': current_fp,
-                        'status': 'stable_missing',
-                        'computed_count': len(rows),
-                        'missing_count': len(missing),
-                        'missing_reasons': sorted(gaps),
-                    }, persist_fingerprints=persist_fingerprints)
+                     source, symbol, period, bar_end, len(rows), written, len(missing), gaps)
+            retry = not rows or bool(classify_missing_gaps(missing)['retryable_gap'])
+            if retry:
+                attempts = 1 if changed else min(MAX_RETRYABLE_GAP_ATTEMPTS, state.get('attempts', 0) + 1)
+                due = bar_end + width
+                if attempts < MAX_RETRYABLE_GAP_ATTEMPTS:
+                    due = min(due, now + (300 if rows else 15))
+                elif current_fp is None and not absent:
+                    due = min(due, now + 300)
+                result.update(status='retryable_gap', attempts=attempts, retry_at=due, absent=absent, probe=probe)
             else:
-                attempts = int(completed.get(attempt_key, 0)) + 1
-                completed[attempt_key] = attempts
-                if current_fp is not None:
-                    _save_fingerprint_state(completed, source, symbol, period, width, {
-                        'source': source,
-                        'symbol': symbol,
-                        'period': period,
-                        'bar_end': bar_end,
-                        'fingerprint': current_fp,
-                        'status': 'retryable_gap',
-                        'computed_count': len(rows),
-                        'missing_count': len(missing),
-                        'missing_reasons': sorted(gaps),
-                    }, persist_fingerprints=False)
-                # Bound retries for late/microstructure gaps while keeping missing closed buckets fast.
-                if not rows:
-                    completed[retry_key] = min(bar_end + width, now + 15)
-                elif attempts < MAX_RETRYABLE_GAP_ATTEMPTS:
-                    completed[retry_key] = min(bar_end + width, now + 300)
-                else:
-                    completed[retry_key] = bar_end + width
-
+                result['status'] = 'stable_missing' if missing else 'complete'
+            _save_fingerprint_state(completed, source, symbol, period, width, result,
+                                    persist_fingerprints=persist_fingerprints and not retry and current_fp is not None)
     return {
         'processed': processed,
         'failures': failures,
         'skipped_unchanged': skipped_unchanged,
-        'incomplete_families': sum(
-            isinstance(key, tuple) and key[0] == 'retry' and due <= now + 300
-            for key, due in completed.items()
-        ),
+        'incomplete_families': sum(state.get('status') == 'retryable_gap' for state in completed.values()),
         'error': 'FACTOR_COMPUTATION_FAILED' if failures else None,
     }
 
@@ -310,8 +284,10 @@ def wait_for_due_cycle(
     fallback_deadline = next_bar_end + fallback_delay
 
     retry_dues = [
-        due for key, due in completed.items()
-        if isinstance(key, tuple) and key[0] == 'retry'
+        state['retry_at'] for state in completed.values()
+        if isinstance(state, dict) and state.get('retry_at', 0) > now
+        and (source is None or state.get('source') == source)
+        and (symbols is None or state.get('symbol') in symbols)
     ]
     earliest_retry = min(retry_dues) if retry_dues else None
     if earliest_retry is not None and earliest_retry < next_bar_end:
@@ -523,8 +499,11 @@ def main():
         try:
             source = get_primary_source()
             symbols = load_watchlist(source)
-            repository = MarketDataRepository(source=source) if symbols else None
-            report = tick(completed, now, periods)
+            if not symbols:
+                completed.clear()
+                raise ValueError('FACTOR_WATCHLIST_EMPTY')
+            repository = MarketDataRepository(source=source)
+            report = _calculate_cycle(completed, now, periods, source, symbols, repository)
             write_cache('quant:worker:factor', {'observed_at': int(time.time()), **report}, 180)
             process_batch()
             if pending is not None and pending.done():

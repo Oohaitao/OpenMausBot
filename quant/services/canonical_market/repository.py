@@ -137,6 +137,38 @@ class MarketDataRepository:
             ranges.append((beginning, end_ts))
         return ranges
 
+    def await_metric_clock(self, observed):
+        """Check the database clock, without inventing a receipt timestamp.
+
+        The server assigns ingested_at. A successful probe only permits the
+        write; readers must still check the actual stored pair. The driver's
+        transport timeout applies to a stalled network request.
+        """
+        if not isinstance(observed, datetime) or observed.utcoffset() is None:
+            raise ValueError("Expected an aware observation time")
+        elapsed = observed - datetime(1970, 1, 1, tzinfo=timezone.utc)
+        target = (elapsed.days * 86400 + elapsed.seconds) * 1000 + (elapsed.microseconds + 999) // 1000
+        deadline = time.monotonic() + 0.250
+        for attempt in range(1, 4):
+            if time.monotonic() >= deadline:
+                break
+            rows = self.client.query("SELECT toUnixTimestamp64Milli(now64(3))",
+                                     settings={"use_query_cache": 0, "max_execution_time": 0.250}).result_rows
+            if (not isinstance(rows, (tuple, list)) or len(rows) != 1
+                    or not isinstance(rows[0], (tuple, list)) or len(rows[0]) != 1
+                    or type(rows[0][0]) is not int or rows[0][0] <= 0):
+                raise ValueError("Invalid market receipt clock")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            lag = target - rows[0][0]
+            if lag <= 0:
+                return attempt
+            if attempt == 3 or lag / 1000 >= remaining:
+                break
+            time.sleep(lag / 1000)
+        raise TimeoutError("Market receipt clock not confirmed")
+
     def write_records(self, table, records):
         """Allowlisted structured market/context writes, not arbitrary SQL."""
         allowed = {"market_flow_1m", "market_asset_metrics", "market_orderbook_1m"}

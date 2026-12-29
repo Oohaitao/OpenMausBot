@@ -1,4 +1,9 @@
 import unittest
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
+
+from services.canonical_market.ingestion import BinanceMarketIngestion
+from services.canonical_market.repository import MarketDataRepository
 
 from investment import facts
 from scripts.audit_market_closes import classify, group_minutes, summarize, signal_evidence, verified_closes
@@ -70,3 +75,52 @@ class CloseAuditTests(unittest.TestCase):
         self.assertEqual(check({**trigger, "source": "hyperliquid"}), "other_source")
         self.assertEqual(check({**trigger, "observed_at": 720}), "invalid")
         self.assertEqual(check({"source": "binance", "signals_triggered": []}), "pool")
+
+class MetricClockTests(unittest.TestCase):
+    def setUp(self):
+        self.observed = datetime(2026, 1, 1, 0, 0, 0, 1, tzinfo=timezone.utc)
+        self.start_ms = int(self.observed.timestamp()) * 1000
+        self.repo = MarketDataRepository.__new__(MarketDataRepository)
+        self.repo.client = MagicMock()
+
+    def test_checks_milliseconds_against_database_and_rounds_up(self):
+        self.repo.client.query.side_effect = [
+            MagicMock(result_rows=[(self.start_ms,)]), MagicMock(result_rows=[(self.start_ms + 1,)])]
+        with patch('services.canonical_market.repository.time.sleep') as wait:
+            self.assertEqual(self.repo.await_metric_clock(self.observed), 2)
+            wait.assert_called_once()
+            self.assertGreater(wait.call_args.args[0], 0)
+        self.assertEqual(self.repo.client.query.call_count, 2)
+        self.repo.client.insert.assert_not_called()
+
+    def test_invalid_late_and_stalled_clocks_fail_before_any_insert(self):
+        for row in ([], [(True,)], [('1',)], [(0,)], [(1, 2)], [(1,), (2,)], [(None,)]):
+            self.repo.client.query.return_value.result_rows = row
+            with self.assertRaises(ValueError):
+                self.repo.await_metric_clock(self.observed)
+        self.repo.client.query.return_value.result_rows = [(self.start_ms,)]
+        with patch('services.canonical_market.repository.time.sleep') as wait, self.assertRaises(TimeoutError):
+            self.repo.await_metric_clock(self.observed)
+        self.assertLessEqual(wait.call_count, 2)
+        self.repo.client.query.return_value.result_rows = [(self.start_ms + 1,)]
+        with patch('services.canonical_market.repository.time.monotonic', side_effect=[0, 0, .5]), self.assertRaises(TimeoutError):
+            self.repo.await_metric_clock(self.observed)
+        self.repo.client.insert.assert_not_called()
+
+    def test_binance_uses_the_verified_observation_unchanged_and_never_retries_a_write(self):
+        repository = MagicMock()
+        collector = BinanceMarketIngestion(client=MagicMock(), repository=repository)
+        for error in (TimeoutError(), ValueError(), OSError()):
+            repository.await_metric_clock.side_effect = error
+            with self.assertRaises(type(error)):
+                collector.collect_metrics('X')
+            repository.write_records.assert_not_called()
+        repository.await_metric_clock.side_effect = None
+        repository.write_records.side_effect = OSError()
+        with self.assertRaises(OSError):
+            collector.collect_metrics('X')
+        repository.write_records.assert_called_once()
+        table, records = repository.write_records.call_args.args
+        self.assertEqual(table, 'market_asset_metrics')
+        self.assertIs(records[0]['ts'], repository.await_metric_clock.call_args.args[0])
+        self.assertNotIn('ingested_at', records[0])

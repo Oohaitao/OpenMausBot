@@ -242,6 +242,97 @@ class Opt06FingerprintAndRetryTests(unittest.TestCase):
             factor_worker.tick(completed, day_end + 900, ('1d',), persist_fingerprints=False)
             self.assertEqual(mock_calc.call_count, 6)
 
+    @contextmanager
+    def retry_cycle(self):
+        read_ctx, _ = _fake_conn_ctx()
+        write_ctx, _ = _fake_conn_ctx()
+        repo = MagicMock()
+        repo.microstructure_window_revision.return_value = self.micro_revision()
+        with patch.object(factor_worker, 'get_primary_source', return_value='binance') as source, \
+             patch.object(factor_worker, 'load_watchlist', return_value=['BTC']) as watch, \
+             patch.object(factor_worker, 'MarketDataRepository', return_value=repo), \
+             patch.object(factor_worker, 'read_engine') as reader, \
+             patch.object(factor_worker, 'factor_write_engine') as writer, \
+             patch.object(factor_worker, 'active_custom_factors', return_value=[]), \
+             patch.object(factor_worker, 'lock_factor_catalog'), \
+             patch.object(factor_worker, 'calculate_latest') as compute, \
+             patch.object(factor_worker, 'persist_latest', return_value=1):
+            reader.return_value.connect.side_effect = read_ctx
+            writer.return_value.begin.side_effect = write_ctx
+            yield repo, source, watch, compute
+
+    def test_confirmed_missing_last_minute_avoids_history_and_recovers_on_arrival(self):
+        completed = {}
+        end = 1798156800
+        with self.retry_cycle() as (repo, _, watch, compute):
+            repo.klines_history_revision.return_value = {'bar_count': 30, 'last_ts': end - 120}
+            for n in range(24):
+                report = factor_worker.tick(completed, end + 60*n, ('1m',), persist_fingerprints=False)
+                self.assertEqual(report['incomplete_families'], 1)
+                self.assertEqual(report['processed'], 0)
+                self.assertLessEqual(len(completed), 3)
+            repo.microstructure_window_revision.assert_not_called()
+            compute.assert_not_called()
+            repo.klines_history_revision.return_value = {'bar_count': 31, 'last_ts': end + 60*22}
+            compute.return_value = ([{'factor_name': 'X'}], [])
+            report = factor_worker.tick(completed, end + 60*23 + 1, ('1m',), persist_fingerprints=False)
+            compute.assert_called_once()
+            self.assertEqual(report['incomplete_families'], 0)
+            watch.return_value = []
+            with self.assertRaises(ValueError):
+                factor_worker.tick(completed, end+1500, ('1m',), persist_fingerprints=False)
+            self.assertFalse(completed)
+
+    def test_long_backoff_remains_visible_and_full_scope_change_bypasses_old_timer(self):
+        completed = {}
+        end = 1798156800
+        with self.retry_cycle() as (repo, source, watch, compute):
+            repo.klines_history_revision.return_value = {'bar_count': 30, 'last_ts': end - 60}
+            compute.return_value = ([{'factor_name': 'X'}], [{'name': 'DEPTH_RATIO', 'reason': 'source_or_history_unavailable'}])
+            for n in range(8):
+                report = factor_worker.tick(completed, end + n*300, ('4h',), persist_fingerprints=False)
+                self.assertEqual(report['incomplete_families'], 1)
+            self.assertEqual(compute.call_count, factor_worker.MAX_RETRYABLE_GAP_ATTEMPTS)
+            repo.microstructure_window_revision.return_value['flow']['xor_version'] += 1
+            factor_worker.tick(completed, end + 2110, ('4h',), persist_fingerprints=False)
+            self.assertEqual(compute.call_count, 7)
+            source.return_value = 'hyperliquid'
+            factor_worker.tick(completed, end + 2111, ('4h',), persist_fingerprints=False)
+            self.assertEqual(compute.call_count, 8)
+            watch.return_value = ['ETH']
+            compute.return_value = ([{'factor_name': 'X'}], [])
+            report = factor_worker.tick(completed, end + 2112, ('4h',), persist_fingerprints=False)
+            self.assertEqual(report['incomplete_families'], 0)
+            self.assertFalse(any('BTC' in k for k in completed))
+            self.assertEqual(compute.call_count, 9)
+
+    def test_unknown_revision_never_proves_a_missing_bucket_or_skips_a_new_period(self):
+        completed = {}
+        end = 1798156800
+        with self.retry_cycle() as (repo, _, _, compute):
+            repo.klines_history_revision.return_value = None
+            compute.return_value = ([], [{'reason': 'missing_closed_bucket'}])
+            for t in (end+59, end+60):
+                report = factor_worker.tick(completed, t, ('1m',), persist_fingerprints=False)
+                self.assertEqual(report['incomplete_families'], 1)
+            self.assertEqual(compute.call_count, 2)
+
+    def test_missing_micro_revision_still_allows_early_recovery_when_history_changes(self):
+        completed = {}
+        end = 1798156800
+        with self.retry_cycle() as (repo, _, _, compute):
+            repo.klines_history_revision.return_value = {'bar_count': 30, 'last_ts': end-60, 'xor_version': 1}
+            repo.microstructure_window_revision.return_value = {}
+            compute.return_value = ([], [{'reason': 'missing_closed_bucket'}])
+            for t in (end+1, end+2):
+                factor_worker.tick(completed, t, ('4h',), persist_fingerprints=False)
+            self.assertEqual(compute.call_count, 1)
+            repo.klines_history_revision.return_value = {'bar_count': 31, 'last_ts': end-60, 'xor_version': 2}
+            compute.return_value = ([{'factor_name': 'X'}], [])
+            report = factor_worker.tick(completed, end+3, ('4h',), persist_fingerprints=False)
+            self.assertEqual(compute.call_count, 2)
+            self.assertEqual(report['incomplete_families'], 0)
+
     def test_restart_redis_fingerprint_verified_against_pg(self):
         rev = {'bar_count': 33, 'first_ts': 1, 'last_ts': 2, 'max_version': 100, 'xor_version': 100}
         day_end = 1798156800
@@ -325,8 +416,19 @@ class Opt10ReadyTriggerTests(unittest.TestCase):
         stopped = threading.Event()
         now = 1798156800.0
         with patch('factor_worker.time.time', return_value=now):
-            reason = factor_worker.wait_for_due_cycle(stopped, {('retry', 'BTC', '1m'): now + 0.01}, now)
+            reason = factor_worker.wait_for_due_cycle(stopped, {('fp', 'BTC', '1m'): {'retry_at': now + 0.01}}, now)
         self.assertEqual(reason, 'retry')
+
+    def test_wait_ignores_removed_foreign_or_expired_retries(self):
+        stopped = MagicMock()
+        now = 1798156800
+        completed = {('fp', 'BTC', '1m'): dict(retry_at=now-2, source='binance', symbol='BTC'),
+                     ('fp', 'BTC', '5m'): dict(retry_at=now+1, source='other', symbol='BTC'),
+                     ('fp', 'OLD', '1m'): dict(retry_at=now+1, source='binance', symbol='OLD')}
+        with patch('factor_worker.time.time', return_value=now):
+            reason = factor_worker.wait_for_due_cycle(stopped, completed, now, source='binance', symbols=['BTC'])
+        self.assertEqual(reason, 'stopped')
+        stopped.wait.assert_called_once_with(60)
 
     def test_market_worker_publishes_closed_at_ready_event(self):
         collector = MagicMock()
