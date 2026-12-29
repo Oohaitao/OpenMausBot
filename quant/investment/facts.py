@@ -370,7 +370,31 @@ def _series(product):
 PERIODS = {seconds: name for name, seconds in TIMEFRAMES.items()}
 
 
-def market_data(product, seconds, count, as_of, groups, *, history=False, received_through=None):
+def book_issue(minute_ms, observed_ms, received_ms, samples):
+    if not samples:
+        return "BOOK_NO_SAMPLES"
+    if minute_ms % 60000 or not minute_ms <= observed_ms < minute_ms + 60000 or observed_ms > received_ms:
+        return "BOOK_CLOCK_UNVERIFIED"
+    return None
+
+
+def verified_observations(name, rows, cutoff, issues):
+    result = []
+    for row in rows:
+        observed, received = row.pop("observed_ms"), row.pop("received_ms")
+        if name == "book":
+            issue = book_issue(row.pop("minute_ms"), observed, received, row["sample_count"])
+        else:
+            issue = "METRICS_CLOCK_UNVERIFIED" if observed > received else None
+        if issue or received > cutoff * 1000:
+            if issues is not None:
+                issues[name] = issue or "NO_VERSION_VISIBLE_AT_CUTOFF"
+            continue
+        result.append(row)
+    return result
+
+
+def market_data(product, seconds, count, as_of, groups, *, history=False, received_through=None, issues=None):
     prefix, scope, received = _series(product)
     client = get_clickhouse_client()
     params = dict(venue=product["venue"], series=product["series"], period=seconds,
@@ -441,13 +465,23 @@ def market_data(product, seconds, count, as_of, groups, *, history=False, receiv
             continue
         # ts is the minute bucket, not the instant the book was observed.
         observed = "observed_at" if prefix else ("last_observed_at" if name == "book" else "ts")
+        verify_book = name == "book" and not prefix
+        # Verify the latest received bucket before rounding. Filtering an invalid
+        # observation in WHERE would silently return the previous minute instead.
+        clock = (f", toUnixTimestamp64Milli({observed}) AS observed_ms,"
+                 " toUnixTimestamp64Milli(ingested_at) AS received_ms") if not prefix else ""
+        if verify_book:
+            clock += ", toUnixTimestamp64Milli(ts) AS minute_ms"
         tail = "ORDER BY ts DESC LIMIT 1"
         if history and name == "derivatives":
             tail = f"ORDER BY ts DESC LIMIT 1 BY intDiv(toUnixTimestamp({observed}),{{period:UInt32}})"
         data[name] = query(table, f"""
             toUnixTimestamp({observed}) AS t, intDiv(toUnixTimestamp64Milli({received})+999,1000) AS available_at, {fields},
-            {"{venue:String} AS source" if prefix else "source"}
-        """, tail, f"AND {observed}<=fromUnixTimestamp({{end:Int64}})")
+            {"{venue:String} AS source" if prefix else "source"}{clock}
+        """, tail, "" if verify_book else f"AND {observed}<=fromUnixTimestamp({{end:Int64}})")
+        if not prefix:
+            cutoff = as_of if verify_book else params["received_through"]
+            data[name] = verified_observations(name, data[name], cutoff, issues)
         data[name].reverse()
     return data
 
@@ -658,7 +692,7 @@ def _instrument(conn, product, settings, at, *, historical=False, prior=None, qu
         issues["strategies"] = "NO_STRATEGY_EVIDENCE"
     for name in groups & {"bars", "book", "derivatives"}:
         try:
-            data.update(market_data(product, width, settings.lookback, at, {name}, history=historical))
+            data.update(market_data(product, width, settings.lookback, at, {name}, history=historical, issues=issues))
         except (ClickHouseError, OSError, TimeoutError):
             issues[name] = "MARKET_UNAVAILABLE"
     bars = data.get("bars", [])

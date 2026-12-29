@@ -1,7 +1,7 @@
-import { assetCode } from "../../shared/investment-scope.ts";
+import { assetCode, periods } from "../../shared/investment-scope.ts";
 import type { Catalog, MarketContext, Observation, Product } from "../../shared/agency.ts";
 
-export const periods:Record<string,number>={"1m":60,"3m":180,"5m":300,"15m":900,"1h":3600,"4h":14400,"1d":86400};
+export { periods };
 const time=(seconds:number)=>new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Singapore",month:"2-digit",day:"2-digit",
   hour:"2-digit",minute:"2-digit",hour12:false}).format(seconds*1000);
 const amount=(n:unknown)=>typeof n==="number" && Number.isFinite(n)?n.toLocaleString("en-US",{maximumSignificantDigits:9}):"未取得";

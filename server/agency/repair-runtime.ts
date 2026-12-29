@@ -3,7 +3,8 @@ import { readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import type { Catalog, Mandate, Observation, Work } from "../../shared/agency.ts";
+import type { Catalog, Mandate, MarketContext, Observation, Source, Work } from "../../shared/agency.ts";
+import { periods } from "../../shared/investment-scope.ts";
 import type { RepairChange } from "../../shared/telegram.ts";
 import type { Host } from "./host.ts";
 import { current, type Ledger } from "./ledger.ts";
@@ -89,21 +90,57 @@ export async function readRecovery(host:Host,m:Mandate,w:Work,change:RepairChang
   if(!product || !scope.products.includes(product) || !scope.include.includes(source))throw new Error("原委托未覆盖待核实的数据源");
   const include=source==="factors"?["bars",source]:[source];
   const observation=await host.tool<Observation>(m.owner,"market",{...scope,products:[product],include,required:[source]});
+  return marketRecovery(observation,scope,product,source,field,since,Math.floor(Date.now()/1000));
+}
+
+export function marketRecovery(observation:Observation,scope:MarketContext,product:string,source:Source,
+    field:string|undefined,since:number,now:number) {
   const item=observation.instruments.find(p=>p.product.id===product);
   const rows=item?.data[source]??[];
-  const latest=(source==="signals" || source==="news"?rows[0]:rows.at(-1)) as Record<string,unknown>|undefined;
-  const at=Number(latest?.close_at??latest?.t);
-  const available=Number(latest?.available_at);
-  const now=Math.floor(Date.now()/1000);
+  const width=scope.interval,end=Math.floor(observation.as_of/width)*width;
+  const signal=source==="signals" && rows.find(value=>{
+    const row=value as Record<string,unknown>,hit=row?.trigger_value as Record<string,unknown>|undefined;
+    return !!hit && typeof hit==="object" && !Object.hasOwn(hit,"signals_triggered") &&
+      typeof hit.time_window==="string" && periods[hit.time_window]===width &&
+      hit.source===item?.product.venue && row.availability_basis==="SIGNAL_LOG" &&
+      hit.observed_at===row.t && hit.recorded_at===row.available_at && Number(row.t)%width===0;
+  });
+  const latest=(source==="signals"?signal:source==="news"?rows[0]:rows.at(-1)) as Record<string,unknown>|undefined;
+  const at=(latest?.close_at??latest?.t) as number;
+  const flow=source==="bars" && !!field && ["taker_buy_volume","taker_sell_volume","taker_buy_ratio","flow_available_at"].includes(field);
+  const available=(flow?latest?.flow_available_at:latest?.available_at) as number;
+  const bar=item?.data.bars?.at(-1);
+  const closed=!!bar && bar.t+width===end && bar.close_at===end && bar.c>0 && Number.isFinite(bar.c) &&
+    Number.isSafeInteger(bar.available_at) && end<=bar.available_at && bar.available_at<=observation.as_of &&
+    !!bar.source && bar.sources?.length===1 && bar.sources[0]===bar.source;
+  const series=source==="bars" || source==="factors";
+  const factors=source!=="factors" || rows.every(value=>{
+    const r=value as Record<string,unknown>;
+    return r?.source===bar?.source && typeof r?.period==="string" && periods[r.period]===width &&
+      r.close_at===end && r.timestamp===end-width &&
+      r.symbol===item?.product.series && r.availability_basis==="OBSERVED_DATABASE_WRITE" &&
+      Number.isFinite(r.value) && Number.isSafeInteger(r.available_at) &&
+      end<=Number(r.available_at) && Number(r.available_at)<=observation.as_of;
+  });
+  const aligned=(!series || !!(closed && factors && item && item.gaps===0 &&
+    item.closed===item.data.bars?.length && item.closed===scope.lookback && item.requested===scope.lookback &&
+    item.data.bars.every((b,i)=>b.t===end-(scope.lookback-i)*width && b.close_at===b.t+width &&
+      Number.isSafeInteger(b.available_at) && b.close_at<=b.available_at && b.available_at<=observation.as_of) &&
+    (!flow || bar.available_at<=available))) &&
+    (source!=="signals" || !!signal) &&
+    (source!=="book" || Number.isSafeInteger(latest?.sample_count) && Number(latest?.sample_count)>0);
   const recent=[at,available,observation.as_of,observation.fetched_at].every(t=>Number.isSafeInteger(t) && t>0) &&
     at<=available && available>=since && available<=observation.as_of && observation.as_of<=observation.fetched_at &&
-    observation.fetched_at<=now && (latest?.availability_basis!=="OBSERVED_ON_READ" || at>=since) &&
-    (source==="signals" || source==="news" || observation.as_of-at<=scope.interval+120);
+    observation.fetched_at<=now && observation.as_of>=since && (latest?.availability_basis!=="OBSERVED_ON_READ" || at>=since) &&
+    (source==="signals" || source==="news" || now-at<=(source==="book" || source==="derivatives"?120:width+120));
   const hasValue=!field || !!latest && Object.hasOwn(latest,field) && latest[field]!=null;
-  const ok=observation.scope.pool===scope.pool && observation.scope.interval===scope.interval &&
-    !!item && !item.error && !item.missing.includes(source) && rows.length>0 && recent && hasValue &&
-    (source!=="bars" && source!=="factors" || item.gaps===0);
+  const ok=observation.scope.pool===scope.pool && observation.scope.interval===width && observation.scope.lookback===scope.lookback &&
+    scope.products.includes(product) && scope.include.includes(source) && observation.scope.products.includes(product) &&
+    observation.scope.include.includes(source) && !observation.original_as_of && aligned &&
+    !!item && !item.error && !item.issues?.[source] && !item.missing.includes(source) && rows.length>0 && recent && hasValue;
   const summary=[item?.product.symbol,source,rows.length+" 条",!recent && "数据仍不新鲜",
+    !aligned && "未对齐原收盘窗口或数据来源",
+    item?.issues?.[source] && "原数据源仍有异常",
     at>0 && at<=now && "观测 "+new Date(at*1000).toISOString(), field && (hasValue?field+" 已取得":field+" 仍缺失"),
     item?.gaps && "历史缺 "+item.gaps+" 根"].filter(Boolean).join(" · ");
   return {ok,reading:observation,summary};

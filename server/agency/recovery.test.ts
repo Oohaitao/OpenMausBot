@@ -7,6 +7,7 @@ import { nativeExecution } from "./native.ts";
 import { recoveryAudit } from "./recovery-audit.ts";
 import { stallEvidence } from "./continuity.ts";
 import {publicationProof, type Coverage} from "../host/publication-recovery.ts";
+import {marketRecovery} from "./repair-runtime.ts";
 
 it("requires two stable mirror checks and a later exact citation to confirm recovery",()=>{
   const before:Coverage={feed:"feed",checked:120,eligible:1,missing:[],absent:[],confirmed:{original:"1"},
@@ -40,6 +41,62 @@ it("does not recreate a missing native task during reconciliation",async()=>{
 
 const db=process.env.OMB_L4_AUDIT_DB;
 const from=Date.parse("2026-12-26T15:39:26Z"),until=Date.parse("2026-12-26T17:49:08Z");
+it.runIf(db)("checks the requested close, actual flow availability and factor source in the original observation",()=>{
+  const {mandate:m,original}=auditSource(db!);
+  const sample=m.views.findLast(v=>v.at<Date.parse("2026-12-28T19:50:00Z") && v.snapshot)!;
+  const o=original<Observation>(sample.snapshot!);
+  const item=o.instruments[0],bar=item.data.bars!.at(-1)!;
+  const factor=item.data.factors!.at(-1) as Record<string,unknown>;
+  const check=(source:"bars"|"book"|"factors",field?:string)=>marketRecovery(
+    o,o.scope,item.product.id,source,field,bar.close_at-1,o.fetched_at);
+  expect(check("bars").ok).toBe(true);
+  expect(check("bars","taker_buy_ratio").ok).toBe(true);
+  expect(check("factors","value").ok).toBe(true);
+  expect(check("book","sample_count").ok).toBe(true);
+  const book=item.data.book![0] as Record<string,unknown>;
+  const samples=book.sample_count;
+  book.sample_count=0;
+  expect(check("book","sample_count").ok).toBe(false);
+  book.sample_count=samples;
+  expect(marketRecovery(o,o.scope,item.product.id,"book",undefined,bar.close_at-1,o.fetched_at+121).ok).toBe(false);
+  const period=factor.period;
+  factor.period="3m";
+  expect(check("factors","value").ok).toBe(false);
+  factor.period=period;
+  const old=bar.flow_available_at;
+  bar.flow_available_at=o.as_of+1;
+  expect(check("bars","taker_buy_ratio").ok).toBe(false);
+  expect(check("bars").ok).toBe(true);
+  bar.flow_available_at=old;
+  const source=factor.source;
+  factor.source="other";
+  expect(check("factors","value").ok).toBe(false);
+  factor.source=source;
+  factor.availability_basis="RECONSTRUCTED";
+  expect(check("factors","value").ok).toBe(false);
+  item.data.bars!.pop();
+  expect(check("bars").ok).toBe(false);
+  expect(check("factors","value").ok).toBe(false);
+  expect(check("book","sample_count").ok).toBe(true);
+});
+it.runIf(db)("keeps a signal on its own clock, excluding pool events and other intervals",()=>{
+  const {mandate:m,original}=auditSource(db!);
+  const sample=m.views.findLast(v=>v.at<Date.parse("2026-12-28T19:50:00Z") && v.snapshot)!;
+  const o=original<Observation>(sample.snapshot!);
+  const item=o.instruments[0];
+  const event=item.data.signals![0] as {t:number;available_at:number;trigger_value:Record<string,unknown>};
+  const check=()=>marketRecovery(o,o.scope,item.product.id,"signals",undefined,event.t,o.fetched_at);
+  expect(event.trigger_value.time_window).toBe("3m");
+  expect(o.scope.interval).toBe(900);
+  expect(check().ok).toBe(false);
+  o.scope.interval=180;
+  expect(check().ok).toBe(true);
+  event.trigger_value.signals_triggered=[];
+  expect(check().ok).toBe(false);
+  delete event.trigger_value.signals_triggered;
+  event.trigger_value.recorded_at=event.available_at+1;
+  expect(check().ok).toBe(false);
+});
 it.runIf(db)("checks legacy capital snapshots against their original scope without treating partial readings as recovery",()=>{
   const {mandate:m,original}=auditSource(db!);
   const snapshots=m.work.filter(w=>!w.stage && w.snapshot && w.at>=from-3600000 && w.at<until)

@@ -14,7 +14,7 @@ import { readCommittedMandate } from "../server/agency/mandate-db.ts";
 const root="/agent/OpenMausBot",host=join(root,"native/release"),quant="/opt/openmausbot/quant";
 const api="openmausbot-quant-api.service",news="openmausbot-quant-worker@news.service",server="openmausbot.service";
 const modules=["investment/api.py","investment/authorization.py","investment/execution.py","investment/live_ledger.py",
-  "investment/risk.py","services/service_health.py","services/news_collection.py","news_worker.py"];
+  "investment/facts.py","investment/risk.py","services/service_health.py","services/news_collection.py","news_worker.py"];
 const apiMarker=".deployed-api-git-sha",newsMarker=".deployed-news-git-sha",hostMarker=".deployed-git-sha",webMarker=".deployed-web-git-sha";
 const hash=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
 const sha=/^[a-f0-9]{40}$/;
