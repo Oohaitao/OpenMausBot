@@ -1,7 +1,8 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import type { LiveOrder, Mandate } from "../../shared/agency.ts";
 import { decimalEqual, decimalLess, validDecimal } from "./intent.ts";
-import { liveDeliveryView, noticeBinding, noticeKey, type Notice } from "./delivery-proof.ts";
+import { ROLE_IDS } from "./role-bindings.ts";
+import { liveDeliveryView, privateRecipient, noticeBinding, noticeKey, type Notice } from "./delivery-proof.ts";
 import { digest } from "./mandate-db.ts";
 
 function requireProof(ok: unknown, reason: string): asserts ok {
@@ -60,6 +61,8 @@ export function originalProtection(prior:Notice){
     decimalLess(buy?o.stop:o.takeProfit,o.mark) && decimalLess(o.mark,buy?o.takeProfit:o.stop) &&
     record(p) && p.symbol===o.symbol && p.side===o.side && p.type==="LIMIT" && p.timeInForce==="IOC" &&
     p.newOrderRespType==="RESULT" && p.newClientOrderId===o.client && positive(p.price) &&
+    onlyKeys(p,["symbol","price","side","type","timeInForce","newClientOrderId","quantity","newOrderRespType"]) &&
+    !decimalLess(buy?p.price:o.average,buy?o.average:p.price) &&
     positive(p.quantity) && decimalEqual(p.quantity,o.quantity);
 }
 
@@ -152,13 +155,30 @@ export function receiptProof(m:Mandate,notices:Notice[],delivery:Delivery[]){
       receipt[0].result===hash,"execution receipt mismatch");
     objects.add(hash);
     const delivered=view.items.find(r=>r.event===n.id)?.status==="sent";
-    if(delivered)sent++;
+    if(delivered){
+      const destination=binding.work.replyTo??binding.profile.delivery;
+      const message=m.receipts.findLast(r=>r.kind==="message" && r.ref===ref);
+      requireProof(binding.profile.agent===ROLE_IDS.investChief && privateRecipient(destination) &&
+        message && message.at>=n.at && message.channel?.chat===destination.chat,"receipt recipient mismatch");
+      sent++;
+    }
     if(flags.get(n.id)){
       requireProof(delivered,"unproved acknowledgement");
       acknowledged++;
     }
   }
   return {events:count,sent,acknowledged,objects:[...objects]};
+}
+
+// Once the new host is running, a proven dedicated delivery may be
+// acknowledged by the host itself. No other Quant change is allowed.
+export function installedProof(m:Mandate,expected:QuantEvidence,current:QuantEvidence){
+  const {delivery:prior,...original}=expected,{delivery,...now}=current;
+  requireProof(!now.unknown && now.owner===m.owner && now.mandate===m.id &&
+    now.pool===m.revisions.at(-1)?.profile.market?.pool && equal(original,now) &&
+    prior.length===delivery.length && prior.every((r,i)=>r.id===delivery[i].id &&
+      deliveryRow(r).delivered<=delivery[i].delivered),"Quant or notification state changed");
+  return receiptProof(m,current.notices,delivery);
 }
 
 // Compare an authenticated live read against the committed state. This code

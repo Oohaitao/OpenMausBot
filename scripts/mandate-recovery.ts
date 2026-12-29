@@ -1,5 +1,6 @@
 // One-shot Home-Intel recovery. Default: inspect only. Never import an
 // operator-supplied mandate, execute work or acknowledge a notification.
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import type { Mandate } from "../shared/agency.ts";
 import type { Notice } from "../server/agency/delivery-proof.ts";
 import { digest, MandateDatabase, readCommittedMandate } from "../server/agency/mandate-db.ts";
-import { deliveryRow, originalProtection, receiptProof, receiptRecovery, verifiedResolution, type QuantEvidence } from "../server/agency/receipt-recovery.ts";
+import { deliveryRow, installedProof, originalProtection, receiptProof, receiptRecovery, verifiedResolution, type QuantEvidence } from "../server/agency/receipt-recovery.ts";
 
 const service="openmausbot.service";
 const mandates="/var/lib/openmausbot/.openmausbot/mandates";
@@ -99,7 +100,7 @@ function verifyOriginal(hash:string){
   const fd=openSync(join(mandates,"objects",hash),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{
     const st=fstatSync(fd);
-    check(st.isFile() && st.nlink===1 && digest(readFileSync(fd,"utf8"))===hash &&
+    check(st.isFile() && st.nlink===1 && createHash("sha256").update(readFileSync(fd)).digest("hex")===hash &&
       st.ctimeMs===fstatSync(fd).ctimeMs,"On-disk artifact mismatch");
   }finally{closeSync(fd);}
 }
@@ -119,8 +120,7 @@ export function verifyInstalled(expected:QuantEvidence,transfer:Transfer){
     mandate.owner===expected.owner && mandate.id===expected.mandate,"Installed mandate changed");
   verifyTransfer(mandate,transfer);
   const current=quantEvidence(mandate);
-  check(equal(current,expected),"Quant or notification state changed");
-  const {objects,...counts}=receiptProof(mandate,current.notices,current.delivery);
+  const {objects,...counts}=installedProof(mandate,expected,current);
   for(const hash of objects)verifyOriginal(hash);
   const reread=readCommittedMandate(file);
   check(equal(reread.head,head) && equal(quantEvidence(reread.mandate),current),"Evidence advanced during verification");

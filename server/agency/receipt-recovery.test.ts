@@ -2,8 +2,9 @@ import { expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import type { Mandate, Receipt, Work } from "../../shared/agency.ts";
 import type { Notice } from "./delivery-proof.ts";
+import { ROLE_IDS } from "./role-bindings.ts";
 import { digest } from "./mandate-db.ts";
-import { deliveryRow, receiptProof, receiptRecovery, verifiedCutover, verifiedResolution } from "./receipt-recovery.ts";
+import { deliveryRow, installedProof, receiptProof, receiptRecovery, verifiedCutover, verifiedResolution } from "./receipt-recovery.ts";
 
 function sample(){
   const base={
@@ -75,6 +76,8 @@ it("requires a single same-order terminal proof before host recovery, never just
     {stopFill:{...fill,fees:{} as Record<string,string>}},{stopFill:{...fill,trades:[]}},{remainingProtection:"stop" as const}])
     expect(verifiedResolution(original,[{...done,result:{...done.result,orders:[{...order,...update}]}}])).toBe(false);
   for(const update of [{before:"2"},{stop:"9"},{stopSide:"BUY"},{takeOrder:"11"},{takeClient:"ct2"},
+    {average:"5.00000000000000000001"},{params:{...prior.params,reduceOnly:true}},
+    {params:{...prior.params,closePosition:"true"}},{params:{...prior.params,positionSide:"SHORT"}},
     {takeProfit:"4.5"},{symbol:""},{trades:["0"]},{fees:{}},{requested:"2"},{params:{...prior.params,newClientOrderId:"b"}},
     {stopQuantity:"0"},{stopQuantity:"01x"},{stopQuantity:"2"},{quantity:"1.000000000000000001"}]){
     expect(verifiedResolution({...original,result:{...original.result,orders:[{...prior,...update}]}},
@@ -114,6 +117,25 @@ it("checks the complete persisted receipt chain and keeps delivery independent o
   expect(()=>receiptProof(live,[{...notice,work:"other"}],rows)).toThrow();
   expect(()=>receiptProof(live,[notice],[])).toThrow();
   expect(()=>receiptProof(live,[notice],[...rows,...rows])).toThrow();
+});
+
+it("allows a one-way post-install ACK only for the original event and a proven private message",()=>{
+  const {live,event,notice,receipt}=sample();
+  const channel={account:1,chat:2,title:"owner"};
+  const delivery={status:"sent" as const,channel,message:7};
+  const message:Receipt={...receipt,...delivery,kind:"message",action:"大总管紧急告警",id:"sent",at:127,result:undefined};
+  const target={...live,views:[{...live.views[0],executions:[{...event,delivery}]}],
+    receipts:[receipt,message],work:[{...live.work[0],replyTo:channel}]};
+  target.revisions[0].profile.agent=ROLE_IDS.investChief;
+  const before={owner:1,pool:"scope",mandate:"mandate",revision:1,grant:"g",context:"h",inventory:[],
+    notices:[notice],delivery:[{id:8,delivered:0}]};
+  const after={...before,delivery:[{id:8,delivered:1}]};
+  expect(installedProof(target,before,after)).toMatchObject({acknowledged:1,sent:1,events:1});
+  expect(()=>installedProof(target,after,before)).toThrow();
+  expect(()=>installedProof(live,before,after)).toThrow();
+  expect(()=>installedProof({...target,work:[{...live.work[0],replyTo:{...channel,chat:9}}]},before,after)).toThrow();
+  expect(()=>installedProof(target,before,{...after,grant:"other"})).toThrow();
+  expect(()=>installedProof(target,before,{...after,delivery:[{id:9,delivered:1}]})).toThrow();
 });
 
 it("fails closed on wrong scope, altered history, missing proof or ambiguous execution",()=>{
