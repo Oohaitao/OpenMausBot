@@ -4,9 +4,36 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gbrainService } from "./project-monitoring.ts";
-import { newsWorkerState } from "../../shared/project-monitoring.ts";
+import { newsWorkerState, workerState } from "../../shared/project-monitoring.ts";
+import { releaseMarker } from "../agency/repair-runtime.ts";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("keeps assignment, heartbeat freshness and worker failures separate from store availability",()=>{
+  const row={id:"worker",status:"unknown",duty:"core" as const};
+  expect(workerState({...row,heartbeat:"missing"})).toBe("missing");
+  expect(workerState({...row,heartbeat:"read_error"})).toBe("read_error");
+  expect(workerState({...row,heartbeat:"invalid"})).toBe("invalid");
+  expect(workerState({...row,heartbeat:"expired"})).toBe("expired");
+  expect(workerState({...row,id:"researchWorker",duty:"assigned",heartbeat:"missing"})).toBe("assigned_missing");
+  expect(workerState({...row,id:"liveCycleWorker",duty:"assigned",heartbeat:"mode_missing"})).toBe("mode_missing");
+  for(const duty of ["disabled","unassigned","external"] as const)
+    expect(workerState({...row,status:"notConfigured",duty})).toBe(duty);
+  expect(workerState({...row,status:"available",heartbeat:"fresh"})).toBe("fresh");
+  expect(workerState({...row,status:"unavailable",heartbeat:"fresh"})).toBe("issue");
+  expect(workerState({...row,id:"newsWorker",status:"unavailable",heartbeat:"fresh"})).toBeUndefined();
+  expect(workerState({id:"postgres",status:"available"})).toBeUndefined();
+  expect(workerState({id:"worker",status:"unknown"})).toBeUndefined();
+});
+
+it("selects only the deployed marker of the component being recovered",()=>{
+  expect(releaseMarker("openmausbot.service","web")).toBe(".deployed-web-git-sha");
+  expect(releaseMarker("openmausbot.service","telegram")).toBe(".deployed-git-sha");
+  expect(releaseMarker("openmausbot-quant-api.service")).toBe(".deployed-api-git-sha");
+  expect(releaseMarker("openmausbot-quant-worker@news.service")).toBe(".deployed-news-git-sha");
+  expect(releaseMarker("openmausbot-quant-worker@market.service")).toBe(".deployed-git-sha");
+  expect(()=>releaseMarker("openmausbot-quant-api.service","web")).toThrow();
+});
 
 it("distinguishes a missing or stale news heartbeat, failed feeds, and worker steps without inferring a healthy pipeline",()=>{
   const row={id:"newsWorker",observedAt:100,status:"unavailable"};

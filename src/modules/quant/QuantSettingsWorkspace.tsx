@@ -31,7 +31,7 @@ import {
 } from "./location";
 import { ConnectionEditor } from "./TradingWorkspaces";
 import { ProbeConnection, useLive } from "../personal/LiveControls";
-import { newsWorkerLabel } from "../monitoring/news-worker";
+import { workerStatusLabel } from "../monitoring/news-worker";
 import {
   QuantPagination,
   formatQuantState,
@@ -58,7 +58,7 @@ type RuntimeLite = {
 
 type ServicesHealth = {
   services?: Array<{ id: string; status: string; version?: string; bytes?: number }>;
-  workers?: Array<{ id: string; status: string; observedAt?: number; counters?: Record<string, number> }>;
+  workers?: Array<Parameters<typeof workerStatusLabel>[0]>;
 };
 
 const currentWorkers = (data?:ServicesHealth|null) => (data?.workers??[]).filter(w=>
@@ -1584,7 +1584,7 @@ export function QuantSettingsWorkspace() {
                       <div key={w.id} className="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-hairline bg-inset/70 px-3 py-2">
                         <span className="truncate font-medium text-ink">{({worker:"行情采集",newsWorker:"新闻采集",factorWorker:"因子计算",signalWorker:"信号采集",memoryWorker:"记忆投递"} as Record<string,string>)[w.id]??w.id}</span>
                         <span className={`min-w-0 text-[11px] tabular-nums ${/^(ok|up|running|active|healthy|available)$/i.test(w.status) ? "text-success" : "text-ink-secondary"}`}>
-                          ● {newsWorkerLabel(w)??({available:"有心跳",unknown:"未见心跳",unavailable:"报告异常",notConfigured:"未配置"} as Record<string,string>)[w.status]??w.status}
+                          ● {workerStatusLabel(w)??({available:"有心跳",unknown:"未见心跳",unavailable:"报告异常",notConfigured:"未配置"} as Record<string,string>)[w.status]??w.status}
                           {w.observedAt ? ` · ${new Date(w.observedAt * 1000).toLocaleTimeString(intlLocale())}` : ""}
                         </span>
                       </div>

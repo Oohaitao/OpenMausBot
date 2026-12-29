@@ -17,7 +17,17 @@ export const repairServices = [
 const systemctl = promisify(execFile);
 const gitVersion = z.string().regex(/^[0-9a-f]{40}$/i);
 
-// Home 的 API 与采集 worker 共用安装目录，API 有自己的发布标记。开发仓库的 HEAD 不能代替运行版本。
+// The API, news worker and remaining workers share an installation directory.
+export function releaseMarker(name:Exclude<typeof repairServices[number],"gbrain">,source?:string) {
+  if(source==="web"){
+    if(name!=="openmausbot.service")throw new Error("Web 发布与服务不匹配");
+    return ".deployed-web-git-sha";
+  }
+  if(name==="openmausbot-quant-api.service")return ".deployed-api-git-sha";
+  if(name==="openmausbot-quant-worker@news.service")return ".deployed-news-git-sha";
+  return ".deployed-git-sha";
+}
+
 export async function runningRelease(service:string,baseline=false,source?:string) {
   const name=z.enum(repairServices).parse(service);
   if(name==="gbrain")return gbrainRelease(baseline);
@@ -27,7 +37,7 @@ export async function runningRelease(service:string,baseline=false,source?:strin
   if(!baseline && (fields.ActiveState!=="active" || !pid))throw new Error("原服务未运行");
   const location=await realpath(pid?"/proc/"+pid+"/cwd":fields.WorkingDirectory);
   if(location!==await realpath(fields.WorkingDirectory))throw new Error("服务运行目录与发布位置不一致");
-  const marker=source==="web"?".deployed-web-git-sha":name==="openmausbot-quant-api.service"?".deployed-api-git-sha":".deployed-git-sha";
+  const marker=releaseMarker(name,source);
   const version=gitVersion.parse((await readFile(join(location,marker),"utf8")).trim());
   return {pid,location,version};
 }

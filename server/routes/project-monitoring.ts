@@ -3,7 +3,8 @@ import { execFile } from "node:child_process";
 import http from "node:http";
 import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
-import { PROJECT_STORE_IDS, PROJECT_WORKER_IDS, type ProjectMonitoring, type ProjectServiceStatus } from "../../shared/project-monitoring.ts";
+import { PROJECT_STORE_IDS, PROJECT_WORKER_IDS, WORKER_DUTIES, WORKER_HEARTBEATS,
+  type ProjectMonitoring, type ProjectServiceStatus } from "../../shared/project-monitoring.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { DATA_DIR } from "../config.ts";
 import { readLocalHostResources } from "../cloud-health.ts";
@@ -19,6 +20,8 @@ const dependencies = z.object({ status: z.literal("available"), services: z.arra
   observedAt: z.number().int().positive().nullish().transform((value) => value ?? undefined),
   counters:z.record(z.string(),z.number().int().nonnegative()).optional(),
   errorCode:z.string().nullable().optional(),
+  duty:z.enum(WORKER_DUTIES).optional(),
+  heartbeat:z.enum(WORKER_HEARTBEATS).optional(),
 })) });
 
 async function quantServices(env: NodeJS.ProcessEnv): Promise<ProjectServiceStatus[]> {

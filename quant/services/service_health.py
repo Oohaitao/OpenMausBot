@@ -1,5 +1,6 @@
 """Read-only service probes for the Bot project monitor."""
 import asyncio
+import json
 import os
 import signal
 import time
@@ -12,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine
-from services.canonical_market.realtime_cache import COLLECTION_WORKER_KEY, RESEARCH_WORKER_KEY, read_cache
+from services.canonical_market.realtime_cache import COLLECTION_WORKER_KEY, RESEARCH_WORKER_KEY, market_redis
 
 
 def worker_stop_event():
@@ -51,6 +52,70 @@ def news_worker_health(heartbeat, now):
     return dict(status="unavailable" if failed else "available", observedAt=observed, counters=counters)
 
 
+# Redis expiry is not a clock proof after a restore. Match each producer's heartbeat TTL.
+WORKER_TTL = {
+    "worker": 180, "researchWorker": 180, "matchingWorker": 90, "shadowCycleWorker": 90,
+    "liveCycleWorker": 90, "shadowRiskWorker": 15, "liveReconciliationWorker": 90,
+    "liveRiskObservationWorker": 15, "newsWorker": 300, "signalWorker": 120,
+    "factorWorker": 180, "memoryWorker": 180,
+}
+WORKER_COUNTERS = {"accounts", "processed", "failures", "observed_accounts", "passed_accounts",
+                   "eligible_families", "observed_families", "failed_families", "incomplete_families",
+                   "ready_accounts"}
+WORKER_ERRORS = {"MATCHING_PARTIAL_FAILURE", "FACTOR_COMPUTATION_FAILED", "RISK_ACCOUNTS_NOT_READY",
+                 "CYCLE_PARTIAL_FAILURE", "LIVE_RECEIPT_OBSERVATION_INCOMPLETE",
+                 "LIVE_RISK_OBSERVATIONS_INCOMPLETE"}
+
+
+def worker_assignment(env, owner=None, mode=None):
+    if owner is None:
+        return "core"
+    if env.get(owner) != "openmausbot":
+        return "external" if env.get(owner) else "unassigned"
+    if mode == "live" and env.get("QUANT_LIVE_EXECUTION_ENABLED") != "true":
+        return "disabled"
+    return "assigned"
+
+
+def _heartbeat(key):
+    # The shared market cache treats absence and unreadable values alike. The
+    # monitor must distinguish those cases without exposing any cache payload.
+    try:
+        client = market_redis()
+        if client is None:
+            return None
+        raw = client.get(key)
+        if raw is None:
+            return {}
+        value = json.loads(raw)
+        return value if isinstance(value, dict) and value else None
+    except (RedisError, OSError, ValueError, TypeError):
+        return None
+
+
+def worker_health(service, heartbeat, now, mode=None):
+    if not heartbeat:
+        return dict(status="unknown", heartbeat="read_error" if heartbeat is None else "missing")
+    observed = heartbeat.get("observed_at", heartbeat.get("timestamp"))
+    if type(observed) is not int or not 0 < observed <= now:
+        return dict(status="unknown", heartbeat="invalid")
+    if now - observed > WORKER_TTL[service]:
+        return dict(status="unknown", heartbeat="expired", observedAt=observed)
+    if service == "newsWorker":
+        news = news_worker_health(heartbeat, now)
+        return dict(heartbeat="fresh" if news["status"] != "unknown" else "invalid", **news)
+    modes = heartbeat.get("modes")
+    report = (modes.get(mode) if isinstance(modes, dict) else None) if mode else heartbeat
+    if not isinstance(report, dict):
+        return dict(status="unknown", heartbeat="mode_missing", observedAt=observed)
+    counters = {name: value for name, value in report.items() if name in WORKER_COUNTERS
+                and type(value) is int and 0 <= value <= 2**53-1}
+    error = report.get("error")
+    failed = error or report.get("failures") or report.get("failed_families") or report.get("incomplete_families")
+    return dict(status="unavailable" if failed else "available", observedAt=observed, heartbeat="fresh",
+                counters=counters, errorCode=error if isinstance(error, str) and error in WORKER_ERRORS else None)
+
+
 async def store_health(include_stores=True):
     services = (
         ('postgres', 'DATABASE_URL', postgres_ready),
@@ -69,27 +134,12 @@ async def store_health(include_stores=True):
         return {'id': service, 'status': 'available' if ready else 'unavailable',
                 'latencyMs': round((time.monotonic() - started) * 1000)}
 
-    async def worker(service,key,owner=None,mode=None):
-        if owner and os.getenv(owner)!='openmausbot':
-            return {'id':service,'status':'notConfigured'}
-        if mode=='live' and os.getenv('QUANT_LIVE_EXECUTION_ENABLED')!='true':
-            return {'id':service,'status':'notConfigured'}
-        heartbeat=await asyncio.to_thread(read_cache,key)
-        if not heartbeat:
-            return {'id':service,'status':'unknown'}
-        if service == 'newsWorker':
-            return {'id': service, **news_worker_health(heartbeat, int(time.time()))}
-        report=(heartbeat.get('modes') or {}).get(mode) if mode else heartbeat
-        if report is None:
-            return {'id':service,'status':'unknown','observedAt':heartbeat.get('observed_at')}
-        # Only actual worker-produced counters; no inference of trading permissions.
-        counters={name:value for name,value in report.items()
-            if name in ('accounts','processed','failures','observed_accounts','passed_accounts','eligible_families',
-                        'observed_families','failed_families','incomplete_families')
-            and type(value) is int}
-        return {'id':service,'status':'unavailable' if report.get('error') or report.get('failures',0) else 'available',
-                'observedAt':heartbeat.get('observed_at') or heartbeat.get('timestamp'),
-                'counters':counters,'errorCode':report.get('error') if isinstance(report.get('error'),str) else None}
+    async def worker(service, key, owner=None, mode=None):
+        duty = worker_assignment(os.environ, owner, mode)
+        if duty not in ("core", "assigned"):
+            return dict(id=service, duty=duty, status="notConfigured")
+        heartbeat = await asyncio.to_thread(_heartbeat, key)
+        return dict(id=service, duty=duty, **worker_health(service, heartbeat, int(time.time()), mode))
 
     return await asyncio.gather(*(observe(*service) for service in services if include_stores),
         worker('worker',COLLECTION_WORKER_KEY),
