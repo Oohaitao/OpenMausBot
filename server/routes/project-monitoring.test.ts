@@ -31,6 +31,8 @@ it("selects only the deployed marker of the component being recovered",()=>{
   expect(releaseMarker("openmausbot.service","telegram")).toBe(".deployed-git-sha");
   expect(releaseMarker("openmausbot-quant-api.service")).toBe(".deployed-api-git-sha");
   expect(releaseMarker("openmausbot-quant-worker@news.service")).toBe(".deployed-news-git-sha");
+  expect(releaseMarker("openmausbot-quant-worker@factor.service")).toBe(".deployed-factor-git-sha");
+  expect(releaseMarker("openmausbot-quant-worker@signal.service")).toBe(".deployed-signal-git-sha");
   expect(releaseMarker("openmausbot-quant-worker@market.service")).toBe(".deployed-git-sha");
   expect(()=>releaseMarker("openmausbot-quant-api.service","web")).toThrow();
 });

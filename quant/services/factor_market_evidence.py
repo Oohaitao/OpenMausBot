@@ -1,5 +1,13 @@
 """Historical projections of existing ClickHouse tables. No new minute collector."""
+from math import isfinite
+
+from services.canonical_market.repository import book_issue, metric_clock_ok, utc_millis, utc_seconds
 from services.canonical_market.timeframe_aggregation_service import interval_minutes
+
+
+def _visible(bar, received_ms):
+    cutoff = bar.get('observed_by_ms')
+    return cutoff is None or received_ms is not None and received_ms <= cutoff
 
 
 class HistoricalMarketEvidenceService:
@@ -33,7 +41,9 @@ class HistoricalMarketEvidenceService:
         for bar in bars:
             at = int(bar['timestamp'])
             row = groups.get(at)
-            if not row or row['actual_count'] != width // 60 or row['valid_count'] != width // 60:
+            if (not row or row['actual_count'] != width // 60 or row['valid_count'] != width // 60
+                    or not _visible(bar, row.get('latest_ingested_ms'))
+                    or bar.get('source') and row.get('sources') != [bar['source']]):
                 missing += 1
                 continue
             buy, sell = float(row['buy_volume']), float(row['sell_volume'])
@@ -55,7 +65,6 @@ class HistoricalMarketEvidenceService:
         }
 
     def asset_series(self, name, symbol, period, bars):
-        from services.canonical_market.repository import utc_seconds
         width = interval_minutes(period) * 60
         boundaries = sorted({int(b['timestamp']) for b in bars} | {int(b['timestamp']) + width for b in bars})
         from bisect import bisect_right
@@ -65,28 +74,35 @@ class HistoricalMarketEvidenceService:
         records = self._oi_cache[cache_key]
         indexed = {}
         for key in ('open_interest', 'funding_rate'):
-            points = sorted(
-                (utc_seconds(r['ts']), float(r[key]), r.get("source"))
-                for r in records if r.get(key) is not None
-            )
+            # Choose the nearest sample before validation. A clock anomaly
+            # cannot be hidden by an earlier sample from the same minute.
+            points = sorted(((utc_seconds(r['ts']), r) for r in records if r.get(key) is not None),
+                            key=lambda point: point[0])
             indexed[key] = ([p[0] for p in points], points)
 
-        def at(boundary, key):
+        def at(boundary, key, bar):
             times, points = indexed[key]
             i = bisect_right(times, boundary) - 1
-            return points[i][1:] if i >= 0 and times[i] >= boundary - 60 else None
+            if i < 0 or times[i] < boundary - 60:
+                return None
+            row = points[i][1]
+            if (not metric_clock_ok(row) or not row.get('source') or not isfinite(row[key])
+                    or not _visible(bar, utc_millis(row['ingested_at']))):
+                return None
+            return float(row[key]), row['source']
 
         points = []
         for bar in bars:
             start = int(bar['timestamp'])
             end = start + width
             if name == 'FUNDING_RATE':
-                value = at(end, 'funding_rate')
-                if value is not None:
+                value = at(end, 'funding_rate', bar)
+                if value is not None and (not bar.get('source') or value[1] == bar['source']):
                     points.append((end, value[0] * 100))
             else:
-                begin, finish = at(start, 'open_interest'), at(end, 'open_interest')
-                if begin and finish and begin[1] == finish[1] and begin[0] > 0:
+                begin, finish = at(start, 'open_interest', bar), at(end, 'open_interest', bar)
+                if (begin and finish and begin[1] == finish[1] and begin[0] > 0 and finish[0] >= 0
+                        and (not bar.get('source') or finish[1] == bar['source'])):
                     points.append((end, (finish[0] / begin[0] - 1) * 100))
         return points, {
             'status': 'COMPLETE' if len(points) == len(bars) else 'OI_HISTORY_GAP',
@@ -96,7 +112,6 @@ class HistoricalMarketEvidenceService:
         }
 
     def depth_series(self, symbol, period, bars):
-        from services.canonical_market.repository import utc_seconds
         width = interval_minutes(period) * 60
         points = []
         if len(bars) == 1:
@@ -114,18 +129,26 @@ class HistoricalMarketEvidenceService:
         else:
             start = int(bars[0]['timestamp'])
             end = int(bars[-1]['timestamp']) + width
-            cache_key = ('multi', symbol, start, end)
+            cache_key = ('multi', symbol, width, start, end)
             if cache_key not in self._depth_cache:
-                self._depth_cache[cache_key] = self.repository.recent_records(
-                    'market_orderbook_1m', symbol, start, end, limit=1000000,
+                self._depth_cache[cache_key] = self.repository.orderbook_depth_records(
+                    symbol, start + width - 60, end, closing_width=width, limit=(end-start)//width,
                 )
             rows = self._depth_cache[cache_key]
         by_time = {int(utc_seconds(r['ts'])): r for r in rows}
         for bar in bars:
             end = int(bar['timestamp']) + width
             row = by_time.get(end - 60)
-            if row and utc_seconds(row['last_observed_at']) < end and row.get('sample_count', 0) > 0 and row.get('ask_depth_avg', 0) > 0:
-                points.append((end, float(row['bid_depth_avg']) / float(row['ask_depth_avg'])))
+            if (not row or row.get('ingested_at') is None or row.get('last_observed_at') is None
+                    or not _visible(bar, utc_millis(row['ingested_at']))
+                    or bar.get('source') and bar['source'] != row.get('source')):
+                continue
+            if book_issue(utc_millis(row['ts']), utc_millis(row['last_observed_at']),
+                          utc_millis(row['ingested_at']), row.get('sample_count')):
+                continue
+            bid, ask = row.get('bid_depth_avg'), row.get('ask_depth_avg')
+            if bid is not None and ask is not None and isfinite(bid) and isfinite(ask) and bid >= 0 and ask > 0:
+                points.append((end, float(bid) / float(ask)))
         return points, {
             'status': 'COMPLETE' if len(points) == len(bars) else 'ORDERBOOK_HISTORY_GAP',
             'expected_buckets': len(bars),

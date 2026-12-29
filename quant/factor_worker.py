@@ -116,6 +116,21 @@ def _safe_history_revision(repository, symbol, bar_end):
         return None
 
 
+def _micro_revision(repository, symbol, start, end):
+    try:
+        parts = repository.microstructure_window_revision(symbol, start, end)
+        for name in ("flow", "asset", "orderbook"):
+            part = parts.get(name)
+            if (not isinstance(part, dict) or type(part.get("count")) is not int or part["count"] < 0
+                    or type(part.get("xor_version")) is not int
+                    or part["count"] and type(part.get("max_version")) is not int):
+                return None
+        return parts
+    except (AttributeError, ClickHouseError, OSError, ValueError, TypeError) as error:
+        log.warning("Microstructure revision unavailable (%s)", type(error).__name__)
+        return None
+
+
 def _save_fingerprint_state(completed, source, symbol, period, width, state, *, persist_fingerprints):
     completed[('fp', symbol, period)] = state
     if persist_fingerprints:
@@ -134,6 +149,7 @@ def tick(completed, now, periods, *, persist_fingerprints=True):
     defs_version = factor_definitions_version(definitions)
     eng_version = factor_engine_version()
     processed = failures = skipped_unchanged = 0
+    history = {}
     for period in periods:
         width = interval_minutes(period) * 60
         bar_end = now // width * width
@@ -145,10 +161,14 @@ def tick(completed, now, periods, *, persist_fingerprints=True):
                 completed, source, symbol, period, bar_end, width,
                 persist_fingerprints=persist_fingerprints,
             )
-            history_rev = _safe_history_revision(repository, symbol, bar_end)
+            if (symbol, bar_end) not in history:
+                history[symbol, bar_end] = _safe_history_revision(repository, symbol, bar_end)
+            history_rev = history[symbol, bar_end]
+            micro = _micro_revision(repository, symbol, bar_end - width, bar_end) if history_rev else None
             current_fp = build_input_fingerprint(
                 source, symbol, period, bar_end, history_rev, defs_version, eng_version,
-            )
+                micro_revision=micro,
+            ) if micro is not None else None
 
             # Skip full recomputation when the input fingerprint is confirmed identical
             # for a completed bar or a bar whose only missing items are deterministic.
@@ -159,12 +179,6 @@ def tick(completed, now, periods, *, persist_fingerprints=True):
                 completed[key] = bar_end
                 completed.pop(retry_key, None)
                 completed.pop(attempt_key, None)
-                skipped_unchanged += 1
-                continue
-
-            # Legacy compatibility for callers/tests populating completed[key] == bar_end directly
-            # without fingerprint state or when revision cannot be inspected.
-            if state is None and current_fp is None and completed.get(key) == bar_end:
                 skipped_unchanged += 1
                 continue
 

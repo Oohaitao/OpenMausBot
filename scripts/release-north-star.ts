@@ -13,9 +13,14 @@ import { readCommittedMandate } from "../server/agency/mandate-db.ts";
 
 const root="/agent/OpenMausBot",host=join(root,"native/release"),quant="/opt/openmausbot/quant";
 const api="openmausbot-quant-api.service",news="openmausbot-quant-worker@news.service",server="openmausbot.service";
+const factor="openmausbot-quant-worker@factor.service",signal="openmausbot-quant-worker@signal.service";
+const units=[api,news,server,factor,signal];
 const modules=["investment/api.py","investment/authorization.py","investment/execution.py","investment/live_ledger.py",
-  "investment/facts.py","investment/risk.py","services/service_health.py","services/news_collection.py","news_worker.py"];
+  "investment/facts.py","investment/risk.py","services/service_health.py","services/news_collection.py","news_worker.py",
+  "services/canonical_market/repository.py","services/factor_market_evidence.py","services/factor_materialization.py",
+  "factor_worker.py","services/signal_rules.py","services/market_context.py"];
 const apiMarker=".deployed-api-git-sha",newsMarker=".deployed-news-git-sha",hostMarker=".deployed-git-sha",webMarker=".deployed-web-git-sha";
+const factorMarker=".deployed-factor-git-sha",signalMarker=".deployed-signal-git-sha";
 const hash=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
 const sha=/^[a-f0-9]{40}$/;
 class Refused extends Error {}
@@ -117,7 +122,8 @@ const local=(url:string)=>fetch(url,{signal:AbortSignal.timeout(4500),cache:"no-
 async function github(){
   const res=await fetch("https://api.github.com/repos/Oohaitao/OpenMausBot/commits/main",{
     headers:{accept:"application/vnd.github.sha","user-agent":"OpenMausBot-release-check"},
-    redirect:"error",cache:"no-store",signal:AbortSignal.timeout(12000)});
+    redirect:"error",cache:"no-store",signal:AbortSignal.timeout(12000)})
+    .catch(()=>{throw new Refused("GitHub could not be reached. No unverified release is allowed.");});
   const commit=(await res.text()).trim();
   requireCheck(res.ok && sha.test(commit),"GitHub main cannot be verified");
   return commit;
@@ -130,10 +136,11 @@ async function run(){
   if(apply)requireCheck(process.getuid?.()===0,"Authenticated administrator console required");
   const remote=await github();
   if(apply)requireCheck(remote===target,"GitHub main does not match release");
-  const pids=[api,news,server].map(running);
+  const pids=units.map(running);
   const previous=[marker(join(quant,apiMarker)),marker(join(quant,newsMarker)),
-    marker(join(host,hostMarker)),marker(join(host,webMarker))];
-  requireCheck(previous[0]===previous[2] && previous[2]===previous[3] && previous.every(v=>v!==target),
+    marker(join(host,hostMarker)),marker(join(host,webMarker)),marker(join(quant,hostMarker))];
+  const freshMarkers=()=>[factorMarker,signalMarker].every(file=>!lstatSync(join(quant,file),{throwIfNoEntry:false}));
+  requireCheck(freshMarkers() && previous[0]===previous[2] && previous[2]===previous[3] && previous.every(v=>v!==target),
     "Unexpected baseline or partially installed release");
   const before=await inspectRecovery(apply,true);
   requireCheck(before.pid===pids[2] && before.counts.added && before.counts.scans===1,"Expected interrupted scan");
@@ -166,7 +173,9 @@ async function run(){
   stageTree(join(h,"dist-server"),bundle);
   stageTree(join(h,"dist"),web);
   syncDirectory(q);syncDirectory(h);
-  requireCheck((await inspectRecovery(true,true)).plan===before.plan && [api,news,server].every((u,i)=>running(u)===pids[i]) &&
+  requireCheck((await inspectRecovery(true,true)).plan===before.plan && units.every((u,i)=>running(u)===pids[i]) &&
+    freshMarkers() && marker(join(quant,hostMarker))===previous[4] &&
+    [...oldPython].every(([name,data])=>data.equals(bytes(join(quant,name)))) &&
     fingerprint(tree(join(host,"dist-server")))===manifest.priorHost && fingerprint(tree(join(host,"dist")))===manifest.priorWeb &&
     await github()===target,
     "Run state changed before switch");
@@ -196,21 +205,32 @@ async function run(){
   },"Quant reconciliation still outstanding. Host left running.",120);
   const next=await inspectRecovery(true);
   requireCheck(verifiedCutover(before,next),"Unexpected account or evidence change. Host left running.");
-  requireCheck(running(news)===pids[1],"News worker changed");
-  const newsStart=Math.trunc(Date.now()/1000);
-  system(news,"restart");
-  await until(async()=>running(news)!==pids[1],"News worker did not restart");
-  const newsPid=running(news);
-  await until(async()=>{
-    const response=await local("http://127.0.0.1:8799/api/quant/settings/services");
-    if(!response.ok)return false;
-    const {workers}=await response.json() as {workers:{id:string;observedAt:number;counters?:{failed_steps?:number}}[]};
-    const newsRow=workers.find(item=>item.id==="newsWorker");
-    return !!newsRow && newsRow.observedAt>=newsStart && newsRow.observedAt<=Math.trunc(Date.now()/1000) &&
-      Number.isSafeInteger(newsRow.counters?.failed_steps);
-  },"News heartbeat missing. Host left running.",180);
-  requireCheck(running(news)===newsPid,"News worker did not stay active");
-  replace(quant,q,[newsMarker]);
+  const ready=new Map([[api,running(api)]]);
+  for(const [unit,id,file] of [[news,"newsWorker",newsMarker],[factor,"factorWorker",factorMarker],
+      [signal,"signalWorker",signalMarker]]){
+    const prior=pids[units.indexOf(unit)];
+    requireCheck(running(unit)===prior,id+" process changed");
+    const start=Math.trunc(Date.now()/1000);
+    system(unit,"restart");
+    await until(async()=>running(unit)!==prior,id+" did not restart");
+    const pid=running(unit);
+    await until(async()=>{
+      const response=await local("http://127.0.0.1:8799/api/quant/settings/services");
+      if(!response.ok)return false;
+      const {workers}=await response.json() as {workers:{id:string;heartbeat:string;observedAt:number;
+        counters?:Record<string,number>}[]};
+      const row=workers.find(item=>item.id===id);
+      return row?.heartbeat==="fresh" && row.observedAt>start && row.observedAt<=Math.trunc(Date.now()/1000) &&
+        (unit!==news || Number.isSafeInteger(row.counters?.failed_steps)) &&
+        (unit!==factor || Number.isSafeInteger(row.counters?.processed));
+    },id+" heartbeat missing. Host left running.",180);
+    requireCheck(running(unit)===pid,id+" did not stay active");
+    ready.set(unit,pid);
+    if(file===newsMarker)replace(quant,q,[file]);
+    else {save(join(quant,file),version);syncDirectory(quant);}
+  }
+  requireCheck([...ready].every(([unit,pid])=>running(unit)===pid) && await github()===target,
+    "Pre-host release state changed. Host left running.");
   let restoreHost:(()=>void)|undefined;
   try{
     await next.commit(next.plan,()=>{restoreHost=replace(host,h,["dist-server",hostMarker]);});
@@ -237,8 +257,9 @@ async function run(){
   }catch(error){restoreWeb();throw error;}
   requireCheck(fingerprint(tree(join(host,"dist-server")))===manifest.host &&
     [...python].every(([name,data])=>data.equals(bytes(join(quant,name)))) &&
-    [join(host,hostMarker),join(host,webMarker),join(quant,apiMarker),join(quant,newsMarker)].every(file=>marker(file)===target) &&
-    [api,news,server].every((u,i)=>running(u)!==pids[i]),"Release verification failed");
+    [join(host,hostMarker),join(host,webMarker),...[apiMarker,newsMarker,factorMarker,signalMarker].map(f=>join(quant,f))]
+      .every(file=>marker(file)===target) && marker(join(quant,hostMarker))===previous[4] &&
+    [...ready].every(([unit,pid])=>running(unit)===pid) && running(server)!==pids[2],"Release verification failed");
   await until(async()=>{
     const {mandate}=readCommittedMandate(join("/var/lib/openmausbot/.openmausbot/mandates",next.head.id+".sqlite"));
     const events=mandate.views.flatMap(v=>v.executions??[]).map(e=>e.event);

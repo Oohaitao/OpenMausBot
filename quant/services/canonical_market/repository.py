@@ -13,6 +13,23 @@ def utc_seconds(value):
     value = float(value)
     return value / 1000 if value > 100_000_000_000 else value
 
+
+def utc_millis(value):
+    return round(utc_seconds(value) * 1000)
+
+
+def metric_clock_ok(row):
+    return row.get("ingested_at") is not None and utc_millis(row["ts"]) <= utc_millis(row["ingested_at"])
+
+
+def book_issue(minute_ms, observed_ms, received_ms, samples):
+    if not samples:
+        return "BOOK_NO_SAMPLES"
+    if minute_ms % 60000 or not minute_ms <= observed_ms < minute_ms + 60000 or observed_ms > received_ms:
+        return "BOOK_CLOCK_UNVERIFIED"
+    return None
+
+
 class MarketDataRepository:
     def __init__(self, source, *, write_guard=None):
         from .source import validate_source
@@ -154,29 +171,23 @@ class MarketDataRepository:
             timestamp = "ts"
         return list(self.client.query(f"SELECT * FROM {table} FINAL WHERE {condition} AND {timestamp}>=fromUnixTimestamp({{start:Int64}}) AND {timestamp}<fromUnixTimestamp({{end:Int64}}) ORDER BY {timestamp} DESC LIMIT {{limit:UInt32}}", parameters={"symbol": symbol, "start": int(start_ts), "end": int(end_ts), "limit": limit}).named_results())
 
-    def orderbook_depth_records(self, symbol, start_ts, end_ts, *, limit=60):
-        """Read only the fields required by DEPTH_RATIO over a bounded half-open window.
-
-        Uses argMax(..., version) grouped by ts to preserve ReplacingMergeTree(version)
-        deduplication on ORDER BY (symbol, ts) without FINAL's two-pass PREWHERE read inflation.
-        """
+    def orderbook_depth_records(self, symbol, start_ts, end_ts, *, limit=60, closing_width=60):
+        """Keep canonical FINAL semantics. Both predicates reference only the sorting key."""
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000000:
             raise ValueError('Record limit must be between 1 and 1000000')
+        if type(closing_width) is not int or not 60 <= closing_width <= 86400 or closing_width % 60:
+            raise ValueError("Invalid closing width")
         start = int(utc_seconds(start_ts))
         end = int(utc_seconds(end_ts))
-        sql = """SELECT ts,
-            argMax(last_observed_at, version) AS last_observed_at,
-            argMax(sample_count, version) AS sample_count,
-            argMax(bid_depth_avg, version) AS bid_depth_avg,
-            argMax(ask_depth_avg, version) AS ask_depth_avg
-            FROM market_orderbook_1m
-            WHERE symbol={symbol:String}
-              AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
-            GROUP BY ts
-            ORDER BY ts DESC
-            LIMIT {limit:UInt32}"""
+        closing = ("AND modulo(toUnixTimestamp(ts)+60,{width:UInt32})=0" if closing_width > 60 else "")
+        sql = """SELECT source, ts, last_observed_at, ingested_at, sample_count,
+                        bid_depth_avg, ask_depth_avg, version
+                 FROM market_orderbook_1m FINAL
+                 PREWHERE symbol={symbol:String}
+                    AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+                 """ + closing + " ORDER BY ts DESC LIMIT {limit:UInt32}"
         return list(self.client.query(sql, parameters={
-            "symbol": symbol, "start": start, "end": end, "limit": limit,
+            "symbol": symbol, "start": start, "end": end, "limit": limit, "width":closing_width,
         }).named_results())
 
     def klines_history_revision(self, symbol, end_ts):
@@ -204,38 +215,23 @@ class MarketDataRepository:
 
     def microstructure_window_revision(self, symbol, start_ts, end_ts):
         """Return compact version digests for flow, OI/funding boundary, and last-minute orderbook."""
-        start = int(start_ts)
-        end = int(end_ts)
-        def _digest(sql, params):
-            items = list(self.client.query(sql, parameters=params).named_results())
-            if not items:
-                return None
-            row = items[0]
-            return {
-                'count': int(row['row_count'] or 0),
-                'max_version': int(row['max_version']) if row['max_version'] is not None else None,
-                'xor_version': int(row['xor_version']) if row['xor_version'] is not None else None,
-            }
-        return {
-            'flow': _digest(
-                """SELECT count() AS row_count, maxOrNull(version) AS max_version, groupBitXor(version) AS xor_version
-                   FROM market_flow_1m FINAL
-                   WHERE symbol={symbol:String} AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})""",
-                {"symbol": symbol, "start": start, "end": end},
-            ),
-            'asset': _digest(
-                """SELECT count() AS row_count, maxOrNull(version) AS max_version, groupBitXor(version) AS xor_version
-                   FROM market_asset_metrics FINAL
-                   WHERE symbol={symbol:String} AND ts>=fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})""",
-                {"symbol": symbol, "start": start - 60, "end": end},
-            ),
-            'orderbook': _digest(
-                """SELECT count() AS row_count, maxOrNull(version) AS max_version, groupBitXor(version) AS xor_version
-                   FROM market_orderbook_1m FINAL
-                   WHERE symbol={symbol:String} AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})""",
-                {"symbol": symbol, "start": end - 60, "end": end},
-            ),
-        }
+        # A latest-bar observation reads one full flow window, at most 60 seconds
+        # before either OI boundary, and only the last book minute. One round-trip.
+        sql = """
+            SELECT 'flow', count(), maxOrNull(version), groupBitXor(version) FROM market_flow_1m FINAL
+            WHERE symbol={symbol:String} AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+            UNION ALL
+            SELECT 'asset', count(), maxOrNull(version), groupBitXor(version) FROM market_asset_metrics FINAL
+            WHERE symbol={symbol:String} AND (
+                ts BETWEEN fromUnixTimestamp({start:Int64}-60) AND fromUnixTimestamp({start:Int64})
+                OR ts BETWEEN fromUnixTimestamp({end:Int64}-60) AND fromUnixTimestamp({end:Int64}))
+            UNION ALL
+            SELECT 'orderbook', count(), maxOrNull(version), groupBitXor(version) FROM market_orderbook_1m FINAL
+            WHERE symbol={symbol:String} AND ts>=fromUnixTimestamp({end:Int64}-60) AND ts<fromUnixTimestamp({end:Int64})
+        """
+        rows = self.client.query(sql, parameters={"symbol": symbol, "start": int(start_ts), "end": int(end_ts)})
+        return {key: {"count": count, "max_version": maximum, "xor_version": combined}
+                for key, count, maximum, combined in rows.result_rows}
 
     def latest_closed_minute_ready(self, symbols, bar_end):
         """Return the set of symbols with both closed 1m candle and 1m flow at bar_end - 60."""
@@ -266,9 +262,11 @@ class MarketDataRepository:
         seconds = interval_minutes(interval)*60
         return list(self.client.query("""SELECT intDiv(toUnixTimestamp(ts),{width:UInt64})*{width:UInt64} AS timestamp,
             groupUniqArray(source) AS sources, sum(taker_buy_volume) AS buy_volume, sum(taker_sell_volume) AS sell_volume,
+            max(toUnixTimestamp64Milli(ingested_at)) AS latest_ingested_ms,
             count() AS actual_count,
             countIf(isFinite(taker_buy_volume) AND isFinite(taker_sell_volume)
-                AND taker_buy_volume>=0 AND taker_sell_volume>=0 AND modulo(toUnixTimestamp(ts),60)=0) AS valid_count
+                AND taker_buy_volume>=0 AND taker_sell_volume>=0 AND modulo(toUnixTimestamp64Milli(ts),60000)=0
+                AND ts+INTERVAL 1 MINUTE<=ingested_at) AS valid_count
             FROM market_flow_1m FINAL WHERE symbol={symbol:String}
             AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
             AND toUnixTimestamp(ts)+60<={end:Int64} GROUP BY timestamp ORDER BY timestamp""",
@@ -291,7 +289,7 @@ class MarketDataRepository:
             params['boundaries'] = times
             boundary = """arrayExists(b -> toUnixTimestamp64Milli(ts)<=b*1000
                 AND toUnixTimestamp64Milli(ts)>=(b-{age:Int64})*1000, {boundaries:Array(Int64)})"""
-        sql = """SELECT ts, source, open_interest, funding_rate FROM market_asset_metrics FINAL
+        sql = """SELECT ts, source, open_interest, funding_rate, ingested_at FROM market_asset_metrics FINAL
             WHERE symbol={symbol:String}
               AND ts>=fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})
               AND """ + boundary + " ORDER BY ts"

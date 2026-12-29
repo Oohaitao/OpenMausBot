@@ -2,7 +2,7 @@
 from math import isfinite
 from statistics import median
 
-from services.canonical_market.repository import utc_seconds
+from services.canonical_market.repository import metric_clock_ok, utc_seconds
 
 
 CRYPTO_METRICS = {"volume_breakout", "range_spike", "taker_skew", "cvd_pulse", "funding_level"}
@@ -55,6 +55,9 @@ def derivative_points(repository, metric, symbol, width, start, end):
             previous = None
             continue
         row = records[index]
+        if not metric_clock_ok(row):
+            previous = None
+            continue
         source = row["source"]
         data = dict(source=source, sampled_at=times[index])
         if metric == "funding_level":

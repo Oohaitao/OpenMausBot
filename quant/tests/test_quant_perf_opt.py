@@ -38,6 +38,7 @@ class Opt05MarketEvidenceTests(unittest.TestCase):
         repo.orderbook_depth_records.return_value = [{
             'ts': end - 60,
             'last_observed_at': end - 5,
+            'ingested_at': end - 4,
             'sample_count': 1,
             'bid_depth_avg': 15.0,
             'ask_depth_avg': 10.0,
@@ -76,20 +77,40 @@ class Opt05MarketEvidenceTests(unittest.TestCase):
         self.assertEqual(points_late, [])
         self.assertEqual(meta_late['status'], 'ORDERBOOK_HISTORY_GAP')
 
-    def test_multi_bar_depth_keeps_original_history_path(self):
+    def test_inverted_book_clock_or_source_cannot_become_a_depth_factor(self):
+        end = 1798156800
+        row = dict(source="binance", ts=end-60, last_observed_at=end-5, sample_count=1,
+                   bid_depth_avg=8., ask_depth_avg=4.)
+        repo = MagicMock()
+        for delta in ({}, {"ingested_at":end-5.012}, {"ingested_at":end-4, "source":"hyperliquid"},
+                      {"ingested_at":end-4, "last_observed_at":end-61}):
+            repo.orderbook_depth_records.return_value = [{**row, **delta}]
+            svc = HistoricalMarketEvidenceService(repo)
+            result = svc.series('DEPTH_RATIO', 'BTC', '1m', [{'timestamp': end-60, 'source':'binance'}])
+            self.assertEqual(result[0], [])
+            self.assertEqual(result[1]['status'], 'ORDERBOOK_HISTORY_GAP')
+
+        repo.orderbook_depth_records.return_value = [{**row, "ingested_at":end+1.001}]
+        svc = HistoricalMarketEvidenceService(repo)
+        bar = {"timestamp":end-60, "source":"binance", "observed_by_ms":end*1000+1000}
+        self.assertEqual(svc.series('DEPTH_RATIO', 'BTC', '1m', [bar])[0], [])
+        bar['observed_by_ms'] += 1
+        self.assertEqual(svc.series('DEPTH_RATIO', 'BTC', '1m', [bar])[0], [(end,2.)])
+
+    def test_multi_bar_depth_reads_only_the_final_minute_of_each_bar(self):
         repo = MagicMock()
         bar0 = 1798156800
         bar1 = bar0 + 3600
-        repo.recent_records.return_value = [
-            {'ts': bar0 + 3540, 'last_observed_at': bar0 + 3590, 'sample_count': 1, 'bid_depth_avg': 10.0, 'ask_depth_avg': 5.0},
-            {'ts': bar1 + 3540, 'last_observed_at': bar1 + 3590, 'sample_count': 1, 'bid_depth_avg': 8.0, 'ask_depth_avg': 4.0},
+        repo.orderbook_depth_records.return_value = [
+            {'ts': bar0 + 3540, 'last_observed_at': bar0 + 3590, 'ingested_at': bar0 + 3591, 'sample_count': 1, 'bid_depth_avg': 10.0, 'ask_depth_avg': 5.0},
+            {'ts': bar1 + 3540, 'last_observed_at': bar1 + 3590, 'ingested_at': bar1 + 3591, 'sample_count': 1, 'bid_depth_avg': 8.0, 'ask_depth_avg': 4.0},
         ]
         svc = HistoricalMarketEvidenceService(repo)
         points, meta = svc.series('DEPTH_RATIO', 'BTC', '1h', [{'timestamp': bar0}, {'timestamp': bar1}])
         self.assertEqual(points, [(bar0 + 3600, 2.0), (bar1 + 3600, 2.0)])
         self.assertEqual(meta['status'], 'COMPLETE')
-        repo.recent_records.assert_called_once_with('market_orderbook_1m', 'BTC', bar0, bar1 + 3600, limit=1000000)
-        repo.orderbook_depth_records.assert_not_called()
+        repo.orderbook_depth_records.assert_called_once_with('BTC', bar0+3540, bar1+3600, limit=2, closing_width=3600)
+        repo.recent_records.assert_not_called()
 
     def test_same_round_microstructure_queries_are_reused(self):
         repo = MagicMock()
@@ -99,20 +120,35 @@ class Opt05MarketEvidenceTests(unittest.TestCase):
             'buy_volume': 30.0, 'sell_volume': 20.0, 'sources': ['binance'],
         }]
         repo.oi_boundary_records.return_value = [
-            {'ts': bar_ts - 10, 'source': 'binance', 'open_interest': 100.0, 'funding_rate': 0.001},
-            {'ts': bar_ts + 3590, 'source': 'binance', 'open_interest': 110.0, 'funding_rate': 0.002},
+            {'ts': bar_ts - 10, 'ingested_at': bar_ts - 8, 'source': 'binance', 'open_interest': 100.0, 'funding_rate': 0.001},
+            {'ts': bar_ts + 3590, 'ingested_at': bar_ts + 3591, 'source': 'binance', 'open_interest': 110.0, 'funding_rate': 0.002},
         ]
         svc = HistoricalMarketEvidenceService(repo)
         svc.series('CVD_RATIO', 'BTC', '1h', [{'timestamp': bar_ts}])
         svc.series('TAKER_BUY_RATIO', 'BTC', '1h', [{'timestamp': bar_ts}])
         self.assertEqual(repo.aggregate_flow_range.call_count, 1)
 
-        svc.series('OI_CHANGE_PCT', 'BTC', '1h', [{'timestamp': bar_ts}])
-        svc.series('FUNDING_RATE', 'BTC', '1h', [{'timestamp': bar_ts}])
+        self.assertEqual(len(svc.series('OI_CHANGE_PCT', 'BTC', '1h', [{'timestamp': bar_ts}])[0]), 1)
+        self.assertEqual(len(svc.series('FUNDING_RATE', 'BTC', '1h', [{'timestamp': bar_ts}])[0]), 1)
         self.assertEqual(repo.oi_boundary_records.call_count, 1)
+        late = {'timestamp': bar_ts, 'observed_by_ms': (bar_ts+3600)*1000}
+        repo.oi_boundary_records.return_value[1]['ingested_at'] = bar_ts+3600.001
+        for metric in ('FUNDING_RATE','OI_CHANGE_PCT','CVD_RATIO','TAKER_BUY_RATIO'):
+            self.assertEqual(svc.series(metric, 'BTC', '1h', [late])[0], [])
+        repo.oi_boundary_records.return_value[1]['ingested_at'] = bar_ts+3591
+        repo.oi_boundary_records.return_value.append(dict(ts=bar_ts+3595, ingested_at=bar_ts+3594.99,
+                                                          source='binance', open_interest=115., funding_rate=0.003))
+        svc = HistoricalMarketEvidenceService(repo)
+        for metric in ('FUNDING_RATE','OI_CHANGE_PCT'):
+            self.assertEqual(svc.series(metric, 'BTC', '1h', [{'timestamp': bar_ts}])[0], [])
 
 
 class Opt06FingerprintAndRetryTests(unittest.TestCase):
+    @staticmethod
+    def micro_revision():
+        return {key: {'count': 1, 'max_version': 10, 'xor_version': 10}
+                for key in ('flow', 'asset', 'orderbook')}
+
     def test_classify_missing_gaps(self):
         missing = [
             {'name': 'EMA50', 'reason': 'insufficient_closed_bars'},
@@ -145,6 +181,8 @@ class Opt06FingerprintAndRetryTests(unittest.TestCase):
         rev = {'bar_count': 33, 'first_ts': 1, 'last_ts': 2, 'max_version': 100, 'xor_version': 100}
         repo = MagicMock()
         repo.klines_history_revision.side_effect = lambda sym, end: dict(rev)
+        micro = self.micro_revision()
+        repo.microstructure_window_revision.return_value = micro
         defs = [{'name': 'EMA200_DEV', 'category': 'custom', 'expression': '(close-EMA(close,200))/close', 'is_active': True}]
         read_ctx, _ = _fake_conn_ctx()
         write_ctx, _ = _fake_conn_ctx()
@@ -177,6 +215,7 @@ class Opt06FingerprintAndRetryTests(unittest.TestCase):
             self.assertEqual(mock_calc.call_count, 1)
             self.assertEqual(report['skipped_unchanged'], 1)
             self.assertEqual(report['incomplete_families'], 0)
+            repo.microstructure_window_revision.assert_called_with('BTC', day_end-86400, day_end)
 
             # History repair (revision change) triggers recomputation.
             rev['max_version'] = 101
@@ -189,22 +228,34 @@ class Opt06FingerprintAndRetryTests(unittest.TestCase):
             factor_worker.tick(completed, day_end + 600, ('1d',), persist_fingerprints=False)
             self.assertEqual(mock_calc.call_count, 3)
 
+            # Changing only the latest minute's book must invalidate a stable OHLCV fingerprint.
+            micro['orderbook'].update(max_version=11, xor_version=11)
+            factor_worker.tick(completed, day_end + 700, ('1d',), persist_fingerprints=False)
+            self.assertEqual(mock_calc.call_count, 4)
+            # Never skip on an unavailable component.
+            repo.microstructure_window_revision.return_value = {**micro, 'asset': None}
+            factor_worker.tick(completed, day_end + 800, ('1d',), persist_fingerprints=False)
+            self.assertEqual(mock_calc.call_count, 5)
+            repo.microstructure_window_revision.return_value = micro
             # Unconfirmable history revision (None) falls back to full calculation.
             repo.klines_history_revision.side_effect = lambda sym, end: None
             factor_worker.tick(completed, day_end + 900, ('1d',), persist_fingerprints=False)
-            self.assertEqual(mock_calc.call_count, 4)
+            self.assertEqual(mock_calc.call_count, 6)
 
     def test_restart_redis_fingerprint_verified_against_pg(self):
         rev = {'bar_count': 33, 'first_ts': 1, 'last_ts': 2, 'max_version': 100, 'xor_version': 100}
         day_end = 1798156800
         defs = []
-        fp = build_input_fingerprint('binance', 'BTC', '1d', day_end, rev, factor_definitions_version(defs), factor_engine_version())
+        micro = self.micro_revision()
+        fp = build_input_fingerprint('binance', 'BTC', '1d', day_end, rev, factor_definitions_version(defs),
+                                     factor_engine_version(), micro_revision=micro)
         cached = {
             'source': 'binance', 'symbol': 'BTC', 'period': '1d', 'bar_end': day_end,
             'fingerprint': fp, 'status': 'stable_missing', 'computed_count': 79, 'missing_count': 7,
         }
         repo = MagicMock()
         repo.klines_history_revision.return_value = rev
+        repo.microstructure_window_revision.return_value = micro
 
         # When PG confirms 79 rows, skip calculate_latest after restart.
         read_ctx, _ = _fake_conn_ctx(scalar_value=79)

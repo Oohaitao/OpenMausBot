@@ -16,7 +16,7 @@ from sqlalchemy import text
 
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine
-from investment.facts import products
+from investment.facts import products, verified_factors
 from services.canonical_market.source import get_primary_source
 from services.collection_jobs import configured_symbols
 from services.evidence_hash import digest
@@ -123,9 +123,18 @@ def series(client, source, symbol, start, end, now):
     return rows, versions
 
 
+MICRO = {"CVD_RATIO", "TAKER_BUY_RATIO", "FUNDING_RATE", "OI_CHANGE_PCT", "DEPTH_RATIO"}
+
+
+def verified_closes(stored, present, matched, required):
+    return {close: at if required <= matched.get(close, set()) else -1 for close, at in stored.items()
+            if required <= present.get(close, set())}
+
+
 def factors(conn, params):
     rows = conn.execute(text("""
-        SELECT timestamp, factor_name, id, ceil(extract(epoch from created_at AT TIME ZONE 'UTC'))::bigint, value
+        SELECT timestamp, factor_name, id, ceil(extract(epoch from created_at AT TIME ZONE 'UTC'))::bigint, value,
+               floor(extract(epoch from created_at AT TIME ZONE 'UTC')*1000)::bigint
         FROM factor_values
         WHERE symbol=:symbol AND exchange=:source AND period=:period AND timestamp>=:start AND timestamp<:end
           AND value IS NOT NULL AND created_at<=to_timestamp(:now) AT TIME ZONE 'UTC'
@@ -133,17 +142,26 @@ def factors(conn, params):
     """), params)
     width = TIMEFRAMES[params["period"]]
     times, names, revisions, invalid = {}, defaultdict(set), [], set()
-    for t, name, key, at, value in rows:
+    inputs = []
+    for t, name, key, at, value, written_ms in rows:
         close = t+width
-        if t % width or name in names[close] or not math.isfinite(value) or at < close:
+        if t % width or name in names[close] or not math.isfinite(value) or written_ms < close*1000:
             invalid.add(close)
             continue
         names[close].add(name)
         times[close] = max(times.get(close, 0), at)
-        revisions.append((key, name, t, at, value))
+        revisions.append((key, name, t, written_ms, value))
+        if name in MICRO:
+            inputs.append(dict(id=key, timestamp=t, factor_name=name, written_ms=written_ms,
+                               value=value, source=params["source"]))
     for close in invalid:
         times[close] = -1
-    return times, names, digest(revisions)
+    matched = defaultdict(set)
+    for row in verified_factors(inputs, params["symbol"], params["period"], None):
+        matched[row["timestamp"]+width].add(row["factor_name"])
+    counts = {name: {"stored": sum(name in s for s in names.values()),
+                     "matched": sum(name in s for s in matched.values())} for name in sorted(MICRO)}
+    return times, names, digest(revisions), verified_closes(times, names, matched, MICRO), counts
 
 
 def signals(conn, params, grace):
@@ -187,7 +205,7 @@ def audit(period, windows, grace, through=None):
             raw, versions = series(client, source, symbol, start, end, now)
             streams = {k: group_minutes(v, width, final_only=k in ("book", "derivatives"))
                        for k, v in raw.items()}
-            streams["online_factors"], names, versions["factors"] = factors(conn, params)
+            streams["online_factors"], names, versions["factors"], streams["factor_inputs"], inputs = factors(conn, params)
             events, versions["signals"] = signals(conn, params, grace)
             # The modal set describes this window only. Never infer required or historical
             # definitions from today's catalog or promote this count to research success.
@@ -197,13 +215,18 @@ def audit(period, windows, grace, through=None):
             variations = [[t, len(group)] for t, group in names.items() if tuple(sorted(group)) != modal]
             streams["aligned"] = {}
             streams["aligned_modal_set"] = {}
+            streams["aligned_verified"] = {}
             for close in range(start+width, end+1, width):
                 stamps = [streams[k].get(close) for k in ("bars", "flow", "book", "derivatives", "online_factors")]
                 if all(stamps):
                     streams["aligned"][close] = -1 if min(stamps) < close else max(stamps)
                     if tuple(sorted(names[close])) == modal:
                         streams["aligned_modal_set"][close] = streams["aligned"][close]
+                        verified = streams["factor_inputs"].get(close)
+                        if verified is not None:
+                            streams["aligned_verified"][close] = -1 if verified < close else streams["aligned"][close]
             output.append(dict(product=digest(product["id"]), revisions=versions, factor_counts=dict(sizes),
+                               microstructure=inputs,
                                modal_factor_count=len(modal), modal_factor_set=digest(modal), variations=variations,
                                events=dict(events), streams={k: summarize(v, start+width, end, width, grace, now)
                                                            for k, v in streams.items()}))

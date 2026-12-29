@@ -63,11 +63,14 @@ class SignalMarketTests(unittest.TestCase):
 
     def test_oi_cannot_compare_two_venues_and_relative_windows_require_continuity(self):
         repo = MagicMock()
-        repo.oi_boundary_records.return_value=[dict(ts=at,source=source,open_interest=oi)
+        repo.oi_boundary_records.return_value=[dict(ts=at,ingested_at=at+1,source=source,open_interest=oi)
             for at,source,oi in [(3600,"binance",10),(7200,"hyperliquid",100),(10800,"hyperliquid",110)]]
         points=list(derivative_points(repo,"oi_delta_percent","BTC",3600,3600,10800))
         self.assertEqual(len(points),1)
         self.assertAlmostEqual(points[0][1]["measure"],10)
+        repo.oi_boundary_records.return_value[-1].update(ingested_at=10799.999,funding_rate=0.001)
+        for metric in ("oi_delta_percent","funding_level"):
+            self.assertEqual(list(derivative_points(repo,metric,"BTC",3600,3600,10800)),[])
         bars=[dict(timestamp=i*180,open=100,close=101,volume=10) for i in range(22)]
         self.assertEqual(len(list(relative_points("volume_breakout",bars,180))),2)
         del bars[12]

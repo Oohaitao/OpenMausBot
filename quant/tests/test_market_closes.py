@@ -1,7 +1,7 @@
 import unittest
 
 from investment import facts
-from scripts.audit_market_closes import classify, group_minutes, summarize, signal_evidence
+from scripts.audit_market_closes import classify, group_minutes, summarize, signal_evidence, verified_closes
 
 
 class CloseAuditTests(unittest.TestCase):
@@ -21,6 +21,21 @@ class CloseAuditTests(unittest.TestCase):
         actual = facts.verified_observations("derivatives", rows, 181, issues)
         self.assertEqual(actual, [{"t": 123, "available_at": 124}, {"t": 179, "available_at": 181}])
         self.assertEqual(issues, {"derivatives": "METRICS_CLOCK_UNVERIFIED"})
+
+    def test_factor_is_never_replaced_by_a_different_or_later_reconstruction(self):
+        row = dict(factor_name="DEPTH_RATIO", value=3.25, timestamp=60, written_ms=120100, source="binance")
+        self.assertTrue(facts.factor_matches(row, 60, 3.25))
+        self.assertFalse(facts.factor_matches(row, 60, None))
+        self.assertFalse(facts.factor_matches(row, 60, 3.26))
+        self.assertFalse(facts.factor_matches({**row, "written_ms":119999}, 60, 3.25))
+
+    def test_first_online_values_and_verified_inputs_remain_separate(self):
+        stored = {60: 65, 120: 129, 180: 184, 240: -1}
+        required = {"X", "Y"}
+        present = {60: required, 120: required, 180: {"X"}, 240:required}
+        matched = {60: required, 120: {"X"}, 180: {"X"}, 240:required}
+        self.assertEqual(verified_closes(stored, present, matched, required), {60:65, 120:-1, 240:-1})
+        self.assertEqual(stored[120], 129)
 
     def test_availability_is_bounded_by_both_the_requested_cutoff_and_the_read_time(self):
         self.assertEqual(classify(120, 123, 123, 125), "on_time")

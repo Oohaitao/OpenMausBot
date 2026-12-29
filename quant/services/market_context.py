@@ -10,7 +10,7 @@ from pydantic import BaseModel,ConfigDict,Field
 from clickhouse_connect.driver.exceptions import ClickHouseError
 
 from services.canonical_market.book_features import realtime_features
-from services.canonical_market.repository import MarketDataRepository
+from services.canonical_market.repository import MarketDataRepository, metric_clock_ok
 from services.canonical_market.timeframe_aggregation_service import interval_minutes
 from services.live_market import orderbook_samples
 from services.market_snapshot_factors import valid_bar
@@ -88,7 +88,11 @@ def build_factual_market(repository, symbol, cutoff, config, asset, available_kl
     def observed(at, field='open_interest', exclusive=False):
         rows=[r for r in observations if number(r.get(field)) and
               at-60<=epoch(r['ts']) and (epoch(r['ts'])<at if exclusive else epoch(r['ts'])<=at)]
-        return max(rows,key=lambda r:epoch(r['ts']),default={}).get(field)
+        latest=max(rows,key=lambda r:epoch(r['ts']),default=None)
+        if latest and not metric_clock_ok(latest):
+            warnings.add('oi_clock_unverified')
+            return None
+        return latest.get(field) if latest else None
     timeframes, relationships = {}, {}
     valid_flow, valid_oi, total=0,0,0
     for tf,(width,start,finish,bars) in windows.items():

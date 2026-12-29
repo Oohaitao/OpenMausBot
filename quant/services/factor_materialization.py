@@ -40,6 +40,7 @@ _ENGINE_FILES = (
     'factor_series.py',
     'technical_indicators.py',
     'factor_market_evidence.py',
+    'canonical_market/repository.py',
     'factor_registry.py',
 )
 

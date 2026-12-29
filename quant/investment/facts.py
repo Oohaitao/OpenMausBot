@@ -13,9 +13,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine
 from services.canonical_market.equity_market import conversion_at
+from services.canonical_market.repository import MarketDataRepository, book_issue
 from services.canonical_market.source import get_primary_source, instrument_catalog, instrument_id
 from services.evidence_hash import digest
 from services.factor_reads import active_custom_factors
+from services.factor_market_evidence import HistoricalMarketEvidenceService
 from services.factor_registry import FACTOR_BY_NAME
 from services.research_request_timeframes import TIMEFRAMES
 from services.signal_workbench import signal_exchange
@@ -370,14 +372,6 @@ def _series(product):
 PERIODS = {seconds: name for name, seconds in TIMEFRAMES.items()}
 
 
-def book_issue(minute_ms, observed_ms, received_ms, samples):
-    if not samples:
-        return "BOOK_NO_SAMPLES"
-    if minute_ms % 60000 or not minute_ms <= observed_ms < minute_ms + 60000 or observed_ms > received_ms:
-        return "BOOK_CLOCK_UNVERIFIED"
-    return None
-
-
 def verified_observations(name, rows, cutoff, issues):
     result = []
     for row in rows:
@@ -486,7 +480,41 @@ def market_data(product, seconds, count, as_of, groups, *, history=False, receiv
     return data
 
 
-def current_factors(conn, product, seconds, as_of, *, name=None, lookback=1, recent=()):
+def factor_matches(row, width, reconstructed):
+    return (row["written_ms"] >= (row["timestamp"] + width) * 1000 and reconstructed is not None
+            and isfinite(reconstructed) and isclose(row["value"], reconstructed, rel_tol=1e-9, abs_tol=1e-12))
+
+
+def verified_factors(rows, symbol, period, issues):
+    """Recheck retained microstructure inputs without replacing an original online value."""
+    width = TIMEFRAMES[period]
+    groups = {}
+    excluded = set()
+    for row in rows:
+        if row["written_ms"] < (row["timestamp"] + width)*1000:
+            excluded.add(row["id"])
+        elif FACTOR_BY_NAME.get(row["factor_name"], {}).get("compute_type") == "microstructure":
+            groups.setdefault(row["factor_name"], []).append(row)
+    evidence = None
+    for name, group in groups.items():
+        try:
+            if evidence is None:
+                evidence = HistoricalMarketEvidenceService(MarketDataRepository(group[0]["source"]))
+            bars = [dict(timestamp=r["timestamp"], source=r["source"], observed_by_ms=r["written_ms"]) for r in group]
+            points = dict(evidence.series(name, symbol, period, bars)[0])
+        except (ClickHouseError, OSError, TimeoutError):
+            points = {}
+        for r in group:
+            if not factor_matches(r, width, points.get(r["timestamp"]+width)):
+                excluded.add(r["id"])
+    if excluded and issues is not None:
+        issues["factors"] = "FACTOR_INPUT_UNVERIFIED"
+    for r in rows:
+        r.pop("written_ms")
+    return [r for r in rows if r["id"] not in excluded]
+
+
+def current_factors(conn, product, seconds, as_of, *, name=None, lookback=1, recent=(), issues=None):
     # Online values are distinct from retrospective historical_value, even when
     # the two are stored on the same row. Do not silently fall back to older bars.
     if product["market"] != "CRYPTO":
@@ -500,23 +528,25 @@ def current_factors(conn, product, seconds, as_of, *, name=None, lookback=1, rec
         names = [name]
     rows = conn.execute(text("""
         SELECT DISTINCT ON (timestamp, factor_name) id, factor_name, factor_category, value, timestamp, exchange AS source,
-               GREATEST(timestamp + :width, CEIL(EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC'))::bigint) AS available_at
+               FLOOR(EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC')*1000)::bigint AS written_ms,
+               CEIL(EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC'))::bigint AS available_at
         FROM factor_values
         WHERE exchange IN ('binance','hyperliquid') AND symbol=:symbol AND period=:period
           AND factor_name=ANY(:names) AND timestamp>=:opened AND timestamp<:closed AND value IS NOT NULL
           AND (timestamp>=:normal_start OR factor_name=ANY(:recent))
           AND created_at <= to_timestamp(:cutoff) AT TIME ZONE 'UTC'
         ORDER BY timestamp, factor_name, created_at DESC, id DESC
-    """), dict(symbol=product["series"], period=period, names=names, width=seconds,
+    """), dict(symbol=product["series"], period=period, names=names,
                opened=closed-max(lookback, 5 if recent else 1)*seconds, normal_start=closed-lookback*seconds,
                recent=list(recent), closed=closed, cutoff=as_of)).mappings()
-    return [dict(r, period=period, symbol=product["series"],
-                 unit=FACTOR_BY_NAME.get(r["factor_name"], {}).get("unit", ""),
-                 close_at=r["timestamp"]+seconds, availability_basis="OBSERVED_DATABASE_WRITE")
-            for r in rows if isfinite(r["value"])]
+    online = [dict(r, period=period, symbol=product["series"],
+                   unit=FACTOR_BY_NAME.get(r["factor_name"], {}).get("unit", ""),
+                   close_at=r["timestamp"]+seconds, availability_basis="OBSERVED_DATABASE_WRITE")
+              for r in rows if isfinite(r["value"])]
+    return verified_factors(online, product["series"], period, issues)
 
 
-def references(conn, product, groups, as_of, seconds, start, *, historical=False, recent=()):
+def references(conn, product, groups, as_of, seconds, start, *, historical=False, recent=(), issues=None):
     evidence = {}
     args = dict(utc=datetime.fromtimestamp(as_of, timezone.utc).replace(tzinfo=None),
                 start=datetime.fromtimestamp(start, timezone.utc).replace(tzinfo=None))
@@ -539,7 +569,7 @@ def references(conn, product, groups, as_of, seconds, start, *, historical=False
             ORDER BY published_at DESC,id DESC LIMIT 5
         """)
     if "factors" in groups:
-        evidence["factors"] = current_factors(conn, product, seconds, as_of, recent=recent)
+        evidence["factors"] = current_factors(conn, product, seconds, as_of, recent=recent, issues=issues)
     if "strategies" in groups:
         # Research methods are tools. They are not evidence of a live strategy.
         evidence["strategies"] = []
@@ -672,9 +702,10 @@ def _instrument(conn, product, settings, at, *, historical=False, prior=None, qu
         try:
             with conn.begin_nested():
                 if name == "factors" and factor_history:
-                    data[name] = current_factors(conn, product, width, at, name=factor_history, lookback=settings.lookback)
+                    data[name] = current_factors(conn, product, width, at, name=factor_history,
+                                                 lookback=settings.lookback, issues=issues)
                 else:
-                    data.update(references(conn, product, {name}, at, width, start, historical=historical,
+                    data.update(references(conn, product, {name}, at, width, start, historical=historical, issues=issues,
                                            recent=recent if recent and settings.lookback >= 5 else ()))
                     if name == "factors" and recent:
                         # 历史行只供课题对照，不能冒充当前值或改变既有脚本的输入。
