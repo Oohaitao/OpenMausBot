@@ -1,8 +1,9 @@
 import {assetKey} from "../../shared/investment-scope.ts";
 import type {Observation} from "../../shared/agency.ts";
 import { randomUUID, createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { digest, installMandateDatabase, MandateDatabase } from "./mandate-db.ts";
+import { checkedSource, sourceVersion } from "./legacy-source.ts";
 import { join } from "node:path";
 import { z } from "zod";
 import { canRun, currentDecision, revisionPolicy, restrictionText, disciplines, sources, styles, type Attachment, type Mandate, type Profile, type Receipt, type Report, type Summary, type Work } from "../../shared/agency.ts";
@@ -142,20 +143,16 @@ export function newLedger(dataDir: string) {
   const objects = join(root, "objects");
   const entries = new Map<string, Mandate>();
   const databases=new Map<string,MandateDatabase>();
-  const legacy=new Map<string,{stamp:string;hash:string}>();
+  const legacy=new Map<string,ReturnType<typeof sourceVersion>>();
   const file=(key:string,suffix:string)=>{
     if(!/^[a-zA-Z0-9_-]+$/.test(key))throw new Error("Invalid mandate key");
     return join(root,key+suffix);
   };
-  const stamp=(path:string)=>{
-    const s=statSync(path,{bigint:true});
-    return [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join("/");
-  };
   function checkSource(key:string){
-    const previous=legacy.get(key),path=file(key,".json");
-    if(previous?.stamp!==(existsSync(path)?stamp(path):undefined))
-      throw new Error("Mandate JSON changed outside this ledger. Reconcile the saved versions first.");
-    return previous?.hash??null;
+    const previous=legacy.get(key);
+    const checked=checkedSource(file(key,".json"),previous);
+    if(checked && checked!==previous)legacy.set(key,checked);
+    return checked?.hash??null;
   }
   mkdirSync(objects, { recursive: true });
   const names=readdirSync(root);
@@ -163,7 +160,7 @@ export function newLedger(dataDir: string) {
   for(const key of ids){
     const path=file(key,".json"),sqlite=file(key,".sqlite");
     const raw=existsSync(path)?readFileSync(path,"utf8"):undefined;
-    if(raw!==undefined)legacy.set(key,{stamp:stamp(path),hash:digest(raw)});
+    if(raw!==undefined)legacy.set(key,sourceVersion(path,digest(raw)));
     let m:Mandate;
     if(existsSync(sqlite)){
       const db=new MandateDatabase(sqlite,checkSource(key));
@@ -221,7 +218,7 @@ export function newLedger(dataDir: string) {
       }else{
         const raw=JSON.stringify(m),path=file(m.id,".json");
         writeFileAtomic(path,raw,{mode:0o600});
-        legacy.set(m.id,{stamp:stamp(path),hash:digest(raw)});
+        legacy.set(m.id,sourceVersion(path,digest(raw)));
       }
       entries.set(m.id,m);
     }catch(error){m.updated=updated;throw error;}
