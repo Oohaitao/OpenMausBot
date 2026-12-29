@@ -15,6 +15,56 @@ function onlyKeys(value:object, keys:string[]) {
   return Object.keys(value).every(k=>keys.includes(k));
 }
 
+// Only for the single unknown protection seen before an API cutover.
+// This verifies an independently committed Quant event, never constructs one.
+export function verifiedResolution(prior:Notice,extra:Notice[]){
+  const [next]=extra;
+  if(prior.result.status!=="TRIPPED" || prior.result.reason!=="STOP_QUERY_UNKNOWN" ||
+    prior.result.orders.length!==1 || extra.length!==1 || next.id<=prior.id || next.at<prior.at ||
+    next.work!==prior.work || next.pool!==prior.pool || next.mandate!==prior.mandate ||
+    next.result.pool && next.result.pool!==prior.pool || next.result.orders.length!==1)return false;
+  const [before]=prior.result.orders,[after]=next.result.orders;
+  const stop=next.result.status==="STOPPED";
+  if(!stop && next.result.status!=="TAKE_PROFIT" || after.state!==next.result.status ||
+    before.state!=="PROTECTION_UNKNOWN" || !before.client || !before.symbol || !before.stopOrder ||
+    before.client!==after.client || before.symbol!==after.symbol || before.stopOrder!==after.stopOrder ||
+    before.takeOrder!==after.takeOrder || !stop && !after.takeOrder || after.feePending ||
+    after.remainingProtection && after.remainingProtection!==(stop?"take":"stop") ||
+    (stop?after.takeFill:after.stopFill))return false;
+  const fill=stop?after.stopFill:after.takeFill;
+  const trades:unknown=fill && "trades" in fill?fill.trades:undefined;
+  return !!fill?.order && Number.isFinite(Number(fill.quantity)) && Number(fill.quantity)>0 &&
+    Number.isFinite(Number(fill.average)) && Number(fill.average)>0 && !!fill.realized && Number.isFinite(Number(fill.realized)) &&
+    !!fill.fees && Object.entries(fill.fees).length>0 && Object.entries(fill.fees).every(([currency,n])=>
+      !!currency && !!n && Number.isFinite(Number(n))) && Array.isArray(trades) && trades.length>0 &&
+    trades.every(id=>typeof id==="string" && !!id) && new Set(trades).size===trades.length;
+}
+
+type Snapshot={
+  pid:string;committed:string;active:string;
+  quant:{inventory:{client:string;work:string;pool:string;state:string;hash:string;order:unknown}[];
+    notices:Notice[];unknown?:Notice;revision:unknown;grant:string;delivery:unknown[]};
+};
+
+// Upgrading the API may resolve the incident while the legacy host is
+// running. No other change to the original snapshot is accepted.
+export function verifiedCutover(before:Snapshot,after:Snapshot){
+  const a=before.quant,b=after.quant;
+  if(before.pid!==after.pid || before.committed!==after.committed || before.active!==after.active ||
+    a.revision!==b.revision || a.grant!==b.grant || b.unknown || !equal(a.notices,b.notices.slice(0,a.notices.length)) ||
+    !equal(a.delivery,b.delivery.slice(0,a.delivery.length)))return false;
+  if(!a.unknown)return equal(a,b);
+  const extra=b.notices.slice(a.notices.length);
+  if(!verifiedResolution(a.unknown,extra) || !equal(b.delivery.slice(a.delivery.length),[{id:extra[0].id,delivered:0}]))return false;
+  const client=a.unknown.result.orders[0].client;
+  const prior=a.inventory.find(row=>row.client===client),current=b.inventory.find(row=>row.client===client);
+  return !!prior && !!current && prior.work===a.unknown.work && current.work===prior.work &&
+    prior.pool===a.unknown.pool && current.pool===prior.pool && prior.state==="PROTECTION_UNKNOWN" &&
+    current.state===extra[0].result.status && equal(prior.order,a.unknown.result.orders[0]) &&
+    equal(current.order,extra[0].result.orders[0]) &&
+    equal(a.inventory.filter(r=>r!==prior),b.inventory.filter(r=>r!==current));
+}
+
 // Compare an authenticated live read against the committed state. This code
 // accepts no commands and never submits a trade, sends a message or issues an ACK.
 export function receiptRecovery(base:Mandate, live:Mandate, notices:Notice[]) {

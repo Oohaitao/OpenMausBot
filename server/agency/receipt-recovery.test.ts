@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { Mandate, Receipt, Work } from "../../shared/agency.ts";
 import type { Notice } from "./delivery-proof.ts";
 import { digest } from "./mandate-db.ts";
-import { receiptRecovery } from "./receipt-recovery.ts";
+import { receiptRecovery, verifiedCutover, verifiedResolution } from "./receipt-recovery.ts";
 
 function sample(){
   const base={
@@ -26,6 +26,35 @@ it("accepts only new, bound receipts without changing prior records or sending a
   expect(plan).toMatchObject({added:1,events:1,scans:0});
   expect(JSON.stringify(base)).toBe(original);
   expect(receiptRecovery(live,live,[notice])).toMatchObject({added:0,events:0,scans:0});
+});
+
+it("requires a single same-order terminal proof before host recovery, never just a flat balance",()=>{
+  const {notice}=sample();
+  const prior={client:"c",stopOrder:"s",takeOrder:"t",symbol:"X",reduce:false,state:"PROTECTION_UNKNOWN",amount:"1"};
+  const original:Notice={...notice,result:{status:"TRIPPED",reason:"STOP_QUERY_UNKNOWN",orders:[prior]}};
+  const fill={order:"closed",quantity:"1",average:"5",fees:{USD:"0.1"},trades:["fill"],realized:"1"};
+  const order={...prior,state:"STOPPED",stopFill:fill,remainingProtection:"take" as const};
+  const done:Notice={...notice,id:9,at:126,result:{status:"STOPPED",orders:[order]}};
+  expect(verifiedResolution(original,[done])).toBe(true);
+  const record={client:"c",work:notice.work,pool:notice.pool,state:prior.state,hash:"pending",order:prior};
+  const before={pid:"p",committed:"s",active:"a",quant:{notices:[original],revision:1,grant:"original",unknown:original,
+    inventory:[record],delivery:[{id:8,delivered:0}]}};
+  const after={...before,quant:{...before.quant,unknown:undefined,
+    inventory:[{...record,state:order.state,hash:"confirmed",order}],notices:[original,done],
+    delivery:[...before.quant.delivery,{id:9,delivered:0}]}};
+  expect(verifiedCutover(before,after)).toBe(true);
+  expect(verifiedCutover(before,before)).toBe(false);
+  expect(verifiedCutover(after,after)).toBe(true);
+  for(const change of [{pid:"new"},{committed:"new"},{active:"new"}])expect(verifiedCutover(before,{...after,...change})).toBe(false);
+  for(const change of [{inventory:[record]},{inventory:[...after.quant.inventory,record]},{revision:2},{grant:"changed"},{delivery:[{id:8,delivered:1},{id:9,delivered:0}]},
+    {delivery:[...before.quant.delivery,{id:9,delivered:1}]},{notices:[done]}])
+    expect(verifiedCutover(before,{...after,quant:{...after.quant,...change}})).toBe(false);
+  for(const rows of [[],[done,done],[{...done,pool:"other"}],[{...done,work:"other"}],
+    [{...done,mandate:"other"}],[{...done,id:8}],[{...done,at:100}],[original]])
+    expect(verifiedResolution(original,rows)).toBe(false);
+  for(const update of [{client:"other"},{symbol:"other"},{stopOrder:"different"},{stopFill:undefined},
+    {stopFill:{...fill,fees:{}}},{stopFill:{...fill,trades:[]}},{remainingProtection:"stop" as const}])
+    expect(verifiedResolution(original,[{...done,result:{...done.result,orders:[{...order,...update}]}}])).toBe(false);
 });
 
 it("fails closed on wrong scope, altered history, missing proof or ambiguous execution",()=>{
