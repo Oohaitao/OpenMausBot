@@ -116,6 +116,7 @@ export const businessPairId=(first:string,second:string)=>proofHash([first,secon
 // method receipts as v1. A lower token count alone has no promotion path.
 export type BusinessEvidence={
   registrationComplete?:boolean;
+  comparisons?:ReturnType<typeof import("./comparison-audit.ts").comparisonAudit>;
   research?:ReturnType<typeof import("./research-proof.ts").auditResearch>;
   trials?:ReturnType<typeof import("./trial-registration.ts").auditTrials>;
   programs?:ReturnType<typeof import("./program-evidence.ts").auditPrograms>;
@@ -148,6 +149,8 @@ export function businessAudit(
   const methodsMatch=!!remote && remote.methods===methods.frozen && remote.methodDigest===methods.sampleDigest &&
     isDeepStrictEqual(methods.pairs.map(p=>businessPairId(p.firstMethod,p.secondMethod)).sort(),remote.methodKeys.toSorted());
   const programsMatch=isDeepStrictEqual(methods.programs,remote?.programs);
+  const comparisonsMatch=isDeepStrictEqual(methods.comparisons,remote?.comparisons);
+  const {digest:comparisonEvidenceDigest,...comparisons}=methods.comparisons;
   const researchMatch=isDeepStrictEqual(methods.research,remote?.research);
   const {digest:researchDigest,...research}=methods.research;
   const researchComplete=researchMatch && research.eligibleSources===research.frozen;
@@ -160,11 +163,14 @@ export function businessAudit(
     p.stance==="adopt" && !p.negative).length:0;
   const independentRejection=comparable?methods.pairs.filter(p=>p.stance==="reject" && p.status==="rejected").length:0;
   const gaps:string[]=[];
-  if(!requestsMatch || !toolsMatch || !assessmentsMatch || !problemSetMatch || !methodsMatch || !programsMatch || !trialsMatch || !researchMatch || !audit.reconciled)
+  if(!requestsMatch || !toolsMatch || !assessmentsMatch || !problemSetMatch || !methodsMatch || !programsMatch || !trialsMatch || !researchMatch ||
+    !comparisonsMatch || !audit.reconciled)
     gaps.push("independent_verification");
   if(!registeredComparisons(methods.trials,comparison) || !remote?.registrationComplete)gaps.push("prospective_registration");
   if(!programsComplete)gaps.push("program_evidence");
   if(!researchComplete)gaps.push("method_source");
+  if(comparisons.total!==comparisons.verified)gaps.push("comparison_origin");
+  if(comparisons.verified!==comparisons.settled)gaps.push("unsettled_comparison");
   if(!report.complete || !remote?.sourcesComplete || tools.unverified || chain.all.unknownUsage)
     gaps.push("source_integrity");
   if(summary.unfinished || summary.crosses || !summary.effective || summary.problems!==summary.effective)
@@ -178,6 +184,7 @@ export function businessAudit(
   const negative=audit.gain==="REJECT_NEGATIVE_GAIN";
   const verdict=negative?"rejected":gaps.length?"pending":"validated";
   return {tools,toolsMatch,requestsMatch,assessmentsMatch,problemSetMatch,methodsMatch,programsMatch,programs,trialsMatch,trials,researchMatch,research,
+    comparisonsMatch,comparisons,
     assessments:Object.values(audit.assessments).reduce((sum,n)=>sum+n,0),
     memoryEvaluations:remote?.memoryEvaluations??null,effective:verified.length,
     independentEffective:remote?.decisions.verified??null,legacyEffective:remote?.legacyEffective??null,

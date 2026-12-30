@@ -30,6 +30,10 @@ class TestFrozenReview(unittest.TestCase):
         programs = results["frozen_methods_audit"]["programs"]
         self.assertEqual({k: v for k, v in programs.items() if k != "digest"},
                          dict(total=43, bound=43, datasets=43, results=41, verified=41))
+        comparisons = results["frozen_methods_audit"]["comparisons"]
+        self.assertEqual({k: v for k, v in comparisons.items() if k != "digest"},
+                         dict(total=52, policy=52, inputs=52, groups=52, windows=52, reports=52, verified=49, settled=48,
+                              notDue=0, beyondHead=1))
         research = results["frozen_methods_audit"]["research"]
         self.assertEqual({k: v for k, v in research.items() if k != "digest"},
                          dict(total=77, verified=73, paperLinked=55, unrooted=10, cancelled=2, frozen=43,
@@ -175,6 +179,15 @@ class TestFrozenReview(unittest.TestCase):
         self.assertTrue(checks(dict(point, close_at=9.2, flow_available_at=9.19), "bars"))
         self.assertTrue(checks(point, fx={}))
         self.assertTrue(checks(point, study_costs={"as_of": 10.1}))
+
+    def test_json_numeric_boundaries_follow_original_comparison_encoding(self):
+        encode = vle.l4_comparisons._dump
+        self.assertEqual(encode([-0.0, 1.0, 1e-7, 1e-6, 1.234e-5, 1e20, 1e21]),
+                         "[0,1,1e-7,0.000001,0.00001234,100000000000000000000,1e+21]")
+        self.assertEqual(encode({"b": [True, None], "a": "例"}), '{"b":[true,null],"a":"例"}')
+        for n in (float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                encode(n)
 
     def test_first_eligible_tool_owns_question_and_text_cannot_override_calls(self):
         first = {"name": "program", "arguments": '{"question":" A ","code":"1"}'}
@@ -823,11 +836,18 @@ class TestVerifyL4Evidence(unittest.TestCase):
         digest = vle._proof_hash(sorted(c[k] for c in costs for k in ("freeze_digest", "later_freeze_digest")))
         registration = dict(complete=True, compared=4, comparisonDigest=digest)
 
-        def evaluate(rows, trials=registration):
-            evidence = dict(gate_candidates=rows, trials=trials, frozen_comparisons=dict(verified=4, digest=digest))
+        checks = dict(total=4, policy=4, inputs=4, groups=4, windows=4, reports=4, verified=4, settled=4)
+
+        def evaluate(rows, trials=registration, comparisons=checks):
+            evidence = dict(gate_candidates=rows, trials=trials, comparisons=comparisons,
+                            frozen_comparisons=dict(verified=4, digest=digest))
             return vle.evaluate_non_overlapping_windows_and_gain(rows, ledger_audit=evidence, require_joint=True)
 
         rows = [costs[1], *methods, costs[0]]
+        for field in checks:
+            veto = evaluate(rows, comparisons=dict(checks, **{field: 3}))
+            self.assertFalse(veto["l4_accepted"])
+            self.assertEqual(veto["reason"], "unverified_comparison_or_settlement")
         for incomplete in (None, dict(registration, complete=False), dict(registration, compared=3),
                            dict(registration, comparisonDigest=vle._proof_hash(["other"]))):
             veto = evaluate(rows, incomplete)

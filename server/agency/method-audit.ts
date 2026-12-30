@@ -2,6 +2,7 @@ import type { AuditSource } from "./audit-source.ts";
 import { disjointTrials, proofHash } from "./independence.ts";
 import { frozenSample, methodSample, independentMethods, type MethodSample } from "./method-proof.ts";
 import { auditPrograms } from "./program-evidence.ts";
+import { comparisonAudit } from "./comparison-audit.ts";
 import { auditResearch } from "./research-proof.ts";
 import { auditTrials } from "./trial-registration.ts";
 
@@ -44,6 +45,7 @@ export function methodAudit(source:AuditSource,until:number,from=-Infinity){
   const evidence=auditPrograms(m,receipts,reader.read);
   const trials=auditTrials(m,reader.read,from,until);
   const research=auditResearch(m,reader.read,from,until);
+  const comparisons=comparisonAudit(source,from,until);
   const eligible=(f:typeof freezes[number])=>f.row.status==="frozen" && f.sample.qualified===true &&
     f.sample.negative===false && f.sample.stance==="adopt";
   const waiting:typeof freezes=[],pairs=[];
@@ -60,7 +62,7 @@ export function methodAudit(source:AuditSource,until:number,from=-Infinity){
     new Set(freezes.map(f=>f.sample.observation)).size===freezes.length;
   const sampleDigest=proofHash(freezes.map(({sample:s,row:r})=>proofHash([r.id,r.result,r.status,r.at,
     s.method,s.version,s.signature,s.criterion,s.input,s.observation,s.start,s.end,s.cutoff,s.stance,s.qualified,s.negative])).sort());
-  return {used,completed,distinct:programs.size,trace,frozen:freezes.length,sampleDigest,pairs,independent,programs:evidence,trials,research,
+  return {used,completed,distinct:programs.size,trace,frozen:freezes.length,sampleDigest,pairs,independent,programs:evidence,trials,research,comparisons,
     unverifiedCount:receipts.length-freezes.length,
     unverified:receipts.length!==freezes.length || freezes.some(f=>!eligible(f)) || evidence.total!==evidence.verified,
     negative:freezes.some(f=>f.sample.negative) || receipts.some(r=>r.status==="negative"),

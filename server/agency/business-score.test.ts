@@ -121,11 +121,12 @@ it.runIf(db)("matches the independently verified problem set and keeps financial
     effective:15,independentEffective:15,problemSetMatch:true,legacyEffective:23,
     assessments:290,memoryEvaluations:241,assessmentsMatch:true,methodPairs:0,
     programs:{total:30,bound:30,datasets:30,results:28,verified:28},programsMatch:true,
+    comparisonsMatch:true,comparisons:{total:27,policy:27,groups:27,inputs:27,windows:27,reports:27,verified:27,settled:26,notDue:1,beyondHead:0},
     researchMatch:true,research:{total:32,verified:32,paperLinked:26,frozen:30,assignedMethods:30,paperMethods:27,eligibleSources:3},
     trialsMatch:true,trials:{candidates:31,unregistered:31,registered:0,compared:0,complete:false},
     independentReuse:0,independentRejection:0,unitCost:null,investmentReturn:null,verdict:"pending",
   });
-  expect(result.business.gaps).toEqual(expect.arrayContaining(["incomplete_window","point_in_time","missing_costs","insufficient_pairs","program_evidence","prospective_registration","method_source"]));
+  expect(result.business.gaps).toEqual(expect.arrayContaining(["incomplete_window","point_in_time","missing_costs","insufficient_pairs","program_evidence","prospective_registration","method_source","unsettled_comparison"]));
   expect(result.levels.E07.level).toBe("L0");
   expect(result.reconciliation.mismatches).toEqual([]);
   expect(result.reconciliation.unverified).toContain("request_integrity");
@@ -134,10 +135,11 @@ it.runIf(db)("matches the independently verified problem set and keeps financial
   verifier.frozen_methods_audit.programs.digest="changed";
   verifier.frozen_methods_audit.trials.digest="changed";
   verifier.frozen_methods_audit.research.digest="changed";
+  verifier.frozen_methods_audit.comparisons.digest="changed";
   verifier.business_tools.active++;
   verifier.accounting.business_outcomes.digest="other";
   const mismatch=reconcileVerifier(source,verifier,from,until).business;
-  expect(mismatch).toMatchObject({toolsMatch:false,requestsMatch:false,methodsMatch:false,programsMatch:false,trialsMatch:false,researchMatch:false,
+  expect(mismatch).toMatchObject({toolsMatch:false,requestsMatch:false,methodsMatch:false,programsMatch:false,trialsMatch:false,researchMatch:false,comparisonsMatch:false,
     problemSetMatch:false,unitCost:null,verdict:"pending"});
 },30000);
 

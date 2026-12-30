@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any, Iterable
 
 if __package__:
-    from . import l4_activity, l4_decisions, l4_programs, l4_trials, l4_provenance as provenance
+    from . import l4_activity, l4_comparisons, l4_decisions, l4_programs, l4_trials, l4_provenance as provenance
 else:
-    import l4_activity, l4_decisions, l4_programs, l4_trials, l4_provenance as provenance
+    import l4_activity, l4_comparisons, l4_decisions, l4_programs, l4_trials, l4_provenance as provenance
 
 
 def _parse_iso_ms(value: str | int | float | None) -> int | None:
@@ -2533,6 +2533,8 @@ def verify_frozen_methods_from_ledger(
     return {
         "until_utc": _format_utc(until_ms),
         "frozen_receipts_total": len(frozen_rows),
+        "comparisons": l4_comparisons.audit(mandate, comp_rows, verified_comps,
+                                             lambda key: _read_verified_object(obj_root, key)[0], until_ms),
         "programs": l4_programs.audit(mandate, frozen_rows, lambda key: _read_verified_object(obj_root, key)[0]),
         "trials": l4_trials.audit(mandate, lambda key: _read_verified_object(obj_root, key)[0], from_ms, until_ms),
         "research": provenance.audit_research(mandate, frozen_rows, lambda key: _read_verified_object(obj_root, key)[0],
@@ -3233,6 +3235,9 @@ def evaluate_non_overlapping_windows_and_gain(
     elif joint and "research" in ledger_audit and ledger_audit["research"]["frozen"] != ledger_audit["research"]["eligibleSources"]:
         verdict = "PENDING_OBSERVATION"
         reason = "unverified_or_mixed_method_source"
+    elif joint and not l4_comparisons.complete(ledger_audit):
+        verdict = "PENDING_OBSERVATION"
+        reason = "unverified_comparison_or_settlement"
     elif joint and not l4_trials.bound(ledger_audit):
         verdict = "PENDING_OBSERVATION"
         reason = "missing_or_unmatched_prospective_registration"
@@ -4868,7 +4873,7 @@ def verify_l4_evidence(
         and not frozen_audit["invalid_samples"] and not frozen_audit["frozen_comparisons"]["invalid"]
         and frozen_audit["programs"]["total"] == frozen_audit["programs"]["verified"]
         and frozen_audit["research"]["frozen"] == frozen_audit["research"]["eligibleSources"]
-        and l4_trials.bound(frozen_audit)
+        and l4_comparisons.complete(frozen_audit) and l4_trials.bound(frozen_audit)
     )
     ledger_candidates = _observed_trials(frozen_audit["gate_candidates"], costs, mandate, Path(objects_dir),
                                          from_ms, until_ms, sources_complete)
