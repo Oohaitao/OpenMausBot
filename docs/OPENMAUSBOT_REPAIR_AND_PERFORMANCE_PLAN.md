@@ -1,8 +1,10 @@
-# OpenMausBot 投资判断修复与性能优化方案
+# OpenMausBot 投资判断修复与性能优化方案 · 已归档
 
-2026-12-26 · Home Intel · [诊断基线 2ca32c7ee](https://github.com/Oohaitao/OpenMausBot/commit/2ca32c7ee8da836fb3448290adfbab4bc5948005) · **保留 OPT 原始诊断与验收口径，后续工作见双线实施计划**
+> 仅供追溯。本文中的任务、分工、授权快照和勾选状态不再生效。当前按 [P0–P5 逐项验收表](NORTH_STAR_EXECUTION_PLAN_V3.md#acceptance) 执行。
 
-[开发约定](../AGENTS.md) · [终极目标与验收场景](NORTH_STAR.md) · [当前双线实施计划 · Codex 70% / agy 30%](OPENMAUSBOT_L4_PARALLEL_PLAN.md)
+2026-12-26 · Home Intel · [诊断基线 2ca32c7ee](https://github.com/Oohaitao/OpenMausBot/commit/2ca32c7ee8da836fb3448290adfbab4bc5948005)
+
+[开发约定](../AGENTS.md) · [终极目标与验收场景](NORTH_STAR.md)
 
 **先恢复投资判断，再降低每个有效成果的成本。** 同一部署的 59 次模型请求都收到答复，11 项工作只有 2 项留下投资判断。先让负责人拿到可用证据、按合法协议提交判断，保留真实风险拦截。百倍目标只适用于可独立度量的重复工作。最值得验证的是订单簿查询、重复因子计算和账本写入。
 

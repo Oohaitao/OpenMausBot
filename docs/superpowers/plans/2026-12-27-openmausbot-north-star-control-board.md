@@ -1,4 +1,6 @@
-# OpenMausBot 北极星控制台
+# OpenMausBot 北极星控制台 · 已归档
+
+> 仅供追溯。本文中的任务、分工、授权快照和勾选状态不再生效。当前按 [P0–P5 逐项验收表](../../NORTH_STAR_EXECUTION_PLAN_V3.md#acceptance) 执行。
 
 ## [北极星计划 v1.0](../../北极星计划v1.0.md) 施工进度
 

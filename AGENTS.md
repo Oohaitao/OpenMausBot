@@ -3,7 +3,8 @@
 OpenMausBot 是个人自用的 AI 原生投资与生活助手。唯一源码基准为 GitHub `main`，唯一开发与运行目录为 `Home-Intel` 的 `/agent/OpenMausBot`（不再维护或同步 Windows 本地副本）。
 
 ## 1. 在役文档与提速边界
-- **核心在役文档**：终极目标与验收北极星见 [NORTH_STAR.md](docs/NORTH_STAR.md)（按需查阅，无需每次开工通读）；当前施工方案见 [NORTH_STAR_EXECUTION_PLAN_V2.md](docs/NORTH_STAR_EXECUTION_PLAN_V2.md)；部门编制见 [investment-department.md](docs/agent-profiles/investment-department.md)。
+- **在役文档**　[北极星与验收场景](docs/NORTH_STAR.md)按需查阅。施工只用 [P0–P5 开发、测试与逐项验收表](docs/NORTH_STAR_EXECUTION_PLAN_V3.md#acceptance)。分工见[投资部编制](docs/agent-profiles/investment-department.md)。
+- **逐项验收**　只做主表从上往下第一条 ☐。未通过或缺证时留在本行。验收通过后在[施工进度](docs/NORTH_STAR_EXECUTION_STATE.md)记录脱敏证据，主表链接证据并改为 ☑。两份文件一起提交推送，核对 GitHub `main` 后才能开始下一行。历史计划不再派发任务。
 - **禁止通读无关文档**：开工只读与当前任务直接相关的源码与测试文件，不要扫描历史文档或无用上游文档。
 - **定向高并发验证**　每批改动完成后集中执行类型检查与定向单测。禁止全仓 `vitest --no-cache` 或自建 `.a/` 复现修复前基线日志。
   - `tsc -p tsconfig.server.build.json --noEmit && tsc -p tsconfig.server.json --noEmit`，前端有改动时加 `tsc -p tsconfig.json --noEmit`。

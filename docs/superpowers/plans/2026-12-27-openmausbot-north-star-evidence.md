@@ -1,6 +1,8 @@
-# 北极星现场验收记录
+# 北极星现场验收记录 · 已归档
 
-[返回实施计划](2026-12-27-openmausbot-north-star-runtime.md) · [工程目标](../../NORTH_STAR.md)
+> 仅供追溯。本文中的任务、分工、授权快照和勾选状态不再生效。当前按 [P0–P5 逐项验收表](../../NORTH_STAR_EXECUTION_PLAN_V3.md#acceptance) 执行。
+
+[历史演练计划](2026-12-27-openmausbot-north-star-runtime.md) · [工程目标](../../NORTH_STAR.md)
 
 使用 Home-Intel 正式服务、本人投资负责人和 v3 观察委托。以下日期时间按 UTC。既有真实原件和回执留在 Home。公开记录仅列缩略摘要。开发、部署、手动能力验证和正式晋级分别核算。断点按首次发生保留，复测另起一行。
 
