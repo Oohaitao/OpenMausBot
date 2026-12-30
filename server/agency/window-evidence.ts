@@ -6,26 +6,37 @@ type Point={close_at?:number;t?:number;available_at?:number;flow_available_at?:n
 
 export function snapshotTiming(obs:Observation){
   let checked=0,missing=0,violations=0;
+  const time=(at:unknown):at is number=>typeof at==="number" && Number.isFinite(at) && at>0;
+  if(!time(obs.as_of) || !Array.isArray(obs.instruments) || !obs.instruments.length)
+    return {checked,missing:1,violations};
   function visible(at:unknown,earliest?:number){
-    if(typeof at!=="number" || !Number.isFinite(at) || at<=0 || !Number.isFinite(obs.as_of)){
+    if(!time(at)){
       missing++;
       return;
     }
     checked++;
     if(at>obs.as_of)violations++;
-    if(earliest!=null && earliest>at)violations++;
+    if(time(earliest) && earliest>at)violations++;
   }
   for(const instrument of obs.instruments){
-    if(instrument.fx)visible((instrument.fx as {observed_at?:number}).observed_at);
-    if(instrument.study_costs)visible(instrument.study_costs.as_of);
+    if(!instrument?.data || typeof instrument.data!=="object" || Array.isArray(instrument.data)){
+      missing++;
+      continue;
+    }
+    if(instrument.fx!=null)visible((instrument.fx as {observed_at?:number}).observed_at);
+    if(instrument.study_costs!=null)visible(instrument.study_costs.as_of);
     for(const [name,series] of Object.entries(instrument.data)){
+      if(!Array.isArray(series)){missing++;continue;}
       for(const row of series as Point[]){
-        if(name==="bars" && !Number.isFinite(row.close_at))missing++;
-        visible(row.available_at,row.close_at??row.t);
-        if(row.flow_available_at!=null)visible(row.flow_available_at,row.close_at);
+        if(!row || typeof row!=="object" || Array.isArray(row)){missing++;continue;}
+        const earliest=name==="bars"?row.close_at:row.close_at??row.t;
+        if(!time(earliest))missing++;
+        visible(row.available_at,earliest);
+        if(row.flow_available_at!=null)visible(row.flow_available_at,earliest);
       }
     }
   }
+  if(!checked && !missing)missing++;
   return {checked,missing,violations};
 }
 

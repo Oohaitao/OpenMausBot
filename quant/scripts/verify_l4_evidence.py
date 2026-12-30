@@ -1617,34 +1617,67 @@ def recompute_historical_inventory(mandate: dict[str, Any], cutoff_ms: int) -> d
 
 
 def _audit_snapshot_pit(obj: dict[str, Any], obj_prefix: str, violations: list[dict[str, Any]], outcomes: list[dict[str, Any]]) -> None:
+    """Check when each observation existed as well as when it was delivered."""
     as_of = obj.get("as_of")
-    if not _is_finite_num(as_of):
+    instruments = obj.get("instruments")
+    checked = 0
+    initial = len(violations)
+
+    def valid(at):
+        return _is_finite_num(at) and at > 0
+
+    def fail(check, delta=None):
+        issue = {"object": obj_prefix, "check": check}
+        if delta is not None:
+            issue["delta_sec"] = delta
+        violations.append(issue)
+
+    def visible(at, name, earliest=None, edge=None):
+        nonlocal checked
+        if not valid(at):
+            fail(name + "_missing")
+            return
+        checked += 1
+        if at > as_of:
+            fail(name + "_after_as_of", at - as_of)
+        if valid(earliest) and earliest > at:
+            fail(edge, earliest - at)
+
+    if not valid(as_of) or not isinstance(instruments, list) or not instruments:
+        fail("snapshot_time_or_instruments_missing")
         return
-    as_of_i = int(as_of)
-    for inst in obj.get("instruments") or []:
-        if not isinstance(inst, dict):
+    for inst in instruments:
+        if not isinstance(inst, dict) or not isinstance(inst.get("data"), dict):
+            fail("instrument_data_missing")
             continue
-        data = inst.get("data") or {}
-        for bar in data.get("bars") or []:
-            if not isinstance(bar, dict):
-                continue
-            avail = bar.get("available_at")
-            close_at = bar.get("close_at")
-            if _is_finite_num(avail) and int(avail) > as_of_i:
-                violations.append({"object": obj_prefix, "check": "bar_available_after_as_of", "delta_sec": int(avail) - as_of_i})
-            if _is_finite_num(avail) and _is_finite_num(close_at) and int(close_at) > int(avail):
-                violations.append({"object": obj_prefix, "check": "bar_close_after_available", "delta_sec": int(close_at) - int(avail)})
-        fx = inst.get("fx") or {}
-        if isinstance(fx, dict) and _is_finite_num(fx.get("observed_at")) and int(fx["observed_at"]) > as_of_i:
-            violations.append({"object": obj_prefix, "check": "fx_observed_after_as_of", "delta_sec": int(fx["observed_at"]) - as_of_i})
-        sc = inst.get("study_costs") or {}
-        if isinstance(sc, dict) and _is_finite_num(sc.get("as_of")) and int(sc["as_of"]) > as_of_i:
-            violations.append({"object": obj_prefix, "check": "study_costs_after_as_of", "delta_sec": int(sc["as_of"]) - as_of_i})
-        for item in data.get("news") or []:
-            if isinstance(item, dict) and _is_finite_num(item.get("available_at")) and int(item["available_at"]) > as_of_i:
-                violations.append({"object": obj_prefix, "check": "news_available_after_as_of", "delta_sec": int(item["available_at"]) - as_of_i})
+        fx, sc = inst.get("fx"), inst.get("study_costs")
+        if fx is not None:
+            visible(fx.get("observed_at") if isinstance(fx, dict) else None, "fx_observed")
+        if sc is not None:
+            visible(sc.get("as_of") if isinstance(sc, dict) else None, "study_costs")
         if isinstance(sc, dict) and sc:
             outcomes.append({"object": obj_prefix, "fee_bps": sc.get("feeBps"), "slippage_bps": sc.get("slippageBps"), "realized": bool(sc.get("realized"))})
+        for name, series in inst["data"].items():
+            if not isinstance(series, list):
+                fail("series_missing")
+                continue
+            # Retain legacy diagnostic names while auditing future series too.
+            label = "bar" if name == "bars" else name
+            for point in series:
+                if not isinstance(point, dict):
+                    fail("series_row_missing")
+                    continue
+                earliest = point.get("close_at")
+                if name != "bars" and earliest is None:
+                    earliest = point.get("t")
+                if not valid(earliest):
+                    fail(label + "_time_missing")
+                edge = "bar_close_after_available" if name == "bars" else label + "_time_after_available"
+                visible(point.get("available_at"), label + "_available", earliest, edge)
+                if point.get("flow_available_at") is not None:
+                    visible(point["flow_available_at"], label + "_flow_available", earliest, label + "_time_after_flow")
+    if not checked and len(violations) == initial:
+        fail("snapshot_no_timed_data")
 
 
 def audit_evidence_integrity_and_pit(
@@ -1693,7 +1726,7 @@ def audit_evidence_integrity_and_pit(
             unparsed_json += 1
             continue
         if isinstance(obj, dict):
-            if "instruments" in obj and "as_of" in obj:
+            if "instruments" in obj:
                 _audit_snapshot_pit(obj, digest[:12], pit_violations, cost_samples)
             flags: list[str] = []
             if obj.get("retrospective") is True:
@@ -1826,6 +1859,133 @@ def _read_verified_object(obj_root: Path, digest: Any) -> tuple[dict[str, Any] |
     return obj, None
 
 
+def _only(rows):
+    """Do not resolve ambiguous provenance by arbitrary list or dictionary order."""
+    iterator = iter(rows)
+    first = next(iterator, None)
+    return first if next(iterator, None) is None else None
+
+
+def _answer_before(mandate, w, boundary, root):
+    """The received turn enabling the action, not any matching answer in the past."""
+    models = [r for r in mandate["receipts"] if r.get("kind") == "model" and r.get("trigger") != "intake"
+              and r.get("work") == w["id"] and _is_exact_int(r.get("at")) and w["at"] <= r["at"] <= boundary]
+    if not models:
+        return None
+    latest = models[-1]
+    if (latest.get("status") != "received" or latest.get("recallSuppressed")
+            or any(r["at"] >= latest["at"] for r in models[:-1])
+            or not _is_nonneg_int(latest.get("elapsedMs")) or latest["at"] + latest["elapsedMs"] > boundary):
+        return None
+    packet, _ = _read_verified_object(root, latest.get("input"))
+    if not packet or not isinstance(packet.get("messages"), list) or not packet["messages"]:
+        return None
+    return _read_verified_object(root, latest.get("result"))[0]
+
+
+def _source_matches(mandate, w, job, root):
+    inputs = job["inputs"]
+    if inputs.get("sourceMode") == "later":
+        return False
+    if not inputs.get("source"):
+        return bool(w.get("snapshot") and w["snapshot"] == job.get("snapshot"))
+    src = _only(c for c in mandate["work"] if c.get("id") == inputs["source"])
+    if (not src or src.get("stage") != "evidence" or src.get("state") != "done" or src.get("parent") != w["id"]
+            or src.get("revision") != w["revision"] or src.get("snapshot") != w.get("snapshot")
+            or src.get("artifact") != job.get("snapshot") or src["finished"] > job["at"]):
+        return False
+    base, _ = _read_verified_object(root, w["snapshot"])
+    extra, _ = _read_verified_object(root, job["snapshot"])
+    if (not base or not extra or not base.get("id") or extra.get("origin") != base["id"]
+            or extra["as_of"] != base["as_of"] or extra["scope"]["pool"] != base["scope"]["pool"]):
+        return False
+    accounts = (extra.get("portfolio") or {}).get("accounts")
+    return accounts is None or sorted(a["id"] for a in accounts) == sorted(a["id"] for a in base["portfolio"]["accounts"])
+
+
+def _tool_question(mandate, w, rq, root):
+    job = _only(j for j in mandate["work"] if j.get("id") == rq["ref"])
+    if (not job or job.get("parent") != w["id"] or job.get("revision") != w["revision"]
+            or job.get("question") != w["question"] or job.get("state") != "done"
+            or not w["at"] <= job["at"] <= job["finished"] <= w["finished"]):
+        return False
+    inputs = job["inputs"]
+    kind = inputs["kind"]
+    if (kind not in ("program", "skill", "study") or job["stage"] != ("research" if kind == "study" else kind)
+            or job["task"] != rq["text"] or inputs["question"] != rq["text"]
+            or not _source_matches(mandate, w, job, root)):
+        return False
+    tool = _only(r for r in mandate["receipts"] if r.get("kind") == "tool" and r.get("work") == job["id"])
+    if (not tool or tool.get("action") != kind or tool.get("status") != "returned"
+            or tool.get("result") != job["artifact"] or not _is_nonneg_int(tool.get("elapsedMs"))
+            or not job["at"] <= tool["at"] <= tool["at"] + tool["elapsedMs"] <= job["finished"]):
+        return False
+    submitted, _ = _read_verified_object(root, tool["input"])
+    result, _ = _read_verified_object(root, tool["result"])
+    if not submitted or not result or submitted.get("question") != rq["text"] or submitted.get("snapshot") != job["snapshot"]:
+        return False
+    answer = _answer_before(mandate, w, job["at"], root)
+    if not answer:
+        return False
+    args = _only(a for call in answer["toolCalls"] if call["name"] == kind
+                 for a in [json.loads(call["arguments"])] if a.get("question") == rq["text"])
+    if not args or any(inputs.get(k) != value for k, value in args.items()):
+        return False
+    if args.get("source") != inputs.get("source") or args.get("sourceMode") != inputs.get("sourceMode"):
+        return False
+    if kind != "program":
+        return True
+    code = inputs["code"]
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    if not code or code != submitted.get("code") or digest != result.get("code_hash"):
+        return False
+    if not args.get("fromMethod"):
+        return not inputs.get("fromMethod") and args.get("code") == code
+    original = _only(j for j in mandate["work"] if j.get("id") == args["fromMethod"])
+    if (args.get("code") or not original or original.get("state") != "done" or original["stage"] != "program"
+            or original["finished"] > job["at"] or original["inputs"].get("code") != code):
+        return False
+    prior, _ = _read_verified_object(root, original.get("artifact"))
+    return bool(prior and prior.get("code_hash") == digest)
+
+
+def _proven_question(mandate, w, root):
+    """Replay the planning transition. Stored text alone is not a question source."""
+    rq = w["researchQuestion"]
+    try:
+        if not isinstance(rq, dict) or not rq["text"].strip() or not rq["ref"] or root is None:
+            return False
+        if rq["source"] == "tool":
+            return _tool_question(mandate, w, rq, root)
+        if rq["source"] == "report":
+            saved, _ = _read_verified_object(root, w["artifact"])
+            if (not saved or saved["id"] != rq["ref"] or saved["work"] != w["id"] or saved["revision"] != w["revision"]
+                    or not w["at"] <= saved["at"] <= w["finished"]):
+                return False
+            answer = json.loads(_answer_before(mandate, w, saved["at"], root)["text"])
+            return (answer.get("kind") == "report" and answer.get("researchQuestion") == rq["text"]
+                    and all(answer[k] == saved[k] for k in ("action", "claim", "invalidation", "thesis", "counter")))
+        if rq["source"] == "plan":
+            question = _only(q for q in mandate["questions"] if q["id"] == rq["ref"])
+            if (not question or question["event"] != "plan:" + w["id"] or question["text"] != rq["text"]
+                    or not w["at"] <= question["at"] <= w["finished"]):
+                return False
+            answer = json.loads(_answer_before(mandate, w, question["at"], root)["text"])
+            return answer.get("kind") == "plan" and answer["questions"].count(rq["text"]) == 1
+        if rq["source"] == "topic":
+            topic = _only(t for t in mandate.get("topics", []) if t["id"] == rq["ref"])
+            if (not topic or topic.get("work") != w["id"] or topic["question"] != rq["text"]
+                    or not w["at"] <= topic["updated"] <= w["finished"]):
+                return False
+            answer = json.loads(_answer_before(mandate, w, topic["updated"], root)["text"])
+            focus = _only(t for t in answer["topics"] if t.get("id", topic["id"]) == topic["id"]
+                          and t["asset"] == topic["asset"] and t["question"] == rq["text"])
+            return bool(focus and not answer.get("researchQuestion"))
+    except (AttributeError, KeyError, TypeError, ValueError, OSError):
+        return False
+    return False
+
+
 def _verify_identity_against_work(
     ident: Any,
     mandate: dict[str, Any],
@@ -1833,6 +1993,7 @@ def _verify_identity_against_work(
     views_by_id: dict[str, dict[str, Any]],
     questions_by_id: dict[str, dict[str, Any]],
     revisions_by_ver: dict[Any, dict[str, Any]],
+    root: Path | None = None,
 ) -> list[str]:
     """Verify C05/C06 TaskIdentity fields strictly against the original work and mandate."""
     issues: list[str] = []
@@ -1845,7 +2006,7 @@ def _verify_identity_against_work(
     if not isinstance(roots, list) or not roots or not all(isinstance(r, str) and r for r in roots):
         issues.append("identity_missing_roots")
     started = ident.get("started")
-    if not _is_finite_num(started) or int(started) <= 0:
+    if not _is_exact_int(started) or started <= 0:
         issues.append("identity_invalid_started")
     if issues:
         return issues
@@ -1854,20 +2015,28 @@ def _verify_identity_against_work(
         issues.append("identity_work_mismatch")
     if ident["mandate"] != mandate.get("id"):
         issues.append("identity_mandate_mismatch")
-    if _is_finite_num(w.get("at")) and int(started) != int(w["at"]):
+    if not _is_exact_int(w.get("at")) or started != w["at"]:
         issues.append("identity_started_mismatch")
+    trigger = w.get("trigger")
+    wake = w.get("wake")
+    scheduled = not trigger and isinstance(wake, dict) and wake.get("kind") in ("bar", "price", "condition", "time")
+    if (any(w.get(field) for field in ("stage", "parent", "once", "revisit", "scenario", "manualRetry", "observationOnly"))
+            or str(w.get("event", "")).startswith("attention:") or trigger not in ("scan", "signal") and not scheduled
+            or any(r.get("work") == w.get("id") and (r.get("kind") == "input" or r.get("action") == "本人要求续做"
+                                                      or r.get("status") == "attention") for r in mandate["receipts"])):
+        issues.append("identity_not_autonomous")
 
     orig_view_id = w.get("original")
     if orig_view_id:
         src_v = views_by_id.get(orig_view_id)
-        if not src_v or ident.get("origin") != src_v.get("work"):
+        if not src_v or not src_v.get("work") or ident.get("origin") != src_v.get("work"):
             issues.append("identity_origin_mismatch")
     elif ident.get("origin") is not None:
         issues.append("identity_unexpected_origin")
 
-    if w.get("topic") is not None and ident.get("topic") != w.get("topic"):
+    if ident.get("topic") != w.get("topic"):
         issues.append("identity_topic_mismatch")
-    if isinstance(w.get("event"), str) and w["event"] and ident["event"] != _proof_hash(w["event"]):
+    if not isinstance(w.get("event"), str) or not w["event"] or ident["event"] != _proof_hash(w["event"]):
         issues.append("identity_event_mismatch")
 
     raw_roots: set[str] = set()
@@ -1882,24 +2051,35 @@ def _verify_identity_against_work(
             for fld in ("topic", "question"):
                 if isinstance(item.get(fld), str) and item[fld]:
                     raw_roots.add(item[fld])
-    if raw_roots:
-        expected_roots = sorted(_proof_hash([mandate["id"], r]) for r in raw_roots)
-        if sorted(roots) != expected_roots:
-            issues.append("identity_roots_mismatch")
+    expected_roots = sorted(_proof_hash([mandate.get("id"), r]) for r in raw_roots)
+    if not raw_roots or sorted(roots) != expected_roots:
+        issues.append("identity_roots_mismatch")
 
     rev = revisions_by_ver.get(w.get("revision")) or {}
     profile = rev.get("profile") if isinstance(rev.get("profile"), dict) else {}
     market = profile.get("market") if isinstance(profile.get("market"), dict) else {}
-    if mandate.get("owner") is not None and profile.get("agent") and mandate.get("domain") and market.get("pool"):
+    if (mandate.get("owner") and profile.get("agent") and mandate.get("domain") and market.get("pool")
+            and _is_exact_int(w.get("revision")) and rev.get("version") == w.get("revision")):
         expected_scope = _proof_hash([mandate["owner"], profile["agent"], mandate["domain"], market["pool"], w.get("revision")])
         if ident["scope"] != expected_scope:
             issues.append("identity_scope_mismatch")
+    else:
+        issues.append("identity_scope_missing")
 
     q_obj = questions_by_id.get(w.get("question"))
-    if q_obj is not None:
+    if not q_obj or not isinstance(w.get("task"), str) or not w["task"].strip():
+        issues.append("identity_question_missing")
+    else:
         if q_obj.get("mergedInto"):
             issues.append("identity_question_merged")
-        cleaned = _clean_query(str(q_obj.get("text") or w.get("task") or ""))
+        query = q_obj.get("text") or w["task"]
+        if "researchQuestion" in w:
+            if not _proven_question(mandate, w, root):
+                return [*issues, "identity_question_unverified"]
+            query = w["researchQuestion"]["text"]
+        elif w.get("scanEvents") and query == w["task"] and query.startswith("Identify the material question"):
+            issues.append("identity_generic_scan")
+        cleaned = _clean_query(query) if isinstance(query, str) else ""
         if not cleaned or ident["question"] != _proof_hash(cleaned):
             issues.append("identity_question_mismatch")
     return issues
@@ -1926,7 +2106,7 @@ def _pair_ledger_key(receipt_id: Any, later_receipt_id: Any, freeze_digest: Any)
 
 
 def _snapshot_pit_count(obs_obj: dict[str, Any] | None, label: str) -> int | None:
-    if not isinstance(obs_obj, dict) or "instruments" not in obs_obj or "as_of" not in obs_obj:
+    if not isinstance(obs_obj, dict):
         return None
     viols: list[dict[str, Any]] = []
     _audit_snapshot_pit(obs_obj, label, viols, [])
@@ -2046,7 +2226,7 @@ def verify_frozen_methods_from_ledger(
         # Verify TaskIdentity strictly against original work (never confuse with top-level sample.question)
         ident = sample.get("identity")
         if w:
-            issues.extend(_verify_identity_against_work(ident, mandate, w, views, questions_by_id, revisions_by_ver))
+            issues.extend(_verify_identity_against_work(ident, mandate, w, views, questions_by_id, revisions_by_ver, obj_root))
         if job and isinstance(job.get("task"), str) and job["task"].strip():
             expected_job_q = _proof_hash(_clean_query(job["task"]))
             if sample.get("question") != expected_job_q:
@@ -2308,7 +2488,7 @@ def verify_frozen_methods_from_ledger(
                     issues.append("observation_pit_violation")
         task_id = freeze.get("task")
         if w:
-            issues.extend(_verify_identity_against_work(task_id, mandate, w, views, questions_by_id, revisions_by_ver))
+            issues.extend(_verify_identity_against_work(task_id, mandate, w, views, questions_by_id, revisions_by_ver, obj_root))
         f_from = freeze.get("from")
         f_until = freeze.get("until")
         f_cut = freeze.get("cutoff")

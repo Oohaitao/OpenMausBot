@@ -9,7 +9,22 @@ import { disjointTrials } from "./independence.ts";
 import { methodAudit } from "./method-audit.ts";
 import { delegationEvidence, integrationAudit, promptEvidence, reconcileEvidence, type AgyEvidence } from "./integration-audit.ts";
 import { delegateAudit, delegationLead, promptAudit } from "./prompt-audit.ts";
-import { observationEvidence, windowEvidence } from "./window-evidence.ts";
+import { observationEvidence, snapshotTiming, windowEvidence } from "./window-evidence.ts";
+
+it("checks fractional observation, publication and flow times for every series",()=>{
+  const timing=(row:unknown,name="book",as_of=10)=>snapshotTiming({
+    as_of,instruments:[{data:{[name]:[row]}}],
+  } as unknown as Parameters<typeof snapshotTiming>[0]);
+  for(const kind of ["book","news","signals","derivatives","factors","newSeries"]){
+    expect(timing({t:9.7,available_at:9.6},kind)).toEqual({checked:1,missing:0,violations:1});
+    expect(timing({available_at:9},kind).missing).toBeGreaterThan(0);
+    expect(timing({t:9,available_at:9,flow_available_at:8.99},kind).violations).toBe(1);
+  }
+  expect(timing({t:8,available_at:9},"bars").missing).toBeGreaterThan(0);
+  expect(timing({close_at:9,available_at:10.1},"bars").violations).toBe(1);
+  expect(timing({t:8,available_at:9},"book",0).missing).toBeGreaterThan(0);
+  expect(timing(null).missing).toBeGreaterThan(0);
+});
 
 const db=process.env.OMB_L4_AUDIT_DB;
 const start=Date.parse("2026-12-26T15:39:26Z");

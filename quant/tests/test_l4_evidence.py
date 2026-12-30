@@ -6,6 +6,7 @@ production mandate path.
 """
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,81 @@ from scripts import verify_l4_evidence as vle
 
 
 class TestFrozenReview(unittest.TestCase):
+    def test_all_point_in_time_edges_require_positive_untruncated_timestamps(self):
+        def checks(row, name="derivatives", *, cutoff=10, **extra):
+            issues = []
+            inst = dict(data={name: [row]}, **extra)
+            vle._audit_snapshot_pit({"instruments": [inst], "as_of": cutoff}, "snapshot", issues, [])
+            return [i["check"] for i in issues]
+
+        point = {"t": 9.1, "available_at": 9.3}
+        for name in ("derivatives", "book", "news", "signals", "factors", "newSeries"):
+            self.assertEqual(checks(point, name), [])
+            for row in (dict(point, t=9.31), dict(point, available_at=10.1),
+                        dict(point, flow_available_at=9.01), dict(point, t=True), None,
+                        {"available_at": 9.3}, {"t": 9}, dict(point, t=0)):
+                self.assertTrue(checks(row, name), name)
+        for cutoff in (None, 0, float("nan"), True):
+            self.assertTrue(checks(point, cutoff=cutoff))
+        self.assertTrue(checks(point, "bars"))
+        self.assertTrue(checks(dict(point, close_at=9.2, flow_available_at=9.19), "bars"))
+        self.assertTrue(checks(point, fx={}))
+        self.assertTrue(checks(point, study_costs={"as_of": 10.1}))
+
+    @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires the committed ledger")
+    def test_committed_questions_have_a_unique_pre_freeze_original(self):
+        path = Path(os.environ["OMB_L4_AUDIT_DB"])
+        root = path.parent / "objects"
+        m = vle.load_mandate_readonly(path)
+        low = vle._parse_iso_ms("2026-12-28T05:48:02.000Z")
+        high = vle._parse_iso_ms("2026-12-28T14:23:58.914Z")
+        pit = vle.audit_evidence_integrity_and_pit(m, root, low, high)
+        self.assertEqual((pit["digest_valid"], pit["pit_violation_count"]), (1098, 1))
+        self.assertEqual(pit["pit_violations"][0]["check"], "derivatives_time_after_available")
+        works = {w["id"]: w for w in m["work"]}
+        views = {v["id"]: v for v in m["views"]}
+        questions = {q["id"]: q for q in m["questions"]}
+        revisions = {r["version"]: r for r in m["revisions"]}
+        counts = {}
+        for r in m["receipts"]:
+            if r["action"] not in (vle._FROZEN_METHOD_ACTION, vle._FROZEN_COMPARISON_ACTION) or not low <= r["at"] < high:
+                continue
+            w = works[r["work"]]
+            sample, err = vle._read_verified_object(root, r["result"])
+            self.assertIsNone(err)
+            identity = sample["identity"] if "identity" in sample else sample["freeze"]["task"]
+
+            def verify(work=w, ledger=m, frozen=identity, qs=questions, revs=revisions):
+                return vle._verify_identity_against_work(frozen, ledger, work, views, qs, revs, root)
+
+            self.assertEqual(verify(), [])
+            rq = w.get("researchQuestion", {})
+            key = rq.get("source", "initial")
+            counts[key] = counts.get(key, 0) + 1
+            if counts[key] > 1:
+                continue
+            for patch in ({"revision": -1}, {"topic": "other"}, {"event": ""}, {"manualRetry": True},
+                          {"once": True}, {"parent": "other"}, {"observationOnly": True}, {"at": w["at"] + 0.1}):
+                self.assertTrue(verify(dict(w, **patch)))
+            self.assertTrue(verify(qs={}))
+            self.assertTrue(verify(revs={}))
+            self.assertTrue(verify(qs={w["question"]: dict(questions[w["question"]], mergedInto="other")}))
+            self.assertTrue(verify(ledger=dict(m, receipts=m["receipts"] + [{"work": w["id"], "kind": "input"}])))
+            if not rq:
+                continue
+            # A mutually consistent edit of the stored field and hash is not an original.
+            self.assertTrue(verify(dict(w, researchQuestion=dict(rq, text="other")),
+                                   frozen=dict(identity, question=vle._proof_hash("other"))))
+            self.assertTrue(verify(dict(w, researchQuestion=dict(rq, ref="other"))))
+            if key == "tool":
+                job = works[rq["ref"]]
+                self.assertTrue(verify(ledger=dict(m, work=m["work"] + [job])))
+                tool = next(t for t in m["receipts"] if t.get("work") == job["id"] and t["kind"] == "tool")
+                self.assertTrue(verify(ledger=dict(m, receipts=m["receipts"] + [tool])))
+                for patch in ({"input": "0" * 64}, {"status": "failed"}, {"at": w["finished"] + 1}):
+                    self.assertTrue(verify(ledger=dict(m, receipts=[
+                        dict(t, **patch) if t is tool else t for t in m["receipts"]])))
+        self.assertEqual(counts, {"tool": 55, "report": 1, "initial": 1})
 
     def test_ranked_window_excludes_self_and_breaks_no_ties(self):
         self.assertEqual(vle.order_counts([11, 8, 8, 1], 8), (1, 1, 1))
@@ -895,7 +971,7 @@ class TestVerifyL4Evidence(unittest.TestCase):
             wid, vid, qid = f"cw-{tag}", f"cv-{tag}", f"cq-{tag}"
             snap = _write_obj(self.obj_dir, {"as_of": cut, "instruments": [{"data": {"bars": [{"close_at": cut - 60, "available_at": cut - 10}]}}]})
             rep = _write_obj(self.obj_dir, {"id": vid, "work": wid})
-            w = {"id": wid, "revision": 3, "state": "done", "event": f"scan:{tag}", "question": qid, "task": q_txt, "at": w_at, "finished": w_at + 50_000, "artifact": rep, "snapshot": snap}
+            w = {"id": wid, "revision": 3, "state": "done", "trigger": "scan", "event": f"scan:{tag}", "question": qid, "task": q_txt, "at": w_at, "finished": w_at + 50_000, "artifact": rep, "snapshot": snap}
             v = {"id": vid, "work": wid, "at": w_at + 40_000, "snapshot": snap, "outcome": {"assessedAt": settled_ms}}
             ident = _make_identity(m, w, q_txt)
             freeze = {"policy": "pol-1-full-policy-id", "task": ident, "group": "grp-1", "input": f"inp-{tag}", "view": vid, "report": rep, "from": f_from, "until": f_until, "cutoff": cut, "required": ["bars"]}
@@ -933,7 +1009,7 @@ class TestVerifyL4Evidence(unittest.TestCase):
         ):
             wid, vid, qid = f"nw-{tag}", f"nv-{tag}", f"nq-{tag}"
             rep = _write_obj(self.obj_dir, {"id": vid, "work": wid})
-            w = {"id": wid, "revision": 3, "state": "done", "event": f"scan:{tag}", "question": qid, "task": q_txt, "at": w_at, "finished": w_at + 50_000, "artifact": rep}
+            w = {"id": wid, "revision": 3, "state": "done", "trigger": "scan", "event": f"scan:{tag}", "question": qid, "task": q_txt, "at": w_at, "finished": w_at + 50_000, "artifact": rep}
             v = {"id": vid, "work": wid, "at": w_at + 40_000, "outcome": {"assessedAt": settled_ms}}
             ident = _make_identity(m_nosnap, w, q_txt)
             freeze = {"policy": "pol-ns", "task": ident, "group": "grp-1", "input": f"inp-{tag}", "view": vid, "report": rep, "from": f_from, "until": f_until, "cutoff": cut, "required": ["bars"]}
@@ -952,7 +1028,7 @@ class TestVerifyL4Evidence(unittest.TestCase):
         m_pit = self._base_mandate("m-c06-pit")
         bad_snap = _write_obj(self.obj_dir, {"as_of": 1500, "instruments": [{"data": {"bars": [{"close_at": 1440, "available_at": 1600}]}}]})
         rep = _write_obj(self.obj_dir, {"id": "pv-1", "work": "pw-1"})
-        w = {"id": "pw-1", "revision": 3, "state": "done", "event": "scan:p1", "question": "pq-1", "task": "Bad PiT", "at": 1_500_000, "finished": 1_550_000, "artifact": rep, "snapshot": bad_snap}
+        w = {"id": "pw-1", "revision": 3, "state": "done", "trigger": "scan", "event": "scan:p1", "question": "pq-1", "task": "Bad PiT", "at": 1_500_000, "finished": 1_550_000, "artifact": rep, "snapshot": bad_snap}
         v = {"id": "pv-1", "work": "pw-1", "at": 1_540_000, "snapshot": bad_snap, "outcome": {"assessedAt": 2_100_000}}
         ident = _make_identity(m_pit, w, "Bad PiT")
         res_h = _write_obj(self.obj_dir, {"criteria": {"version": "cost-v1"}, "freeze": {"policy": "pol-p", "task": ident, "group": "grp-1", "input": "inp-p", "view": "pv-1", "report": rep, "from": 1000, "until": 2000, "cutoff": 1500, "required": ["bars"]}})
