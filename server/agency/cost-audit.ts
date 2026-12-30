@@ -72,7 +72,8 @@ function pairChronologically(candidates:FrozenCost[]){
   }
   const independent=new Set(candidates.map(c=>c.freeze.group)).size===1 &&
     disjointTrials(candidates.map(({freeze:f})=>({identity:f.task,input:f.input,start:f.from,end:f.until,at:f.at})));
-  return {policy:lossVersion,candidates:candidates.length,unpaired:waiting.length,independent,pairs};
+  return {policy:lossVersion,candidates:candidates.length,unpaired:waiting.length,independent,pairs,
+    comparisonDigest:proofHash(candidates.map(c=>c.freeze.digest).sort())};
 }
 
 type Problem={calls:RequestRow[];receipts:Receipt[];all:Receipt[];members:Work[]};

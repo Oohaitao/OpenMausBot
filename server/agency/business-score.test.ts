@@ -121,19 +121,22 @@ it.runIf(db)("matches the independently verified problem set and keeps financial
     effective:15,independentEffective:15,problemSetMatch:true,legacyEffective:23,
     assessments:290,memoryEvaluations:241,assessmentsMatch:true,methodPairs:0,
     programs:{total:30,bound:30,datasets:30,results:28,verified:28},programsMatch:true,
+    trialsMatch:true,trials:{candidates:31,unregistered:31,registered:0,compared:0,complete:false},
     independentReuse:0,independentRejection:0,unitCost:null,investmentReturn:null,verdict:"pending",
   });
-  expect(result.business.gaps).toEqual(expect.arrayContaining(["incomplete_window","point_in_time","missing_costs","insufficient_pairs","program_evidence"]));
+  expect(result.business.gaps).toEqual(expect.arrayContaining(["incomplete_window","point_in_time","missing_costs","insufficient_pairs","program_evidence","prospective_registration"]));
   expect(result.levels.E07.level).toBe("L0");
   expect(result.reconciliation.mismatches).toEqual([]);
   expect(result.reconciliation.unverified).toContain("request_integrity");
   verifier.accounting.request_digest="changed";
   verifier.frozen_methods_audit.sample_digest="changed";
   verifier.frozen_methods_audit.programs.digest="changed";
+  verifier.frozen_methods_audit.trials.digest="changed";
   verifier.business_tools.active++;
   verifier.accounting.business_outcomes.digest="other";
   const mismatch=reconcileVerifier(source,verifier,from,until).business;
-  expect(mismatch).toMatchObject({toolsMatch:false,requestsMatch:false,methodsMatch:false,programsMatch:false,problemSetMatch:false,unitCost:null,verdict:"pending"});
+  expect(mismatch).toMatchObject({toolsMatch:false,requestsMatch:false,methodsMatch:false,programsMatch:false,trialsMatch:false,
+    problemSetMatch:false,unitCost:null,verdict:"pending"});
 },30000);
 
 it.runIf(db)("keeps whole days separate by revision and never fills missing historical account bindings",()=>{

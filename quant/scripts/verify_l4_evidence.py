@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any, Iterable
 
 if __package__:
-    from . import l4_activity, l4_decisions, l4_programs, l4_provenance as provenance
+    from . import l4_activity, l4_decisions, l4_programs, l4_trials, l4_provenance as provenance
 else:
-    import l4_activity, l4_decisions, l4_programs, l4_provenance as provenance
+    import l4_activity, l4_decisions, l4_programs, l4_trials, l4_provenance as provenance
 
 
 def _parse_iso_ms(value: str | int | float | None) -> int | None:
@@ -2534,6 +2534,7 @@ def verify_frozen_methods_from_ledger(
         "until_utc": _format_utc(until_ms),
         "frozen_receipts_total": len(frozen_rows),
         "programs": l4_programs.audit(mandate, frozen_rows, lambda key: _read_verified_object(obj_root, key)[0]),
+        "trials": l4_trials.audit(mandate, lambda key: _read_verified_object(obj_root, key)[0], from_ms, until_ms),
         "negative_receipts": sum(row.get("status") == "negative" for row in frozen_rows),
         "rejected_receipts": sum(row.get("status") == "rejected" for row in frozen_rows),
         "studies_total": studies_total,
@@ -2548,6 +2549,7 @@ def verify_frozen_methods_from_ledger(
         "frozen_comparisons": {
             "receipts_total": len(comp_rows),
             "verified": len(verified_comps),
+            "digest": _proof_hash(sorted(c["freeze_digest"] for c in verified_comps)),
             "invalid": invalid_comps,
             "paired_count": len(comp_pairs),
             "pairs": comp_pairs,
@@ -2589,7 +2591,7 @@ def _trial_metrics(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
         "loss_old": old["tokens"] if not old["unknown"] and old["complete"] else None,
         "loss_new": new["tokens"] if not new["unknown"] and new["complete"] else None,
         "quality_verified": quality, "risk_verified": risk,
-        "quality_degraded": worse or old["duplicates"] <= new["duplicates"] or any(t["quality"] is False for t in (old, new)),
+        "quality_degraded": worse or old["duplicates"] < new["duplicates"] or any(t["quality"] is False for t in (old, new)),
         "risk_degraded": any(t["risk"] is False for t in (old, new)),
         "full_cost_verified": measured, "unknown_usage_a": old["unknown"], "unknown_usage_b": new["unknown"],
         "error_recurrence_old": old["recurrences"], "error_recurrence_new": new["recurrences"],
@@ -3226,6 +3228,9 @@ def evaluate_non_overlapping_windows_and_gain(
     elif ledger_audit is None:
         verdict = "PENDING_OBSERVATION"
         reason = "unbound_external_math_reference_only"
+    elif joint and not l4_trials.bound(ledger_audit):
+        verdict = "PENDING_OBSERVATION"
+        reason = "missing_or_unmatched_prospective_registration"
     elif unbound_pairs > 0:
         verdict = "PENDING_OBSERVATION"
         reason = "unbound_pairs_present"
@@ -4857,6 +4862,7 @@ def verify_l4_evidence(
         and all(integrity[k] == 0 for k in ("digest_mismatched", "digest_missing", "non_json_objects", "pit_violation_count"))
         and not frozen_audit["invalid_samples"] and not frozen_audit["frozen_comparisons"]["invalid"]
         and frozen_audit["programs"]["total"] == frozen_audit["programs"]["verified"]
+        and l4_trials.bound(frozen_audit)
     )
     ledger_candidates = _observed_trials(frozen_audit["gate_candidates"], costs, mandate, Path(objects_dir),
                                          from_ms, until_ms, sources_complete)

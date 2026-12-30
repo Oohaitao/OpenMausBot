@@ -30,8 +30,66 @@ class TestFrozenReview(unittest.TestCase):
         programs = results["frozen_methods_audit"]["programs"]
         self.assertEqual({k: v for k, v in programs.items() if k != "digest"},
                          dict(total=43, bound=43, datasets=43, results=41, verified=41))
+        trials = results["frozen_methods_audit"]["trials"]
+        self.assertEqual(trials["candidates"], 413)
+        self.assertEqual(trials["unregistered"], 413)
+        self.assertEqual(trials["compared"], 0)
+        self.assertFalse(trials["complete"])
         self.assertEqual(results["method_gain_evaluation"]["verdict"], "REJECT_INCOMPARABLE")
         self.assertFalse(results["method_gain_evaluation"]["l4_accepted"])
+
+    @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires original model inputs")
+    def test_preinference_projection_and_completion_guard(self):
+        db = Path(os.environ["OMB_L4_AUDIT_DB"])
+        m = vle.load_mandate_readonly(db)
+        t = vle.l4_trials
+
+        def original(key):
+            return vle._read_verified_object(db.parent / "objects", key)[0]
+
+        # Exercise the sequence checker on a pure projection. Do not append a receipt to any ledger.
+        work = {w["id"]: w for w in m["work"]}
+        tested = 0
+        for seal in m["receipts"]:
+            if seal.get("action") != t.FREEZE or seal.get("status") != "frozen":
+                continue
+            w = work[seal["work"]]
+            calls = [r for r in m["receipts"] if r["work"] == w["id"] and t._model(r)]
+            if not calls or not calls[0].get("identityVersion") or not t._candidate(w):
+                continue
+            request = original(calls[0]["input"])
+            packet = json.loads(request["messages"][1]["content"])
+            if not packet.get("liveMode") or packet.get("evidenceDomain") is not None:
+                continue
+            agent = next(r["profile"]["agent"] for r in m["revisions"] if r["version"] == w["revision"])
+            calls = [dict(r, agent=agent) for r in calls]
+            first = calls[0]
+            obs = original(w["snapshot"])
+            request["messages"][1]["content"] = json.dumps(dict(packet, evidenceDomain="live"))
+            first["input"] = vle._proof_hash(request)
+            plan = t.plan(m, w, obs, first, request)
+            mark = dict(at=first["at"], work=w["id"], action=t.LABEL, kind="event", status="registered",
+                        input=first["input"], ref=w["snapshot"], result=vle._proof_hash(plan))
+
+            def read(key):
+                if key == mark["result"]:
+                    return plan
+                return request if key == first["input"] else original(key)
+
+            def check(rows):
+                return t._status(m, w, rows, read, 2**53 - 1)[0]
+
+            self.assertEqual(check([mark, *calls, seal]), "compared")
+            self.assertEqual(check([mark, *calls]), "pending")
+            self.assertEqual(check([*calls, mark, seal]), "invalid")
+            self.assertEqual(check([dict(mark, at=first["at"] + 1), *calls, seal]), "invalid")
+            self.assertEqual(check([mark, *calls, dict(first, actualModel="other"), seal]), "failed")
+            self.assertEqual(check([mark, *calls, dict(first, elapsedMs=-1), seal]), "failed")
+            self.assertEqual(check([mark, *calls, dict(first, status="requested"), seal]), "failed")
+            with self.assertRaises(ValueError):
+                t.plan(m, w, obs, first, dict(request, reasoningEffort="different"))
+            tested += 1
+        self.assertGreater(tested, 0)
 
     def test_recall_restrictions_follow_document_revision_fact_and_derived_lesson(self):
         scope = vle.provenance.recall_scope(
@@ -715,7 +773,8 @@ class TestVerifyL4Evidence(unittest.TestCase):
         costs = []
         for i, method in enumerate(audit["gate_candidates"]):
             cost = {k: v for k, v in method.items() if k not in ("fee_bps", "slippage_bps", "cost_basis")}
-            cost.update(id=f"cost-{i}", source="c06_frozen_comparison", method_id="policy", policy_verified=True, method_version="cost-v1",
+            cost.update(id=f"cost-{i}", source="c06_frozen_comparison", method_id=vle.l4_trials.LOSS_VERSION,
+                        policy_verified=True, method_version="cost-v1",
                         freeze_receipt_id=f"cost-a-{i}", later_receipt_id=f"cost-b-{i}",
                         freeze_digest=vle._proof_hash(["a", i]), later_freeze_digest=vle._proof_hash(["b", i]))
             for key in ("task_a", "task_b"):
@@ -724,10 +783,19 @@ class TestVerifyL4Evidence(unittest.TestCase):
                              "window_start_ms": start, "window_end_ms": start + 400_000}
             costs.append(cost)
 
-        def evaluate(rows):
-            return vle.evaluate_non_overlapping_windows_and_gain(rows, ledger_audit={"gate_candidates": rows})
+        digest = vle._proof_hash(sorted(c[k] for c in costs for k in ("freeze_digest", "later_freeze_digest")))
+        registration = dict(complete=True, compared=4, comparisonDigest=digest)
+
+        def evaluate(rows, trials=registration):
+            evidence = dict(gate_candidates=rows, trials=trials, frozen_comparisons=dict(verified=4, digest=digest))
+            return vle.evaluate_non_overlapping_windows_and_gain(rows, ledger_audit=evidence, require_joint=True)
 
         rows = [costs[1], *methods, costs[0]]
+        for incomplete in (None, dict(registration, complete=False), dict(registration, compared=3),
+                           dict(registration, comparisonDigest=vle._proof_hash(["other"]))):
+            veto = evaluate(rows, incomplete)
+            self.assertFalse(veto["l4_accepted"])
+            self.assertEqual(veto["reason"], "missing_or_unmatched_prospective_registration")
         result = evaluate(rows)
         self.assertTrue(result["l4_accepted"], result["reason"])
         self.assertEqual(result["valid_verified_pairs"], 2)
@@ -737,6 +805,7 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertFalse(evaluate(rows + [costs[0]])["l4_accepted"])
         self.assertFalse(evaluate(rows[:-1])["l4_accepted"])
         for patch in ({"task_b": costs[1]["task_b"]}, {"pit_violation_count": None},
+                      {"later_freeze_digest": costs[0]["freeze_digest"]}, {"method_id": "other"},
                       {"withdrawn": True}, {"ledger_verified": False}, {"loss_new": 90}, {"policy_verified": False},
                       {"task_b": {**costs[0]["task_b"], "window_start_ms": 1}}):
             self.assertFalse(evaluate([*rows[:-1], {**costs[0], **patch}])["l4_accepted"], patch)
@@ -1186,6 +1255,8 @@ class TestVerifyL4Evidence(unittest.TestCase):
         self.assertEqual((metrics["loss_old"], metrics["loss_new"]), (80, 40))
         self.assertTrue(metrics["full_cost_verified"])
         self.assertFalse(metrics["quality_degraded"])
+        self.assertFalse(vle._trial_metrics(old, {**new, "duplicates": 1})["quality_degraded"])
+        self.assertTrue(vle._trial_metrics(old, {**new, "duplicates": 2})["quality_degraded"])
         missing = vle._trial_metrics(old, {**new, "usd": None})
         self.assertFalse(missing["full_cost_verified"])
         self.assertIsNone(vle._trial_metrics(old, {**new, "unknown": 1})["loss_new"])

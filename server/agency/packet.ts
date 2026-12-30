@@ -1,4 +1,5 @@
 import {fieldOrder} from "./field-order.ts";
+import { registerTrial } from "./trial-registration.ts";
 import {soulSystemPrompt} from "../bot-folder.ts";
 import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, Receipt, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
@@ -883,10 +884,12 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value??null));
     const sections={guide:bytes(guide),tools:bytes(tools),facts:bytes(facts),results:bytes(packet.results),
       recall:bytes({items:memories,memory:context?.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
-    const r=receipt(m,w,{kind:"model",agent:agent.id,action:w.correction?"负责人自纠 "+w.correction.attempt:"负责人判断",
-      ref:w.correction?.original,status:"requested",source:"api",trigger:triggerOf(w),sections,
-      model:structuredClone(selection),identityVersion:identity?.version,promptBoundary:boundary,
-      recallSources:ordinary?.sourcesSent,input:ledger.artifact(request)});
+    const route={agent:agent.id,source:"api" as const,trigger:triggerOf(w),model:structuredClone(selection),
+      identityVersion:identity?.version,input:ledger.artifact(request)};
+    // Commit the plan and the first request together, before the provider can return a result.
+    if(obs && !paper)registerTrial(ledger,m,w,obs,route,request);
+    const r=receipt(m,w,{kind:"model",...route,action:w.correction?"负责人自纠 "+w.correction.attempt:"负责人判断",
+      ref:w.correction?.original,status:"requested",sections,promptBoundary:boundary,recallSources:ordinary?.sourcesSent});
     if(Object.keys(originals).length)Object.assign(r,{originals});
     delete w.activeRead;
     delete w.correction;
