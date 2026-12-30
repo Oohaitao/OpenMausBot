@@ -65,6 +65,8 @@ class TestFrozenReview(unittest.TestCase):
         self.assertFalse(vle.provenance._valid_tool_chain(
             [tool, dict(interrupted, at=21)], tool, "program", 40))
         self.assertFalse(vle.provenance._valid_tool_chain(
+            [tool, {k: v for k, v in interrupted.items() if k != "at"}], tool, "program", 40))
+        self.assertFalse(vle.provenance._valid_tool_chain(
             [tool, dict(reused, result="other")], tool, "program", 40))
 
     @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires the committed ledger")

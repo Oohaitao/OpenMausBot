@@ -149,8 +149,9 @@ def _valid_tool_chain(tools, tool, kind, job_finished):
         if row is tool or kind == "skill" and row.get("ref") and row.get("status") == "reused":
             continue
         if row.get("status") == "interrupted":
-            if (row.get("result") or row.get("input") != tool.get("input")
-                    or row.get("at", 0) > tool.get("at", 0)):
+            if (type(row.get("at")) is not int or row.get("result")
+                    or row.get("input") != tool.get("input")
+                    or row["at"] > tool.get("at", 0)):
                 return False
             continue
         if (row.get("status") != "reused" or row.get("action") != tool.get("action")
