@@ -610,6 +610,17 @@ expect(windowReady({fromMs: 0, untilMs: 30, knownMs: 31},
 
 ### T09　独立审计、完整成本与投资能力分账
 
+**扩大样本复核（2026-12-30 12:29，UTC+8）**　`fb2476db2` 按委托、修订和原问题分组。旧版本没有短引用索引时，必须核对唯一的成功工具回执、时间、输入快照和返回原件。已撤回或忽略的引用沿文档修订、公共事实和派生经验失效。历史派单缺执行账户时保留未核实。首次研究工作取消后，同一父工作下其他计算成功不能替它证明原问题。下表为正式水位 6571 的只读结果，时间窗重叠，不可相加。
+
+| 时间窗 | 原问题 | 已有判断的问题 | 可核实等待结果 | 可核实方法 / 冻结记录 |
+|---|---:|---:|---:|---:|
+| 12 月 20 至 28 日 UTC 完整日 | 310 | 281 | 125 | 42 / 43 |
+| 12 月 27 日 UTC 完整日，仅本委托 | 50 | 46 | 34 | 2 / 2 |
+| 12 月 28 日 UTC 完整日 | 37 | 35 | 16 | 40 / 41 |
+| 第 2.1 节 B 窗口 | 26 | 25 | 15 | 30 / 30 |
+
+两套实现分别核对请求、工具分类、评估数量、有效问题集合与方法摘要，均无差异。四个窗口都只有部分证据。全窗口有 1 份方法记录的首次研究任务取消，另有撤回、时点、历史计量和工具证据缺口。原件不改写。独立配对为零，业务单位成本和投资收益保持空值。
+
 **双端审计入口（2026-12-30 12:17，UTC+8）**　在 6.4 节选定唯一正式账本后执行 `node scripts/audit-north-star.ts 2026-12-28T05:48:02.000Z 2026-12-28T14:23:58.914Z`。命令按同一水位和左闭右开时间窗核对两端，只输出汇总。退出码 0 表示命令已完成且无对比冲突。仍须查看 `reconciliation.status`、`business.verdict` 和缺项。冲突或读取失败返回 1，参数错误返回 2。
 
 `4d860f542` 在水位 6571 复核 B 窗口。两端请求、工具统计、问题集合、评估与方法摘要一致。26 个原问题中，15 个等待结果可核实，旧粗口径 23 保留对照。290 项判断内评估与 241 条记忆回执分开。3 次派单均能核实，3 次缺少耗时。1 项取消的模拟工作缺成功原件，1 条衍生品数据时序异常，金额均未报，方法独立配对为零。状态为 `partial`，业务判定 `pending`。12 月 27 日和 28 日完整日的差异单独调查，不用 B 窗口结果外推。
@@ -628,7 +639,7 @@ expect(windowReady({fromMs: 0, untilMs: 30, knownMs: 31},
 - Python 使用委托问题代替当时自选研究问题，30 份方法和 26 份对照的身份核验失败。独立复核还发现衍生品序列有一项采集时刻晚于可用时刻 1 秒，旧 Python 检查未覆盖这一来源。保留原始值和异常，禁止迁移或改写历史来消除差异。
 - B 窗口含 30 份冻结方法、27 份冻结对照，零独立合格配对。方法使用、工程成本和实际投资收益分别报告。
 
-**改动**　`server/usage-ledger.ts`、`server/agency/audit-source.ts`、`server/agency/request-accounting.ts`、`server/agency/cost-audit.ts`、`server/agency/quality-comparison.ts`、`server/agency/gain-audit.ts`、`server/agency/integration-audit.ts`、`quant/scripts/verify_l4_evidence.py`。新增 `server/agency/business-score.ts`、`server/agency/business-score.test.ts`。
+**改动**　`server/usage-ledger.ts`、`server/agency/audit-source.ts`、`server/agency/request-accounting.ts`、`server/agency/cost-audit.ts`、`server/agency/quality-comparison.ts`、`server/agency/gain-audit.ts`、`server/agency/integration-audit.ts`、`quant/scripts/verify_l4_evidence.py`。新增 `server/agency/business-score.ts`、`server/agency/business-score.test.ts`、`server/agency/research-proof.ts`、`quant/scripts/l4_activity.py`、`quant/scripts/l4_decisions.py`、`quant/scripts/l4_provenance.py`。
 
 **测试**　`server/usage-ledger.test.ts`、`server/agency/cost-audit.test.ts`、`server/agency/integration-audit.test.ts`、`server/agency/business-score.test.ts`、`quant/tests/test_l4_evidence.py`。
 
