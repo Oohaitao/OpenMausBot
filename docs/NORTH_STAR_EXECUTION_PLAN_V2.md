@@ -610,6 +610,10 @@ expect(windowReady({fromMs: 0, untilMs: 30, knownMs: 31},
 
 ### T09　独立审计、完整成本与投资能力分账
 
+**双端审计入口（2026-12-30 12:17，UTC+8）**　在 6.4 节选定唯一正式账本后执行 `node scripts/audit-north-star.ts 2026-12-28T05:48:02.000Z 2026-12-28T14:23:58.914Z`。命令按同一水位和左闭右开时间窗核对两端，只输出汇总。退出码 0 表示命令已完成且无对比冲突。仍须查看 `reconciliation.status`、`business.verdict` 和缺项。冲突或读取失败返回 1，参数错误返回 2。
+
+`4d860f542` 在水位 6571 复核 B 窗口。两端请求、工具统计、问题集合、评估与方法摘要一致。26 个原问题中，15 个等待结果可核实，旧粗口径 23 保留对照。290 项判断内评估与 241 条记忆回执分开。3 次派单均能核实，3 次缺少耗时。1 项取消的模拟工作缺成功原件，1 条衍生品数据时序异常，金额均未报，方法独立配对为零。状态为 `partial`，业务判定 `pending`。12 月 27 日和 28 日完整日的差异单独调查，不用 B 窗口结果外推。
+
 **复算更正（2026-12-30 11:25，UTC+8）**　`7ea32138e` 按当轮模型原输入、父子工作、修订和原件恢复短编号。28 份持有或等待判断中 27 份可核实，另 1 份引用已取消的模拟任务，缺少成功原件。B 窗口 TypeScript 工程口径有效问题由 2 个更正为 15 个，尚有 1 个问题未结束、1 个跨窗，单位成本保留空值。Python 原粗口径仍为 23 个。两个数字均不得作为新增业务评分分母。`750e0068b` 将两端时间核验扩展到各数据序列、资金流、汇率和研究成本，保留秒以下精度。对同一批 1,098 份原件，两端均发现 1 条衍生品时序异常。上述修正不改变任何历史输入。
 
 **可复算问题出处与业务评分骨架（2026-12-30 11:44，UTC+8）**　`d5699f42a` 新增 Python `l4_provenance.py`，按首次模型回合、访问列表、父子工作和冻结原件复算问题来源，拒绝并行替换、回执未完成、错误快照和停用方法。新增 `business-score.ts` 只区分派单、被动事件、拒绝、确认和未知，并按时序首次合格、无放回配对。B 窗口仍无两对独立方法，评分保持 pending，不生成盈利或自动推荐。
@@ -798,7 +802,7 @@ JS
 
 ### 6.4 代码实施后的集中验证
 
-每批代码改动完成后，在项目根目录集中执行两套服务端类型检查与定向单测，涉及 Web 时同时检查前端。下列清单对应已运行的 35 个定向测试文件。现场只读项目使用唯一的正式 SQLite 路径，找不到或有多个候选时停止。后续按改动范围选取相关文件。禁止全仓 `vitest --no-cache`、复制假库假账本或生成基线日志目录。
+每批代码改动完成后，在项目根目录集中执行两套服务端类型检查与定向单测，涉及 Web 时同时检查前端。下列清单列出各任务的定向测试。现场只读项目使用唯一的正式 SQLite 路径，找不到或有多个候选时停止。后续按改动范围选取相关文件。禁止全仓 `vitest --no-cache`、复制假库假账本或生成基线日志目录。
 
 ```bash
 cd /agent/OpenMausBot
@@ -812,7 +816,7 @@ tsc -p tsconfig.json --noEmit
 tsc --ignoreConfig --noEmit --strict --skipLibCheck --target ES2023 --module NodeNext \
   --moduleResolution NodeNext --allowImportingTsExtensions --types node --noUnusedLocals \
   --noUnusedParameters --erasableSyntaxOnly \
-  scripts/{release-north-star,recover-mandate,audit-investment-history,audit-outcome-questions}.ts
+  scripts/{release-north-star,recover-mandate,audit-investment-history,audit-outcome-questions,audit-north-star}.ts
 OMB_VITEST_WORKERS=8 ./node_modules/.bin/vitest run \
   server/agency/department-policy.test.ts server/agency/investment-hooks.test.ts \
   shared/department-reach.test.ts server/agency/intent.test.ts server/telegram.test.ts \
@@ -826,13 +830,13 @@ OMB_VITEST_WORKERS=8 ./node_modules/.bin/vitest run \
   server/routes/project-monitoring.test.ts src/modules/personal/TradeShell.test.ts \
   server/agency/method-proof.test.ts server/life/commitments.test.ts \
   server/agency/result-view.test.ts server/agency/receipt-recovery.test.ts \
-  server/agency/cost-audit.test.ts server/agency/integration-audit.test.ts \
+  server/agency/business-score.test.ts server/agency/cost-audit.test.ts server/agency/integration-audit.test.ts \
   server/agency/prompt-audit.test.ts server/agency/outcome-proof.test.ts \
   src/modules/personal/MandateOverview.test.ts
 node scripts/audit-investment-history.ts
 ```
 
-后续涉及执行、计费、例行任务时，分别加入 `server/agent-execution.test.ts`、`server/usage-ledger.test.ts`、`server/routines.test.ts`。T09 的业务评分测试随实现加入。正式水位通过只读接口核对，不运行需要复制账本的迁移用例。
+后续涉及执行、计费、例行任务时，分别加入 `server/agent-execution.test.ts`、`server/usage-ledger.test.ts`、`server/routines.test.ts`。正式水位通过只读接口核对，不运行需要复制账本的迁移用例。
 
 Quant 有改动时另执行仓库指定命令。运行前核对实际副作用，按[本轮工程授权](#本轮工程授权)直接开展验证。按[实盘授权与执行](#实盘授权与执行)只读核对实际回执、最终敞口、费用、保护与送达，不为取样向无关对象发消息。缺少访问权限或合格样本时记录待验项，继续完成可独立验证的部分。
 
