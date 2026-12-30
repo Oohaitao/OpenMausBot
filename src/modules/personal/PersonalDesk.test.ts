@@ -178,7 +178,7 @@ function Status(){
   return createElement("span",null,items?.[0]?.enabled?"已开":error??"待核实",notices?"通知已读":"",createElement(PauseLive));
 }
 async function showLive(){
-  await act(async()=>root.render(createElement(LiveProvider,{children:createElement(Status)})));
+  await act(async()=>root.render(createElement(LiveProvider,{owner:"unit",children:createElement(Status)})));
 }
 const enabled={items:[{pool:"pool",revision:1,enabled:true,updated:1}]};
 it("lets a slow grant finish across poll ticks while notices refresh, then bounds staleness",async()=>{
@@ -205,11 +205,13 @@ it("rejects an out-of-order grant after a pause without cancelling or resending 
   api.mockImplementation(async(path,options)=>{
     if(path!==base+"live")return data(path);
     if(JSON.parse(options.body).action==="pause"){writes++;expect(options.signal).toBeUndefined();return pause.promise;}
-    return ++lists===1?old.promise:{items:[{pool:"pool",revision:2,enabled:false,updated:2}]};
+    if(++lists===1)return enabled;
+    return lists===2?old.promise:{items:[{pool:"pool",revision:2,enabled:false,updated:2}]};
   });
   await showLive();
+  await advance(15_000);
   await act(async()=>button("暂停实盘").click());
-  await act(async()=>pause.resolve({}));
+  await act(async()=>pause.resolve({paused:["pool"]}));
   await act(async()=>old.resolve(enabled));
   expect(writes).toBe(1);
   expect(host.textContent).not.toContain("已开");
@@ -520,4 +522,168 @@ it.each([base+"records",full+"/decisions/A"])("clears the selected row when read
   expect(location.hash).toBe("#records?status=wait");
   expect(host.querySelector("dialog")).toBeNull();
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
+});
+
+it("never remounts the old original when returning through a hung session check",async()=>{
+  const route=id+"/A?tab=work&work=original";
+  await open(route);
+  expect(host.textContent).toContain("历史工作");
+  const pending=Promise.withResolvers<typeof auth>();
+  api.mockImplementation(async path=>path==="/api/auth/session"?pending.promise:data(path));
+  await navigate("records");
+  await navigate(route);
+  expect(host.textContent).not.toContain("历史工作");
+  expect(host.querySelector(".tx-detail")).toBeNull();
+  await act(async()=>pending.resolve(auth));
+  expect(host.textContent).toContain("历史工作");
+  expect(api.mock.calls.filter(([path])=>path===full)).toHaveLength(2);
+});
+
+it("prevents ownerless and poolless pauses during validation",async()=>{
+  const checked=Promise.withResolvers<typeof auth>();
+  const grants=Promise.withResolvers<typeof enabled>();
+  api.mockImplementation(async path=>path==="/api/auth/session"?checked.promise:path===base+"live"?grants.promise:data(path));
+  await open("records");
+  await act(async()=>button("暂停实盘")?.click());
+  expect(api.mock.calls.filter(([path])=>path===base+"live")).toHaveLength(0);
+  await act(async()=>checked.resolve(auth));
+  expect(button("暂停实盘").disabled).toBe(true);
+  await act(async()=>grants.resolve(enabled));
+  expect(button("暂停实盘").disabled).toBe(false);
+});
+
+it("remembers the disabled grant revision after a remount without hiding a renewed pool",async()=>{
+  let revision=1;
+  api.mockImplementation(async(path,init)=>{
+    if(path!==base+"live")return data(path);
+    if(JSON.parse(init.body).action==="pause"){revision=2;return {paused:["pool"]};}
+    return {items:[{...enabled.items[0],enabled:revision!==2,revision}]};
+  });
+  await open("records");
+  await act(async()=>button("暂停实盘").click());
+  expect(button("暂停实盘").disabled).toBe(true);
+  revision=1;
+  await navigate(id);
+  expect(button("暂停实盘").disabled).toBe(true);
+  await visibility(true);
+  await visibility(false);
+  expect(button("暂停实盘").disabled).toBe(true);
+  revision=3;
+  await advance(15_000);
+  expect(button("暂停实盘").disabled).toBe(false);
+});
+
+it("keeps a renewed pool independently pausable while another pause remains uncertain",async()=>{
+  const writes:string[]=[];
+  let revision=1;
+  api.mockImplementation(async(path,init)=>{
+    if(path!==base+"live")return data(path);
+    const {action,pool}=JSON.parse(init.body);
+    if(action==="pause"){
+      writes.push(pool);
+      if(pool==="pool")throw Error("Unknown");
+      return {paused:[pool]};
+    }
+    return {items:[enabled.items[0],{...enabled.items[0],pool:"other",revision}]};
+  });
+  await open("records");
+  await act(async()=>button("暂停实盘").click());
+  expect(writes.sort()).toEqual(["other","pool"]);
+  expect(host.textContent).toContain("资金池 pool");
+  expect(host.textContent).toContain("资金池 other");
+  expect(host.textContent).toContain("暂停未确认");
+  revision=3;
+  await advance(15_000);
+  expect(button("暂停实盘").disabled).toBe(false);
+  await act(async()=>button("暂停实盘").click());
+  expect(writes).toEqual(["other","pool","other"]);
+});
+
+it("never clears an uncertain pause using a different account's higher revision",async()=>{
+  let binding=1;
+  api.mockImplementation(async(path,init)=>{
+    if(path!==base+"live")return data(path);
+    if(JSON.parse(init.body).action==="pause")throw Error("Unknown");
+    return {items:[{...enabled.items[0],account_id:binding,accounts:[binding],revision:binding}]};
+  });
+  await open("records");
+  await act(async()=>button("暂停实盘").click());
+  binding=2;
+  await navigate(id);
+  expect(button("暂停实盘").disabled).toBe(false);
+  expect(host.textContent).not.toContain("暂停未确认");
+  binding=1;
+  await navigate("records");
+  expect(button("暂停实盘").disabled).toBe(true);
+  expect(host.textContent).toContain("暂停未确认");
+});
+
+it("requires current desk eligibility even if a denied record is still listed after losing its mandate",async()=>{
+  let reads=0;
+  api.mockImplementation(async path=>{
+    if(path===base+"trading")return ++reads===1?desk:{...desk,mandates:[]};
+    if(path===full+"/decisions/A")throw Object.assign(Error("Denied"),{status:403});
+    return data(path);
+  });
+  await open("records?row=A");
+  expect(reads).toBe(2);
+  expect(host.textContent).not.toContain(first.claim);
+  expect(host.querySelector("#decision-A")).toBeNull();
+  expect(host.querySelector("dialog a")).toBeNull();
+});
+
+it.each(["timer","delayed timer"])("closes an expired one-off editor and guards submission with a %s",async timing=>{
+  const market={pool:"pool",products:[],interval:60,include:[],required:[],lookback:60};
+  const until=Date.now()+2000;
+  const row={...summary,current:{...change,profile:{...change.profile,market,until}}};
+  api.mockImplementation(async path=>{
+    if(path===base+"trading")return {...desk,mandates:[row],agents:[{id:"lead",name:"投资负责人",model:{model:"test",instanceId:"local"}}]};
+    if(path===base+"catalog")return {products:[],pools:[{id:"pool",bound:false,accounts:[],markets:[]}]};
+    if(path==="/api/quant/news/health")return {sources:[]};
+    return data(path);
+  });
+  await open("home");
+  await act(async()=>button("单次提问").click());
+  const form=host.querySelector<HTMLFormElement>("dialog form")!;
+  expect(form).not.toBeNull();
+  if(timing==="timer")await advance(2000);
+  else {
+    vi.setSystemTime(until+1);
+    await act(async()=>{form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));});
+  }
+  expect(api.mock.calls.filter(([path])=>path===full+"/action")).toHaveLength(0);
+  expect(host.querySelector("dialog")).toBeNull();
+  expect(host.textContent).toContain("委托已到期");
+});
+
+it("keeps the scoped pause receipt visible when the independent grant refresh fails",async()=>{
+  let paused=false;
+  api.mockImplementation(async(path,init)=>{
+    if(path!==base+"live")return data(path);
+    if(JSON.parse(init.body).action==="pause"){paused=true;return {paused:["pool"]};}
+    if(paused)throw Error("Offline");
+    return enabled;
+  });
+  await open("records");
+  await act(async()=>button("暂停实盘").click());
+  expect(host.textContent).toContain("资金池 pool");
+  expect(host.textContent).toContain("已暂停");
+  expect(button("暂停实盘").disabled).toBe(true);
+  await navigate(id);
+  expect(host.textContent).toContain("已暂停");
+  expect(button("暂停实盘").disabled).toBe(true);
+});
+
+it("does not issue a pause while bindings conflict",async()=>{
+  const writes:string[]=[];
+  api.mockImplementation(async(path,init)=>{
+    if(path!==base+"live")return data(path);
+    const {action,pool}=JSON.parse(init.body);
+    if(action==="pause"){writes.push(pool);return {paused:[pool]};}
+    return {items:[{...enabled.items[0],account_id:1},{...enabled.items[0],account_id:2},{...enabled.items[0],pool:"valid"}]};
+  });
+  await open("records");
+  await advance(1);
+  await act(async()=>button("暂停实盘").click());
+  expect(writes).toEqual([]);
 });

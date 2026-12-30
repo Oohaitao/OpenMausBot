@@ -44,6 +44,11 @@ function withoutSelection(route:string){
   return key+(params.size?"?"+params:"");
 }
 
+function sameDeskRoute(a:string,b:string){
+  const key=(route:string)=>route.split("?")[0].split("/")[0];
+  return key(a)===key(b) && needsFullMandate(a)===needsFullMandate(b);
+}
+
 function scopeChanged(previous:Desk,next:Desk){
   const settings=(desk:Desk)=>JSON.stringify([desk.defaults,desk.settingsError,desk.agents,desk.channels]);
   return settings(previous)!==settings(next) || previous.mandates.length!==next.mandates.length ||
@@ -81,6 +86,12 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
   useDeadline(desk?.mandates.flatMap(row=>[row.current.profile.until,row.active?.wake?.deadline,row.active?.wake?.at])??[]);
   const summary=desk?.mandates.find(row=>row.id===key);
   const record=desk && full?snapshot?.record:undefined;
+  const onceTarget=sheet==="once"?desk?.mandates.find(row=>row.id===(draft?.existing?.id??key)):undefined;
+  const expiredOnce=sheet==="once" && (!onceTarget || onceTarget.status==="closed" ||
+    (onceTarget.current.profile.until??Infinity)<=Date.now());
+  useEffect(()=>{
+    if(expiredOnce){open(undefined);prepare(undefined);}
+  },[expiredOnce]);
   const discard=useCallback(()=>{
     generation.current++;
     show(undefined);open(undefined);prepare(undefined);fail("");readFailed("");
@@ -100,12 +111,13 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
     const hash=()=>{
       const next=location.hash.slice(1)||"home";
       if(currentRoute.current===next)return;
+      if(!sameDeskRoute(currentRoute.current,next))reload();
       currentRoute.current=next;hold.current=false;selection.current++;
       setRoute(next);fail("");readFailed("");open(undefined);prepare(undefined);
     };
     window.addEventListener("hashchange",hash);
     return ()=>window.removeEventListener("hashchange",hash);
-  },[]);
+  },[reload]);
   useEffect(()=>{
     let running:AbortController|undefined,previous:Snapshot|undefined;
     let expiry:ReturnType<typeof setTimeout>|undefined;
@@ -194,7 +206,14 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
     const current=()=>epoch===generation.current && selected===selection.current && (location.hash.slice(1)||"home")===route &&
       !signal?.aborted && !document.hidden && snapshot && snapshot.expiresAt>Date.now();
     if(submitting.current || !current() || !desk)return;
-    const recall="action" in body && body.action==="recall";
+    const action="action" in body?String(body.action):undefined;
+    const recall=action==="recall";
+    if(action && ["ask","pause","resume","retry"].includes(action)){
+      const target=desk.mandates.find(row=>url==="mandates/"+row.id+"/action");
+      if(!target || target.status==="closed" || (target.current.profile.until??Infinity)<=Date.now()){
+        selectSheet(undefined);prepare(undefined);fail("委托已到期或结束，请核对当前委托。");return;
+      }
+    }
     submitting.current=true;fail("");setBusy(true);
     try {
       const data=await get<T>(url,{event:crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-"),...body},signal);
@@ -224,7 +243,7 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
   if(document.hidden)return null;
   if(!desk || !snapshot)return <div className="om-desk tx" lang="zh-CN"><main>
     {errorBox || <p role="status">正在重新核对账户和查看范围…</p>}
-    <a href="#home">交易概览</a><PauseLive actions={pauses}/>
+    <a href="#home">交易概览</a><PauseLive/>
   </main></div>;
   return <LiveProvider owner={snapshot.owner} actions={pauses}>
     <div className="om-desk tx" data-embedded={embedded || undefined} lang="zh-CN"><button className="om-skip" onClick={()=>document.getElementById("desk-content")?.focus()}>跳到主要内容</button><header className="om-mast"><div>
@@ -270,7 +289,7 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
         <Details key={JSON.stringify([epoch,record.id,view,new URLSearchParams(route.split("?")[1]).get("work")])} m={record} desk={desk} route={route} viewId={view} busy={busy} edit={once=>{prepare(undefined);selectSheet(once?"once":"edit");}} act={act}/></>:
       mandate && !errorBox?<p role="status">正在读取委托…</p>:null)}
   </main>
-  {sheet && desk && <Sheet title={{settings:"交易配置",create:"交代投资目标",edit:"修订投资目标与约束",once:draft?.evidenceProducts?"补充关联证据":"单次提问"}[sheet]} close={()=>{selectSheet(undefined);prepare(undefined);fail("");}}>
+  {sheet && !expiredOnce && desk && <Sheet title={{settings:"交易配置",create:"交代投资目标",edit:"修订投资目标与约束",once:draft?.evidenceProducts?"补充关联证据":"单次提问"}[sheet]} close={()=>{selectSheet(undefined);prepare(undefined);fail("");}}>
     {errorBox}
     {sheet==="settings"?<>
       <Defaults desk={desk} busy={busy} save={async data=>{await send("defaults",data);}}/></>:

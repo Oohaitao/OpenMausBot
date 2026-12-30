@@ -58,9 +58,10 @@ export function Journal({route,desk,invalidate,owner,denied,deselect}:{
     const {tracking,work,next}=commitment(m);
     return tracking && (!m.latest || work) && (!work?.wake || next);
   });
+  const accessible=new Map(desk.mandates.filter(m=>m.domain==="investment").map(m=>[m.id,m]));
   function scope(row:Decision){
-    const m=desk.mandates.find(v=>v.id===row.mandate);
-    return JSON.stringify([owner,row.mandate,row.id,m?.current.version,m?.history?.access,m?.history?.settings,m?.history?.results??m?.updated]);
+    const m=accessible.get(row.mandate)!;
+    return JSON.stringify([owner,row.mandate,row.id,m.current.version,m.history?.access,m.history?.settings,m.history?.results??m.updated]);
   }
   const version=JSON.stringify(desk.mandates.map(m=>[m.id,m.history?.results??m.updated]));
   const access=JSON.stringify(desk.mandates.map(m=>[m.id,m.history?.access,m.history?.settings]));
@@ -69,7 +70,7 @@ export function Journal({route,desk,invalidate,owner,denied,deselect}:{
     period:saved.period?Number(saved.period):undefined,exchange:saved.exchange,market:saved.market,...dateFilters(saved),page});
   const key=query+access+version;
   const pageData=result?.query===key?result.rows:undefined;
-  const items=pageData?.items.filter(row=>!denied.has(scope(row)))??[];
+  const items=pageData?.items.filter(row=>accessible.has(row.mandate) && !denied.has(scope(row)))??[];
   const suppressed=(pageData?.items.length??0)-items.length;
   const rows=pageData && {...pageData,items,total:Math.max(0,pageData.total-suppressed)};
   const focus=params.get("focus");
