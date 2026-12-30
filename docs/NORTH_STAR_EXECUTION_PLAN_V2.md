@@ -680,6 +680,15 @@ expect(unitCost(1200, 2, true)).toBe(600)
 
 ### T10　把接续能力复用到生活、工作和学习
 
+**现金预留边界（2026-12-30 16:44，UTC+8）**　`3b4ac296a` 修复已有生活委托通向投资资金池的路径。生活事项无权暂停投资委托、取消原监控或待发通知。本人显式关联的有效预留和投资委托自有底线分别取比例和美元金额的最大值，Quant 再取权益乘比例与金额中的较大值。同一所有者、同一原资金池、关联时点、生效及到期时刻都要核对。解除关联后，旧委托及其历史仍受原绑定保护。
+
+| 时点 | 控制与可核实结果 |
+| --- | --- |
+| 新建、修订、暂停、恢复、结束或到期 | 只在有效底线改变时排入一次现金复核。换池时分别核对两个目标，同池同刻到期只触发一次。事件名不写生活委托编号及金额。 |
+| 复核 | 只读余额快照，按空目标核算。不调用模型、不改授权或监控、不取代原判断、不自动推送。缺少当前余额、原件或无交易证明时保留未决。 |
+| 新派单 | 核对投资负责人实际收到的模型输入、原始风控、刷新风控及派单前的两项底线。缺失或改变时拒绝该次新派单，后续复核只读。已提交的动作继续按原键查回执。 |
+| 现场证据 | 正式账本 432 份历史报告的两项底线均与当时修订及实际模型输入相符，均为旧协议。对同一正式只读快照，在役 `portfolio/6` 和本地 `portfolio/7` 计算的预留及缺口一致，账本水位未变。现场没有自然生活关联，M4 仍待投资 L4 和安全门通过。 |
+
 **改动**　`server/life/commitments.ts`、`server/agency/index.ts`、`server/agency/runner.ts`、`server/agency/continuity.ts`、`server/agent-experience.ts`、`server/routes/routines.ts`、`server/host/repair-coordination.ts`、`shared/agency.ts`。新增 `server/life/commitments.test.ts`。
 
 **测试**　`server/life/commitments.test.ts`、`server/agency/autonomy.test.ts`、`server/agency/recovery.test.ts`、`server/routines.test.ts`、`server/agent-experience.test.ts`。
