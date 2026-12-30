@@ -297,11 +297,14 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(status)receipt(m,w,{kind:"event",action:"研究课题变更",status,ref:topic.id,trigger:String(topic.version),
         result:w.snapshot});
       if(q && topic.reviewAt && (topic.reviewAt!==previous?.reviewAt || topic.version!==previous?.version)){
-        for(const prior of replace)stop(prior,"复审时间已调整");
-        const event="review:"+topic.id+":"+topic.reviewAt+":"+w.id;
+        // enqueue deduplicates even cancelled events. A return to an earlier
+        // time or a new hypothesis at that time needs a distinct commitment.
+        const last=m.work.findLast(row=>row.topic===topic.id && row.trigger==="review" && row.wake?.kind==="time");
+        const event=["review",topic.id,topic.reviewAt,w.id,topic.version,q.id,last?.id??"first"].join(":");
         const next=enqueue(m,event,topic.question,{trigger:"review",question:q.id,topic:topic.id,topicVersion:topic.version,original:view,
           state:"waiting",observationOnly:true,tradeListRevision:w.tradeListRevision,
           wake:{kind:"time",at:topic.reviewAt,reason:topic.condition??topic.question}});
+        for(const prior of replace)stop(prior,"复审时间已调整");
         receipt(m,next,{kind:"event",action:"课题复审",status:"waiting",ref:topic.id});
       }
       if(["paused","closed"].includes(topic.status))

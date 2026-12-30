@@ -1255,3 +1255,23 @@ it("shares one confirmed threshold even when price and one-bar close rules have 
   expect(m.work.map(w=>w.state)).toEqual(["ready","done"]);
   expect(m.work[0].alsoTriggered?.[0].work).toBe("other");
 });
+
+it("keeps a fresh timer on A to B to A and a new hypothesis at the same time within one work",()=>{
+  const m=active(),w=m.work[0],obs=observed(),a=Date.now()+60000;
+  function schedule(reviewAt:number,changed=false){
+    const topic={id:m.topics?.[0].id,asset:"CRYPTO/BTC",question:changed?"New question":"Trend?",
+      status:"active" as const,reason:"Review",refs:["s"],reviewAt,...(changed?{revision:"changed" as const}:{})};
+    preparePlan(m,w,{kind:"plan",changes:[],questions:[],reason:"Check",topics:[topic]},new Set(["s"]),obs)("v");
+  }
+  schedule(a);
+  const q=m.topics![0].questionId;
+  schedule(a+30000);
+  schedule(a);
+  expect(m.work.slice(1).map(t=>t.state)).toEqual(["cancelled","cancelled","waiting"]);
+  expect(m.work[3].wake?.at).toBe(a);
+  schedule(a,true);
+  const current=m.topics![0].questionId;
+  expect(current).not.toBe(q);
+  expect(m.work.filter(t=>t.state==="waiting").map(t=>[t.question,t.topicVersion,t.wake?.at])).toEqual([[q,1,a],[current,2,a]]);
+  expect(new Set(m.work.map(t=>t.event)).size).toBe(m.work.length);
+});
