@@ -30,6 +30,10 @@ class TestFrozenReview(unittest.TestCase):
         programs = results["frozen_methods_audit"]["programs"]
         self.assertEqual({k: v for k, v in programs.items() if k != "digest"},
                          dict(total=43, bound=43, datasets=43, results=41, verified=41))
+        research = results["frozen_methods_audit"]["research"]
+        self.assertEqual({k: v for k, v in research.items() if k != "digest"},
+                         dict(total=77, verified=73, paperLinked=55, unrooted=10, cancelled=2, frozen=43,
+                              assignedMethods=43, paperMethods=40, unavailablePrior=2, eligibleSources=3))
         trials = results["frozen_methods_audit"]["trials"]
         self.assertEqual(trials["candidates"], 413)
         self.assertEqual(trials["unregistered"], 413)
@@ -90,6 +94,39 @@ class TestFrozenReview(unittest.TestCase):
                 t.plan(m, w, obs, first, dict(request, reasoningEffort="different"))
             tested += 1
         self.assertGreater(tested, 0)
+
+    @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires original research requests")
+    def test_assignment_depends_on_the_actual_scope_source_and_model_turn(self):
+        db = Path(os.environ["OMB_L4_AUDIT_DB"])
+        m = vle.load_mandate_readonly(db)
+        work = {w["id"]: w for w in m["work"]}
+        turns = 0
+
+        def read(key):
+            return vle._read_verified_object(db.parent / "objects", key)[0]
+
+        for frozen in m["receipts"]:
+            if frozen.get("action") != vle._FROZEN_METHOD_ACTION:
+                continue
+            w, job = work[frozen["work"]], work[frozen["ref"]]
+            if job["id"] == w.get("researchQuestion", {}).get("ref"):
+                continue
+            turns += 1
+            model, packet, _ = vle.provenance._assignment(m, w, job["at"], read, first=False)
+            self.assertTrue(vle.provenance._tool_question(m, w, job, read, first=False))
+            if job["inputs"].get("source"):
+                self.assertFalse(vle.provenance._source_matches(m, w, job, model, dict(packet, access={"sources": []}), read))
+                self.assertFalse(vle.provenance._source_matches(m, w, job, dict(model, originals={}), packet, read))
+
+            def changed(key):
+                value = read(key)
+                if key == model["input"]:
+                    value["model"] = "other"
+                return value
+
+            with self.assertRaises(ValueError):
+                vle.provenance._assignment(m, w, job["at"], changed, first=False)
+        self.assertEqual(turns, 8)
 
     def test_recall_restrictions_follow_document_revision_fact_and_derived_lesson(self):
         scope = vle.provenance.recall_scope(
@@ -796,6 +833,10 @@ class TestVerifyL4Evidence(unittest.TestCase):
             veto = evaluate(rows, incomplete)
             self.assertFalse(veto["l4_accepted"])
             self.assertEqual(veto["reason"], "missing_or_unmatched_prospective_registration")
+        mixed = dict(gate_candidates=rows, trials=registration, frozen_comparisons=dict(verified=4, digest=digest),
+                     research=dict(frozen=4, eligibleSources=3))
+        self.assertEqual(vle.evaluate_non_overlapping_windows_and_gain(rows, ledger_audit=mixed)["reason"],
+                         "unverified_or_mixed_method_source")
         result = evaluate(rows)
         self.assertTrue(result["l4_accepted"], result["reason"])
         self.assertEqual(result["valid_verified_pairs"], 2)

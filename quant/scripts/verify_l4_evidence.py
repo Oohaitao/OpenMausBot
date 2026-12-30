@@ -2535,6 +2535,8 @@ def verify_frozen_methods_from_ledger(
         "frozen_receipts_total": len(frozen_rows),
         "programs": l4_programs.audit(mandate, frozen_rows, lambda key: _read_verified_object(obj_root, key)[0]),
         "trials": l4_trials.audit(mandate, lambda key: _read_verified_object(obj_root, key)[0], from_ms, until_ms),
+        "research": provenance.audit_research(mandate, frozen_rows, lambda key: _read_verified_object(obj_root, key)[0],
+                                              _proof_hash, from_ms, until_ms),
         "negative_receipts": sum(row.get("status") == "negative" for row in frozen_rows),
         "rejected_receipts": sum(row.get("status") == "rejected" for row in frozen_rows),
         "studies_total": studies_total,
@@ -3228,6 +3230,9 @@ def evaluate_non_overlapping_windows_and_gain(
     elif ledger_audit is None:
         verdict = "PENDING_OBSERVATION"
         reason = "unbound_external_math_reference_only"
+    elif joint and "research" in ledger_audit and ledger_audit["research"]["frozen"] != ledger_audit["research"]["eligibleSources"]:
+        verdict = "PENDING_OBSERVATION"
+        reason = "unverified_or_mixed_method_source"
     elif joint and not l4_trials.bound(ledger_audit):
         verdict = "PENDING_OBSERVATION"
         reason = "missing_or_unmatched_prospective_registration"
@@ -4862,6 +4867,7 @@ def verify_l4_evidence(
         and all(integrity[k] == 0 for k in ("digest_mismatched", "digest_missing", "non_json_objects", "pit_violation_count"))
         and not frozen_audit["invalid_samples"] and not frozen_audit["frozen_comparisons"]["invalid"]
         and frozen_audit["programs"]["total"] == frozen_audit["programs"]["verified"]
+        and frozen_audit["research"]["frozen"] == frozen_audit["research"]["eligibleSources"]
         and l4_trials.bound(frozen_audit)
     )
     ledger_candidates = _observed_trials(frozen_audit["gate_candidates"], costs, mandate, Path(objects_dir),

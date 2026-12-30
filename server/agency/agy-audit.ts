@@ -35,7 +35,7 @@ type VerifierReport={
   historical_inventory:{assessments_by_result?:Record<string,number>;cutoff_utc:string;judgments:number;evaluations_total:number;evaluations_by_status:Record<string,number>;
     knowledge_cross_work_cited_all:number;studies_total:number};
   integrity_and_pit:{digest_valid:number;digest_mismatched:number;digest_missing:number;non_json_objects:number;pit_violation_count:number};
-  frozen_methods_audit:{programs?:BusinessEvidence["programs"];trials?:BusinessEvidence["trials"];sample_digest?:string;verified_samples?:number;until_utc:string;gate_candidates:Candidate[];invalid_samples:unknown[];frozen_comparisons:{invalid:unknown[];verified?:number;digest?:string}};
+  frozen_methods_audit:{research?:BusinessEvidence["research"];programs?:BusinessEvidence["programs"];trials?:BusinessEvidence["trials"];sample_digest?:string;verified_samples?:number;until_utc:string;gate_candidates:Candidate[];invalid_samples:unknown[];frozen_comparisons:{invalid:unknown[];verified?:number;digest?:string}};
   method_gain_evaluation:Gain;
 };
 
@@ -95,7 +95,7 @@ export function reconcileVerifier(source:AuditSource,report:VerifierReport,from:
     f.verified_samples!=null?{
       registrationComplete:f.trials?.complete===true && f.trials.compared>0 &&
         f.trials.compared===f.frozen_comparisons.verified && f.trials.comparisonDigest===f.frozen_comparisons.digest,
-      requestDigest:a.request_digest,methodDigest:f.sample_digest,programs:f.programs,trials:f.trials,
+      requestDigest:a.request_digest,methodDigest:f.sample_digest,programs:f.programs,trials:f.trials,research:f.research,
       tools:report.business_tools,decisions:a.business_outcomes,assessments,
       legacyEffective:c.verified_effective_original_problems,memoryEvaluations:h.evaluations_total,
       methods:f.verified_samples,methodKeys:f.gate_candidates.filter(x=>x.source==="c05_frozen_method")

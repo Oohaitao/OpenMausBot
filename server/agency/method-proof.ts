@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Mandate, Observation, Report, Study, Work } from "../../shared/agency.ts";
-import { provenResearchQuestion } from "./research-proof.ts";
+import { methodSources, provenResearchQuestion } from "./research-proof.ts";
 import { memoryStartMs } from "../memory-epoch.ts";
 import { receipt, type Ledger } from "./ledger.ts";
 import { independentTasks, proofHash, taskIdentity } from "./independence.ts";
@@ -137,7 +137,8 @@ export function frozenSample(ledger:Reader,m:Mandate,id:string){
 
 export function methodPair(ledger:Reader,m:Mandate,earlier:string,later:string,prior=m){
   const a=frozenSample(ledger,prior,earlier),b=frozenSample(ledger,m,later);
-  if(!a || !b || !independentMethods(a.sample,b.sample,a.row.at) || a.sample.negative || !a.sample.qualified ||
+  if(!a || !b || !methodSources(prior,a.row,ledger.read).eligible || !methodSources(m,b.row,ledger.read).eligible ||
+    !independentMethods(a.sample,b.sample,a.row.at) || a.sample.negative || !a.sample.qualified ||
     !b.sample.qualified || b.sample.stance!=="adopt")return;
   if(a.sample.criterion==="recomputable_output_only_v1"){
     for(const [mandate,receipt] of [[prior,a.row],[m,b.row]] as const){

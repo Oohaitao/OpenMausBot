@@ -124,6 +124,7 @@ export function integrationAudit(source:AuditSource,from:number,until:number,agy
   const improved=agy.independentComplete===true && reconciliation.pass && observation.passed &&
     registeredComparisons(methods.trials,report.comparison) &&
     agy.business?.registrationComplete===true && isDeepStrictEqual(methods.trials,agy.business.trials) &&
+    methods.research.frozen===methods.research.eligibleSources && isDeepStrictEqual(methods.research,agy.business.research) &&
     methods.programs.total===methods.programs.verified && isDeepStrictEqual(methods.programs,agy.business?.programs) &&
     report.summary.problems===report.comparison.candidates &&
     crossCheckedGain(gain,agy.methodGain,agy.verifiedPairs);

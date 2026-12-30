@@ -57,7 +57,7 @@ function run(){
     reconciliation:{status,mismatches,unverified},business:result.business},null,2));
   if(status==="mismatch" || !result.business.toolsMatch || !result.business.requestsMatch ||
     !result.business.assessmentsMatch || !result.business.problemSetMatch || !result.business.methodsMatch ||
-    !result.business.programsMatch || !result.business.trialsMatch)
+    !result.business.programsMatch || !result.business.trialsMatch || !result.business.researchMatch)
     process.exitCode=1;
 }
 try{run();}catch{
