@@ -32,6 +32,7 @@ const data=(path:string):unknown=>{
   if(path===base+"trading")return desk;
   if(path===full)return record;
   if(path===full+"/brief")return summary;
+  if(path===full+"/timeline")return {mandate:id,revision:2,items:[],total:0};
   if(path===base+"live")return {items:[]};
   if(path===base+"live-notices")return notices;
   if(path===base+"records")return decisions;
@@ -98,11 +99,15 @@ it("unmounts owner data on hide and ignores the old response while revalidating 
   await act(async()=>pending.resolve(record));
   expect(host.querySelector("textarea")).toBeNull();
   await act(async()=>access.resolve(desk));
+  expect(host.querySelector("textarea")).toBeNull();
+  await navigate(id+"?tab=memory");
   expect(host.querySelector("textarea")?.value).toBe("原版经验");
   await visibility(true);
   expect(host.querySelector("textarea")).toBeNull();
   api.mockImplementation(async path=>path===full?{...record,knowledge:[]}:data(path));
   await visibility(false);
+  expect(host.querySelector("textarea")).toBeNull();
+  await navigate(id+"?tab=memory");
   expect(host.querySelector("textarea")?.value).toBe("");
 });
 
@@ -115,6 +120,8 @@ it("does not retain an original after a failed recheck or reload private data fo
   expect(host.querySelector("textarea")).toBeNull();
   api.mockImplementation(async path=>path===full?{...record,knowledge:[]}:data(path));
   await act(async()=>button("重新读取").click());
+  expect(host.querySelector("textarea")).toBeNull();
+  await navigate(id+"?tab=memory");
   expect(host.querySelector("textarea")?.value).toBe("");
   api.mockImplementation(async path=>path==="/api/auth/session"?{...auth,id:"other"}:data(path));
   await advance(15_000);
@@ -123,17 +130,16 @@ it("does not retain an original after a failed recheck or reload private data fo
 
 it.each([403,404,409])("invalidates a denied preview and rechecks the desk on %i",async status=>{
   const pending=Promise.withResolvers<never>();
-  let checked=false;
   api.mockImplementation(async path=>{
     if(path===full+"/decisions/A")return pending.promise;
-    if(checked && path===base+"records")return {...decisions,items:[],total:0};
+    if(path===base+"records")return {...decisions,items:[...decisions.items,{...decisions.items[0],id:"B",claim:latest.claim}],total:2};
     return data(path);
   });
   await open("records?row=A&focus=A");
   expect(host.querySelector("dialog a")).toBeNull();
-  checked=true;
   await act(async()=>pending.reject({status}));
   expect(host.textContent).not.toContain(first.claim);
+  expect(host.textContent).toContain(latest.claim);
   expect(host.querySelector("dialog")).toBeNull();
   expect(location.hash).not.toContain("row=");
   expect(api.mock.calls.filter(([path])=>path===base+"trading")).toHaveLength(2);
@@ -331,4 +337,187 @@ it("expires the owner's prompt at the mandate boundary between background checks
   await advance(2000);
   expect(host.textContent).toContain("委托已到期");
   expect(host.textContent).not.toContain("打开原判断回复");
+});
+
+async function navigate(route:string){
+  await act(async()=>{
+    history.replaceState(null,"","#"+route);
+    window.dispatchEvent(new Event("hashchange"));
+  });
+}
+
+it.each(["/api/auth/session",base+"trading",full+"/brief",base+"records"])("times out %s even when abort is ignored",async path=>{
+  const stuck=Promise.withResolvers<never>();
+  const signals:AbortSignal[]=[];
+  api.mockImplementation(async(url,init)=>{
+    if(url===path){signals.push(init.signal);return stuck.promise;}
+    return data(url);
+  });
+  await open(path===base+"records"?"records":id+"/A?tab=work&work=original");
+  await advance(40_000);
+  expect(signals[0].aborted).toBe(true);
+  expect(host.textContent).not.toContain("历史工作");
+  expect(location.hash).not.toContain("work=");
+  api.mockImplementation(async url=>data(url));
+  await advance(60_000);
+  if(path!==base+"records")expect(host.textContent).toContain("判断时间线");
+});
+
+it("expires identity before a hanging authorization recheck returns and clears work selection",async()=>{
+  const stuck=Promise.withResolvers<unknown>();
+  const expiresAt=Date.now()+20_000;
+  let calls=0;
+  api.mockImplementation(async path=>path==="/api/auth/session"?
+    ++calls===1?{...auth,expiresAt}:stuck.promise:data(path));
+  await open(id+"/A?tab=work&work=original");
+  expect(host.textContent).toContain("历史工作");
+  await advance(20_001);
+  expect(host.textContent).not.toContain("历史工作");
+  expect(location.hash).toBe("#"+id);
+  await act(async()=>stuck.resolve(auth));
+  expect(host.textContent).not.toContain("历史工作");
+});
+
+it("does not reopen private selections on show or after a failed read",async()=>{
+  await open("records?row=A&focus=A&status=wait");
+  expect(host.querySelector("dialog")).not.toBeNull();
+  await visibility(true);
+  expect(location.hash).toBe("#records?status=wait");
+  await visibility(false);
+  expect(host.querySelector("dialog")).toBeNull();
+  await navigate(id+"/A?tab=work&work=original");
+  api.mockImplementation(async path=>{if(path===full+"/brief")throw Error("断开");return data(path);});
+  await advance(15_000);
+  expect(location.hash).toBe("#"+id);
+  expect(host.textContent).not.toContain("历史工作");
+});
+
+it.each(["ok","error"])("preserves another work's draft on late %s from the previous write",async outcome=>{
+  const change=Promise.withResolvers<object>();
+  api.mockImplementation(async path=>path===full+"/action"?change.promise:data(path));
+  await open(id+"/A?tab=work&work=original");
+  await act(async()=>button("暂停").click());
+  expect(api.mock.calls.some(([path])=>path===full+"/action")).toBe(true);
+  await navigate(id+"/B?tab=memory&work=latest");
+  const field=host.querySelector("textarea")!;
+  await act(async()=>{
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(field,"新草稿");
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  await act(async()=>outcome==="ok"?change.resolve({id}):change.reject(Error("过时错误")));
+  expect(location.hash).toBe("#"+id+"/B?tab=memory&work=latest");
+  expect(host.querySelector("textarea")?.value).toBe("新草稿");
+  expect(host.textContent).not.toContain("过时错误");
+  expect(api.mock.calls.filter(([url])=>url===full)).toHaveLength(1);
+});
+
+it("preserves the pause lock over hide, ignores same-version enabled results and allows a genuine new grant",async()=>{
+  const pause=Promise.withResolvers<unknown>();
+  let writes=0,reads=0,revision=1;
+  api.mockImplementation(async(path,options)=>{
+    if(path!==base+"live")return data(path);
+    if(JSON.parse(options.body).action==="pause"){writes++;return pause.promise;}
+    reads++;return {items:[{...enabled.items[0],revision}]};
+  });
+  await open("records");
+  await act(async()=>button("暂停实盘").click());
+  await visibility(true);
+  await visibility(false);
+  const pending=host.querySelector<HTMLButtonElement>(".tx-pause")!;
+  expect(pending.disabled).toBe(true);
+  await act(async()=>pending.click());
+  const before=reads;
+  await act(async()=>pause.resolve({paused:["pool"]}));
+  expect(reads).toBeGreaterThan(before);
+  expect(host.textContent).toContain("已暂停");
+  expect(button("暂停实盘").disabled).toBe(true);
+  expect(writes).toBe(1);
+  await navigate(id);
+  expect(button("暂停实盘").disabled).toBe(true);
+  revision=3;
+  await advance(15_000);
+  expect(button("暂停实盘").disabled).toBe(false);
+  expect(host.textContent).not.toContain("已暂停");
+});
+
+it("updates home tracking, controls and records at expiry without waiting for a slow refresh",async()=>{
+  const market={pool:"pool",products:[],interval:60};
+  const row={...summary,current:{...change,profile:{...change.profile,market,until:Date.now()+31_000}},
+    operation:{tracking:"持续巡查中",healthy:true,protection:"保护待核对",delivery:"送达未知",unknown:1},
+    active:{revision:2,state:"waiting",original:"B",wake:{kind:"input"}}};
+  const delayed=Promise.withResolvers<Desk>();
+  let reads=0;
+  api.mockImplementation(async path=>{
+    if(path===base+"trading")return ++reads===1?{...desk,mandates:[row]}:delayed.promise;
+    if(path===base+"catalog")return {products:[],pools:[{id:"pool",bound:false,accounts:[],markets:[]}]};
+    if(path==="/api/quant/news/health")return {sources:[]};
+    return data(path);
+  });
+  await open("home");
+  expect(host.textContent).toContain("AI 正在研究");
+  await advance(31_001);
+  expect(host.textContent).toContain("委托已到期");
+  expect(host.textContent).not.toContain("持续巡查中");
+  expect(host.textContent).not.toContain("AI 正在研究");
+  expect(host.textContent).not.toContain("跟进中");
+  expect(button("暂停跟踪")?.disabled??true).toBe(true);
+  expect(button("单次提问")?.disabled??true).toBe(true);
+  expect(host.textContent).toContain("保护待核对");
+});
+
+it.each([{owner:"other"},{environmentId:"next"},{scopes:["client"]}])("clears the open original when identity changes in place (%j)",async change=>{
+  await open(id+"/A?tab=work&work=original");
+  api.mockImplementation(async path=>path==="/api/auth/session"?{...auth,...change}:data(path));
+  await advance(15_000);
+  expect(location.hash).toBe("#"+id);
+  expect(host.textContent).not.toContain("历史工作");
+  expect(host.textContent).not.toContain("止盈成交");
+});
+
+it("does not surface a prior owner's uncertain pause during sign-in or for a different owner",async()=>{
+  let user="first",writes=0;
+  const authGate=Promise.withResolvers<typeof auth>();
+  api.mockImplementation(async(path,options)=>{
+    if(path==="/api/auth/session")return user==="first"?{...auth,id:user}:authGate.promise;
+    if(path!==base+"live")return data(path);
+    if(JSON.parse(options.body).action==="pause"){writes++;throw Error("Unknown");}
+    return enabled;
+  });
+  await open("records");
+  await act(async()=>button("暂停实盘").click());
+  expect(host.textContent).toContain("暂停未确认");
+  expect(button("暂停实盘").disabled).toBe(true);
+  await visibility(true);
+  user="second";
+  await visibility(false);
+  expect(host.textContent).not.toContain("暂停未确认");
+  await act(async()=>authGate.resolve({...auth,id:user}));
+  expect(host.textContent).not.toContain("暂停未确认");
+  expect(button("暂停实盘").disabled).toBe(false);
+  expect(writes).toBe(1);
+});
+
+it("masks a stale grant after a successful pause and allows independently renewed pools",async()=>{
+  let renewed=false;
+  api.mockImplementation(async(path,options)=>{
+    if(path!==base+"live")return data(path);
+    if(JSON.parse(options.body).action==="pause")return {paused:["pool","other"]};
+    return {items:[enabled.items[0],{...enabled.items[0],pool:"other",revision:renewed?3:1}]};
+  });
+  await showLive();
+  await act(async()=>button("暂停实盘").click());
+  expect(host.textContent).not.toContain("已开");
+  expect(host.textContent).toContain("已暂停");
+  renewed=true;
+  await advance(15_000);
+  expect(host.textContent).toContain("已开");
+  expect(host.textContent).toContain("已暂停");
+});
+
+it.each([base+"records",full+"/decisions/A"])("clears the selected row when reading %s fails",async failed=>{
+  api.mockImplementation(async path=>{if(path===failed)throw Error("Unavailable");return data(path);});
+  await open("records?row=A&focus=A&status=wait");
+  expect(location.hash).toBe("#records?status=wait");
+  expect(host.querySelector("dialog")).toBeNull();
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
 });

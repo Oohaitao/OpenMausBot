@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronRight, Clock3, ShieldCheck } from "lucide-react";
 import { investmentMode, nextLabels, riskLabel, type DecisionTimeline, type Summary } from "../../../shared/agency";
-import { get, PageList, Pages, stamp, startRead, state, subject, verdicts } from "./common";
+import { get, PageList, Pages, stamp, startRead, state, subject, useDeadline, verdicts } from "./common";
 import { triggerDetail } from "./Evidence";
 import { useLive } from "./LiveControls";
 
@@ -37,14 +37,7 @@ export function OverviewStatus({summary:m,settingsError,children}:{summary:Summa
   const grant=items?.find(item=>item.pool===p.market?.pool);
   const mode=investmentMode(p,m.status,grant,undefined,settingsError);
   const {expired,work,next}=commitment(m);
-  const [clock,tick]=useState(0);
-  const now=Date.now();
-  const deadline=Math.min(...[p.until,next?.deadline,next?.at].filter((t):t is number=>t!=null && t>now));
-  useEffect(()=>{
-    if(!Number.isFinite(deadline))return;
-    const timer=setTimeout(()=>tick(n=>n+1),Math.min(deadline-Date.now(),2_147_483_647));
-    return ()=>clearTimeout(timer);
-  },[deadline,clock]);
+  useDeadline([p.until,next?.deadline,next?.at]);
   const suggestion=m.latest?.next;
   const detail=next && triggerDetail(next,next.interval??work?.wakeScope?.interval??p.market?.interval);
   const products=m.latestScope?.products??[];
@@ -147,16 +140,17 @@ function Timeline({summary:m}:{summary:Summary}){
 export function MandateOverview({summary:m,settingsError,busy,change}:{
   summary:Summary;settingsError?:string;busy:boolean;change:(action:"pause"|"resume")=>void;
 }){
+  const {expired}=commitment(m);
   return <div className="om-overview">
     <div className="tx-line"><a href="#records"><ArrowLeft/>决策记录</a>
       <div className="tx-tabs">
         {m.status!=="closed" && <><a href={"#"+m.id+"?edit=1"}>修订委托</a>
-          <button disabled={busy} onClick={()=>change(m.status==="paused"?"resume":"pause")}>{m.status==="paused"?"恢复跟踪":"暂停跟踪"}</button></>}
+          <button disabled={busy || expired} onClick={()=>change(m.status==="paused"?"resume":"pause")}>{m.status==="paused"?"恢复跟踪":"暂停跟踪"}</button></>}
         <a href={"#"+m.id+"?tab=report"}>完整判断与操作 <ArrowUpRight/></a>
       </div>
     </div>
     <div><h1>{subject(m.current.profile.goal)}</h1>
-      <small>委托第 {m.current.version} 版 · {state(m.status)} · 更新于 {stamp(m.updated)}（新加坡时间）</small></div>
+      <small>委托第 {m.current.version} 版 · {expired?"委托已到期":state(m.status)} · 更新于 {stamp(m.updated)}（新加坡时间）</small></div>
     <OverviewStatus summary={m} settingsError={settingsError}/>
     {m.history?<Timeline key={m.history.access+"."+m.history.settings} summary={m}/>:<a href={"#"+m.id+"?tab=versions"}>查看历次判断和记忆</a>}
   </div>;

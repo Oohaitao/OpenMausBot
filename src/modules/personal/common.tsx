@@ -12,21 +12,38 @@ export async function get<T>(path: string, data?: object, signal?:AbortSignal) {
   const init=data?{method:"POST",body:JSON.stringify(data)}:{};
   const url="/api/agency/"+path;
   if(!read)return api<T>(url,init);
+  return boundedRead(s=>api<T>(url,{...init,signal:s}),signal);
+}
+
+// A transport that ignores AbortSignal must not hold the screen or a poll lock.
+export function boundedRead<T>(read:(signal:AbortSignal)=>Promise<T>,signal?:AbortSignal){
   const controller=new AbortController();
-  const stop=()=>controller.abort();
+  let timeout:ReturnType<typeof setTimeout>,stop:()=>void;
   const visible=()=>{if(document.hidden)stop();};
-  if(document.hidden || signal?.aborted)stop();
-  signal?.addEventListener("abort",stop);
-  document.addEventListener("visibilitychange",visible);
-  try{
-    controller.signal.throwIfAborted();
-    const answer=await api<T>(url,{...init,signal:controller.signal});
-    controller.signal.throwIfAborted();
-    return answer;
-  }finally{
+  return new Promise<T>((resolve,reject)=>{
+    const cancel=(error:Error)=>{reject(error);controller.abort();};
+    stop=()=>cancel(new DOMException("Aborted","AbortError"));
+    if(document.hidden || signal?.aborted){stop();return;}
+    signal?.addEventListener("abort",stop);
+    document.addEventListener("visibilitychange",visible);
+    timeout=setTimeout(()=>cancel(Error("读取超时，请重新核对")),35_000);
+    read(controller.signal).then(resolve,reject);
+  }).finally(()=>{
+    clearTimeout(timeout);
     signal?.removeEventListener("abort",stop);
     document.removeEventListener("visibilitychange",visible);
-  }
+  });
+}
+
+export function useDeadline(deadlines:(number|undefined)[]){
+  const [clock,tick]=useState(0);
+  const now=Date.now();
+  const deadline=Math.min(...deadlines.filter((t):t is number=>t!=null && t>now));
+  useEffect(()=>{
+    if(!Number.isFinite(deadline))return;
+    const timer=setTimeout(()=>tick(n=>n+1),Math.min(deadline-Date.now(),2_147_483_647));
+    return ()=>clearTimeout(timer);
+  },[deadline,clock]);
 }
 
 export function startRead<T>(read:(signal:AbortSignal)=>Promise<T>,done:(data:T)=>void,fail:(error:unknown)=>void){

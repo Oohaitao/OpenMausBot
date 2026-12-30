@@ -28,6 +28,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const [evidence,choose]=useState<Product[]>([]);
   const [revisit,historical]=useState(false), [reserve,minimum]=useState("");
   const revision=m.revisions.at(-1)!,p=revision.profile;
+  const expired=p.until!=null && p.until<=Date.now();
   const live=currentDecision(m);
   const v=selected!==null?reportForWork(m,selected):viewId?m.views.find(x=>x.id===viewId && !x.withdrawn):live;
   const onceCompleted=m.status==="paused" && v===live && m.work.some(w=>w.id===live?.work && w.once && w.state==="done");
@@ -66,16 +67,16 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     if(await act({action:"ask",text:line.trim(),topic:topic?.id,view:v?.id,file:attachment,
         evidenceProducts:evidence.length?evidence.map(p=>p.id):undefined,
         revisit:!topic && !evidence.length && v?.revision===revision.version && revisit||undefined,
-        scenario:topic || reserve===""?undefined:{reserve:Number(reserve)/100}})){
+        scenario:topic || reserve===""?undefined:{reserve:Number(reserve)/100}}) && mounted.current && location.hash==="#"+route){
       historical(false);minimum("");
       set("");choose([]);upload(undefined);select("work");
     }
   }
   return <div className="tx-detail" data-raw={raw}>
     <div className="om-toolbar"><a href={listUrl}><ArrowLeft/>决策记录</a>
-      <div>{m.status!=="closed" && p.market && <button type="button" disabled={busy} onClick={()=>edit(true)}>单次提问</button>}
+      <div>{m.status!=="closed" && !expired && p.market && <button type="button" disabled={busy} onClick={()=>edit(true)}>单次提问</button>}
         {m.status!=="closed" && <button type="button" onClick={()=>edit(false)}><SlidersHorizontal/>修订委托</button>}
-        {m.status!=="closed" && <button disabled={busy} onClick={()=>void act({action:m.status==="paused"?"resume":"pause"})}>{onceCompleted?"继续跟踪":m.status==="paused"?"恢复":"暂停"}</button>}
+        {m.status!=="closed" && !expired && <button disabled={busy} onClick={()=>void act({action:m.status==="paused"?"resume":"pause"})}>{onceCompleted?"继续跟踪":m.status==="paused"?"恢复":"暂停"}</button>}
         {m.status!=="closed" && <button className={confirm?"om-warn":""} disabled={busy}
           onClick={()=>confirm?void act({action:"close"}):ask(true)}>{confirm?"确认结束":"结束"}</button>}
         <button type="button" aria-pressed={raw} onClick={()=>toggleRaw(!raw)}>原始 JSON</button></div>
@@ -83,13 +84,13 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     <p className="om-kicker">{domains[m.domain]} · {m.id.slice(0,8)} · 委托第 {v?.revision??revision.version} 版</p>
     <h1>{original?subject(original.profile.goal):"原委托版本不可用"}</h1>
     {original && <details><summary>查看此版委托与约束</summary><p>{original.profile.goal}</p>{original.profile.constraints && <p>{original.profile.constraints}</p>}</details>}
-    <div className="om-badges"><span>{state(m.status)}</span><span>更新于 {stamp(m.updated)}</span>
+    <div className="om-badges"><span>{expired?"委托已到期":state(m.status)}</span><span>更新于 {stamp(m.updated)}</span>
       {m.domain==="investment" && <span>{paper?"独立模拟复盘":v?.execution?executionLabels[v.execution.status]:"观察判断"}</span>}
       {configured && <span>{configured.model} · {configuredSource}</span>}{p.due && <span>到期 {stamp(p.due)}</span>}
       {m.delivery?.view===v?.id && m.delivery && <span>Telegram · {m.delivery.state==="sent"?"已送达":state(m.delivery.state)}</span>}</div>
     {waitingRepair && <a className="om-alert" href={"#"+m.id+"?tab=work&work="+waitingRepair.id}>大总管请示 · {waitingRepair.repair?.problem}　查看并决定</a>}
-    {onceCompleted && <p className="om-mini">单次观察已完成，委托已暂停。后续建议未启动。点击「继续跟踪」后，负责人会根据当前委托继续跟踪。</p>}
-    {row && !history && tab==="report" && m.status==="active" && row.state!=="waiting" && <a className="om-mini" href={"#"+m.id+"?tab=work&work="+row.id}>{state(row.state)} · {row.problem||row.task}　查看工作</a>}
+    {onceCompleted && !expired && <p className="om-mini">单次观察已完成，委托已暂停。后续建议未启动。点击「继续跟踪」后，负责人会根据当前委托继续跟踪。</p>}
+    {row && !history && tab==="report" && !expired && m.status==="active" && row.state!=="waiting" && <a className="om-mini" href={"#"+m.id+"?tab=work&work="+row.id}>{state(row.state)} · {row.problem||row.task}　查看工作</a>}
     <div className="om-switch om-tabs">{Object.entries(tabs).map(([k,t])=>
       <button key={k} aria-pressed={tab===k} onClick={()=>select(k)}>{t}</button>)}</div>
     {!selected && !viewId && m.views.at(-1)?.scenario && <p className="om-mini">已保存独立的现金情景。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看最近一次测算</a></p>}
@@ -130,7 +131,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
       </section>:<div className="om-paper"><h3>尚未收到负责人结论</h3><p>可以先查看已取得的工具结果和进度。</p>
         <button onClick={()=>select("log")}>查看回执</button></div>}</div>
       <aside>
-        {!paper && m.status==="active" && (!params.has("topic") || topic) && (!viewId && selected===null || v) && <form className="om-paper" onSubmit={e=>{e.preventDefault();void submit();}}>
+        {!paper && !expired && m.status==="active" && (!params.has("topic") || topic) && (!viewId && selected===null || v) && <form className="om-paper" onSubmit={e=>{e.preventDefault();void submit();}}>
           {desk.settingsError && <p role="alert">{desk.settingsError}</p>}
           {topic && <div className="om-mini"><strong>纠正课题 · {topic.question}</strong><p>{topic.reason}</p>
             <a href={"#"+m.id+"?tab=topics"}>取消纠正</a></div>}
@@ -162,7 +163,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
 
     {tab==="work" && <section id="tx-topics" className="om-paper"><h3>AI 课题与退出记录</h3>
       {m.scan && <p>上次发现 · {stamp(m.scan.at)}　{m.scan.error||m.scan.summary}</p>}
-      {m.topics?.length?<TopicList topics={m.topics} mandate={m.id} readOnly={m.status!=="active"}/>:<p>暂无课题记录。</p>}
+      {m.topics?.length?<TopicList topics={m.topics} mandate={m.id} readOnly={expired || m.status!=="active"}/>:<p>暂无课题记录。</p>}
       {!!m.topicHistory?.length && <details><summary>查看课题变更历史</summary>
         <TopicList topics={m.topicHistory} mandate={m.id} readOnly/></details>}
     </section>}

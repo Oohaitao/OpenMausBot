@@ -3,11 +3,10 @@ import { Activity, CirclePause } from "lucide-react";
 import { executionLabels, executionReasons, type LivePool, type Execution, type LiveDeliveryView, type LiveDelivery, type Report } from "../../../shared/agency";
 import {detailHref,get,PageList,stamp} from "./common";
 
-type Controls={items?:LivePool[]; refresh:()=>void; error?:string; notices?:LiveDeliveryView; noticeError?:boolean};
+type Controls={actions?:PauseActions;owner?:string;items?:LivePool[]; refresh:()=>void; error?:string; notices?:LiveDeliveryView; noticeError?:boolean};
 const Live=createContext<Controls>({refresh:()=>{}});
 export const useLive=()=>useContext(Live);
 const pollPeriod=15_000;
-const readTimeout=35_000;
 
 // List and notification reads have separate deadlines. A focus or timer tick
 // joins the current read. Only a completed change supersedes an in-flight read.
@@ -15,20 +14,15 @@ function usePoll<T>(read:(signal:AbortSignal)=>Promise<T>,versions:(data:T)=>[st
   const [result,set]=useState<{data?:T;failed?:boolean;status?:number}>({});
   const reload=useRef<()=>void>(()=>{});
   useEffect(()=>{
-    let pending:AbortController|undefined,deadline:ReturnType<typeof setTimeout>|undefined;
+    let pending:AbortController|undefined;
     const latest=new Map<string,number>();
     function cancel(){
-      clearTimeout(deadline);
       pending?.abort();
       pending=undefined;
     }
     function poll(){
       if(document.hidden || pending)return;
       const request=pending=new AbortController();
-      deadline=setTimeout(()=>{
-        cancel();
-        set({failed:true});
-      },readTimeout);
       void read(request.signal).then(data=>{
         if(request!==pending)return;
         const rows=versions(data);
@@ -38,7 +32,7 @@ function usePoll<T>(read:(signal:AbortSignal)=>Promise<T>,versions:(data:T)=>[st
       }).catch(e=>{
         if(request===pending)set({failed:true,status:e?.status});
       }).finally(()=>{
-        if(request===pending){clearTimeout(deadline);pending=undefined;}
+        if(request===pending)pending=undefined;
       });
     }
     const visible=()=>{
@@ -67,12 +61,66 @@ function noticeVersion(data:LiveDeliveryView):[string,number][]{
   return data.checkedAt?[["checked",data.checkedAt]]:[];
 }
 
-export function LiveProvider({children}:{children:ReactNode}){
+type Pause={owner?:string;pool?:string;state:"pending"|"confirmed"|"unknown";versions:Map<string,number>};
+type PauseActions=ReturnType<typeof usePauseActions>;
+
+// The desk outlives its private screens. Keep only the submission lock and
+// revision floors in memory, never account details, orders or the response.
+export function usePauseActions(){
+  const rows=useRef<Pause[]>([]);
+  const [,render]=useState(0);
+  const [settled,notify]=useState(0);
+  function find(owner?:string,pool?:string){
+    return rows.current.find(row=>(!owner || !row.owner || row.owner===owner) &&
+      (!pool || (row.pool?row.pool===pool:row.state==="pending" || !row.versions.size || row.versions.has(pool))));
+  }
+  async function pause(owner?:string,pool?:string,items?:LivePool[]){
+    if(find(owner,pool))return;
+    const versions=new Map(items?.filter(i=>i.enabled && (!pool || i.pool===pool)).map(i=>[i.pool,i.revision]));
+    const row:Pause={owner,pool,state:"pending",versions};
+    rows.current.push(row);render(v=>v+1);
+    try{
+      const result=await get<{paused?:string[]}>("live",{action:"pause",pool});
+      for(const id of result.paused??[])if(!versions.has(id))versions.set(id,-1);
+      row.state="confirmed";
+    }catch{row.state="unknown";}
+    notify(v=>v+1);
+  }
+  function reconcile(owner:string,items:LivePool[]){
+    const remove=new Set<Pause>();
+    let changed=false;
+    for(const row of rows.current){
+      if(row.state==="pending" || row.owner && row.owner!==owner)continue;
+      const targets=items.filter(i=>row.pool?row.pool===i.pool:!row.versions.size || row.versions.has(i.pool));
+      if(!targets.length)continue;
+      for(const item of targets){
+        const previous=row.versions.get(item.pool)??-1;
+        if(previous<0 && item.enabled)row.versions.set(item.pool,item.revision);
+        else if(item.revision>previous && row.versions.delete(item.pool))changed=true;
+      }
+      if(!row.versions.size)remove.add(row);
+    }
+    if(remove.size)rows.current=rows.current.filter(row=>!remove.has(row));
+    if(changed || remove.size)render(v=>v+1);
+  }
+  return {pause,find,settled,reconcile};
+}
+
+export function LiveProvider({children,owner="local",actions}:{children:ReactNode;owner?:string;actions?:PauseActions}){
+  const local=usePauseActions(),pauses=actions??local;
   const pools=usePoll(readPools,poolVersions),delivery=usePoll(readNotices,noticeVersion);
   const {refresh:refreshPools}=pools,{refresh:refreshNotices}=delivery;
   const refresh=useCallback(()=>{refreshPools();refreshNotices();},[refreshPools,refreshNotices]);
+  const settled=useRef(pauses.settled);
+  useEffect(()=>{
+    if(settled.current!==pauses.settled){
+      settled.current=pauses.settled;
+      refresh();
+    }else if(pools.data)pauses.reconcile(owner,pools.data.items);
+  },[owner,pools.data,pauses.settled,refresh]);
+  const items=pools.data?.items.filter(item=>!pauses.find(owner,item.pool));
   const error=pools.failed?(pools.status===403?"请使用已绑定交易账户的本人邮箱登录":"实盘状态未确认"):undefined;
-  return <Live.Provider value={{items:pools.data?.items,refresh,error,notices:delivery.data,noticeError:delivery.failed}}>
+  return <Live.Provider value={{owner,actions:pauses,items,refresh,error,notices:delivery.data,noticeError:delivery.failed}}>
     {children}
   </Live.Provider>;
 }
@@ -131,24 +179,19 @@ export function NoticeSummary({notices,items,noticeError}:Pick<Controls,"notices
   </section>;
 }
 
-export function PauseLive({pool}:{pool?:string}){
-  const {items,refresh}=useLive();
-  const [busy,set]=useState(false),[message,show]=useState("");
-  const active=items?.some(p=>(!pool || p.pool===pool)&&p.enabled);
-  async function pause(){
-    set(true);show("");
-    try {
-      await get("live",{action:"pause",pool});
-      show("已暂停，持仓与保护单保留");
-    } catch {show("暂停未确认，请立即核对");}
-    finally {set(false);refresh();}
-  }
+export function PauseLive({pool,actions}:{pool?:string;actions?:PauseActions}){
+  const live=useLive();
+  const controls=actions??live.actions;
+  const lock=controls?.find(live.owner,pool);
+  const row=live.owner===lock?.owner?lock:undefined;
+  const active=live.items?.some(p=>(!pool || p.pool===pool)&&p.enabled);
   return <div className="tx-stop">
-    <button type="button" className="tx-pause" disabled={busy || active===false} onClick={()=>void pause()}
+    <button type="button" className="tx-pause" disabled={!controls || !!lock || active===false}
+      onClick={()=>void controls?.pause(live.owner,pool,live.items)}
       title={pool?"立即暂停该资金池，保留保护单":"立即暂停全部资金池，保留保护单"}>
-      <CirclePause aria-hidden="true"/>{busy?"暂停中…":pool?"暂停本池实盘":"暂停实盘"}</button>
-    {message && !active && <small role="status">{message}</small>}
-    {message.includes("未确认") && active && <small role="alert">{message}</small>}
+      <CirclePause aria-hidden="true"/>{row?.state==="pending"?"暂停中…":pool?"暂停本池实盘":"暂停实盘"}</button>
+    {row?.state==="confirmed" && <small role="status">已暂停，持仓与保护单保留，等待核对最新授权。</small>}
+    {row?.state==="unknown" && <small role="alert">暂停未确认，请立即核对，勿重复操作。</small>}
   </div>;
 }
 

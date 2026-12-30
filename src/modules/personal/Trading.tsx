@@ -138,7 +138,7 @@ function Market({pool,product,refresh,active,create,initialPeriod,allowed}:{allo
           {["binance","hyperliquid"].includes(product.venue) && <a target="_blank" rel="noopener noreferrer"
             href={product.venue==="binance"?"https://www.binance.com/zh-CN/futures/"+encodeURIComponent(product.symbol):
               "https://app.hyperliquid.xyz/trade/"+encodeURIComponent(product.symbol)}>交易所看盘 <ArrowUpRight/></a>}
-          {active && active.status!=="closed" && prior && <button type="button"
+          {active && active.status!=="closed" && !commitment(active).expired && prior && <button type="button"
             onClick={()=>create("",allowed?{...prior,products:scope.products,interval}:prior,active,allowed?undefined:product)}>
             {allowed?"只问这次 · ":"名单外补查 · "}{product.symbol}<ArrowUpRight/></button>}
         </div>
@@ -179,8 +179,8 @@ function Mission({pool,active,blocked,create,start,busy,desk}:Controls & {pool:P
     <div className="tx-line"><h3>我的投资目标</h3><small>{poolName(pool)}</small></div>
     {active?<><p>{active.current.profile.goal}</p>
       <small>{lead?.name??"投资负责人"} · {model?.model??"未配置模型"} · {modelTag}</small>
-      <div className="tx-line"><small>{active.onceCompleted?"单次观察已完成":state(active.status)} · 委托第 {active.current.version} 版 · {stamp(active.current.at)}</small>
-        <button type="button" disabled={busy || blocked} onClick={()=>create("",active.current.profile.market!,active)}>单次提问</button>
+      <div className="tx-line"><small>{commitment(active).expired?"委托已到期":active.onceCompleted?"单次观察已完成":state(active.status)} · 委托第 {active.current.version} 版 · {stamp(active.current.at)}</small>
+        <button type="button" disabled={busy || blocked || commitment(active).expired} onClick={()=>create("",active.current.profile.market!,active)}>单次提问</button>
         <a href={"#"+active.id+"?edit=1"}>调整目标与约束 <ArrowUpRight/></a></div></>:
       <form onSubmit={e=>{e.preventDefault();if(model)start(goal.trim(),scope);else create(goal,scope);}}>
         <textarea aria-label="我的投资目标" value={goal} rows={2} required onChange={e=>write(e.target.value)}
@@ -256,7 +256,7 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
       <div><strong>{!active?"待启动":expired?"委托已到期":operation?.tracking??"巡查待核实"}</strong>
         <small>{styleNames[active?.current.profile.style??desk.defaults?.style??"aggressive"]} · {market.interval/60} 分钟 · {poolName(pool)}</small></div>
       {info?<LiveMode key={info.pool} item={info} restriction={liveConflicts[0]}/>:<span>{live.error??"确认实盘状态…"}</span>}
-      <div className="om-actions">{active?<button disabled={controls.busy} className={active.status==="paused"?"om-primary":""}
+      <div className="om-actions">{active?<button disabled={controls.busy || expired} className={active.status==="paused"?"om-primary":""}
         onClick={()=>controls.change(active.id,active.current.version,active.status==="paused"?"resume":"pause")}>
         {active.status==="paused"?"恢复跟踪":"暂停跟踪"}</button>:<button className="om-primary" disabled={blocked||controls.busy}
         onClick={()=>create("",market)}>开始跟踪</button>}
@@ -323,7 +323,7 @@ export function Trading(controls:Controls){
     </>}
     <section className="tx-card"><div className="tx-line"><h3>账户委托</h3><a href="#records">查看全部判断版本 <ArrowUpRight/></a></div>
       {rows.length?<PageList items={rows} render={m=><a className="om-mini" key={m.id} href={"#"+m.id}>
-        <small>{stamp(m.updated)} · {m.onceCompleted?"单次观察已完成，后续建议未启动":state(m.status)} · {m.latest?verdicts[m.latest.action]:state(m.active?.state)}</small>
+        <small>{stamp(m.updated)} · {commitment(m).expired?"委托已到期":m.onceCompleted?"单次观察已完成，后续建议未启动":state(m.status)} · {m.latest?verdicts[m.latest.action]:state(m.active?.state)}</small>
         <strong>{subject(m.current.profile.goal)}</strong><p>{m.latest?.claim||m.active?.problem}</p>
         查看行情输入、研究、风险和执行回执 <ArrowUpRight/></a>}/>:<p>暂无新判断。提交研究后即可查看原始输入和每一步结果。</p>}</section>
   </>;
