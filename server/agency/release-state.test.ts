@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {approvalDigest,baseline,nextStage,services,steps,type Identity,type Layout,type ResumeState,
+import {approvalDigest,baseline,freshHeartbeat,nextStage,reservation,services,steps,type Identity,type Layout,type ResumeState,
   type Service} from "../../scripts/north-star-state.ts";
 
 const target="a".repeat(40);
@@ -82,6 +82,8 @@ it("binds the plan to this attempt, original evidence, build, process, remote an
     approvalDigest(target,remote,files,record,state,live,ledger);
   const original=plan();
   expect(plan()).toBe(original);
+  expect(reservation(plan())).toBe(reservation(original));
+  expect(reservation(plan("advanced"))).not.toBe(reservation(original));
   expect(plan("advanced")).not.toBe(original);
   expect(plan(undefined,"different")).not.toBe(original);
   expect(plan(undefined,undefined,baseline)).not.toBe(original);
@@ -91,4 +93,13 @@ it("binds the plan to this attempt, original evidence, build, process, remote an
   state.attempt--;
   live.processes.host=identity("host",3);
   expect(plan()).not.toBe(original);
+});
+
+
+it("requires a heartbeat strictly newer than the observed new worker and no later than now",()=>{
+  expect(freshHeartbeat(20,19,22)).toBe(false);
+  expect(freshHeartbeat(20,20,22)).toBe(false);
+  expect(freshHeartbeat(20,21,22)).toBe(true);
+  expect(freshHeartbeat(20,21.5,22)).toBe(false);
+  expect(freshHeartbeat(20,23,22)).toBe(false);
 });

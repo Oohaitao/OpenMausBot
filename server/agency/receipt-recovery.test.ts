@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { legacyProgress, type ResumeState } from "../../scripts/north-star-state.ts";
+import { legacyProgress, scanIdentity, type ResumeState } from "../../scripts/north-star-state.ts";
 import type { Mandate, Receipt, Work } from "../../shared/agency.ts";
 import type { Notice } from "./delivery-proof.ts";
 import { ROLE_IDS } from "./role-bindings.ts";
@@ -180,6 +180,16 @@ it("limits scan recovery to a single unexecuted question with matching read rece
   ];
   const next={...live,scan:{...base.scan!,at:130},work:[...live.work,w],questions:[q],receipts:[...live.receipts,...rows]};
   expect(receiptRecovery(base,next,[notice])).toMatchObject({scans:1,added:3,events:1});
+  const proof=scanIdentity(next,w.id);
+  const advanced={...next,work:[...live.work,{...w,state:"done" as const,scanEvents:[...w.scanEvents!,{id:"later"} as never]}],
+    questions:[{...q,disposition:"Answered"}]};
+  expect(scanIdentity(advanced,w.id,proof.events)).toEqual(proof);
+  for(const change of [{questions:[]},{questions:[q,q]},{work:live.work},{questions:[{...q,event:"scan:other"}]},
+    {work:[...live.work,{...w,question:"other"}]},{work:[...live.work,{...w,original:"other"}]}])
+    expect(()=>scanIdentity({...next,...change},w.id,proof.events)).toThrow();
+  for(const change of [{questions:[{...q,at:q.at+1}]},{views:[{...live.views[0],work:"different"}]},
+    {work:[...live.work,{...w,scanEvents:[{id:"new"} as never]}]}])
+    expect(scanIdentity({...next,...change},w.id,proof.events)).not.toEqual(proof);
   for(const change of [{questions:[]},{scan:base.scan},{questions:[{...q,view:"other"}]},
     {work:[...live.work,{...w,once:true}]},{work:[...live.work,{...w,revision:4}]},
     {work:[...live.work,{...w,savedReport:"model"}]},{receipts:[...next.receipts,{...rows[0],id:"call",kind:"model" as const}]}])

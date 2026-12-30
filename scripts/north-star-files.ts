@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openS
   readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual as same } from "node:util";
-import { baseline, requireCheck, steps, type Files, type Layout, type ResumeState, type Step } from "./north-star-state.ts";
+import { baseline, requireCheck, reservation, steps, type Files, type Layout, type ResumeState, type Step } from "./north-star-state.ts";
 
 export const root="/agent/OpenMausBot",host=join(root,"native/release"),quant="/opt/openmausbot/quant";
 const modules=["investment/api.py","investment/authorization.py","investment/execution.py","investment/live_ledger.py",
@@ -129,8 +129,14 @@ function pair(id:string){
   return {h:join(host,name),q:join(quant,name)};
 }
 const identity=({h,q}:Pair)=>[secure(h),secure(q)];
-export function retain<T>(manifest:T,build:ReturnType<typeof releaseBuild>,target:string,state:ResumeState){
-  const id=randomBytes(16).toString("hex"),folders=pair(id),{h,q}=folders;
+export function unused(plan:string){
+  const name=".north-star-"+reservation(plan);
+  requireCheck([host,quant].every(base=>!lstatSync(join(base,name),{throwIfNoEntry:false})),
+    "Initial plan already consumed. Use the original retained ID and digest with --resume");
+}
+export function retain<T>(manifest:T,build:ReturnType<typeof releaseBuild>,target:string,state:ResumeState,plan:string){
+  unused(plan);
+  const id=reservation(plan),folders=pair(id),{h,q}=folders;
   for(const path of [h,q]){
     directory(dirname(path));
     mkdirSync(path,{mode:0o700});

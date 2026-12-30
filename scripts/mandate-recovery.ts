@@ -9,6 +9,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import type { Mandate } from "../shared/agency.ts";
 import type { Notice } from "../server/agency/delivery-proof.ts";
 import { digest, MandateDatabase, readCommittedMandate } from "../server/agency/mandate-db.ts";
+import { scanIdentity } from "./north-star-state.ts";
 import { deliveryRow, installedProof, originalProtection, receiptProof, receiptRecovery, verifiedResolution, type QuantEvidence } from "../server/agency/receipt-recovery.ts";
 
 const service="openmausbot.service";
@@ -104,12 +105,14 @@ function verifyOriginal(hash:string){
       st.ctimeMs===fstatSync(fd).ctimeMs,"On-disk artifact mismatch");
   }finally{closeSync(fd);}
 }
-export type Transfer={offset:number;prefix:string;receipts:string[];objects:string[];scanAt?:number;
+export type Transfer={offset:number;prefix:string;receipts:string[];objects:string[];scanAt?:number;scan?:ReturnType<typeof scanIdentity>;
   version:number;revision:number;baseline:string|null};
 function verifyTransfer(m:Mandate,transfer:Transfer){
   const rows=m.receipts.slice(transfer.offset,transfer.offset+transfer.receipts.length);
   check(digest(JSON.stringify(m.receipts.slice(0,transfer.offset)))===transfer.prefix &&
     equal(rows.map(r=>digest(JSON.stringify(r))),transfer.receipts),"Original receipt transfer incomplete");
+  if(transfer.scan)check(equal(scanIdentity(m,transfer.scan.work,transfer.scan.events),transfer.scan) &&
+    Number(m.scan?.at)>=Number(transfer.scanAt),"Original scan binding changed");
   for(const hash of transfer.objects)verifyOriginal(hash);
 }
 
@@ -197,6 +200,7 @@ export async function inspectRecovery(verifyDisk=false,allowQueryRepair=false){
     }
   }
   const transfer:Transfer={offset:base.receipts.length,prefix:digest(JSON.stringify(base.receipts)),
+    ...(counts.scans?{scan:scanIdentity(live,live.work[base.work.length].id)}:{}),
     receipts:live.receipts.slice(base.receipts.length).map(r=>digest(JSON.stringify(r))),
     objects:allObjects,scanAt:live.scan?.at,version:head.version,revision:head.revision,baseline:head.baseline};
   if(quant.unknown)check(live.views.some(v=>v.work===quant.unknown!.work &&

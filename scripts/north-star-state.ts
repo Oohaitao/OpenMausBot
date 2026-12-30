@@ -1,6 +1,7 @@
 // Pure invariants for this interrupted release. The caller authenticates the
 // private record, supplies live files/processes and independently reads SQLite.
 import { isDeepStrictEqual as same } from "node:util";
+import type { Mandate } from "../shared/agency.ts";
 import { digest } from "../server/agency/mandate-db.ts";
 import { verifiedCutover, type QuantEvidence } from "../server/agency/receipt-recovery.ts";
 
@@ -22,6 +23,33 @@ export const baseline="cb622683ba937208acff6f737040bc9d3379ab04";
 
 export class Refused extends Error {}
 export function requireCheck(ok:unknown,message:string):asserts ok {if(!ok)throw new Refused(message);}
+
+// A stable reservation slot makes a second mkdir for the same initial plan
+// fail, even if the first attempt was interrupted before any process changed.
+export const reservation=(plan:string)=>digest("north-star/first-attempt/"+plan).slice(0,32);
+
+export function freshHeartbeat(started:number,observedAt:number,now:number){
+  return Number.isSafeInteger(started) && started>=0 && Number.isSafeInteger(observedAt) &&
+    observedAt>started && observedAt<=now;
+}
+
+// Allow new observations and the resolution of the original question. The
+// interrupted scan, initial events and original question must stay linked.
+export function scanIdentity(m:Mandate,work:string,count?:number){
+  const candidates=m.work.filter(w=>w.id===work);
+  const w=candidates[0];
+  const questions=w && m.questions.filter(q=>q.id===w.question);
+  const q=questions?.[0];
+  const views=w && m.views.filter(v=>v.id===w.original);
+  const view=views?.[0];
+  const events=count??w?.scanEvents?.length;
+  requireCheck(candidates.length===1 && w.trigger==="scan" && !w.parent && !w.stage && w.event.startsWith("scan:") &&
+    questions?.length===1 && views?.length===1 && view && q && q.event===w.event && q.view===view.id &&
+    q.text===w.task && view.revision===w.revision && events && events>0 && Number.isSafeInteger(events) &&
+    w.scanEvents && w.scanEvents.length>=events,"Interrupted scan or question changed");
+  return {work,events,proof:digest(JSON.stringify([w.event,w.revision,w.at,w.task,w.scanEvents.slice(0,events),
+    q.id,q.at,q.event,q.view,q.text,view.id,view.work,view.revision]))};
+}
 
 function changed(from:Identity,to:Identity){
   return from.boot===to.boot && to.invocation!==from.invocation &&

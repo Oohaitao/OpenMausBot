@@ -5,10 +5,10 @@ import { closeSync, openSync, readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual as same } from "node:util";
 import { inspectRecovery, inspectInstalled, verifyInstalled, type Transfer } from "./mandate-recovery.ts";
-import { approvalDigest, legacyProgress, nextStage, Refused, requireCheck, resolved, services, workers,
+import { approvalDigest, freshHeartbeat, legacyProgress, nextStage, Refused, requireCheck, resolved, services, workers,
   type Files, type Identity, type Layout, type ResumeState, type Service, type Source, type Worker } from "./north-star-state.ts";
 import { checkSource, checkpoint, checksum, hash, host, installation, quant, releaseBuild, reopen, replace,
-  retain, retainedFiles, sha } from "./north-star-files.ts";
+  retain, retainedFiles, sha, unused } from "./north-star-files.ts";
 
 type Manifest={target:string;build:Files;original:Layout;source:Source;transfer:Transfer};
 type Token={id:string;digest:string};
@@ -64,8 +64,7 @@ async function workerReady(worker:Worker,start=0){
   const id=worker==="market"?"worker":worker+"Worker";
   const data=await response.json() as {workers:{id:string;heartbeat:string;observedAt:number;counters?:Record<string,number>}[]};
   const rows=data.workers.filter(item=>item.id===id),row=rows[0];
-  return rows.length===1 && row.heartbeat==="fresh" && Number.isSafeInteger(row.observedAt) &&
-    row.observedAt>start && row.observedAt<=Math.trunc(Date.now()/1000) &&
+  return rows.length===1 && row.heartbeat==="fresh" && freshHeartbeat(start,row.observedAt,Math.trunc(Date.now()/1000)) &&
     (worker!=="news" || Number.isSafeInteger(row.counters?.failed_steps)) &&
     (worker!=="factor" || Number.isSafeInteger(row.counters?.processed));
 }
@@ -105,7 +104,7 @@ async function inspect(target:string,build:ReturnType<typeof releaseBuild>,apply
   const current=state.ready.host?undefined:await inspectRecovery(apply || !!token,true);
   const m=saved?.manifest??original(target,build.files,live,current!);
   requireCheck(m.target===target && same(build.files,m.build) && m.source.pid===m.original.processes.host.pid &&
-    m.source.quant.unknown && m.transfer.receipts.length>0,"Retained build or incident changed");
+    m.source.quant.unknown && m.transfer.scan && m.transfer.receipts.length>0,"Retained build or incident changed");
   const next=stage(m,state,live,saved?.folders);
   if(state.ready.api)requireCheck(await apiReady(),"Compatibility API not ready");
   for(const key of workers)if(state.ready[key])requireCheck(await workerReady(key),"Previously verified worker not ready");
@@ -131,7 +130,7 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
     const preflight=await inspect(target,build,true,token);
     requireCheck(preflight.plan===expected,"Live evidence or build changed. Run a new --check");
     process.umask(0o077);
-    const retained=token??retain(preflight.m,build,target,preflight.state);
+    const retained=token??retain(preflight.m,build,target,preflight.state,expected);
     if(!token)console.log(JSON.stringify({resume:retained}));
     const {manifest:m,state,folders}=reopen<Manifest>(retained.id,retained.digest);
     requireCheck(same(m,preflight.m) && same(state,preflight.state),"Staging changed");
@@ -187,10 +186,12 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
       requireCheck(await guard()===worker,"Unexpected worker stage");
       checkLegacy(m,state,await inspectRecovery(true));
       if(!state.starting){
-        const started=Math.trunc(Date.now()/1000);
         system(worker,"restart");
         await until(async()=>running(worker).pid!==m.original.processes[worker].pid,"Worker did not restart");
-        state.starting={worker,started,process:running(worker)};
+        // The outgoing worker can write one last heartbeat during SIGTERM.
+        // Require an observation strictly after seeing the new invocation.
+        const process=running(worker),started=Math.trunc(Date.now()/1000);
+        state.starting={worker,started,process};
         persist();
       }
       const pending=state.starting;
@@ -208,7 +209,11 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
       const transferred=checkLegacy(m,state,now)==="committed";
       requireCheck(verifyStage()==="host","Pre-host release changed");
       let restore:(()=>void)|undefined;
-      const install=()=>{restore=replace(folders,"host",m.original);};
+      let verifiedAppend=false;
+      const install=()=>{
+        verifiedAppend=true;
+        restore=replace(folders,"host",m.original);
+      };
       try{
         if(transferred)await now.switchCommitted(now.plan,m.transfer,install);
         else await now.commit(now.plan,install);
@@ -218,7 +223,14 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
           system("host","stop");
           restore();
           system("host","start");
-          state.fallback=running("host");
+        }
+        // replace() may itself have restored the old files and thrown after
+        // the committed transfer was verified. Record that invocation too.
+        if(verifiedAppend){
+          const current=layout();
+          const retry={...state,fallback:current.processes.host};
+          requireCheck(stage(m,retry,current,folders)==="host","Host fallback could not be authenticated");
+          state.fallback=retry.fallback;
           persist();
         }
         throw error;
@@ -266,7 +278,9 @@ async function run(){
   if(apply || token)requireCheck(process.getuid?.()===0,"Authenticated administrator console required");
   const build=releaseBuild(target);
   if(apply)return deploy(target,build,expected!,token);
-  console.log(JSON.stringify((await inspect(target,build,false,token)).summary));
+  const checked=await inspect(target,build,false,token);
+  if(!token)unused(checked.plan);
+  console.log(JSON.stringify(checked.summary));
 }
 run().catch(e=>{
   console.error(e instanceof Refused?e.message:"Release halted. Inspect the current services and retained evidence.");
