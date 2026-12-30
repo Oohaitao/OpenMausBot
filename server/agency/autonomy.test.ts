@@ -1218,3 +1218,40 @@ it("preserves a late nested risk obligation under either kind of monitor removal
     expect(m.questions[0].disposition).toBeUndefined();
   }
 });
+
+it("changes one topic timer atomically or defers it if the original scope or duties changed",()=>{
+  for(const conflict of ["none","revision","risk","late child","other obligation"]){
+    const m=active(),w=m.work[0],obs=observed(),reviewAt=Date.now()+60000;
+    const topic={asset:"CRYPTO/BTC",question:"Revisit?",status:"active" as const,reason:"Review",refs:["s"],reviewAt};
+    const known=new Set(["s"]);
+    preparePlan(m,w,{kind:"plan",changes:[],questions:[],reason:"Check",topics:[topic]},known,obs)("v");
+    const prior=m.work[1],original=m.topics![0],q=structuredClone(m.questions[0]);
+    const change=preparePlan(m,w,{kind:"plan",changes:[],questions:[],reason:"Check",
+      topics:[{...topic,id:original.id,reviewAt:reviewAt+30000,reason:"Adjusted"}]},known,obs);
+    if(conflict==="revision")prior.tradeListRevision=7;
+    if(conflict==="risk")prior.riskReview={product:"BTC"} as Work["riskReview"];
+    if(conflict==="late child")m.work.push({...w,id:"late",parent:prior.id,state:"ready",trigger:"risk"});
+    if(conflict==="other obligation")prior.anchors=["additional"];
+    change("later");
+    const remaining=m.work.filter(row=>row.trigger==="review" && row.state==="waiting");
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].wake?.at).toBe(conflict==="none"?reviewAt+30000:reviewAt);
+    expect(m.topics![0].reviewAt).toBe(remaining[0].wake?.at);
+    expect(prior.state).toBe(conflict==="none"?"cancelled":"waiting");
+    if(conflict!=="none"){
+      expect(m.questions[0]).toEqual(q);
+      expect(m.receipts).toContainEqual(expect.objectContaining({ref:original.id,status:"deferred"}));
+    }
+  }
+});
+
+it("shares one confirmed threshold even when price and one-bar close rules have the same deadline",async()=>{
+  const m=active(),base:Work={...m.work[0],state:"waiting",topic:"t",wakeAfter:1800000,wakeScope:scope};
+  m.work=[{...base,wake:{kind:"price",product:"BTC",direction:"above",price:40000,reason:"Review"}},
+    {...base,id:"other",wake:{kind:"condition",product:"BTC",rule:{metric:"close",operator:"gte",window:1,threshold:40000},reason:"Check"}}];
+  const tool=async()=>m.work.map(()=>({changed:true,hit:{product:"BTC",version:"v1",close_at:2700,
+    available_at:2701,observed:42000,source:"BINANCE"}}));
+  await marketWakes({save:vi.fn(),artifact:()=>"e"} as never,{tool} as never)(m,2702000);
+  expect(m.work.map(w=>w.state)).toEqual(["ready","done"]);
+  expect(m.work[0].alsoTriggered?.[0].work).toBe("other");
+});

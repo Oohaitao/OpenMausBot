@@ -208,10 +208,33 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   const outside=(row:Work)=>outsideBranch(m,w,row,obs);
   if(m.work.some(row=>closing(row) && outside(row)))
     throw new AnswerIssue("plan","Monitor outside this work scope.",[],"denied","changes");
+  // Topic reviews are always observation-only, even when scheduled by the
+  // lead. Only replace the exact timer the topic owns, never an independent
+  // investigation or a watch from another authorization scope.
+  function priorTimers(topic:ResearchTopic,previous?:ResearchTopic){
+    if(!topic.reviewAt || topic.reviewAt===previous?.reviewAt && topic.version===previous?.version)return [];
+    if(topic.reviewAt<=Date.now())return;
+    const timers=m.work.filter(row=>row!==w && row.topic===topic.id && row.question===topic.questionId &&
+      row.trigger==="review" && row.wake?.kind==="time" && !["done","cancelled"].includes(row.state));
+    if(timers.length>1)return;
+    for(const row of timers){
+      if(row.state!=="waiting" || !previous?.reviewAt || row.wake?.at!==previous.reviewAt ||
+        row.topicVersion!==previous.version || row.revision!==w.revision || row.tradeListRevision!==w.tradeListRevision ||
+        !row.observationOnly || row.wakeScope || row.riskReview || row.stage || row.parent || row.dependency ||
+        row.dependencies?.length || row.anchors?.length || row.alsoTriggered?.length || row.linkedViews?.length ||
+        row.once || row.scenario || row.revisit || row.requestScope || row.tradeList || row.targetMarkets ||
+        !row.event.startsWith("review:"+topic.id+":"+previous.reviewAt+":") ||
+        !m.receipts.some(r=>r.work===row.id && r.kind==="event" && r.status==="waiting" && r.ref===topic.id) ||
+        m.work.some(child=>child.parent===row.id && !["done","cancelled"].includes(child.state)))return;
+    }
+    return timers;
+  }
   const apply=(view?:string)=>{
+    const timers=new Map(topics.map(t=>[t.id,priorTimers(t,m.topics?.find(old=>old.id===t.id))]));
+    const blocked=new Set(topics.filter(t=>!timers.get(t.id)).map(t=>t.questionId));
     for(const [key,q] of changes) {
       const original=m.questions.find(item=>item.id===key);
-      if(!original || conflicted(key) || q.mergedInto && conflicted(q.mergedInto) || disposed(original)){
+      if(!original || blocked.has(key) || conflicted(key) || q.mergedInto && (conflicted(q.mergedInto) || blocked.has(q.mergedInto)) || disposed(original)){
         receipt(m,w,{kind:"event",action:"Question update superseded",status:"deferred",ref:key});
         continue;
       }
@@ -245,7 +268,8 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
     for(const topic of topics) {
       const previous=m.topics?.find(t=>t.id===topic.id);
       const stopping=["paused","closed"].includes(topic.status);
-      if(topicInputs.get(topic.id)!==JSON.stringify(previous) || topic.questionId && conflicted(topic.questionId) ||
+      const replace=timers.get(topic.id);
+      if(!replace || topicInputs.get(topic.id)!==JSON.stringify(previous) || topic.questionId && conflicted(topic.questionId) ||
         !stopping && m.questions.some(q=>q.id===topic.questionId && disposed(q)) ||
         stopping && m.work.some(row=>row!==w && row.topic===topic.id && outside(row))){
         receipt(m,w,{kind:"event",action:"Topic still pending",status:"deferred",ref:topic.id});
@@ -273,8 +297,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(status)receipt(m,w,{kind:"event",action:"研究课题变更",status,ref:topic.id,trigger:String(topic.version),
         result:w.snapshot});
       if(q && topic.reviewAt && (topic.reviewAt!==previous?.reviewAt || topic.version!==previous?.version)){
-        for(const prior of m.work)if(prior!==w && prior.topic===topic.id && prior.question===q.id && prior.trigger==="review" &&
-          prior.state==="waiting" && !prior.dependency && !prior.dependencies?.length && !outside(prior))stop(prior,"复审时间已调整");
+        for(const prior of replace)stop(prior,"复审时间已调整");
         const event="review:"+topic.id+":"+topic.reviewAt+":"+w.id;
         const next=enqueue(m,event,topic.question,{trigger:"review",question:q.id,topic:topic.id,topicVersion:topic.version,original:view,
           state:"waiting",observationOnly:true,tradeListRevision:w.tradeListRevision,

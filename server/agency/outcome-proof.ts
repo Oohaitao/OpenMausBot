@@ -1,6 +1,7 @@
 import type { Bar, Mandate, Observation, Question, Report, Work } from "../../shared/agency.ts";
 import { evidenceReader } from "./evidence-domain.ts";
-import { reviewBasis, sawDecision } from "./feedback.ts";
+import { checkReviewWindows, reviewBasis, sawDecision } from "./feedback.ts";
+import { checkReportReferences } from "./references.ts";
 import { marketProof } from "./feedback-audit.ts";
 import { recordedReport, verifiedRead } from "./review-evidence.ts";
 import { sameCutoff } from "./evidence-access.ts";
@@ -70,7 +71,7 @@ function childSeries(value:unknown,child:Observation,id:string):Fields {
     ...Object.fromEntries(bars.columns.map((key,i)=>[key,values[i]]))}))}};
 }
 
-function recordedFields(m:Mandate,w:Work,at:number,read:Read){
+function recordedFields(m:Mandate,w:Work,at:number,read:Read,obs:Observation){
   const row=m.receipts.findLast(r=>r.work===w.id && r.kind==="model" && r.trigger!=="intake");
   const reports=m.views.filter(v=>v.work===w.id);
   const saved=reports[0];
@@ -80,6 +81,9 @@ function recordedFields(m:Mandate,w:Work,at:number,read:Read){
   const {answer,shown}=replay;
   const fields=["action","thesis","claim","counter","invalidation","uses","assessments"] as const;
   if(!fields.every(key=>same(answer[key],saved[key])))return;
+  const focus=(shown.reviewResult as {question?:string}|undefined)?.question;
+  checkReportReferences(m,w,answer,new Set(Object.keys(shown)));
+  checkReviewWindows(m,answer.assessments,obs,focus,shown);
   return shown;
 }
 
@@ -102,8 +106,8 @@ export function outcomeProof(m:Mandate,q:Question,prior:Report,a:Assessment,revi
   if(!review && (assessments.filter(item=>item.ref===q.id || item.ref===prior.id).length!==1 ||
     assessments.some(item=>!proof.known?.has(item.ref) || item.refs.some(ref=>!proof.known?.has(ref)))))return "reference";
   if(evidenceReader(m)(review??{work:w.id,uses:proof.uses??[],assessments})!=="live")return "domain";
-  const shown=review?recordedFields(m,w,review.at,read):proof.shown??
-    (w.state==="done" && w.finished?recordedFields(m,w,w.finished,read):undefined);
+  const shown=review?recordedFields(m,w,review.at,read,obs):proof.shown??
+    (w.state==="done" && w.finished?recordedFields(m,w,w.finished,read,obs):undefined);
   if(!shown)return "receipt";
   if(!sawDecision(prior,q.id,shown))return "reference";
   if(a.refs.includes("reviewResult")){

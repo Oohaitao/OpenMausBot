@@ -236,3 +236,26 @@ it("records the same report, independent position review and urgent notice while
     riskReview:{prior:"prior",discovery:view.id,product:"BTC"}}]);
   expect(m.delivery?.view).toBe(view.id);
 });
+
+it("checks every assessment in a recorded answer, even if only the first question is being closed",()=>{
+  const {m,w,q,obs,a,proof,artifact,prior}=reviewWindow();
+  const other={...prior,id:"second",work:"other",claim:"另一项判断"};
+  const second={...q,id:"outcome:second",event:"outcome:second",view:other.id};
+  m.questions.push(second);
+  m.work.push({...m.work[0],id:"other",artifact:artifact(other)});
+  const review:Report={...prior,id:"assessment",work:w.id,at:430000,snapshot:w.snapshot,
+    assessments:[a,{...a,ref:second.id}],outcome:undefined};
+  Object.assign(w,{state:"done",finished:431000,artifact:artifact(review)});
+  m.views.push(other,review);
+  const request=(open:boolean)=>artifact({messages:[{role:"user",content:JSON.stringify({
+    shown:{...proof.shown,...(open?{[second.id]:{...second,claim:other.claim,invalidation:other.invalidation}}:{})},
+    pending:[q,second],available:["0.bars"],results:[]})}]});
+  const row={work:w.id,at:423000,kind:"model" as const,action:"Review",status:"received",id:"model",
+    input:request(false),result:artifact({text:JSON.stringify({kind:"report",...review})})};
+  m.receipts.push(row);
+  recordFeedback(m,w,review,obs,{artifact} as never);
+  const check=()=>questionDisposition(m,q,undefined,undefined,{read:proof.read});
+  expect(check().canClose).toBe(false);
+  row.input=request(true);
+  expect(check().canClose).toBe(true);
+});

@@ -47,11 +47,12 @@ function sameMarketReview(m:Mandate,a:Work,w:Work){
   if(!hit.version?.trim() || !hit.source?.trim() || !a.wakeScope ||
     ![a,w].every(row=>(row.wakeAfter??row.at)<hit.close_at*1000 &&
       (row.wake?.deadline==null || hit.available_at*1000<=row.wake.deadline)))return false;
+  if(monitorKey(m,a,{condition:a.wake,scope:a.wakeScope})===monitorKey(m,w,{condition:w.wake,scope:w.wakeScope}))return true;
   if((a.wakeAfter??a.at)===(w.wakeAfter??w.at) && a.wake.deadline===w.wake.deadline){
     const basis=measurement(a.wake);
     return !!basis && basis===measurement(w.wake);
   }
-  return monitorKey(m,a,{condition:a.wake,scope:a.wakeScope})===monitorKey(m,w,{condition:w.wake,scope:w.wakeScope});
+  return false;
 }
 
 // A topic timer adds no authority. Only a separately triggered close from the
