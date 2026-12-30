@@ -37,6 +37,29 @@ function editableMonitor(m:Mandate,w:Work,prior:Work,obs?:Observation,supplement
     return scope.products.every(p=>allowed.includes(p) && original.includes(p));
   });
 }
+
+const waitingMonitor=(row:Work)=>row.state==="waiting" && !!row.wake && !row.dependency && !row.dependencies?.length;
+const marketWake=(c:Condition)=>["bar","price","condition"].includes(c.kind);
+
+// Seeing an existing commitment does not make it a valid next.ref. The
+// request uses the current topic, the submitted plan uses its projected topic.
+function linkableWatch(w:Work,prior:Work,obs:Observation,subject:ResearchTopic|undefined){
+  const c=prior.wake,scope=prior.wakeScope;
+  return !!c && marketWake(c) && !!scope && scope.pool===obs.scope.pool &&
+    (!prior.topic || !!subject && ["active","waiting"].includes(subject.status) &&
+      subject.version===prior.topicVersion && subject.questionId===prior.question) &&
+    (!w.topic || w.topic===prior.topic) && (c.deadline==null || c.deadline>Date.now()) &&
+    (!w.requestScope?.products.length || scope.products.every(p=>w.requestScope!.products.includes(p)));
+}
+
+export function nextMonitorRefs(m:Mandate,w:Work,obs:Observation,supplements:Observation[]=[]){
+  if(w.once || w.revisit || w.scenario || w.riskReview || w.revision!==m.revisions.at(-1)?.version)return [];
+  return m.work.filter(row=>waitingMonitor(row) &&
+    linkableWatch(w,row,obs,row.topic?m.topics?.find(t=>t.id===row.topic):undefined) &&
+    !m.questions.some(q=>q.id===row.question && disposed(q)) &&
+    editableMonitor(m,w,row,obs,supplements)).map(row=>row.id);
+}
+
 function independentRisk(m:Mandate,w:Work,row:Work){
   return m.domain==="investment" && row!==w && row.state!=="done" && row.state!=="cancelled" &&
     (!!row.riskReview || row.trigger==="risk");
@@ -349,7 +372,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
   const removedHere=(item:MonitorCandidate)=>!!item.cancel && !!item.id &&
     m.work.some(row=>row.id===item.id && row.state==="cancelled" && projected?.removed.has(row));
   function currentWatch(id:string,field:string,editing=true) {
-    const prior=m.work.find(a=>a.id===id && a.state==="waiting" && a.wake && !a.dependency && !a.dependencies?.length);
+    const prior=m.work.find(a=>a.id===id && waitingMonitor(a));
     if(!prior)throw new AnswerIssue("plan","Select a waiting monitor id. Omit id to add.",[],"monitor_condition",field);
     const identity=JSON.stringify([prior.wake,prior.wakeScope,prior.topic,prior.topicVersion,prior.question,
       prior.original,prior.wakeAfter,prior.at,prior.tradeList,prior.targetMarkets,prior.requestScope]);
@@ -404,13 +427,9 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
     if(!primary)link=currentWatch(ref,"next.ref",false);
     checkQuestion(link?.question,"next.ref");
     const c=primary?.condition??link?.wake;
-    if(!obs || w.riskReview || primary?.cancel || !c || !["bar","price","condition"].includes(c.kind) ||
-      link && (projected?.closing(link) || !link.wakeScope || link.wakeScope.pool!==obs.scope.pool ||
-        link.topic && (!["active","waiting"].includes(subjectFor(link.topic)?.status??"") ||
-          subjectFor(link.topic)?.version!==link.topicVersion || subjectFor(link.topic)?.questionId!==link.question) ||
-        w.topic && w.topic!==link.topic || c.deadline!=null && c.deadline<=Date.now() ||
-        w.requestScope?.products.length && link.wakeScope.products.some(p=>!w.requestScope!.products.includes(p))))
-      throw new AnswerIssue("plan","Reference one active market monitor in this scope.",[],"monitor_condition","next.ref");
+    if(!obs || w.riskReview || primary?.cancel || !c || !marketWake(c) ||
+      link && (projected?.closing(link) || !linkableWatch(w,link,obs,subjectFor(link.topic))))
+      throw new AnswerIssue("plan","Use monitorPolicy.nextRefs or a new market watch key. Timers run independently.",[],"monitor_condition","next.ref");
     next={...c,reason};
   }else next=plan.next;
   // 现有巡查只在新事实到达时唤醒。这里不额外排队，也不产生等本人补件的工作。

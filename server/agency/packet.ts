@@ -4,7 +4,7 @@ import {soulSystemPrompt} from "../bot-folder.ts";
 import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, Receipt, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
-import { normalizePlan } from "./planning.ts";
+import { nextMonitorRefs, normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
 import {packetSnapshot, previouslyShown, settledPrices, type Turn} from "./review-evidence.ts";
 export {packetSnapshot, previouslyShown} from "./review-evidence.ts";
@@ -22,7 +22,7 @@ import { question } from "./recall.ts";
 import { deniedExchange, recallSources } from "./recall-visibility.ts";
 import { englishCue, paperDomain } from "../shared-memory.ts";
 import { assertModelAllowed, assertModelRoute } from "./model-policy.ts";
-import { toolJob, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
+import { toolJob, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, scheduleCondition, scheduleTime, workContext } from "./reasoning.ts";
 import { MAX_CONDITION_MONITORS_PER_PRODUCT, MIN_COMPARABLE_PRICE_DISTANCE, MONITOR_COOLDOWN_MS } from "./monitor-policy.ts";
 import { evidenceDomainForWork } from "./evidence-domain.ts";
 
@@ -271,7 +271,7 @@ export function digestResult(value:Fields,maxChars=16_000):Fields {
 
 // Preserve actionable thresholds at a glance, even when many monitors share
 // one product. Read directory.monitors before editing a compound rule.
-function monitorBrief(c:Condition) {
+function monitorBrief(c:Omit<Condition,"at"|"deadline">) {
   if(c.kind==="condition" && c.rule){
     const {metric,window,operator,threshold}=c.rule;
     return (metric+"["+window+"] "+operator+" "+threshold+(c.and?.length?" + "+c.and.length+" conditions":"")).slice(0,60);
@@ -396,7 +396,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       s.key?.startsWith("fact/") && s.ref.startsWith("fact:") &&
       !w.recall?.hints?.some(h=>!h.local && h.ref===s.ref));
   }
-  function outputs(m:Mandate,w:Work,available:string[],shown:Fields,sources:string[],later:string[],base?:Observation) {
+  function outputs(m:Mandate,w:Work,available:string[],shown:Fields,sources:string[],later:string[],base?:Observation,supplements?:Observation[]) {
     const results:Fields[]=[];
     let sequence=0;
     for(const item of m.work) {
@@ -417,6 +417,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           results.push({...head,status:"unavailable",problem:"The original evidence no longer matches this work and cutoff."});
           continue;
         }
+        if(w.evidence?.includes(item.artifact))supplements?.push(obs);
         sources.push(item.id);
         if(obs.later_evidence && !w.revisit)later.push(item.id);
         const window=!expanded && shortWindow(obs);
@@ -506,10 +507,12 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     }
     if(obs && !w.revisit && !w.scenario)focusEvidence(m,w,obs,shown);
     const sources:string[]=[],lateSources:string[]=[];
-    const results=outputs(m,w,available,shown,sources,lateSources,obs);
+    const supplements:Observation[]=[];
+    const results=outputs(m,w,available,shown,sources,lateSources,obs,supplements);
     if(obs && w.wakeEvidence){
       const window=ledger.read<Observation>(w.wakeEvidence);
       if(wakeWindow(w,obs,window)){
+        if(w.evidence?.includes(w.wakeEvidence))supplements.push(window);
         sources.push("wake.window");
         if(window.later_evidence && !w.revisit)lateSources.push("wake.window");
         const compact=shortWindow(window);
@@ -593,7 +596,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       available.push(monitorIndex);
       if(w.activeRead?.includes(monitorIndex))shown[monitorIndex]=context.monitors.map(item=>{
         const original=m.work.find(a=>a.id===item.id);
-        return {...item,condition:original?.wake,gap:original?.probeGap};
+        return {...item,condition:original?.wake && scheduleCondition(original.wake),gap:original?.probeGap};
       });
     }
     const pageSize=routine?3:6;
@@ -652,12 +655,12 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(context.prior && obs){
       const v=m.views.find(v=>v.id===context.prior?.id && !v.withdrawn);
       if(v)directory("prior",{claim:v.claim,counter:v.counter,invalidation:v.invalidation,action:v.action,at:v.at,
-        subjects:v.subjects,next:v.next,changes:v.change,review:v.reviewWindow,outcome:v.outcome,
+        subjects:v.subjects,next:v.next && scheduleCondition(v.next),changes:v.change,review:v.reviewWindow,outcome:v.outcome,
         risk:v.risk && {status:v.risk.status,conflicts:v.risk.conflicts,missing:v.risk.missing,warnings:v.risk.warnings}});
     }
     if(context.topics?.length){
       const ids=new Set(context.topics.map(t=>t.id));
-      directory("topics",m.topics?.filter(t=>ids.has(t.id)).map(({refs,source,...t})=>t));
+      directory("topics",m.topics?.filter(t=>ids.has(t.id)).map(({refs,source,...t})=>({...t,reviewAt:scheduleTime(t.reviewAt)})));
     }
     if(routine){
       context.topics=routineTopics(context);
@@ -735,10 +738,12 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       .toSorted((a,b)=>Number(!!b.gap)-Number(!!a.gap)).slice(0,12)
       .map(({id,condition:c,interval,gap})=>({id,product:c?.product,interval:c?.interval??interval,
         brief:c && monitorBrief(c),gap})):context.monitors;
+    const nextRefs=obs && nextMonitorRefs(m,w,obs,supplements)
+      .filter(id=>shown[monitorIndex] || monitors.some(item=>item.id===id));
     const lastLiveResult=obs && executionFeedback(m,w,obs);
     if(lastLiveResult)shown.lastLiveResult=lastLiveResult;
     const packet={...context,evidenceDomain,monitors,access,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
-      monitorPolicy:{maxConditionPerProduct:MAX_CONDITION_MONITORS_PER_PRODUCT,
+      monitorPolicy:{nextRefs,maxConditionPerProduct:MAX_CONDITION_MONITORS_PER_PRODUCT,
         minComparablePriceDistance:MIN_COMPARABLE_PRICE_DISTANCE,
         cooldownSeconds:MONITOR_COOLDOWN_MS/1000,
         scope:"same mandate, revision, market pool, interval and read-only qualification"},
@@ -749,7 +754,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           experiment:experiment?"Optional report.paperExperiment: English purpose for a separate paper study.":undefined,
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
       ...(obs && !w.once && !w.revisit && !w.scenario && (w.wake || context.monitors.length) && {
-        scheduling:"Existing monitors stay active until triggered or cancelled. A bar or timer costs a full decision even without a signal. Recheck repeated waits against missed opportunities, costs and alternatives. Keep actionable events, concrete commitments and protection. Never trade for a quota."}),
+        scheduling:(nextRefs?.length===0?"No existing monitor here can be next.ref. ":"")+
+          "Existing monitors stay active until triggered or cancelled. A bar or timer costs a full decision even without a signal. Recheck repeated waits against missed opportunities, costs and alternatives. Keep actionable events, concrete commitments and protection. Never trade for a quota."}),
       history:history.length?history:undefined,
       methods:methods.length?methods.slice(0,5):undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,

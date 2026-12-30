@@ -296,7 +296,8 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
     expect(fields?.parameters).toHaveProperty("properties.source");
     expect(JSON.parse(inputs[0].messages[1].content).access).toEqual({read:"available"});
     expect(inputs[0].messages[0].content).toContain("Role definition.");
-    const {monitors,available,topics}=JSON.parse(inputs[0].messages[1].content);
+    const {monitors,available,topics,monitorPolicy}=JSON.parse(inputs[0].messages[1].content);
+    expect(monitorPolicy.nextRefs).toEqual([]);
     expect(topics[0]).toMatchObject({hypothesis:"breakout first",counter:"thin volume",condition:"flow returns",invalidation:"break fails",version:2});
     expect(topics[1].hypothesis).toBe("breakout other");
     expect(topics[2].hypothesis).toBeUndefined();
@@ -333,8 +334,19 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
     host.investmentLead=()=>lead;
     host.agents=()=>[{id:lead,name:"Chief",canDelegate:false,model:{instanceId:"local",model:"m"}}];
     host.identity=undefined;
+    const reviewAt=at+60000;
+    m.topics[0].reviewAt=reviewAt;
+    m.work.push({...w,id:"timer",state:"waiting",trigger:"review",observationOnly:true,
+      wake:{kind:"time",reason:"Review later",at:reviewAt}});
+    w.activeRead=["directory.monitors","directory.topics"];
     await packet.ask(m,w,obs);
     const ordinary=packetSnapshot(inputs[2].messages);
+    expect(ordinary).toMatchObject({monitorPolicy:{nextRefs:[]}});
+    expect(ordinary.shown["directory.monitors"]).toContainEqual(expect.objectContaining({
+      id:"timer",condition:expect.objectContaining({kind:"time",at:new Date(reviewAt).toISOString()})}));
+    expect(ordinary.shown["directory.topics"]).toContainEqual(expect.objectContaining({
+      id:"first",reviewAt:new Date(reviewAt).toISOString()}));
+    delete w.activeRead;
     expect(ordinary).toMatchObject({evidenceDomain:"live",liveMode:{eligible:false}});
     expect(ordinary.capabilities).not.toHaveProperty("simulation");
     expect(inputs[2].tools?.map(t=>t.name)).not.toContain("nautilus_sim");

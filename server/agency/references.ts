@@ -54,7 +54,8 @@ export function checkReportReferences(m:Pick<Mandate,"views"|"questions">, w:Wor
 }
 
 // 仅整理原答复中可唯一还原的写法。原始输入和模型回执照常留存。
-export function normalizePlan(m:Mandate,w:Work,plan:Extract<Action,{kind:"plan"|"report"}>,shown:Record<string,unknown>,visible:ResearchTopic[]=[],
+export function normalizePlan(m:Mandate,w:Work,plan:Extract<Action,{kind:"plan"|"report"}>,shown:Record<string,unknown>,
+    visible:Pick<ResearchTopic,"id"|"updated"|"asset"|"question"|"status">[]=[],
     headers?:{prior?:{id:string};cited?:{id:string}}) {
   const ref=(key:string)=>{
     if(Object.hasOwn(shown,key))return key;

@@ -159,7 +159,7 @@ function schemaIssue(error:z.ZodError, tool=false, nextKind?:unknown) {
     if(field==="next.monitors")return new AnswerIssue("format","Place monitors at the report root, outside next.",[],"monitor_shape",field);
     const shape=first.code==="unrecognized_keys" || (nested?path[2]!=="condition":nextKind==="monitor");
     const message=field.endsWith("].interval")?"Place interval inside condition. Use seconds at the same cutoff.":
-      nextKind==="monitor" && !nested?"Use only kind=monitor, ref (existing id or new key) and reason.":
+      nextKind==="monitor" && !nested?"Use only kind=monitor, ref (monitorPolicy.nextRefs or new market key) and reason.":
       first.code==="unrecognized_keys"?"Remove fields outside the chosen monitor definition.":first.message;
     return new AnswerIssue("format",message,[],!nested && nextKind==="scan"?"scan_shape":
       shape?"monitor_shape":"monitor_condition",field);
@@ -422,6 +422,11 @@ export function focusEvidence(m:Mandate,w:Work,obs:Observation,shown:Record<stri
 
 
 const monitorCue=(c:Condition)=>englishCue(c.reason,60)||c.rule?.metric||c.kind;
+// Stored schedules use UTC milliseconds. Show the same representation the
+// action schema accepts, including on expanded directory reads.
+export const scheduleTime=(ms?:number)=>ms==null?undefined:new Date(ms).toISOString();
+export const scheduleCondition=(c:Condition,reason=c.reason)=>({...c,reason,
+  at:scheduleTime(c.at),deadline:scheduleTime(c.deadline)});
 const modeReasons:Record<string,string>={
   "历史复看":"historical replay","现金情景":"cash scenario","单次提问或观察":"one-off observation",
   "仅供研究":"research only","委托已结束":"closed","跟踪已暂停":"paused","委托已到期":"expired",
@@ -503,29 +508,29 @@ export function workContext(m: Mandate, w: Work, obs?:Observation, settingsError
     reviewQuestion:due?.id,
     prior:v && {id:v.id,action:v.action,claim:internal(v.thesis??v.claim).slice(0,240),
       ...(v.next?{counter:internal(v.counter).slice(0,200),change:internal(v.change).slice(0,160),
-        next:{...v.next,reason:monitorCue(v.next)},due:v.reviewWindow?.until,gap:v.reviewWindow?.gap,
+        next:scheduleCondition(v.next,monitorCue(v.next)),due:v.reviewWindow?.until,gap:v.reviewWindow?.gap,
         missing:v.risk?.missing,blockers:v.risk?.blockers,warnings:v.risk?.warnings}:{}),
       invalidation:internal(v.invalidation).slice(0,200),risk:v.risk && {status:v.risk.status}},
     cited: original && original!==v && {id:original.id,at:original.at,claim:internal(original.thesis??original.claim),
       counter:internal(original.counter),invalidation:internal(original.invalidation),
-      next:original.next && {...original.next,reason:monitorCue(original.next)},gap:original.reviewWindow?.gap},
+      next:original.next && scheduleCondition(original.next,monitorCue(original.next)),gap:original.reviewWindow?.gap},
     files:m.attachments.filter(f=>!w.revisit || f.at<=(original?original.at:0)).map(({id,name,body,at})=>({id,name,at,size:body.length})),
     // 原课题的 refs 是原请求内的局部键，不能放到新一轮冒充已读引用。
-    topics:w.revisit?undefined:topics.map(({refs,source,work,created,owner,...t})=>({...t,question:internal(t.question),
+    topics:w.revisit?undefined:topics.map(({refs,source,work,created,owner,...t})=>({...t,reviewAt:scheduleTime(t.reviewAt),question:internal(t.question),
       reason:internal(t.reason),hypothesis:t.hypothesis && internal(t.hypothesis),counter:t.counter && internal(t.counter),
       priority:t.priority && internal(t.priority),condition:t.condition && internal(t.condition),
       invalidation:t.invalidation && internal(t.invalidation)})),unattended:w.once || w.revisit?undefined:unattended,
     focus:topic?.id, topicCandidates:candidates.length>1?candidates.map(t=>t.id):undefined,question:w.question,
     alsoTriggered:w.alsoTriggered?.map(t=>({...t,reason:englishCue(t.reason,60)||"Concurrent trigger",
-      condition:t.condition?.kind==="time"?t.condition:t.condition && {...t.condition,reason:monitorCue(t.condition)}})),targetMarkets:w.targetMarkets,
-    triggeredBy:w.wake && {linked:linked.length?linked:undefined,condition:scheduled?w.wake:{...w.wake,reason:monitorCue(w.wake)},topicVersion:w.topicVersion,currentVersion:topic?.version,
+      condition:t.condition && scheduleCondition(t.condition,t.condition.kind==="time"?t.condition.reason:monitorCue(t.condition))})),targetMarkets:w.targetMarkets,
+    triggeredBy:w.wake && {linked:linked.length?linked:undefined,condition:scheduleCondition(w.wake,scheduled?w.wake.reason:monitorCue(w.wake)),topicVersion:w.topicVersion,currentVersion:topic?.version,
       scope:w.wake.kind==="price"?"price_only":w.wake.kind==="condition"?"listed_rules_only":w.wake.kind,
       units:w.hit?.units,
       interval:w.wakeScope?.interval,cause:w.wakeCause,
       gap:w.probeGap,product:w.hit?.product,source:w.hit?.source,closed:w.hit?.close_at,visible:w.hit?.available_at,
       timeUnit:"UTC seconds",evidence:w.hit?.evidence},
     monitors:w.once || w.revisit?[]:open.map(item=>({id:item.id,topic:item.topic,topicVersion:item.topicVersion,
-      condition:item.wake && {...item.wake,reason:monitorCue(item.wake)},
+      condition:item.wake && scheduleCondition(item.wake,monitorCue(item.wake)),
       interval:item.wakeScope?.interval,gap:item.probeGap && (englishCue(item.probeGap,60)||"Check monitor gap"),through:item.checkedThrough})),
     ...(w.once?{duration:"One-off observation. Research is allowed. No subscriptions or changes to standing work."}:{}),
   };
@@ -544,7 +549,7 @@ export const investmentGuide = `
 Final: kind=${reportKind}, action=${actionChoices}, thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. notify material changes only. Honor liveMode, tradeList and scope. Observation blocks live execution. Propose: expiresAt, targets. Propose/measure: full product ID, intent, stop, take_profit?, max_risk, exit. One signed final quantity or equity weight (decimal string, exact lots). open from flat. increase/reduce keep direction. Omit size for close (zero) or protect (change protection only). Only reverse crosses zero, stages:["close","open"]. Never widen stops. Check orders and caps. No mandatory measure or extra bar. Revisit commitments and open views.
 Only on refuting a held position set assessment.positionInvalidated to its product ID. Cite capital and independent evidence in refs. Risk review rechecks account and protection.
 State researchQuestion. Plan/research topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?,revision?:progress|changed}]. Update by id. New hypothesis: changed. Reuse, adapt or reject methods and history. memory_read only for access.memory, never directory or question IDs. Verify originals. Skills are references.
-Wait with next: scan(kind,reason only), bar(close), price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input(owner), time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio (previous N bars), taker_buy_ratio (0..1), oi_change_pct, funding_pct. Operators gt|gte|lt|lte. condition.interval in seconds needs same-cutoff data. monitors:[{key?,topic?,condition}] to add, [{id,condition}] to replace, [{id,cancel:true}] to cancel. To reuse, set next:{kind:"monitor",ref,reason}. ref=existing id or unique new key. Schedule reviews. Deadlines are not hits. Root reviewBars sets feedback.
+Wait with next: scan(kind,reason only), bar(close), price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input(owner), time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio (previous N bars), taker_buy_ratio (0..1), oi_change_pct, funding_pct. Operators gt|gte|lt|lte. condition.interval in seconds needs same-cutoff data. monitors:[{key?,topic?,condition}] to add, [{id,condition}] to replace, [{id,cancel:true}] to cancel. next:{kind:"monitor",ref,reason} requires ref from monitorPolicy.nextRefs or a new bar/price/condition key. Timers run separately. Schedule reviews. Deadlines are not hits. Root reviewBars sets feedback.
 Assess trigger.news timing and impact separately. Adopt/reject signals (ref="trigger") with window and counterevidence. Verify venue, source, gaps, units, UTC availability, exact close_at. Never substitute earlier bars. OI cannot show intent. Series: constants, columns, values. Read deferred counts. Separate later events. Stress is not realized cost.
 Adopt/reject exact memory.reportRefs with reasons. Omit ambient or nested IDs. Distinguish authors. Read reviewResult.readBeforeAssessment first if set. Cite reviewResult or matching bars to close outcomes. Keep mixed sources open. assessments:[{ref,result:supported|refuted|inconclusive,reason,refs,lesson?}]. Inconclusive: gap:missing_evidence|immature|untestable|other. Refuted: next test, revision or rejection. Cite topic-changing counterexamples in topics.refs. Compare each due close to its baseline. Separate direction and conditions. Moves are not fills. Own evidence: experience:{before,after,boundary,invalidIf,refs,supersedes?}. Explicit owner guidance with privateCorrection only: ownerCorrection:{quote,lesson,replaces?}. Use finding for bounded lessons.
 For evidenced system faults use {"kind":"repair","problem":"...","impact":"...","scope":"...","interruption":"...","refs":[],"service":"...","check":{"source":"...","field":"..."}}. Exclude quota or missing inputs.`;

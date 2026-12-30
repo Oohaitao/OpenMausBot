@@ -10,7 +10,7 @@ import {repairOutcome,type HostIssues} from "../host/repair-coordination.ts";
 import {createInferenceBreaker} from "./inference-breaker.ts";
 import {marketWakes} from "./market-wakes.ts";
 import {changedPremise,formalWork} from "./live.ts";
-import {normalizePlan,prepareMonitors,preparePlan,rememberTopic} from "./planning.ts";
+import {nextMonitorRefs,normalizePlan,prepareMonitors,preparePlan,rememberTopic} from "./planning.ts";
 import {factorWindows,focusEvidence,parseAction,workContext,factsForAgent} from "./reasoning.ts";
 import {reviewRevisions,recordReview} from "./outcome.ts";
 import {efficiency,efficiencyAdvice} from "./efficiency.ts";
@@ -350,6 +350,9 @@ it("preserves the requested monitor interval and settles a frozen scan window wi
   expect(()=>prepareMonitors(m,w,plan,obs)).toThrow(/180/);
   prepareMonitors(m,w,plan,obs,[extra])("v",3000000);
   expect(m.work.slice(1).map(item=>item.wakeScope?.interval)).toEqual([900,180]);
+  expect(nextMonitorRefs(m,w,obs)).toEqual([m.work[1].id]);
+  expect(nextMonitorRefs(m,w,obs,[{...extra,origin:"other"}])).toEqual([m.work[1].id]);
+  expect(nextMonitorRefs(m,w,obs,[extra])).toEqual([m.work[1].id,m.work[2].id]);
   const view={id:"v",at:3000000,work:w.id,snapshot:"main",next:plan.next,
     reviewWindow:{...scope,bars:2,until:4500}} as unknown as Mandate["views"][number];
   m.views.push(view);
@@ -963,6 +966,55 @@ it("freezes the read capability per exercise without changing normal research or
   expect(drillTools("hide_fields")).toEqual(a);
 });
 
+it("offers only existing market references that a patrol can link, keeping timers and old topics intact",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  const price={kind:"price",product:"BTC",direction:"above",price:45000,reason:"Review"} as const;
+  const prior:Work={...w,id:"old",state:"waiting",wake:price,wakeScope:scope,topic:"t",topicVersion:1,question:"old-q"};
+  const timer:Work={...w,id:"timer",state:"waiting",trigger:"review",observationOnly:true,
+    wake:{kind:"time",reason:"Scheduled review",at:Date.now()+60000}};
+  m.topics=[{id:"t",asset:"CRYPTO/BTC",status:"active",question:"Trend?",version:2,questionId:"q",reason:"Check",
+    updated:1,work:"a",refs:[]}];
+  m.questions=[{id:"q",event:"topic:t",text:"Trend?",at:1}];
+  const current:Work={...prior,id:"current",topicVersion:2,question:"q"};
+  m.work.push(prior,timer,{...timer,id:"second",trigger:undefined,wakeScope:scope});
+  expect(nextMonitorRefs(m,w,obs)).toEqual([]);
+  m.work.push(current,{...current,id:"read-only",observationOnly:true},
+    {...current,id:"expired",wake:{...price,deadline:1}},{...current,id:"busy",dependency:"other"});
+  expect(nextMonitorRefs(m,w,obs)).toEqual(["current"]);
+  expect(nextMonitorRefs(m,{...w,observationOnly:true},obs)).toEqual(["read-only"]);
+  for(const patch of [{once:true},{revisit:true},{scenario:{reserve:1}},
+    {riskReview:{product:"BTC"} as NonNullable<Work["riskReview"]>},{topic:"other"}])
+    expect(nextMonitorRefs(m,{...w,...patch},obs)).toEqual([]);
+  const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"等待",
+    next:{kind:"monitor",ref:"current",reason:"Recheck"}}));
+  if(plan.kind!=="report")throw Error("Expected report");
+  const watch=prepareMonitors(m,w,plan,obs);
+  expect(watch.next.kind).toBe("price");
+  m.questions[0].disposition="Answered";
+  expect(nextMonitorRefs(m,w,obs)).toEqual([]);
+  expect(()=>watch.validate(Date.now())).toThrow(expect.objectContaining({field:"next.ref"}));
+  expect(m.work.slice(1).every(row=>row.state==="waiting" && !row.linkedViews)).toBe(true);
+});
+
+it("presents scheduled review times in the accepted report format without rewriting the clock",()=>{
+  const m=active(),w=m.work[0],obs=observed(),at=Date.now()+60000;
+  const timer={kind:"time" as const,at,reason:"Reassess"};
+  m.topics=[{id:"t",asset:"CRYPTO/BTC",status:"waiting",question:"Trend?",reason:"Check",reviewAt:at,
+    updated:1,work:"prior",refs:[]}];
+  m.work.push({...w,id:"timer",state:"waiting",wake:timer,trigger:"review",observationOnly:true});
+  m.views.push({id:"v",work:"prior",at:1,revision:3,action:"wait",claim:"等待",counter:"",change:"",
+    invalidation:"",uses:[],next:timer});
+  const ctx=workContext(m,w,obs),iso=new Date(at).toISOString();
+  expect(ctx.topics?.[0].reviewAt).toBe(iso);
+  expect(ctx.monitors[0].condition?.at).toBe(iso);
+  expect(ctx.prior?.next?.at).toBe(iso);
+  const report=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"等待",topics:ctx.topics,
+    next:ctx.monitors[0].condition}));
+  expect(report).toMatchObject({topics:[{reviewAt:at}],next:{kind:"time",at}});
+  expect(m.topics[0].reviewAt).toBe(at);
+  expect(timer.at).toBe(at);
+});
+
 it("checks the original and effective product and period on cancellation, replacement and reuse",()=>{
   const m=active(),w=m.work[0],obs=observed();
   w.requestScope=obs.scope;w.tradeList=["CRYPTO/BTC"];w.tradeListRevision=1;
@@ -972,6 +1024,7 @@ it("checks the original and effective product and period on cancellation, replac
   if(plan.kind!=="report")throw Error("Expected report");
   const check=(watch:Work,source=w)=>{
     m.work=[source,watch];
+    expect(nextMonitorRefs(m,source,obs)).toEqual([]);
     const cancel=()=>prepareMonitors(m,source,{...plan,monitors:[{id:watch.id,cancel:true}]},obs);
     const replace=()=>prepareMonitors(m,source,{...plan,monitors:[{id:watch.id,condition:{...condition,at:undefined,deadline:undefined}}]},obs);
     const reuse=()=>prepareMonitors(m,source,{...plan,next:{kind:"monitor",ref:watch.id,reason:"Review"}},obs);

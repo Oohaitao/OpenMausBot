@@ -17,7 +17,8 @@ export type Turn={role:"system"|"user"|"assistant";content:string;tool_calls?:{i
 type Snapshot=Fields & {
   identity?:{botId:string;version:string};
   access?:Access;
-  available:string[];shown:Fields;topics?:ResearchTopic[];triggered?:Work["hit"];pending:{id:string}[];
+  available:string[];shown:Fields;triggered?:Work["hit"];pending:{id:string}[];
+  topics?:(Omit<ResearchTopic,"reviewAt">&{reviewAt?:number|string})[];
   results:Fields[];prior?:{id:string};cited?:{id:string};capabilities?:{repair:boolean}
 };
 
