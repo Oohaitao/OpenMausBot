@@ -331,3 +331,11 @@ Home-Intel 本机正式 API 只读复核于新加坡时间 01:09:42。1 份投�
 - **客户端**　`0f7fb3361` 完成第三轮复审，57 项前端测试和前端类型检查通过。会话、跨资金池暂停、旧版本回流、被拒预览和到期弹窗均按当前身份重新核验。
 - **T08/T09**　`d5699f42a` 新增独立问题出处复算和 `business-score.ts` 的严格配对骨架。正式 B 窗口复算仍为 1,098 原件、1 条 PIT 异常、零独立方法配对，业务评分保持 pending。没有自然样本时不创建任务凑数。
 - **交付边界**　本地 main 继续领先 GitHub 远端。推送仍返回 GitHub 邮箱未验证的 403。未部署、未重启、未改交易授权，未开单、平仓、撤单或补发通知。
+
+## 2026-12-30 11:50 · 发布前复核（UTC+8）
+
+- **构建与类型**　以 `caf9edc4f741d43f039544d22d26d6b8bd8199f8` 重新构建成功，Quant 16、宿主 196、Web 610 个文件。`pnpm exec tsc -p tsconfig.server.build.json --noEmit`、`pnpm exec tsc -p tsconfig.server.json --noEmit` 和 `pnpm exec tsc -p tsconfig.json --noEmit` 均通过。
+- **定向测试**　5 个受影响 Vitest 文件 60 项通过、6 项跳过。Quant `unittest discover -s tests` 为 353 项通过、1 项跳过。测试中的新闻超时和记忆监听回退均由既有测试降级路径处理，未写入正式账本。
+- **现场预检**　`release-north-star.ts --check` 返回正式水位 6571、34 条内存回执、36 个事件、7 份已核对原件和 2 条待落盘项，计划状态 `waiting`，下一步仍为 API。旧宿主尚未保全，不能切换或重启。
+- **GitHub 同步**　`fetch origin main` 成功，远端仍为 `f86981841c55c78ec95c2dc129c40e0c342f107a`。推送再次被 GitHub 以邮箱未验证返回 403，未绕过认证。当前本地领先 56 个提交。
+- **业务边界**　本轮没有部署、重启、真实开单、平仓、撤单、改交易授权或解除观察限制。既有构建警告（大分块、`AttachmentPreview` 循环依赖及 CSS `::highlight`）仍保留，未作为本轮放行阻断。
