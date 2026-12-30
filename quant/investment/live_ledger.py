@@ -87,6 +87,8 @@ class Journal:
     def __init__(self, db, owner, pool):
         self.db, self.owner, self.pool = db, owner, pool
         self.key = (owner, pool)
+        # Keep each source row private. A mutable payload must never choose its own update target.
+        self._sources = {}
 
     @contextmanager
     def locked(self):
@@ -147,59 +149,80 @@ class Journal:
         for plan in plans:
             self.db.execute("INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?)", (*self.key, work, plan["client"],
                             day, plan["amount"], "RESERVED", json.dumps(plan), now_ms()))
+            row = self.db.execute("SELECT * FROM orders WHERE owner=? AND pool=? AND work=? AND client=?",
+                                  (*self.key, work, plan["client"])).fetchone()
+            self._sources[id(plan)] = (plan, dict(row))
 
-    def mark(self, plan, state, *, row=None, expected_updated=None):
-        require_client = plan.get("client")
-        if not require_client:
-            raise ValueError("ORDER_CLIENT_REQUIRED")
-        found = self.db.execute("SELECT client,work,owner,pool,detail,updated FROM orders WHERE client=?",
-                                (require_client,)).fetchall()
-        if (len(found) != 1 or found[0]["owner"] != self.owner or found[0]["pool"] != self.pool
-                or found[0]["work"] != plan.get("work", found[0]["work"])):
-            raise ValueError("ORDER_SCOPE_MISMATCH")
-        if row is not None and (row["client"] != found[0]["client"] or row["work"] != found[0]["work"]):
-            raise ValueError("ORDER_SNAPSHOT_MISMATCH")
-        if expected_updated is not None and found[0]["updated"] != expected_updated:
-            raise ValueError("ORDER_STALE_SNAPSHOT")
-        stored = json.loads(found[0]["detail"])
-        if stored.get("client") != require_client:
+    def load(self, row):
+        source = dict(row)
+        plan = json.loads(source["detail"])
+        if (not isinstance(plan, dict) or (source["owner"], source["pool"]) != self.key
+                or not source["client"] or not source["work"] or plan.get("client") != source["client"]
+                or any(plan.get(k, source[k]) != source[k] for k in ("owner", "pool", "work", "state"))):
             raise ValueError("ORDER_DETAIL_MISMATCH")
+        plan["state"] = source["state"]
+        self._sources[id(plan)] = (plan, source)
+        return plan
+
+    def source(self, plan):
+        original, row = self._sources.get(id(plan), (None, None))
+        if (row is None or original is not plan or plan.get("client") != row["client"]
+                or any(plan.get(k, row[k]) != row[k] for k in ("owner", "pool", "work", "state"))):
+            raise ValueError("ORDER_SNAPSHOT_MISMATCH")
+        return row
+
+    def check(self, plan):
+        row = self.source(plan)
+        current = self.db.execute("SELECT * FROM orders WHERE owner=? AND pool=? AND work=? AND client=?",
+                                  (*self.key, row["work"], row["client"])).fetchone()
+        if not current or any(current[k] != row[k] for k in current.keys()):
+            raise ValueError("ORDER_STALE_SNAPSHOT")
+        if "mandate" in row and not self.db.execute(
+                "SELECT 1 FROM intents WHERE owner=? AND pool=? AND work=? AND mandate=?",
+                (*self.key, row["work"], row["mandate"])).fetchone():
+            raise ValueError("ORDER_STALE_SNAPSHOT")
+        return row
+
+    def mark(self, plan, state):
+        if not self.db.in_transaction:
+            raise ValueError("ORDER_TRANSACTION_REQUIRED")
+        row = self.check(plan)
+        detail = json.dumps(dict(plan, state=state))
+        updated = max(now_ms(), row["updated"] + 1)
+        change = self.db.execute("""UPDATE orders SET state=?, detail=?, updated=?
+                           WHERE owner=? AND pool=? AND work=? AND client=? AND state=? AND updated=?
+                           AND detail=? AND day IS ? AND amount IS ?""",
+                           (state, detail, updated, *self.key, row["work"], row["client"], row["state"],
+                            row["updated"], row["detail"], row["day"], row["amount"]))
+        if change.rowcount != 1:
+            raise ValueError("ORDER_STALE_SNAPSHOT")
         plan["state"] = state
-        self.db.execute("UPDATE orders SET state=?, detail=?, updated=? WHERE client=?",
-                        (state, json.dumps(plan), now_ms(), plan["client"]))
+        row.update(state=state, detail=detail, updated=updated)
 
     def record_protection_attempt(self, plan, leg, terms_hash):
-        work = plan.get("work")
-        if work is None:
-            rows = self.db.execute("SELECT work FROM orders WHERE owner=? AND pool=? AND client=?",
-                                   (*self.key, plan.get("client"))).fetchall()
-            if len(rows) != 1:
-                raise ValueError("ORDER_SCOPE_MISMATCH")
-            work = rows[0]["work"]
-        self.db.execute("""INSERT OR IGNORE INTO protection_attempts
+        row = self.check(plan)
+        if row["state"] != "PROTECTING" or not self.db.in_transaction:
+            raise ValueError("ORDER_SNAPSHOT_MISMATCH")
+        self.db.execute("""INSERT INTO protection_attempts
                            (owner,pool,work,client,leg,terms_hash) VALUES (?,?,?,?,?,?)""",
-                        (*self.key, work, plan["client"], leg, terms_hash))
+                        (*self.key, row["work"], row["client"], leg, terms_hash))
 
     def protection_attempt(self, plan, leg):
-        work = plan.get("work")
-        if work is None:
-            rows = self.db.execute("SELECT work FROM orders WHERE owner=? AND pool=? AND client=?",
-                                   (*self.key, plan.get("client"))).fetchall()
-            if len(rows) != 1:
-                return None
-            work = rows[0]["work"]
+        row = self.check(plan)
         return self.db.execute("""SELECT * FROM protection_attempts
                                   WHERE owner=? AND pool=? AND work=? AND client=? AND leg=?""",
-                               (*self.key, work, plan["client"], leg)).fetchone()
+                               (*self.key, row["work"], row["client"], leg)).fetchone()
 
     def entries(self, work):
         rows = self.db.execute("SELECT * FROM orders WHERE owner=? AND pool=? AND work=? ORDER BY rowid",
                                (*self.key, work))
-        return [dict(json.loads(r["detail"]), state=r["state"]) for r in rows]
+        return [self.load(row) for row in rows]
 
     def finish(self, work, status, reason=None):
-        row = self.db.execute("SELECT mandate FROM intents WHERE owner=? AND pool=? AND work=?",
+        row = self.db.execute("SELECT mandate,result FROM intents WHERE owner=? AND pool=? AND work=?",
                               (*self.key, work)).fetchone()
+        if not self.db.in_transaction or not row or json.loads(row["result"]).get("status") != "PENDING":
+            raise ValueError("INTENT_STALE_SNAPSHOT")
         if status == "TRIPPED" and self.grant()["enabled"]:
             self.pause(reason)
         for p in self.entries(work):
@@ -207,8 +230,11 @@ class Journal:
                 self.mark(p, "SKIPPED")
         orders = self.entries(work)
         result = receipt(dict(status=status, reason=reason, orders=orders, pool=self.pool), orders)
-        self.db.execute("UPDATE intents SET result=? WHERE owner=? AND pool=? AND work=?",
-                        (json.dumps(result), *self.key, work))
+        written = self.db.execute("""UPDATE intents SET result=?
+                                  WHERE owner=? AND pool=? AND work=? AND mandate=? AND result=?""",
+                                  (json.dumps(result), *self.key, work, row["mandate"], row["result"]))
+        if written.rowcount != 1:
+            raise ValueError("INTENT_STALE_SNAPSHOT")
         self.notify(work, row["mandate"], result)
         return result
 
