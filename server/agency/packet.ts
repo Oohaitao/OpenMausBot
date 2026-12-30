@@ -1030,7 +1030,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       const hash=fingerprint(action);
       if(last?.ref===hash)throw new AnswerIssue("repeat","计划没有新增信息，请处理未决问题或给出判断");
     }
-    return {action,shown,available,access:packet.access,allowRepair:packet.capabilities?.repair,answer:row.result};
+    return {action,shown,available,access:packet.access,allowRepair:packet.capabilities?.repair,answer:row.result,
+      reserve:packet.reserve};
   }
   return {ask,recover,reusable};
 }

@@ -85,12 +85,13 @@ it("separates immutable assessment, refreshed checks, execution and fee evidence
   const targets=canonicalTargets(obs,[target("close")]).map(r=>r.target);
   const risk={version:"portfolio/7",intent_protocol:"position_v2",snapshot_id:obs.id,orders_sent:0,
     status:"OBSERVATION_WITHIN_LIMITS",pool:obs.scope.pool,expires_at:Math.floor(expiresAt/1000),
-    accountGrant:grant,authorization:{revision:4,updated:grant.updated},valid_until:0,blockers:[],
+    accountGrant:grant,authorization:{revision:4,updated:grant.updated},valid_until:0,blockers:[],reserve_fraction:.2,reserve_min_usd:40,
     adjustments:[{product:"spec",intent:"close",effect:"close",actual_quantity:"-1",target_quantity:"0",estimate_quantity:"0",price:"10"}]};
   const v={id:"v",work:"w",at:now,revision:1,snapshot:"facts",intent:{protocol:"position_v2",id:"i",pool:"scope",targets,accounts:[1],expiresAt},
     uses:[],risk:Object.freeze(risk)} as unknown as Report;
   const fresh={...obs,id:"fresh"};
-  const jobs={riskInput:()=>"facts",funds:()=>({}),tool:async()=>fresh,assess:async()=>({...risk,snapshot_id:"fresh",valid_until:now/1000+60})};
+  const floor={reserve:.2,reserve_usd:40};
+  const jobs={riskInput:()=>"facts",funds:()=>floor,tool:async()=>fresh,assess:async()=>({...risk,snapshot_id:"fresh",valid_until:now/1000+60})};
   const originals=new Map<string,unknown>([[obs.id,obs],[fresh.id,fresh]]);
   const ledger={save:vi.fn(),artifact:(data:unknown)=>{
     const key=data===fresh?fresh.id:"file-"+originals.size;
@@ -100,7 +101,8 @@ it("separates immutable assessment, refreshed checks, execution and fee evidence
     orders:[{symbol:"P",product:"spec",intent:"close",order:"receipt",feePending:true}]};
   const tool=vi.fn(async()=>execution);
   const host={tool,investmentLead:()=>profile.agent,investmentOwner:()=>1,defaults:()=>undefined};
-  const submit=()=>executeProposal(m,m.work[0],v,obs,jobs as never,host as never,ledger as never);
+  let shown:unknown=floor;
+  const submit=()=>executeProposal(m,m.work[0],v,obs,jobs as never,host as never,ledger as never,undefined,shown);
   delete v.intent!.protocol;
   await submit();
   expect(tool).not.toHaveBeenCalled();
@@ -110,6 +112,31 @@ it("separates immutable assessment, refreshed checks, execution and fee evidence
   await submit();
   expect(tool).not.toHaveBeenCalled();
   jobs.assess=assess;
+  for(shown of [undefined,{},null,{reserve:.1,reserve_usd:40},{reserve:.2,reserve_usd:80}]){
+    await submit();
+    expect(v.execution).toMatchObject({status:"REJECTED",reason:"CASH_RESERVE_CHANGED"});
+    expect(tool).not.toHaveBeenCalled();
+  }
+  shown=floor;
+  for(const patch of [{reserve:.3},{reserve_usd:20}]) {
+    jobs.funds=()=>({...floor,...patch});
+    await submit();
+    expect(v.execution).toMatchObject({status:"REJECTED",reason:"CASH_RESERVE_CHANGED"});
+    expect(tool).not.toHaveBeenCalled();
+  }
+  jobs.funds=()=>floor;
+  jobs.assess=async()=>({...await assess(),reserve_min_usd:35});
+  await submit();
+  expect(v.execution).toMatchObject({status:"REJECTED",reason:"CASH_RESERVE_CHANGED"});
+  expect(tool).not.toHaveBeenCalled();
+  jobs.assess=assess;
+  const originalRisk=v.risk!;
+  v.risk={...originalRisk,reserve_fraction:undefined};
+  await submit();
+  expect(v.execution).toMatchObject({status:"REJECTED",reason:"CASH_RESERVE_CHANGED"});
+  expect(tool).not.toHaveBeenCalled();
+  expect(m.receipts).toHaveLength(0);
+  v.risk=originalRisk;
   await submit();
   expect(v.execution).toEqual(execution);
   expect(tool).toHaveBeenCalledOnce();
@@ -122,8 +149,10 @@ it("separates immutable assessment, refreshed checks, execution and fee evidence
   m.status="paused";
   obs.accountGrant={...grant,enabled:false,revision:5};
   delete v.execution;
+  jobs.funds=()=>({...floor,reserve:1});
   await submit();
   expect(v.execution).toEqual(execution);
+  jobs.funds=()=>floor;
   expect(recoverDispatch(m,m.work[0],ledger as never)).toBe(true);
   expect(m.views).toHaveLength(1);
   expect(m.views[0]).toMatchObject({id:"v",execution,risk:{orders_sent:0},preflight:{refreshed:{snapshot_id:"fresh"}}});
@@ -157,7 +186,7 @@ it("separates immutable assessment, refreshed checks, execution and fee evidence
     return {paused:["unrelated"]};
   });
   const notify=vi.fn(()=>({status:"pending",channel:other.replyTo,verified:true}));
-  const again=()=>executeProposal(m,other,pending,obs,jobs as never,{...host,tool:transport,liveNotice:notify} as never,ledger as never);
+  const again=()=>executeProposal(m,other,pending,obs,jobs as never,{...host,tool:transport,liveNotice:notify} as never,ledger as never,undefined,floor);
   await again();
   expect(durableBeforePause).toBe(true);
   expect(pending.execution).toMatchObject({status:"TRIPPED",reason:"PAUSE_UNCONFIRMED"});

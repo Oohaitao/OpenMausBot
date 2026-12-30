@@ -1,5 +1,5 @@
 import {reviewPublication} from "./publication-links.ts";
-import type { Catalog, Discovery, DiscoveryEvent, InvestmentDefaults, Mandate, MarketContext, Observation, Work } from "../../shared/agency.ts";
+import { isReserveReview, type Catalog, type Discovery, type DiscoveryEvent, type InvestmentDefaults, type Mandate, type MarketContext, type Observation, type Work } from "../../shared/agency.ts";
 import { assetKey, listedProduct, researchScope } from "../../shared/investment-scope.ts";
 import type { Host } from "./host.ts";
 import { current, enqueue, latest, question, receipt, type Ledger } from "./ledger.ts";
@@ -325,7 +325,7 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     const revision=current(m),context=revision.profile.market,view=latest(m);
     if(!context || !m.owner || m.status!=="active" || !view || m.domain!=="investment" ||
        m.work.find(w=>w.id===view.work)?.once || (revision.profile.until && revision.profile.until<=now))return;
-    const busy=()=>!signalsOnly && m.work.some(w=>!w.stage && (w.state==="running" ||
+    const busy=()=>!signalsOnly && m.work.some(w=>!w.stage && !isReserveReview(w) && (w.state==="running" ||
       w.state==="ready" && (w.retryAfter??0)<=now && (!w.wake || w.once || w.revisit || w.scenario) ||
       w.once && w.trigger!=="ask" && w.state==="blocked"));
     if(busy())return;

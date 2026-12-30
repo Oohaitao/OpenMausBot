@@ -37,7 +37,8 @@ export const profileSchema = z.object({
 });
 export const creation = z.object({
   domain: z.enum(disciplines), profile: profileSchema, event: z.string().min(1), once:z.boolean().optional(), override: selection.optional(),
-}).refine(input => Boolean(input.profile.market) === (input.domain === "investment"), "投资委托必须指定资金池");
+}).refine(input => Boolean(input.profile.market) === (input.domain === "investment"), "投资委托必须指定资金池")
+  .refine(input=>!input.profile.sharedWith || input.domain==="life","仅生活委托可关联投资现金底线");
 export const current = (m: Mandate) => m.revisions.at(-1)!;
 export const latest = currentDecision;
 

@@ -6,9 +6,9 @@ import {checkReviewWindows} from "./feedback.ts";
 import {offerReview,recordFeedback} from "./work-review.ts";
 import {statedInConversation} from "../memory-capture.ts";
 import {isEnglishMemory} from "../memory-language.ts";
-import { investmentMode, canRun, investmentDestination, type Delivery } from "../../shared/agency.ts";
+import { investmentMode, canRun, investmentDestination, isReserveReview, type Delivery } from "../../shared/agency.ts";
 import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts";
-import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
+import { digest, noticeTime, reserveReview, watchReserves } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
 import { appliedFeedback, authoredDecision, ownerInput, priorCounterexample, reviewOpportunity, attendStall, stallEvidence } from "./continuity.ts";
@@ -155,7 +155,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     ledger.save(m);
   }
 
-  async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>,
+  async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>,reserve:unknown,
     enter:(stage:FailureStage)=>void,directory:string[],shown:Record<string,unknown>,memoryRefs?:string[],applicationQuestion?:string,reviewQuestion?:string) {
     const action=decision.action;
     checkReportReferences(m,w,decision,known,directory,memoryRefs);
@@ -249,7 +249,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       checkAuthority();
       validateWatch();
       enter("execution");
-      if(view.intent)await executeProposal(m,w,view,obs,jobs,host,ledger,checkMemory);
+      if(view.intent)await executeProposal(m,w,view,obs,jobs,host,ledger,checkMemory,reserve);
 
       if(!ready(m,w)){
         if(view.execution){m.views.push(view);ledger.save(m);}
@@ -303,10 +303,11 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     if(!w.scenario && !w.revisit) {
       if(w.once) {
         // 长期委托的一次追问不接管主线，也不取消原先的唤醒。
-        if(w.trigger!=="ask")m.status="paused";
+        if(w.trigger!=="ask" && !isReserveReview(w))m.status="paused";
       } else if(newConflict && !invalidation && !w.event.startsWith("risk:")) {
         const retry=enqueue(m,"risk:"+view.id,"Proposal rejected. Recheck capital and market data, revise or wait. "+reasons.join(", "),
-          {original:view.id,override:w.override,context:w.requestScope,replyTo:w.replyTo,trigger:"risk",observationOnly:!formal});
+          {original:view.id,override:w.override,context:w.requestScope,replyTo:w.replyTo,trigger:"risk",
+            observationOnly:!formal || rejected==="CASH_RESERVE_CHANGED"});
         question(m,retry,retry.task,view.id);
       } else if(!deferred){
         try{watch?.(view.id,view.at);}
@@ -442,6 +443,39 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     return failed?undefined:quiet;
   }
 
+  // A change to the cash floor calls for a balance check only. Keep model actions, memory,
+  // order intent, monitoring and the owner's existing delivery queue out of this path.
+  async function checkReserve(m:Mandate,w:Work){
+    const p=current(m).profile;
+    const bound=()=>m.owner && host.investmentOwner?.()===m.owner && authorizedLead(host,p.agent) &&
+      current(m).profile===p && (!p.until || p.until>Date.now());
+    if(!p.market || !bound())throw new Error("现金预留复核的委托或账户绑定已变化");
+    w.once=true;w.observationOnly=true;w.trigger="reserve";
+    const {pool,interval}=p.market;
+    const obs=await jobs.tool<Observation>(m,w,"snapshot",{pool,interval,products:[],target_products:[],lookback:1,include:[],required:[]});
+    if(!ready(m,w))return;
+    if(!bound() || !obs.id || obs.scope.pool!==pool || obs.portfolio.pool!==pool)
+      throw new Error("现金预留复核未能核实同一资金池");
+    w.snapshot=ledger.artifact(obs);
+    const risk=await jobs.assess(m,w,[]);
+    if(!ready(m,w))return;
+    if(!bound())throw new Error("现金预留复核的账户绑定已变化");
+    const at=Date.now();
+    const result=reserveReview(risk,pool,obs.id,jobs.funds(m,w),at);
+    const view:Report={id:id(),work:w.id,revision:w.revision,at,snapshot:w.snapshot,...result,
+      counter:"This is a point-in-time cash check only.",change:"Effective reserve changed.",
+      invalidation:"The balance, binding or effective reserve changes.",
+      uses:[{ref:"capital",use:result.action==="unresolved"?"reject":"adopt",reason:"Cash coverage at the balance cutoff."}],
+      next:{kind:"none",reason:"The standing mandate retains its schedule."},notify:false,
+      risk:{...risk,modeState:investmentMode(p,m.status,risk.accountGrant,w)}};
+    w.artifact=ledger.artifact(view);
+    m.views.push(view);
+    w.state="done";w.finished=at;
+    const legacy=m.questions.find(q=>q.id===w.question && q.event===w.event && !q.disposition);
+    if(legacy && result.action!=="unresolved")Object.assign(legacy,{answer:view.id,state:"answered",disposition:"Cash floor checked."});
+    receipt(m,w,{kind:"event",action:"Cash reserve check",status:"silent",ref:view.id,result:w.artifact});
+  }
+
   async function step(m:Mandate,w:Work) {
     if(w.revision!==current(m).version){stopBranch(m,w,"委托已修订");ledger.save(m);return;}
     if(w.topic && !w.stage && w.event.startsWith("research-feedback:") &&
@@ -456,6 +490,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     let stage:FailureStage=w.stage?"tool":"prepare";
     try {
       if(w.stage)return await jobs.run(m,w);
+      if(m.domain==="investment" && isReserveReview(w))return await checkReserve(m,w);
       if(w.trigger!=="paper" && !w.savedReport && repair.requestHostRepair?.(m,w))return;
       const obs=await observations.obtain(m,w);
       if(!ready(m,w))return;
@@ -486,7 +521,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       if(!w.savedReport)await packet.ask(m,w,obs);
       if(!ready(m,w))return;
       stage="parse";
-      const {action,shown,available,access,allowRepair,answer}=await packet.recover(m,w);
+      const {action,shown,available,access,allowRepair,answer,reserve}=await packet.recover(m,w);
       stage="reference";
       if(!ready(m,w))return;
       directory=available;
@@ -506,7 +541,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         w.savedReport=report;
         const review=shown.reviewResult as {question?:string;application?:unknown;readBeforeAssessment?:string}|undefined;
         stage="plan";
-        await finish(m,w,action,obs,known,value=>{stage=value;},directory,shown,access?.memory,review?.application?review.question:undefined,review?.question);
+        await finish(m,w,action,obs,known,reserve,value=>{stage=value;},directory,shown,access?.memory,review?.application?review.question:undefined,review?.question);
         delete w.savedReport;
       } else if(action.kind==="repair") {
         if(!allowRepair)throw new Error("本次范围不支持正式修复");
@@ -545,7 +580,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         }
         const message=error instanceof Error?error.message:"";
         const failedRead=message.match(/投资工具未返回结果 · (snapshot|risk|catalog) · 502$/);
-        if(!w.stage && failedRead) {
+        if(!w.stage && !isReserveReview(w) && failedRead) {
           const problem="投资读取接口未完成 · "+failedRead[1];
           const failure=receipt(m,w,{kind:"event",action:problem,status:"service_error",ref:m.receipts.findLast(r=>r.work===w.id)?.id});
           if(repair.serviceFailure(m,w,"workflow",failure.id,problem))return;
@@ -590,7 +625,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
           continue;
         }
         const candidates=m.work.filter(a=>a.state==="ready" && canRun(m,a) && !a.stage && !a.dependency && !a.dependencies?.length &&
-          (a.manualRetry || a.savedReport || (a.retryAfter??0)<=now && (breaker.deferUntil(effectiveSelection(m,a))??0)<=now));
+          (a.manualRetry || a.savedReport || (a.retryAfter??0)<=now && (isReserveReview(a) || (breaker.deferUntil(effectiveSelection(m,a))??0)<=now)));
         const w=candidates.find(a=>a.riskReview)??candidates[0];
         if(!w)break;
         await step(m,w);
@@ -635,18 +670,28 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     ledger.save(m);
   }
 
-  function changedReserve(source: Mandate, targetId?: string) {
-    if (source.domain!=="life" || !targetId) return;
-    const target=ledger.get(targetId);
-    if (!target || target.domain!=="investment" || target.owner!==source.owner || target.status!=="active") return;
-    const reserve = householdReserve(target,ledger.all(),Date.now());
-    const event="reserve:"+source.id+":"+current(source).version+":"+source.status+":"+JSON.stringify(reserve);
-    if (target.work.some(w=>w.event===event)) return;
-    cancelActive(target);
-    const w=enqueue(target,event,"Household cash requirements changed. Assess any gap. Do not sell on the owner's behalf.");
-    question(target,w,w.task,latest(target)?.id);
-    ledger.save(target);
-    void pump(target);
+  function watchReserve(source:Mandate,command:string,next?:string,at=Date.now()){
+    if(source.domain!=="life" || !next && !current(source).profile.sharedWith)return;
+    const changed=watchReserves(source,ledger.all(),next,at);
+    return ()=>{
+      for(const target of changed(ledger.all(),command)){
+        ledger.save(target);
+        void pump(target);
+      }
+    };
+  }
+
+  function expireReserve(m:Mandate,now:number){
+    const {profile:p,version}=current(m);
+    if(m.status!=="active" || m.domain!=="investment" && m.domain!=="life")return;
+    const end=Math.min(p.reserveUntil??Infinity,m.domain==="life" && p.sharedWith?p.until??Infinity:Infinity);
+    const event="reserve-expired:"+version;
+    if(end>now || m.work.some(w=>w.event===event))return;
+    const entries=ledger.all();
+    const changed=watchReserves(m,entries,undefined,end-1)(entries,event,end);
+    for(const target of changed)if(target!==m)ledger.save(target);
+    enqueue(m,event,"Cash reserve expired.",{trigger:"reserve",once:true,observationOnly:true,state:"done",finished:now});
+    ledger.save(m);
   }
 
   async function tick(m:Mandate) {
@@ -654,14 +699,15 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     if (!host.available()) return;
     if(m.delivery && sending(m.delivery) || m.pendingDeliveries?.length)deliver(m);
     if (m.status==="closed") return;
+    expireReserve(m,now);
     if (p.until && p.until<=now) {
       if(m.status==="active") {
-        cancelActive(m);m.status="closed";ledger.save(m);changedReserve(m,p.sharedWith);
+        cancelActive(m);m.status="closed";ledger.save(m);
       }
       return;
     }
     // 暂停期间仅处理本人明确发起的这一次提问和它的子任务，不启动原委托。
-    const once=m.work.some(w=>w.once && w.trigger!=="ask" && !["done","cancelled"].includes(w.state));
+    const once=m.work.some(w=>w.once && w.trigger!=="ask" && !isReserveReview(w) && !["done","cancelled"].includes(w.state));
     if(m.status==="paused" || once) {
       if(active.has(m.id))return;
       for(const w of m.work)if(w.stage!=="repair" && w.state==="waiting" && w.native && canRun(m,w) &&
@@ -670,11 +716,6 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       return;
     }
     if (active.has(m.id))return observations.scan(m,now,true);
-    if (p.reserveUntil && p.reserveUntil<=now && !(m.work.some(w=>w.event==="reserve-expired:"+current(m).version))) {
-      const next=enqueue(m,"reserve-expired:"+current(m).version,"Cash reserve expired. Recheck remaining constraints.");
-      if (m.domain==="life") {next.state="done";next.finished=now;}
-      ledger.save(m);changedReserve(m,p.sharedWith);
-    }
     if (p.due && p.due<=now && !m.work.some(w=>w.event==="due:"+current(m).version) && latest(m)?.next.kind!=="none") {
       const planned=m.work.findLast(w=>w.wake && w.state==="waiting" && !w.dependency && !w.dependencies?.length);
       enqueue(m,"due:"+current(m).version,"Commitment due. Check delivery and missing evidence.",
@@ -727,5 +768,5 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     sweep();
   }
   function stop() {clearInterval(timer);timer=undefined;}
-  return {start,stop,pump,changedReserve,deliver,scopeChanged:observations.scopeChanged};
+  return {start,stop,pump,watchReserve,deliver,scopeChanged:observations.scopeChanged};
 }

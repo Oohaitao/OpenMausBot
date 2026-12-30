@@ -1,7 +1,8 @@
 import { consistentDelivery, deliveryProof, dispatchKey, noticeBinding, noticeKey, privateRecipient, reconciliationProof, type Notice, type NoticeCursor, type NoticePage, type NoticeRef } from "./delivery-proof.ts";
 import { isDeepStrictEqual } from "node:util";
 import { ROLE_IDS, authorizedLead } from "./role-bindings.ts";
-import { executionReasons, observationMandate, investmentMode, type Execution, type Holding, type Mandate, type Observation, type Receipt, type Report, type Work } from "../../shared/agency.ts";
+import { executionReasons, observationMandate, investmentMode, isReserveReview, type Execution, type Holding, type Mandate, type Observation, type Receipt, type Report, type Work } from "../../shared/agency.ts";
+import { reserveMatches } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import { current, receipt, type Ledger } from "./ledger.ts";
@@ -13,7 +14,7 @@ import { paperWork } from "./records.ts";
 export function formalWork(m:Mandate,w:Work) {
   const p=current(m).profile;
   return m.domain==="investment" && !!m.owner && m.status==="active" && !!p.market && ready(m,w) &&
-    !observationMandate(p) &&
+    !observationMandate(p) && !isReserveReview(w) &&
     !w.once && !w.parent && !w.stage && !w.revisit && !w.scenario && !w.observationOnly &&
     !["ask","paper","research","review"].includes(w.trigger??"") && !paperWork(m,w.id) &&
     (!p.until || p.until>Date.now());
@@ -165,7 +166,8 @@ function checkDispatchAlert(m:Mandate,w:Work,row:Receipt,host:Host,ledger:Ledger
   try{ledger.save(m);}catch(error){row.dispatchAlert=old;m.receipts.pop();throw error;}
 }
 
-export async function executeProposal(m:Mandate,w:Work,v:Report,obs:Observation,jobs:Jobs,host:Host,ledger:Ledger,checkMemory?:()=>void) {
+export async function executeProposal(m:Mandate,w:Work,v:Report,obs:Observation,jobs:Jobs,host:Host,ledger:Ledger,
+    checkMemory?:()=>void,shownReserve?:unknown) {
   const prior=priorDispatch(m,w,ledger,v);
   if(prior){
     v.execution=prior.execution;
@@ -239,8 +241,14 @@ export async function executeProposal(m:Mandate,w:Work,v:Report,obs:Observation,
       !isDeepStrictEqual(expected.map(({target})=>target),intent.targets))return refuse("INTENT_POSITION_MISMATCH");
   }catch{return refuse("INTENT_POSITION_MISMATCH");}
   checkMemory?.();
+  // A life commitment can change without changing the investment revision or the account grant.
+  // Use exactly the values checked here for the dispatch. Never reinterpret an existing receipt.
+  let floor:ReturnType<Jobs["funds"]>;
+  try{floor=jobs.funds(m,w);}catch{return refuse("CASH_RESERVE_CHANGED");}
+  if(!reserveMatches(risk,shownReserve) || !reserveMatches(risk,floor) || !reserveMatches(approved,floor))
+    return refuse("CASH_RESERVE_CHANGED");
   const data={mode:"formal",mandate:m.id,work:w.id,started,revision:auth.revision,targets:intent.targets,intent_protocol:INTENT_PROTOCOL,
-    ...jobs.funds(m,w),assessment_scope:current(m).profile.assessmentScope??"ACCOUNT",
+    ...floor,assessment_scope:current(m).profile.assessmentScope??"ACCOUNT",
     expires_at:Math.floor(intent.expiresAt/1000)};
   // A crash can replay the model receipt. The durable key is the work, never the transient report UUID.
   const proposal=ledger.artifact({...v,execution:undefined,executions:undefined});

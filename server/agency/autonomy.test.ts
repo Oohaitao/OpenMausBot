@@ -206,7 +206,8 @@ it("tracks paper protection and open orders independently of quote ticks",()=>{
 it("retains the account grant but excludes read-only, one-off and historical work from dispatch",()=>{
   const m=active(),p=m.revisions[0].profile,w=m.work[0];
   expect(formalWork(m,w)).toBe(true);
-  for(const flag of [{once:true},{observationOnly:true},{revisit:"v"},{scenario:{}},{trigger:"ask"},{trigger:"paper"}]){
+  for(const flag of [{once:true},{observationOnly:true},{revisit:"v"},{scenario:{}},{trigger:"ask"},{trigger:"paper"},
+    {trigger:"reserve"},{event:"reserve:legacy"},{event:"reserve-expired:3"}]){
     const task={...w,...flag} as Work;
     expect(investmentMode(p,m.status,grant,task).eligible).toBe(false);
     expect(formalWork(m,task)).toBe(false);

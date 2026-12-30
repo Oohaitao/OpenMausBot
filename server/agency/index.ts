@@ -8,7 +8,7 @@ import {soulSystemPrompt} from "../bot-folder.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { decisionNumber, numberedDecision, investmentMode, nextLabels, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
+import { decisionNumber, numberedDecision, investmentMode, nextLabels, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, isReserveReview, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
 import { assetKey, listedAssets, listedProduct, researchScope } from "../../shared/investment-scope.ts";
 import type { LivePool, Observation, Catalog, Domain, Mandate, Profile, Report, Topic } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
@@ -31,7 +31,7 @@ import { decisionPreview, ExpiredTimeline, InvalidTimelineQuery, knownArtifact, 
   requireHistoryReference, resultPage, resultVersions, settingsVersion, timelineQuery } from "./result-view.ts";
 import { telegramQuote } from "./telegram-quote.ts";
 import { historicalEvidence } from "./telegram-evidence.ts";
-import { digest } from "../life/commitments.ts";
+import { digest, requireReserveLink, requiresBinding } from "../life/commitments.ts";
 import { authorizedLead } from "./role-bindings.ts";
 import { liveDeliveryView, poolNoticeRecipient } from "./delivery-proof.ts";
 
@@ -55,7 +55,7 @@ function visibleDecision(m: Mandate, v: Report, channel: Topic) {
   if(v.withdrawn)return false;
   const work=m.work.find(w => w.id === v.work);
   if(!work || work.revision!==v.revision)return false;
-  const recipient = work?.replyTo ?? (isOneOffQuestion(work)?undefined:
+  const recipient = work?.replyTo ?? (isOneOffQuestion(work) || isReserveReview(work)?undefined:
     m.revisions.find(r => r.version === v.revision)?.profile.delivery);
   return investmentHistory(recipient, channel) || m.receipts.some(r => r.kind === "message" &&
     r.ref === v.id && r.status === "sent" && investmentHistory(r.channel, channel));
@@ -133,7 +133,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
   host.checkMemory=knowledge.checkMemory;
   const repair=createRepairs(ledger,host,(m:Mandate):void=>{void runtime.pump(m);},owner);
   const runtime=runner(ledger,host,knowledge,repair,undefined,hooks);
-  const list=()=>ledger.all().filter(m=>m.owner!==undefined?m.owner===owner():m.domain!=="investment");
+  const list=()=>ledger.all().filter(m=>m.owner!==undefined?m.owner===owner():!requiresBinding(m));
   const tool=<T>(name:string,data?:object)=>{
     const user=owner();
     if(!user)throw new Error("尚未连接投资账户");
@@ -175,7 +175,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const collaborators=trading?team.filter(a=>!agents.includes(a)):undefined;
     const channels=host.channels();
     const version=settingsVersion(saved,settingsProblem??bindingProblem);
-    const summaries=(trading?investments():list()).filter(m=>bound || m.domain!=="investment").map(m=>summary(m,version));
+    const summaries=(trading?investments():list()).filter(m=>bound || !requiresBinding(m)).map(m=>summary(m,version));
     for(const row of summaries){
       const p=row.current.profile;
       if(row.domain!=="investment" || !p.delivery)continue;
@@ -197,19 +197,19 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if (pick && !host.models().some(x=>x.instanceId===pick.instanceId && x.model===pick.model))
       throw new Error("推理服务未配置此模型");
   }
-  function validate(profile:Profile,except?:Mandate) {
+  function validate(profile:Profile,domain:Domain,except?:Mandate) {
     if(!host.agents().some(a=>a.id===profile.agent))throw new Error("请选择可用的负责人");
     if(profile.market && !authorizedLead(host,profile.agent))throw new Error("投资委托只能交给已核实的投资负责人");
     if(profile.delivery && !host.channels().some(c=>sameTopic(profile.delivery,c)))throw new Error("原 Telegram 会话已失效");
     if(profile.market && list().some(m=>m!==except && m.status!=="closed" && current(m).profile.market?.pool===profile.market!.pool))
       throw new Error("资金池已有负责人，请在原委托追加问题或修订范围");
-    if(profile.sharedWith && !list().some(m=>m.domain==="investment" && m.id===profile.sharedWith && m.status==="active"))
-      throw new Error("未找到关联的投资委托");
+    if(profile.sharedWith)requireReserveLink(domain,except?.owner??owner(),profile,ledger.all(),Date.now());
     if(profile.until && profile.until<=Date.now())throw new Error("委托已经到期");
     if(except && profile.market?.pool!==current(except).profile.market?.pool)throw new Error("不能替换历史委托的资金池");
   }
-  function launch(m:Mandate) {
+  function launch(m:Mandate,afterSave?:()=>void) {
     ledger.save(m);
+    afterSave?.();
     void runtime.pump(m);
     return {id:m.id,version:current(m).version};
   }
@@ -219,25 +219,30 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     validateSelection(explicit);
     return {override:explicit};
   }
-  async function create(input:unknown,trace?:StartReceipt,file?:Incoming["file"],initial?:{context?:Profile["market"];evidenceProducts?:string[]}) {
+  function checkBinding(operator:number|undefined,auth?:RequestAuth){
+    if(!operator || operator!==owner() || auth && accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS)!==operator)
+      throw new ExpiredTimeline();
+  }
+  async function create(input:unknown,trace?:StartReceipt,file?:Incoming["file"],initial?:{context?:Profile["market"];evidenceProducts?:string[]},auth?:RequestAuth) {
     const {profile:parsed,domain,event,override,once}=creation.parse(input);
     const profile:Profile=domain==="investment"?{...parsed,executionPolicy:once?"observe":revisionPolicy(undefined,parsed)}:parsed;
+    const operator=owner();
+    if(domain==="investment" || profile.sharedWith)checkBinding(operator,auth);
     const old=list().find(m=>m.work[0]?.event===event);
+    if(old && requiresBinding(old))checkBinding(old.owner,auth);
     if(old)return {id:old.id,version:current(old).version};
     await checkScope(initial?.context??profile.market);
-    if(domain==="investment" && !owner())throw new Error("尚未连接投资账户");
-    validate(profile);
+    if(domain==="investment" || profile.sharedWith)checkBinding(operator,auth);
+    validate(profile,domain);
     const now=Date.now();
-    const m:Mandate={id:id(),owner:owner(),domain,created:now,updated:now,status:"active",
+    const m:Mandate={id:id(),owner:operator,domain,created:now,updated:now,status:"active",
       revisions:[{version:1,at:now,profile,reason:"首次交办"}],work:[],views:[],questions:[],studies:[],
       receipts:[],attachments:[],knowledge:[]};
     const w=enqueue(m,event,profile.goal,{...picks(profile,override),once,...initial});
     if(trace)receipt(m,w,trace);
     if(file)attach(m,w,file.name,file.body,file.original);
     question(m,w,profile.goal);
-    const result=launch(m);
-    runtime.changedReserve(m,profile.sharedWith);
-    return result;
+    return launch(m,runtime.watchReserve(m,event,profile.sharedWith,now));
   }
   async function change(m:Mandate,input:unknown,{original,replyTo,trace,auth}:{
     original?:string;replyTo?:Topic;trace?:StartReceipt;auth?:RequestAuth
@@ -245,8 +250,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const cmd=command.parse(input);
     const operator=m.owner;
     const checkOwner=()=>{
-      if(m.domain==="investment" && (!operator || m.owner!==operator || owner()!==operator ||
-        auth && accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS)!==operator))throw new ExpiredTimeline();
+      if(!requiresBinding(m,cmd.profile))return;
+      if(m.owner!==operator)throw new ExpiredTimeline();
+      checkBinding(operator,auth);
     };
     checkOwner();
     const previous=m.work.find(w=>w.event===cmd.event) ??
@@ -265,8 +271,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const view=cmd.view!==undefined?m.views.find(v=>v.id===cmd.view):defaultView();
     if(cmd.view!==undefined && !view)throw new Error("原观点已失效，请从历史重新选择");
     const checkReference=()=>{
-      if(m.domain!=="investment")return;
       checkOwner();
+      if(m.domain!=="investment")return;
       if(["ask","retry","publish","correct","notify","resume","revise"].includes(cmd.action)){
         requireHistoryReference(ledger.presentation(m).visible,
           {...cmd,view:cmd.action==="retry"?cmd.view:view?.id});
@@ -348,20 +354,23 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     }
     if(["revise","close","pause","resume"].includes(cmd.action) && cmd.version!==current(m).version)
       throw new Error("委托有新版本，请重新查看差异");
+    let reviewReserve:(()=>void)|undefined;
     if(cmd.action==="pause" || cmd.action==="close") {
+      reviewReserve=runtime.watchReserve(m,cmd.event);
       cancelActive(m);
       const w=enqueue(m,cmd.event,cmd.text || (cmd.action==="pause"?"暂停委托":"结束委托"));
       w.state="done";w.finished=Date.now();m.status=cmd.action==="pause"?"paused":"closed";
-      ledger.save(m);runtime.changedReserve(m,profile.sharedWith);return {id:m.id,status:m.status};
+      ledger.save(m);reviewReserve?.();return {id:m.id,status:m.status};
     }
     if(cmd.action==="resume") {
-      validate(profile,m);
+      validate(profile,m.domain,m);
       if(m.status!=="paused")throw new Error("这项委托仍在进行");
       await checkScope(profile.market);
       checkReference();
       if(m.status!=="paused" || cmd.version!==current(m).version)throw new Error("委托状态已变化，请刷新");
-      validate(profile,m);
+      validate(profile,m.domain,m);
       const last=cmd.view===undefined?view:defaultView();
+      reviewReserve=runtime.watchReserve(m,cmd.event);
       m.status="active";
       m.signalSince=Date.now();
       // Restoring an input wait is a state change, not a reason to buy a new opinion.
@@ -370,7 +379,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         const w=enqueue(m,cmd.event,last.next.reason,{state:"waiting",wake:last.next,original:last.id});
         receipt(m,w,{kind:"event",action:"恢复等待，保留已有判断",status:"recorded",ref:last.id});
         ledger.save(m);
-        runtime.changedReserve(m,profile.sharedWith);
+        reviewReserve?.();
         return {id:m.id,status:m.status};
       }
     }
@@ -378,7 +387,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       await checkScope(cmd.profile.market);
       checkReference();
       if(m.status!=="paused" || cmd.version!==current(m).version)throw new Error("委托状态已变化，请刷新");
-      validate(cmd.profile,m);
+      validate(cmd.profile,m.domain,m);
       revise(m,cmd.profile,cmd.text||"暂停期间修订",Date.now(),cmd.useAccount);
       ledger.save(m);
       return {id:m.id,status:m.status,version:current(m).version};
@@ -428,8 +437,10 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const options=picks(cmd.profile??profile,cmd.override);
     if(cmd.action==="revise") {
       if(!cmd.profile)throw new Error("请填写修订内容");
-      validate(cmd.profile,m);
-      revise(m,cmd.profile,cmd.text||"本人修订",Date.now(),cmd.useAccount);
+      validate(cmd.profile,m.domain,m);
+      const now=Date.now();
+      reviewReserve=runtime.watchReserve(m,cmd.event,cmd.profile.sharedWith,now);
+      revise(m,cmd.profile,cmd.text||"本人修订",now,cmd.useAccount);
     } else if(!cmd.once && !cmd.scenario && !cmd.revisit) {
       for(const w of m.work) if(w.state==="waiting" && w.wake?.kind==="input" && w.original===view?.id)w.state="cancelled";
     }
@@ -445,10 +456,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(trace)receipt(m,w,trace);
     if(cmd.file)attach(m,w,cmd.file.name,cmd.file.body,original);
     question(m,w,w.task,view?.id);
-    const result=launch(m);
-    if(cmd.action==="revise" || cmd.action==="resume") {
-      for(const target of new Set([profile.sharedWith,current(m).profile.sharedWith])) runtime.changedReserve(m,target);
-    }
+    const result=launch(m,reviewReserve);
     const activeProfile=current(m).profile;
 
     const warnings=cmd.action==="revise" && m.domain==="investment"
@@ -458,22 +466,26 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
   }
 
   const starting=new Map<string,Promise<{id:string}>>();
-  function submit(data:unknown,channel?:Topic,file?:Incoming["file"]) {
+  function submit(data:unknown,channel?:Topic,file?:Incoming["file"],auth?:RequestAuth) {
     const input=request.parse(data);
+    const operator=owner();
     const known=list().find(m=>m.work.some(w=>w.event===input.event));
+    if(known && requiresBinding(known))checkBinding(known.owner,auth);
     if(known)return Promise.resolve({id:known.id});
-    const pending=starting.get(input.event);
+    const key=JSON.stringify([operator,auth?accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS):operator,input.event]);
+    const pending=starting.get(key);
     if(pending)return pending;
     const job=(async()=>{
       const {profile,domain,trace,existing,context,evidenceProducts}=await understand(host,ledger,input,()=>tool<Catalog>("catalog"),list(),channel);
+      if(domain==="investment")checkBinding(operator,auth);
       if(existing) {
         await change(existing,{action:"ask",once:input.once,event:input.event,text:input.text,context,evidenceProducts,file},
-          {original:file?.original,replyTo:channel,trace});
+          {original:file?.original,replyTo:channel,trace,auth});
         return {id:existing.id};
       }
-      return create({event:input.event,domain,profile,once:input.once},trace,file,{context,evidenceProducts});
-    })().finally(()=>starting.delete(input.event));
-    starting.set(input.event,job);
+      return create({event:input.event,domain,profile,once:input.once},trace,file,{context,evidenceProducts},auth);
+    })().finally(()=>starting.delete(key));
+    starting.set(key,job);
     return job;
   }
 
@@ -558,7 +570,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       original?m?.views.find(x=>x.work===original.id):
       m?.views.findLast(x=>{
         const work=m.work.find(w=>w.id===x.work);
-        return !x.scenario && work?.trigger!=="paper" && !work?.revisit && !isOneOffQuestion(work) && visibleDecision(m,x,channel);
+        return !x.scenario && work?.trigger!=="paper" && !work?.revisit && !isOneOffQuestion(work) && !isReserveReview(work) && visibleDecision(m,x,channel);
       });
     if((number || selected) && !v || v && m && !visibleDecision(m,v,channel))
       return {text:"本会话没有这一版判断，请用 /records 选择原版本。"};
@@ -626,7 +638,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(m && !file && (!line || /^(进度|状态|查看|\/status)$/.test(simple))){
       if(v && (!original || question?.answer===v.id))return {text:digest(m,v,channel.chat<0),reference:link};
       if(!sameTopic(current(m).profile.delivery,channel))return {text:historical};
-      const here=(w:Mandate["work"][number])=>sameTopic(w.replyTo??(isOneOffQuestion(w)?undefined:
+      const here=(w:Mandate["work"][number])=>sameTopic(w.replyTo??(isOneOffQuestion(w) || isReserveReview(w)?undefined:
         m.revisions.find(r=>r.version===w.revision)?.profile.delivery),channel);
       if(original && !here(original))return {text:"本会话找不到原工作，请在 Web 查看。"};
       const w=original || m.work.findLast(item=>!item.parent && here(item));
@@ -699,9 +711,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     try {
       if(kind==="requests" && method==="POST"){
         const input=request.parse(await readBody(req));
-        if(!bound && (!input.domain || input.domain==="investment"))
+        if(!stillBound() && (!input.domain || input.domain==="investment"))
           return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录，或指定非投资委托类别"});
-        return json(res,201,await submit(input));
+        return json(res,201,await submit(input,undefined,undefined,auth));
       }
       if(kind==="repairs" && method==="POST" && key){
         const {decision,event,scopeProof}=z.object({scopeProof:z.string().optional(),decision:z.enum(["approve","defer","reject"]),event:z.string().min(1)}).parse(await readBody(req));
@@ -840,14 +852,14 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         return json(res,200,d);
       }
       if(kind==="mandates" && !key && method==="POST"){
-        const input=await readBody(req);
-        if(!bound && (input as {domain?:unknown}|null)?.domain==="investment")
+        const input=creation.parse(await readBody(req));
+        if(!stillBound() && (input.domain==="investment" || input.profile.sharedWith))
           return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
-        return json(res,201,await create(input));
+        return json(res,201,await create(input,undefined,undefined,undefined,auth));
       }
       const m=list().find(row=>row.id===key);
       if(kind!=="mandates" || !m)return json(res,404,{error:"未找到该委托"});
-      if(m.domain==="investment" && (!bound || binding!==m.owner))
+      if(requiresBinding(m) && (!bound || binding!==m.owner))
         return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
       if(sub==="drills" && method==="POST" && !ref){
         const operator=accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
@@ -885,7 +897,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         if((body as {action?:string}|null)?.action==="repair" &&
           (!m.owner || m.owner!==owner() || m.owner!==accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS)))
           return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
-        if(m.domain==="investment" && !stillBound())return json(res,403,{error:"本人账户绑定已变化"});
+        if(requiresBinding(m,(body as {profile?:Profile}|null)?.profile) && (!stillBound() || m.owner!==binding))
+          return json(res,403,{error:"本人账户绑定已变化"});
         return json(res,200,await change(m,body,{auth}));
       }
       if(sub==="artifacts" && ref && method==="GET"){

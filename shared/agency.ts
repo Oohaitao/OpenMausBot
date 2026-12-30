@@ -139,6 +139,7 @@ export const executionReasons:Record<string,string>={
   ORDER_TERMS_CHANGED:"合约杠杆或下单规格发生变化，需按新条件重新判断",
   PREMISE_CHANGED:"关键行情或研究依据已变化",TRADE_LIST_CHANGED:"交易名单已变化",REFRESH_UNAVAILABLE:"最新事实未能核实",
   GRANT_CHANGED:"实盘状态已变化",RISK_OR_BINDING_CHANGED:"风控或资金绑定已变化",POSITION_CHANGED:"实际持仓已变化",
+  CASH_RESERVE_CHANGED:"现金底线已变化或无法核实，请重新核算",
   VENUE_CHECK_UNAVAILABLE:"交易所核验未完成",IOC_NOT_FULLY_FILLED:"限价单未全部成交，剩余部分已停止",
 };
 export type Fill = {order:string; quantity:string; average:string; fees?:Record<string,string>; realized?:string};
@@ -166,8 +167,13 @@ export type Risk = {
   conflicts?: string[]; missing?: string[]; version?:string; valid_until?:number|null;
   adjustments: Record<string, unknown>[];
   orders_sent: number;
+  orders_authorized?: boolean;
+  execution?: string;
   snapshot_id: string;
   at: number;
+  reserve_fraction?: number;
+  reserve_min_usd?: number;
+  cash_shortfall_usd?: string|null;
   reserve_usd?: string;
   available_usd?: string;
   actual_equity_usd?: string;
@@ -538,13 +544,19 @@ export type Attachment = { id: string; at: number; name: string; body: string; s
 export function isOneOffQuestion(w?:Partial<Work>) {
   return !!w?.once && w.trigger==="ask";
 }
+// Older reserve jobs only had an event name. They never inherit the standing mandate's trading rights.
+export function isReserveReview(w?:Partial<Work>) {
+  return w?.trigger==="reserve" || !!w?.event?.startsWith("reserve:") || !!w?.event?.startsWith("reserve-expired:");
+}
 export function canRun(m:Mandate,w:Partial<Work>) {
-  return m.status==="active" || m.status==="paused" && isOneOffQuestion(w.parent?m.work.find(a=>a.id===w.parent):w);
+  if(m.status!=="paused")return m.status==="active";
+  const root=w.parent?m.work.find(a=>a.id===w.parent):w;
+  return isOneOffQuestion(root) && !isReserveReview(root);
 }
 export function currentDecision(m:Mandate) {
   return m.views.findLast(v=>{
     const work=m.work.find(w=>w.id===v.work);
-    return !v.withdrawn && !v.scenario && work?.trigger!=="paper" && !work?.revisit && !isOneOffQuestion(work);
+    return !v.withdrawn && !v.scenario && work?.trigger!=="paper" && !work?.revisit && !isOneOffQuestion(work) && !isReserveReview(work);
   });
 }
 export type Delivery = { view: string; state: string; id: string; at: number; channel: Topic; message?: number };
@@ -689,6 +701,7 @@ export function investmentMode(profile:Profile, tracking:Mandate["status"], gran
     work?:Partial<Work>, settingsError?:string, now=Date.now()):InvestmentMode {
   const restricted=observationMandate(profile);
   const reason=work?.revisit?"历史复看":work?.scenario?"现金情景":
+    isReserveReview(work)?"现金预留复核":
     work?.once || work?.trigger==="ask"?"单次提问或观察":
     work?.stage || work?.parent || work?.observationOnly || ["paper","research","review"].includes(work?.trigger??"")?"仅供研究":
     tracking!=="active"?tracking==="closed"?"委托已结束":"跟踪已暂停":
