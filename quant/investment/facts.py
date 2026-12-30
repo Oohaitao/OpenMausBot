@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine
 from services.canonical_market.equity_market import conversion_at
-from services.canonical_market.repository import MarketDataRepository, book_issue
+from services.canonical_market.repository import MarketDataRepository, MINUTE_RECEIPT, book_issue
 from services.canonical_market.source import get_primary_source, instrument_catalog, instrument_id
 from services.evidence_hash import digest
 from services.factor_reads import active_custom_factors
@@ -408,6 +408,7 @@ def market_data(product, seconds, count, as_of, groups, *, history=False, receiv
     data = {}
     if "bars" in groups:
         session = "argMax(session_status,ts)" if prefix else "'CONTINUOUS'"
+        closed = "modulo(toUnixTimestamp(ts),60)=0" if prefix else MINUTE_RECEIPT
         rows = query("market_klines_1m", f"""
             intDiv(toUnixTimestamp(ts),{{period:UInt32}})*{{period:UInt32}} AS t,
             argMin(open,ts) AS o, max(high) AS h, min(low) AS l, argMax(close,ts) AS c,
@@ -416,7 +417,7 @@ def market_data(product, seconds, count, as_of, groups, *, history=False, receiv
             max(intDiv(toUnixTimestamp64Milli({received})+999,1000)) AS available_at, {session} AS session,
             {"[ {venue:String} ] AS sources, {venue:String} AS source" if prefix else "groupUniqArray(source) AS sources, argMax(source,ts) AS close_source"}
         """, "GROUP BY t HAVING minutes*60={period:UInt32} ORDER BY t",
-        "AND is_closed=1 AND modulo(toUnixTimestamp(ts),60)=0 AND toUnixTimestamp(ts)+60<={end:Int64}")
+        "AND is_closed=1 AND " + closed + " AND toUnixTimestamp(ts)+60<={end:Int64}")
         for row in rows:
             row["source"] = row.pop("close_source", product["venue"])
             row["sources"] = sorted(row["sources"])
@@ -437,7 +438,7 @@ def market_data(product, seconds, count, as_of, groups, *, history=False, receiv
                     countIf(isFinite(taker_buy_volume) AND isFinite(taker_sell_volume)
                         AND taker_buy_volume>=0 AND taker_sell_volume>=0) AS valid
                 """, "GROUP BY t HAVING count()=valid AND valid*60={period:UInt32}",
-                   "AND modulo(toUnixTimestamp64Milli(ts),60000)=0 AND toUnixTimestamp(ts)+60<={end:Int64}")
+                   "AND " + MINUTE_RECEIPT + " AND toUnixTimestamp(ts)+60<={end:Int64}")
                 by_time = {f["t"]: f for f in flows}
                 for bar in data["bars"]:
                     f = by_time.get(bar["t"])

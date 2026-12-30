@@ -17,6 +17,7 @@ from sqlalchemy import text
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine
 from investment.facts import products, verified_factors
+from services.canonical_market.repository import MINUTE_RECEIPT
 from services.canonical_market.source import get_primary_source
 from services.collection_jobs import configured_symbols
 from services.evidence_hash import digest
@@ -63,6 +64,22 @@ def summarize(visible, first, end, width, grace, now):
     return dict(counts=dict(counts), exceptions=exceptions, max_delay=max(delays, default=None))
 
 
+def close_gaps(streams, unmatched, changed, first, end, width, grace, now):
+    """List overlapping causes without adding the same failed close to the total twice."""
+    rows, counts = [], Counter()
+    for close in range(first, end + 1, width):
+        status = lambda k: classify(close, streams[k].get(close), close + grace, now)
+        state = status("aligned_verified")
+        if state == "on_time":
+            continue
+        causes = {k: status(k) for k in ("bars", "flow", "book", "derivatives", "online_factors")}
+        rows.append(dict(close=close, state=state,
+                         streams={k: v for k, v in causes.items() if v != "on_time"},
+                         microstructure=unmatched.get(close, []), factor_set_changed=close in changed))
+        counts[state] += 1
+    return dict(total=len(rows), counts=dict(counts), closes=rows)
+
+
 def signal_evidence(at, hit, source, period, cutoff, now):
     if not isinstance(hit, dict):
         return "unverified"
@@ -93,7 +110,9 @@ def series(client, source, symbol, start, end, now):
     rows, versions, volumes = {}, {}, {}
     for group, table, condition in STREAMS:
         extra = {"bars": "volume", "flow": "taker_buy_volume+taker_sell_volume"}.get(group, "0")
-        if group != "derivatives":
+        if group in ("bars", "flow"):
+            condition += " AND " + MINUTE_RECEIPT
+        elif group == "book":
             condition += " AND modulo(toUnixTimestamp64Milli(ts),60000)=0"
         else:
             condition = f"({condition}) AND ts<=ingested_at"
@@ -161,7 +180,8 @@ def factors(conn, params):
         matched[row["timestamp"]+width].add(row["factor_name"])
     counts = {name: {"stored": sum(name in s for s in names.values()),
                      "matched": sum(name in s for s in matched.values())} for name in sorted(MICRO)}
-    return times, names, digest(revisions), verified_closes(times, names, matched, MICRO), counts
+    unmatched = {close: sorted(MICRO - matched[close]) for close in times if not MICRO <= matched[close]}
+    return times, names, digest(revisions), verified_closes(times, names, matched, MICRO), counts, unmatched
 
 
 def signals(conn, params, grace):
@@ -205,7 +225,7 @@ def audit(period, windows, grace, through=None):
             raw, versions = series(client, source, symbol, start, end, now)
             streams = {k: group_minutes(v, width, final_only=k in ("book", "derivatives"))
                        for k, v in raw.items()}
-            streams["online_factors"], names, versions["factors"], streams["factor_inputs"], inputs = factors(conn, params)
+            streams["online_factors"], names, versions["factors"], streams["factor_inputs"], inputs, unmatched = factors(conn, params)
             events, versions["signals"] = signals(conn, params, grace)
             # The modal set describes this window only. Never infer required or historical
             # definitions from today's catalog or promote this count to research success.
@@ -226,6 +246,8 @@ def audit(period, windows, grace, through=None):
                         if verified is not None:
                             streams["aligned_verified"][close] = -1 if verified < close else streams["aligned"][close]
             output.append(dict(product=digest(product["id"]), revisions=versions, factor_counts=dict(sizes),
+                               gaps=close_gaps(streams, unmatched, {t for t, _ in variations},
+                                               start+width, end, width, grace, now),
                                microstructure=inputs,
                                modal_factor_count=len(modal), modal_factor_set=digest(modal), variations=variations,
                                events=dict(events), streams={k: summarize(v, start+width, end, width, grace, now)

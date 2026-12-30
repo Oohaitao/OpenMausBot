@@ -75,7 +75,7 @@ def repair_day(symbol: str, day: date, *, repository=None, http=requests, apply=
     end = min(end, int(end_ts)) if end_ts is not None else end
     if start >= end or start % 60 or end % 60:
         raise ValueError("BINANCE_ARCHIVE_RANGE_INVALID")
-    existing = {int(r["timestamp"]): r for r in repo.read_1m(symbol, start, end)}
+    existing = {int(r["timestamp"]): r for r in repo.read_1m(symbol, start, end, inventory=True)}
     flow_fields = ("taker_buy_volume","taker_sell_volume","taker_buy_notional","taker_sell_notional","cvd_delta")
     existing_flow = {int(row[0]):dict(zip((*flow_fields,"source"),row[1:])) for row in repo.client.query(
         "SELECT toUnixTimestamp(ts),"+",".join(flow_fields)+",source FROM market_flow_1m FINAL WHERE "

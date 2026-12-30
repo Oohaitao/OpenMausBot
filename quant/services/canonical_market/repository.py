@@ -5,6 +5,11 @@ import math
 import time
 
 
+# Validate the timestamp pair at the native millisecond precision. Rounding
+# either side to seconds can turn a premature receipt into a closed candle.
+MINUTE_RECEIPT = "modulo(toUnixTimestamp64Milli(ts),60000)=0 AND ts+INTERVAL 1 MINUTE<=ingested_at"
+
+
 def utc_seconds(value):
     if isinstance(value, datetime):
         if value.tzinfo is None:
@@ -50,9 +55,10 @@ class MarketDataRepository:
         for candle in klines:
             if "timestamp" not in candle and "ts" not in candle:
                 raise ValueError("Minute candle requires a timestamp")
-            ts = int(utc_seconds(candle.get("timestamp", candle.get("ts", 0))))
-            if ts % 60 or ts + 60 > cutoff or not candle.get("is_closed", candle.get("closed", True)):
+            instant = utc_seconds(candle.get("timestamp", candle.get("ts", 0)))
+            if instant % 60 or instant + 60 > cutoff or not candle.get("is_closed", candle.get("closed", True)):
                 continue
+            ts = int(instant)
             values = [float(candle.get(name, candle.get(name + "_price"))) for name in ("open", "high", "low", "close")]
             volume = float(candle.get("volume") or 0)
             quote_volume = float(candle.get("quote_volume", candle.get("amount")) or 0)
@@ -71,6 +77,14 @@ class MarketDataRepository:
     def _insert(self, table, rows, columns):
         if not rows:
             return
+        if table in ("market_klines_1m", "market_flow_1m"):
+            if "ingested_at" in columns:
+                raise ValueError("Minute receipts must use the database clock")
+            index = columns.index("ts")
+            starts = [utc_seconds(row[index]) for row in rows]
+            if any(not math.isfinite(t) or t % 60 for t in starts):
+                raise ValueError("Expected aligned minute timestamps")
+            self.await_metric_clock(datetime.fromtimestamp(max(starts) + 60, timezone.utc))
         with self.write_guard(self.source) if self.write_guard else nullcontext():
             self._insert_batches(table, rows, columns)
 
@@ -92,10 +106,12 @@ class MarketDataRepository:
                 self.client.insert(table, batch, column_names=columns)
 
 
-    def read_1m(self, symbol, start_ts, end_ts):
+    def read_1m(self, symbol, start_ts, end_ts, *, inventory=False):
+        # Archive repair must see even unusable originals, or it would overwrite them as gaps.
+        verified = "" if inventory else " AND " + MINUTE_RECEIPT
         result = self.client.query("""SELECT toUnixTimestamp(ts) AS timestamp, open, high, low, close,
             volume, quote_volume, trade_count, version, source FROM market_klines_1m FINAL
-            WHERE symbol = {symbol:String} AND is_closed = 1
+            WHERE symbol = {symbol:String} AND is_closed = 1""" + verified + """
             AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64}) ORDER BY ts""",
             parameters={"symbol": symbol, "start": int(start_ts), "end": int(end_ts)})
         return list(result.named_results())
@@ -105,11 +121,12 @@ class MarketDataRepository:
 
     def latest_closed_end(self, symbol, asof):
         """Use the last persisted closed candle, never an uncollected wall-clock bar."""
-        rows = self.client.query("""SELECT maxOrNull(toUnixTimestamp(ts)) FROM market_klines_1m FINAL
+        rows = self.client.query("""SELECT toUnixTimestamp(ts), """ + MINUTE_RECEIPT + """ AS verified
+            FROM market_klines_1m FINAL
             WHERE symbol={symbol:String} AND is_closed=1
-            AND toUnixTimestamp(ts)+60<={asof:Int64}""",
+            AND ts+INTERVAL 1 MINUTE<=fromUnixTimestamp({asof:Int64}) ORDER BY ts DESC LIMIT 1""",
             parameters={'symbol': symbol, 'asof': int(asof)}).result_rows
-        return int(rows[0][0]) + 60 if rows and rows[0][0] is not None else None
+        return int(rows[0][0]) + 60 if rows and rows[0][1] else None
 
     def present_minutes(self, symbol, start_ts, end_ts, *, flow=False):
         table = "market_flow_1m" if flow else "market_klines_1m"
@@ -200,6 +217,8 @@ class MarketDataRepository:
             timestamp = "published_at"
         else:
             condition = "symbol={symbol:String}"
+            if table == "market_flow_1m":
+                condition += " AND " + MINUTE_RECEIPT
             timestamp = "ts"
         return list(self.client.query(f"SELECT * FROM {table} FINAL WHERE {condition} AND {timestamp}>=fromUnixTimestamp({{start:Int64}}) AND {timestamp}<fromUnixTimestamp({{end:Int64}}) ORDER BY {timestamp} DESC LIMIT {{limit:UInt32}}", parameters={"symbol": symbol, "start": int(start_ts), "end": int(end_ts), "limit": limit}).named_results())
 
@@ -274,7 +293,7 @@ class MarketDataRepository:
         kline_rows = self.client.query(
             """SELECT DISTINCT symbol FROM market_klines_1m FINAL
                WHERE symbol IN {symbols:Array(String)} AND is_closed=1
-                 AND ts=fromUnixTimestamp({ts:Int64})""",
+                 AND ts=fromUnixTimestamp({ts:Int64}) AND """ + MINUTE_RECEIPT,
             parameters={"symbols": items, "ts": minute_ts},
         ).result_rows
         kline_ready = {row[0] for row in kline_rows}
@@ -283,7 +302,7 @@ class MarketDataRepository:
         flow_rows = self.client.query(
             """SELECT DISTINCT symbol FROM market_flow_1m FINAL
                WHERE symbol IN {symbols:Array(String)}
-                 AND ts=fromUnixTimestamp({ts:Int64})""",
+                 AND ts=fromUnixTimestamp({ts:Int64}) AND """ + MINUTE_RECEIPT,
             parameters={"symbols": sorted(kline_ready), "ts": minute_ts},
         ).result_rows
         return {row[0] for row in flow_rows}
@@ -342,7 +361,7 @@ class MarketDataRepository:
             count()={minutes:UInt64} AS complete, timestamp+{seconds:UInt64}<={end:Int64} AS closed
             FROM market_klines_1m FINAL WHERE symbol={symbol:String} AND is_closed=1
             AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
-            AND modulo(toUnixTimestamp(ts),60)=0 AND toUnixTimestamp(ts)+60<={end:Int64}
+            AND """ + MINUTE_RECEIPT + """ AND toUnixTimestamp(ts)+60<={end:Int64}
             GROUP BY timestamp"""
         if not include_forming:
             sql += " HAVING actual_1m_count={minutes:UInt64} AND timestamp+{seconds:UInt64}<={end:Int64}"

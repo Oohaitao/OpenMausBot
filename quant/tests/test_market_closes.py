@@ -1,4 +1,5 @@
 import unittest
+import os
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -124,3 +125,90 @@ class MetricClockTests(unittest.TestCase):
         self.assertEqual(table, 'market_asset_metrics')
         self.assertIs(records[0]['ts'], repository.await_metric_clock.call_args.args[0])
         self.assertNotIn('ingested_at', records[0])
+
+
+class ClosedMinuteTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("CLICKHOUSE_HOST"), "requires retained ClickHouse minutes")
+    def test_subsecond_early_receipt_is_not_a_closed_minute_or_a_gap_to_overwrite(self):
+        from database.clickhouse_connection import get_clickhouse_client
+        from scripts.audit_market_closes import series
+        client = get_clickhouse_client()
+        # A retained early receipt, selected by its observed time rather than the current watchlist.
+        minute = int(datetime(2026, 12, 26, 11, 50, tzinfo=timezone.utc).timestamp())
+        records = client.query("""SELECT source, symbol FROM market_klines_1m FINAL
+            WHERE ts=fromUnixTimestamp({t:Int64}) AND is_closed=1 AND ts+INTERVAL 1 MINUTE>ingested_at
+        """, parameters={"t": minute}, settings={"readonly": 1}).result_rows
+        if not records:
+            self.skipTest("the historical anomaly is no longer retained")
+        for source, symbol in records:
+            repo = MarketDataRepository(source)
+            end = minute + 60
+            self.assertEqual(repo.present_minutes(symbol, minute, end), {minute})
+            self.assertEqual(repo.missing_ranges(symbol, minute, end), [])
+            self.assertEqual(len(repo.read_1m(symbol, minute, end, inventory=True)), 1)
+            self.assertFalse(repo.read_1m(symbol, minute, end))
+            self.assertFalse(repo.recent_records("market_flow_1m", symbol, minute, end))
+            from services.canonical_market.binance_archive import repair_day
+            from datetime import date
+            with patch("services.canonical_market.binance_archive.requests.get", side_effect=AssertionError("unexpected download")):
+                report = repair_day(symbol, date(2026, 12, 26), repository=repo, missing_only=True, start_ts=minute, end_ts=end)
+            self.assertEqual((report["missing_klines"], report["written_klines"]), (0, 0))
+            self.assertIsNone(repo.latest_closed_end(symbol, end))
+            self.assertFalse(repo.latest_closed_minute_ready([symbol], end))
+            self.assertFalse(repo.aggregate_range(symbol, "1m", minute, end))
+            self.assertFalse(repo.aggregate_range(symbol, "15m", end // 900 * 900, end // 900 * 900 + 900))
+            product = dict(market="CRYPTO", venue=source, series=symbol)
+            self.assertFalse(facts.market_data(product, 60, 1, end + 15, {"bars"})["bars"])
+            raw, _ = series(client, source, symbol, minute, end, end + 15)
+            self.assertEqual(raw["bars"], [(minute, -1)])
+            self.assertEqual(raw["flow"], [(minute, -1)])
+
+    def test_gap_diagnostics_keep_all_causes_but_count_each_close_once(self):
+        from scripts import audit_market_closes as audit
+        streams = dict(bars={60:60,120:148,180:181,240:242},flow={60:60,120:148,180:182,240:241},
+                       book={60:61,180:180,240:240},derivatives={60:60,180:-1,240:240},
+                       online_factors={60:64,180:188,240:245},aligned_verified={60:64,180:-1})
+        actual = audit.close_gaps(streams, {180: ["FUNDING_RATE"], 240: ["OI_CHANGE_PCT"]},
+                                  {240}, 60, 300, 60, 10, 304)
+        self.assertEqual(actual["total"], 4)
+        self.assertEqual(actual["counts"], {"missing":2,"invalid":1,"pending":1})
+        self.assertEqual(actual["closes"][0], dict(close=120, state="missing",
+            streams={"bars":"late","flow":"late","book":"missing","derivatives":"missing","online_factors":"missing"},
+            microstructure=[], factor_set_changed=False))
+        self.assertEqual(actual["closes"][1]["microstructure"], ["FUNDING_RATE"])
+        self.assertTrue(actual["closes"][2]["factor_set_changed"])
+        self.assertEqual(actual["closes"][3]["state"], "pending")
+
+    def test_clock_failure_stops_a_closed_batch_before_any_writes(self):
+        repo = MarketDataRepository.__new__(MarketDataRepository)
+        repo.source = "binance"
+        repo.write_guard = None
+        minute = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        end = datetime(2026, 1, 1, 0, 1, tzinfo=timezone.utc)
+        candle = dict(ts=minute, open=1, high=1, low=1, close=1, volume=1)
+        flow = dict(ts=minute, source="binance", symbol="asset", taker_buy_volume=1)
+        with patch.object(repo, "_insert_batches") as submit, patch.object(repo, "await_metric_clock", side_effect=TimeoutError) as check:
+            with self.assertRaises(TimeoutError):
+                repo.write_klines("asset", [candle], now=end)
+            check.assert_called_once_with(end)
+            check.reset_mock()
+            with self.assertRaises(TimeoutError):
+                repo.write_records("market_flow_1m", [flow])
+            check.assert_called_once_with(end)
+            submit.assert_not_called()
+
+    def test_clock_gate_pins_the_last_minute_once_and_rejects_fractional_keys(self):
+        repo = MarketDataRepository.__new__(MarketDataRepository)
+        repo.source, repo.write_guard = "binance", None
+        first = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        later = datetime(2026, 1, 1, 0, 2, tzinfo=timezone.utc)
+        end = datetime(2026, 1, 1, 0, 3, tzinfo=timezone.utc)
+        candle = dict(ts=first, open=1, high=1, low=1, close=1, volume=1)
+        with patch.object(repo, "_insert_batches") as submit, patch.object(repo, "await_metric_clock") as check:
+            self.assertEqual(repo.write_klines("asset", [{**candle,"ts":later},candle],now=end), 2)
+            check.assert_called_once_with(end)
+            submit.assert_called_once()
+            self.assertEqual(repo.write_klines("asset", [{**candle,"ts":first.replace(microsecond=1000)}],now=end), 0)
+            with self.assertRaises(ValueError):
+                repo.write_records("market_flow_1m", [dict(ts=first.replace(microsecond=1000),source="binance")])
+            submit.assert_called_once()
