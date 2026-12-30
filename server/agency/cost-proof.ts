@@ -1,26 +1,36 @@
 import { investmentMode, type Bar, type Observation, type Receipt, type Report, type Risk, type Work } from "../../shared/agency.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { marketProof } from "./feedback-audit.ts";
-import { packetSnapshot, previouslyShown } from "./packet.ts";
-import { modelAction } from "./reasoning.ts";
+import { recordedReport } from "./review-evidence.ts";
+import { sameCutoff } from "./evidence-access.ts";
+import { AnswerIssue } from "./correction.ts";
 import { checkReportReferences } from "./references.ts";
 
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 
 export function originalAnswer(source:AuditSource,w:Work,r:Receipt){
-  if(!r.input || !r.result || r.status!=="received" || w.id!==r.work || r.kind!=="model")return;
-  const packet=packetSnapshot(source.original<{messages:Parameters<typeof packetSnapshot>[0]}>(r.input).messages);
-  const answer=modelAction(source.original<Parameters<typeof modelAction>[0]>(r.result),"investment");
-  if(answer.kind!=="report")return;
-  const known=new Set([...Object.keys(packet.shown),...packet.results.map(x=>String(x.ref)),
-    ...packet.pending.map(q=>q.id),...packet.prior?[packet.prior.id]:[],...packet.cited?[packet.cited.id]:[]]);
-  const needed=[...answer.uses.map(u=>u.ref),...answer.assessments?.flatMap(a=>[a.ref,...a.refs])??[]];
-  if(needed.some(ref=>!known.has(ref))){
-    const earlier=previouslyShown(source.mandate,w,r,packet,source.original);
-    for(const ref of Object.keys(earlier))known.add(ref);
+  const m=source.mandate;
+  const replay=recordedReport(m,w,r,source.original);
+  if(!replay)return;
+  const {packet,shown,answer}=replay;
+  checkReportReferences(m,w,answer,new Set(Object.keys(shown)),packet.available,packet.access?.memory);
+  const refs=new Set([...answer.uses.map(u=>u.ref),...answer.assessments?.flatMap(a=>[a.ref,...a.refs])??[]]);
+  // New short names are scoped to one turn. A previously shown job, a
+  // replaced object, or a rejected tool cannot prove a completed result.
+  const frozen=(r as Receipt & {originals?:Record<string,string>}).originals;
+  for(const ref of refs){
+    const item=shown[ref] as {ref?:string;kind?:string;status?:string;citeAs?:string}|undefined;
+    if(!item?.citeAs && !frozen?.[ref])continue;
+    const jobs=m.work.filter(c=>c.id===ref);
+    const c=jobs[0];
+    const fail=()=>new AnswerIssue("reference","Unverified original tool result.",[ref],"unknown_ref","uses");
+    if(jobs.length!==1 || c.parent!==w.id || c.revision!==w.revision || !c.stage || c.state!=="done" ||
+      !c.artifact || frozen?.[ref]!==c.artifact || !c.finished || c.at<w.at || c.finished<c.at || c.finished>r.at ||
+      !w.snapshot || !c.snapshot || c.inputs?.sourceMode==="later" || item?.ref!==ref ||
+      item.kind!==c.stage || item.status!=="done" || !source.original(c.artifact))throw fail();
+    if(c.snapshot!==w.snapshot && !sameCutoff(source.original<Observation>(w.snapshot),source.original<Observation>(c.snapshot)))
+      throw fail();
   }
-  for(const item of w.recall?.items??[])if(item.invalid)known.delete(item.ref);
-  checkReportReferences(source.mandate,w,answer,known,packet.available,packet.access?.memory);
   return answer;
 }
 

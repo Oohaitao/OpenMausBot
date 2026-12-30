@@ -187,3 +187,49 @@ it.runIf(db)("does not divide all paid tokens by just the mature subset of judgm
   const settled=costAudit(s,start,Date.parse("2026-12-27T07:35:30Z"));
   expect(settled.summary).toMatchObject({pending:0,judged:3,effective:3,total:181380,perResult:60460});
 });
+
+it.runIf(db)("recovers only unique, original, in-scope short references from the recorded turn",async()=>{
+  const {originalAnswer}=await import("./cost-proof.ts");
+  const {modelAction}=await import("./reasoning.ts");
+  const source=auditSource(db!),m=source.mandate;
+  const start=Date.parse("2026-12-28T05:48:02.000Z"),end=Date.parse("2026-12-28T14:23:58.914Z");
+  const reports=m.views.filter(v=>v.at>=start && v.at<end && ["hold","wait"].includes(v.action));
+  let matched=0,incomplete=0,negative=false;
+  for(const v of reports){
+    const w=m.work.find(w=>w.id===v.work)!;
+    const row=m.receipts.findLast(r=>r.work===v.work && r.kind==="model" && r.trigger!=="intake" && r.at<=v.at)!;
+    const raw=source.original<Parameters<typeof modelAction>[0]>(row.result!);
+    const original=modelAction(raw,"investment");
+    if(original.kind!=="report" || !original.uses.some(u=>/^R[1-9]\d*$/.test(u.ref)))continue;
+    const refs=v.uses.map(u=>m.work.find(c=>c.id===u.ref && c.parent===w.id)).filter(c=>!!c);
+    if(refs.some(c=>c.state!=="done")){
+      expect(()=>originalAnswer(source,w,row)).toThrow();
+      incomplete++;
+      continue;
+    }
+    const report=originalAnswer(source,w,row);
+    expect(!!report && JSON.stringify(report.uses)===JSON.stringify(v.uses) &&
+      JSON.stringify(report.assessments)===JSON.stringify(v.assessments)).toBe(true);
+    expect(JSON.stringify(source.original(row.result!))===JSON.stringify(raw)).toBe(true);
+    matched++;
+    if(negative || !refs.length)continue;
+    const child=refs[0],frozen=(row as typeof row & {originals:Record<string,string>}).originals;
+    for(const patch of [{state:"cancelled" as const},{revision:child.revision+1},{parent:"unrelated"},
+      {finished:row.at+1},{artifact:"0".repeat(64)}]){
+      const changed={...source,mandate:{...m,work:m.work.map(c=>c===child?{...c,...patch}:c)}};
+      expect(()=>originalAnswer(changed,w,row)).toThrow();
+    }
+    const duplicate={...source,mandate:{...m,work:[...m.work,{...child}]}};
+    expect(()=>originalAnswer(duplicate,w,row)).toThrow();
+    const corrupted={...row,originals:{...frozen,[child.id]:"0".repeat(64)}};
+    expect(()=>originalAnswer(source,w,corrupted)).toThrow();
+    const withdrawn={...source,mandate:{...m,views:m.views.map(t=>t===v?{...t,withdrawn:v.at+1}:t)}};
+    expect(!!originalAnswer(withdrawn,w,row)).toBe(false);
+    expect(!!originalAnswer(source,w,{...row,recallSuppressed:true})).toBe(false);
+    negative=true;
+  }
+  expect({matched,incomplete,negative}).toEqual({matched:27,incomplete:1,negative:true});
+  const audit=costAudit(source,start,end);
+  expect(audit.chain.all).toMatchObject({requests:138,tokens:2501106});
+  expect(audit.summary).toMatchObject({judgments:37,problems:26,effective:15,perResult:null});
+});

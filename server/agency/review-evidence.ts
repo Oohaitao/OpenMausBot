@@ -5,6 +5,7 @@ import {proofHash} from "./independence.ts";
 import type {Access} from "./evidence-access.ts";
 import {modelAction,type Judgment} from "./reasoning.ts";
 import {normalizePlan} from "./references.ts";
+import {deniedExchange,recallRestrictions} from "./recall-visibility.ts";
 
 type Read=<T>(hash:string)=>T;
 type Fields=Record<string,unknown>;
@@ -80,16 +81,19 @@ export function previouslyShown(m:Mandate,w:Work,row:Receipt,packet:Snapshot,rea
 export function recordedReport(m:Mandate,w:Work,row:Receipt,read:Read){
   if(!row.input || !row.result || row.work!==w.id || row.kind!=="model" || row.trigger==="intake" ||
     row.status!=="received" || row.recallSuppressed || row.at<w.at)return;
+  const rules=recallRestrictions(m);
+  if(rules.hidden.has(w.id) || deniedExchange(row,rules))return;
   const packet=packetSnapshot(read<{messages:Turn[]}>(row.input).messages);
   const answer=modelAction(read<Parameters<typeof modelAction>[0]>(row.result),m.domain);
   if(answer.kind!=="report")return;
-  const shown={...packet.shown,...previouslyShown(m,w,row,packet,read)};
+  const shown={...packet.shown,...previouslyShown(m,w,row,packet,read,prior=>!deniedExchange(prior,rules))};
   if(packet.triggered)shown[shown.trigger?"marketHit":"trigger"]=packet.triggered;
   for(const result of packet.results)if(typeof result.ref==="string")shown[result.ref]??=result;
   for(const q of packet.pending)shown[q.id]??=q;
   if(packet.prior)shown[packet.prior.id]=packet.prior;
   if(packet.cited)shown[packet.cited.id]=packet.cited;
-  for(const item of w.recall?.items??[])if(item.invalid)delete shown[item.ref];
+  for(const item of w.recall?.items??[])if(item.invalid || rules.deniesItem(item))delete shown[item.ref];
+  for(const ref of Object.keys(shown))if(rules.deniesRef(ref))delete shown[ref];
   if(w.trigger!=="paper")normalizePlan(m,w,answer,shown,packet.topics,packet);
   return {packet,shown,answer};
 }
