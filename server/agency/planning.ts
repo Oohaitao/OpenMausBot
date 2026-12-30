@@ -52,12 +52,17 @@ function linkableWatch(w:Work,prior:Work,obs:Observation,subject:ResearchTopic|u
     (!w.requestScope?.products.length || scope.products.every(p=>w.requestScope!.products.includes(p)));
 }
 
-export function nextMonitorRefs(m:Mandate,w:Work,obs:Observation,supplements:Observation[]=[]){
-  if(w.once || w.revisit || w.scenario || w.riskReview || w.revision!==m.revisions.at(-1)?.version)return [];
-  return m.work.filter(row=>waitingMonitor(row) &&
-    linkableWatch(w,row,obs,row.topic?m.topics?.find(t=>t.id===row.topic):undefined) &&
-    !m.questions.some(q=>q.id===row.question && disposed(q)) &&
-    editableMonitor(m,w,row,obs,supplements)).map(row=>row.id);
+export function monitorAccess(m:Mandate,w:Work,obs:Observation,supplements:Observation[]=[]){
+  const nextRefs:string[]=[],editIds:string[]=[];
+  if(!w.once && !w.revisit && !w.scenario && !w.riskReview && w.revision===m.revisions.at(-1)?.version){
+    for(const row of m.work){
+      if(!waitingMonitor(row) || !editableMonitor(m,w,row,obs,supplements))continue;
+      if(!outsideBranch(m,w,row,obs,supplements))editIds.push(row.id);
+      if(linkableWatch(w,row,obs,row.topic?m.topics?.find(t=>t.id===row.topic):undefined) &&
+        !m.questions.some(q=>q.id===row.question && disposed(q)))nextRefs.push(row.id);
+    }
+  }
+  return {nextRefs,editIds};
 }
 
 function independentRisk(m:Mandate,w:Work,row:Work){

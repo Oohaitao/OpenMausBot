@@ -298,12 +298,13 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
     expect(inputs[0].messages[0].content).toContain("Role definition.");
     const {monitors,available,topics,monitorPolicy}=JSON.parse(inputs[0].messages[1].content);
     expect(monitorPolicy.nextRefs).toEqual([]);
+    expect(monitorPolicy.editIds).toEqual([]);
     expect(topics[0]).toMatchObject({hypothesis:"breakout first",counter:"thin volume",condition:"flow returns",invalidation:"break fails",version:2});
     expect(topics[1].hypothesis).toBe("breakout other");
     expect(topics[2].hypothesis).toBeUndefined();
     expect(topics[0]).not.toHaveProperty("refs");
     expect(monitors).toHaveLength(8);
-    expect(monitors.at(-1)).toEqual({id:"armed-6",product:"BTC",interval:180,brief:"close[1] gte 106"});
+    expect(monitors.at(-1)).toEqual({readOnly:true,product:"BTC",interval:180,brief:"close[1] gte 106"});
     for(const item of monitors)expect(item.brief).toMatch(/^[\x20-\x7E]{1,60}$/);
     expect(available).toContain("directory.monitors");
     expect(client.search).not.toHaveBeenCalled();
@@ -337,13 +338,17 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
     const reviewAt=at+60000;
     m.topics[0].reviewAt=reviewAt;
     m.work.push({...w,id:"timer",state:"waiting",trigger:"review",observationOnly:true,
-      wake:{kind:"time",reason:"Review later",at:reviewAt}});
+      wake:{kind:"time",reason:"Review later",at:reviewAt}},
+      {...w,id:"owned",state:"waiting",wake:{kind:"time",reason:"Follow up",at:reviewAt+5000}});
     w.activeRead=["directory.monitors","directory.topics"];
     await packet.ask(m,w,obs);
     const ordinary=packetSnapshot(inputs[2].messages);
-    expect(ordinary).toMatchObject({monitorPolicy:{nextRefs:[]}});
+    expect(ordinary).toMatchObject({monitorPolicy:{nextRefs:[],editIds:["owned"]}});
+    expect(ordinary.monitors).toContainEqual(expect.objectContaining({id:"owned"}));
+    expect(ordinary.shown["directory.monitors"]).toContainEqual(expect.objectContaining({id:"owned"}));
     expect(ordinary.shown["directory.monitors"]).toContainEqual(expect.objectContaining({
-      id:"timer",condition:expect.objectContaining({kind:"time",at:new Date(reviewAt).toISOString()})}));
+      readOnly:true,condition:expect.objectContaining({kind:"time",at:new Date(reviewAt).toISOString()})}));
+    expect(JSON.stringify(ordinary.shown["directory.monitors"])).not.toContain('"id":"timer"');
     expect(ordinary.shown["directory.topics"]).toContainEqual(expect.objectContaining({
       id:"first",reviewAt:new Date(reviewAt).toISOString()}));
     delete w.activeRead;

@@ -4,7 +4,7 @@ import {soulSystemPrompt} from "../bot-folder.ts";
 import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, Receipt, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
-import { nextMonitorRefs, normalizePlan } from "./planning.ts";
+import { monitorAccess, normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
 import {packetSnapshot, previouslyShown, settledPrices, type Turn} from "./review-evidence.ts";
 export {packetSnapshot, previouslyShown} from "./review-evidence.ts";
@@ -592,11 +592,16 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     // A directory is expandable but is never evidence for an individual question.
     const queue=context.backlog??[];
     const monitorIndex="directory.monitors";
+    const permissions=obs && monitorAccess(m,w,obs,supplements);
+    // A watch may remain useful context even when this work cannot change it.
+    // Only expose an action ID if the model can actually use it here.
+    const handle=(id:string)=>!permissions || permissions.editIds.includes(id)?{id}:
+      {id:permissions.nextRefs.includes(id)?id:undefined,readOnly:true};
     if(context.monitors.length){
       available.push(monitorIndex);
       if(w.activeRead?.includes(monitorIndex))shown[monitorIndex]=context.monitors.map(item=>{
         const original=m.work.find(a=>a.id===item.id);
-        return {...item,condition:original?.wake && scheduleCondition(original.wake),gap:original?.probeGap};
+        return {...item,...handle(item.id),condition:original?.wake && scheduleCondition(original.wake),gap:original?.probeGap};
       });
     }
     const pageSize=routine?3:6;
@@ -736,14 +741,14 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const lastSearch=recall.calls?.at(-1);
     const monitors=routine && monitorCount>3?context.monitors
       .toSorted((a,b)=>Number(!!b.gap)-Number(!!a.gap)).slice(0,12)
-      .map(({id,condition:c,interval,gap})=>({id,product:c?.product,interval:c?.interval??interval,
-        brief:c && monitorBrief(c),gap})):context.monitors;
-    const nextRefs=obs && nextMonitorRefs(m,w,obs,supplements)
-      .filter(id=>shown[monitorIndex] || monitors.some(item=>item.id===id));
+      .map(({id,condition:c,interval,gap})=>({...handle(id),product:c?.product,interval:c?.interval??interval,
+        brief:c && monitorBrief(c),gap})):context.monitors.map(item=>({...item,...handle(item.id)}));
+    const visible=(id:string)=>!!shown[monitorIndex] || monitors.some(item=>item.id===id);
+    const nextRefs=permissions?.nextRefs.filter(visible),editIds=permissions?.editIds.filter(visible);
     const lastLiveResult=obs && executionFeedback(m,w,obs);
     if(lastLiveResult)shown.lastLiveResult=lastLiveResult;
     const packet={...context,evidenceDomain,monitors,access,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
-      monitorPolicy:{nextRefs,maxConditionPerProduct:MAX_CONDITION_MONITORS_PER_PRODUCT,
+      monitorPolicy:{nextRefs,editIds,maxConditionPerProduct:MAX_CONDITION_MONITORS_PER_PRODUCT,
         minComparablePriceDistance:MIN_COMPARABLE_PRICE_DISTANCE,
         cooldownSeconds:MONITOR_COOLDOWN_MS/1000,
         scope:"same mandate, revision, market pool, interval and read-only qualification"},
@@ -755,7 +760,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
       ...(obs && !w.once && !w.revisit && !w.scenario && (w.wake || context.monitors.length) && {
         scheduling:(nextRefs?.length===0?"No existing monitor here can be next.ref. ":"")+
-          "Existing monitors stay active until triggered or cancelled. A bar or timer costs a full decision even without a signal. Recheck repeated waits against missed opportunities, costs and alternatives. Keep actionable events, concrete commitments and protection. Never trade for a quota."}),
+          "Read-only watches run independently. Leave them intact. A bar or timer costs a full decision even without a signal. Recheck repeated waits against missed opportunities, costs and alternatives. Keep actionable events, concrete commitments and protection. Never trade for a quota."}),
       history:history.length?history:undefined,
       methods:methods.length?methods.slice(0,5):undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{
       personalStatus,status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,

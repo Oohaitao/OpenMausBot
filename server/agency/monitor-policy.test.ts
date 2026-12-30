@@ -23,6 +23,9 @@ it("uses one condition definition for standalone and nested rules, with actionab
   expect(()=>report(scan,[{id:"x",cancel:true,condition:condition(10)}])).toThrow(
     expect.objectContaining({code:"monitor_shape",field:"monitors[0].cancel"}));
   expect(()=>report({...condition(10),ref:"x"})).toThrow(expect.objectContaining({field:"next.ref"}));
+  expect(()=>report({kind:"bar",close:900,reason:"Next close"})).toThrow(
+    expect.objectContaining({field:"next.close",code:"monitor_shape",message:expect.stringMatching(/bar.*interval/i)}));
+  expect(report({kind:"bar",interval:900,reason:"Next close"})).toMatchObject({next:{kind:"bar",interval:900}});
   expect(()=>report({kind:"price",product:"BTC",reason:"Read the close",price:10})).toThrow(
     expect.objectContaining({field:"next.direction"}));
   expect(report({kind:"monitor",ref:"a",reason:"Trigger"},[{key:"a",condition:condition(10)}])).toMatchObject({next:{ref:"a"}});

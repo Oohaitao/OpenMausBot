@@ -10,7 +10,7 @@ import {repairOutcome,type HostIssues} from "../host/repair-coordination.ts";
 import {createInferenceBreaker} from "./inference-breaker.ts";
 import {marketWakes} from "./market-wakes.ts";
 import {changedPremise,formalWork} from "./live.ts";
-import {nextMonitorRefs,normalizePlan,prepareMonitors,preparePlan,rememberTopic} from "./planning.ts";
+import {monitorAccess,normalizePlan,prepareMonitors,preparePlan,rememberTopic} from "./planning.ts";
 import {factorWindows,focusEvidence,parseAction,workContext,factsForAgent} from "./reasoning.ts";
 import {reviewRevisions,recordReview} from "./outcome.ts";
 import {efficiency,efficiencyAdvice} from "./efficiency.ts";
@@ -350,9 +350,9 @@ it("preserves the requested monitor interval and settles a frozen scan window wi
   expect(()=>prepareMonitors(m,w,plan,obs)).toThrow(/180/);
   prepareMonitors(m,w,plan,obs,[extra])("v",3000000);
   expect(m.work.slice(1).map(item=>item.wakeScope?.interval)).toEqual([900,180]);
-  expect(nextMonitorRefs(m,w,obs)).toEqual([m.work[1].id]);
-  expect(nextMonitorRefs(m,w,obs,[{...extra,origin:"other"}])).toEqual([m.work[1].id]);
-  expect(nextMonitorRefs(m,w,obs,[extra])).toEqual([m.work[1].id,m.work[2].id]);
+  expect(monitorAccess(m,w,obs).nextRefs).toEqual([m.work[1].id]);
+  expect(monitorAccess(m,w,obs,[{...extra,origin:"other"}]).nextRefs).toEqual([m.work[1].id]);
+  expect(monitorAccess(m,w,obs,[extra]).nextRefs).toEqual([m.work[1].id,m.work[2].id]);
   const view={id:"v",at:3000000,work:w.id,snapshot:"main",next:plan.next,
     reviewWindow:{...scope,bars:2,until:4500}} as unknown as Mandate["views"][number];
   m.views.push(view);
@@ -977,23 +977,44 @@ it("offers only existing market references that a patrol can link, keeping timer
   m.questions=[{id:"q",event:"topic:t",text:"Trend?",at:1}];
   const current:Work={...prior,id:"current",topicVersion:2,question:"q"};
   m.work.push(prior,timer,{...timer,id:"second",trigger:undefined,wakeScope:scope});
-  expect(nextMonitorRefs(m,w,obs)).toEqual([]);
+  expect(monitorAccess(m,w,obs).nextRefs).toEqual([]);
   m.work.push(current,{...current,id:"read-only",observationOnly:true},
     {...current,id:"expired",wake:{...price,deadline:1}},{...current,id:"busy",dependency:"other"});
-  expect(nextMonitorRefs(m,w,obs)).toEqual(["current"]);
-  expect(nextMonitorRefs(m,{...w,observationOnly:true},obs)).toEqual(["read-only"]);
+  expect(monitorAccess(m,w,obs).nextRefs).toEqual(["current"]);
+  expect(monitorAccess(m,{...w,observationOnly:true},obs).nextRefs).toEqual(["read-only"]);
   for(const patch of [{once:true},{revisit:true},{scenario:{reserve:1}},
     {riskReview:{product:"BTC"} as NonNullable<Work["riskReview"]>},{topic:"other"}])
-    expect(nextMonitorRefs(m,{...w,...patch},obs)).toEqual([]);
+    expect(monitorAccess(m,{...w,...patch},obs).nextRefs).toEqual([]);
   const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"等待",
     next:{kind:"monitor",ref:"current",reason:"Recheck"}}));
   if(plan.kind!=="report")throw Error("Expected report");
   const watch=prepareMonitors(m,w,plan,obs);
   expect(watch.next.kind).toBe("price");
   m.questions[0].disposition="Answered";
-  expect(nextMonitorRefs(m,w,obs)).toEqual([]);
+  expect(monitorAccess(m,w,obs).nextRefs).toEqual([]);
   expect(()=>watch.validate(Date.now())).toThrow(expect.objectContaining({field:"next.ref"}));
   expect(m.work.slice(1).every(row=>row.state==="waiting" && !row.linkedViews)).toBe(true);
+});
+
+it("offers edit IDs independently of reuse and preserves read-only and nested risk obligations",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  const open:Work={...w,id:"open",state:"waiting",wakeScope:scope,
+    wake:{kind:"price",direction:"above",product:"BTC",price:45000,reason:"Check"}};
+  const review={...open,id:"review",observationOnly:true};
+  const linked={...open,id:"linked"};
+  m.work.push(open,review,linked,{...w,id:"risk",parent:"linked",trigger:"risk",state:"ready"},
+    {...open,id:"timer",wake:{kind:"time",at:Date.now()+60000,reason:"Check later"}});
+  expect(monitorAccess(m,w,obs)).toEqual({editIds:["open","timer"],nextRefs:["open","linked"]});
+  expect(monitorAccess(m,{...w,observationOnly:true},obs)).toEqual({editIds:["review"],nextRefs:["review"]});
+  expect(monitorAccess(m,{...w,once:true},obs)).toEqual({editIds:[],nextRefs:[]});
+  for(const id of ["review","linked"]){
+    const report=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"继续观察",
+      monitors:[{id,cancel:true}],next:{kind:"scan",reason:"Watch for new evidence"}}));
+    if(report.kind!=="report")throw Error("Expected report");
+    expect(()=>prepareMonitors(m,w,report,obs)).toThrow(expect.objectContaining({field:"monitors[0].id",code:"denied"}));
+  }
+  expect(review.state).toBe("waiting");
+  expect(linked.state).toBe("waiting");
 });
 
 it("presents scheduled review times in the accepted report format without rewriting the clock",()=>{
@@ -1024,7 +1045,7 @@ it("checks the original and effective product and period on cancellation, replac
   if(plan.kind!=="report")throw Error("Expected report");
   const check=(watch:Work,source=w)=>{
     m.work=[source,watch];
-    expect(nextMonitorRefs(m,source,obs)).toEqual([]);
+    expect(monitorAccess(m,source,obs).nextRefs).toEqual([]);
     const cancel=()=>prepareMonitors(m,source,{...plan,monitors:[{id:watch.id,cancel:true}]},obs);
     const replace=()=>prepareMonitors(m,source,{...plan,monitors:[{id:watch.id,condition:{...condition,at:undefined,deadline:undefined}}]},obs);
     const reuse=()=>prepareMonitors(m,source,{...plan,next:{kind:"monitor",ref:watch.id,reason:"Review"}},obs);
