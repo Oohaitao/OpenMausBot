@@ -169,7 +169,8 @@ it("withdraws prior answers through the original child, history, question and re
   const {m,w,q,prior,proof,artifact,report}=reviewWindow();
   m.work.push({...m.work[0],id:"child",parent:prior.work,stage:"evidence"});
   const aliases={"history/child":{source:"child"},"work/original/view/prior/v1":{},
-    [q.id]:q,reviewResult:{question:q.id},prior:{id:prior.id},unrelated:{}};
+    [q.id]:q,reviewResult:{question:q.id},prior:{id:prior.id},
+    ownCounterexample:{original:prior.id,assessment:prior.id},unrelated:{}};
   const row={work:w.id,at:423000,kind:"model" as const,action:"Review",status:"received",id:"model",
     input:artifact({messages:[{role:"user",content:JSON.stringify({shown:aliases,pending:[q],available:[],results:[]})}]}),
     result:artifact({text:JSON.stringify(report)})};

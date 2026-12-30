@@ -102,6 +102,7 @@ export function recordedReport(m:Mandate,w:Work,row:Receipt,read:Read){
     const item=isRecord(value)?value:{};
     const [,work,part,view]=ref.split("/");
     if(denied(ref) || denied(item.view) || denied(item.work) || denied(item.id) ||
+      denied(item.original) || denied(item.assessment) ||
       ref.startsWith("history/") && (denied(work) || denied(item.source)) ||
       ref.startsWith("work/") && (denied(work) || part==="view" && denied(view)) ||
       ref==="reviewResult" && (denied(item.question) || denied(packet.reviewQuestion)) ||

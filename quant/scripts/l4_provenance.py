@@ -107,11 +107,11 @@ def _source_matches(mandate, w, job, model, packet, read):
         if len(selected) != 1 or len(obs["instruments"]) <= 1 or job["stage"] != "program":
             return False
         projected = read(job["snapshot"])
+        expected_scope = dict(obs["scope"], products=[product])
         if (projected.get("origin") != obs.get("id") or projected.get("as_of") != obs.get("as_of")
                 or projected.get("scope", {}).get("pool") != obs.get("scope", {}).get("pool")
-                or projected.get("scope", {}).get("products") != [product]
-                or [i.get("product", {}).get("id") for i in projected.get("instruments", [])] != [product]
-                or projected.get("scope", {}).get("interval") != obs.get("scope", {}).get("interval")):
+                or projected.get("scope") != expected_scope
+                or projected.get("instruments") != selected):
             return False
     source = inputs.get("source")
     if not source:
@@ -250,8 +250,8 @@ def proven_question(mandate, w, read):
                 return False
             model, _, result = turn(mandate, w, question["at"], read)
             answer = text_action(result)
-            return (answer["kind"] == "plan" and answer["questions"][0].strip() == rq["text"]
-                    )
+            questions = [q.strip() for q in answer.get("questions", []) if isinstance(q, str)]
+            return answer["kind"] == "plan" and questions.count(rq["text"].strip()) == 1
         if rq["source"] == "topic":
             topic = only(t for t in topics if t["id"] == rq["ref"])
             if (not topic or topic["question"] != rq["text"] or not w["at"] <= topic["updated"] <= w["finished"]
@@ -261,7 +261,7 @@ def proven_question(mandate, w, read):
             answer = text_action(result)
             if (answer["kind"] not in ("report", "plan") or answer.get("researchQuestion")
                     or any(t["updated"] <= model["at"] for t in topics)
-                    or any(q["at"] <= model["at"] or answer["kind"] == "plan" for q in additions)):
+                    or any(q["at"] <= model["at"] for q in additions)):
                 return False
             choices = answer["topics"]
             focus = (next((t for t in choices if w.get("topic") and t.get("id") == w["topic"]), None)
