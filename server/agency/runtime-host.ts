@@ -1,4 +1,7 @@
+import {randomUUID} from "node:crypto";
 import {standingIdentity} from "../bot-folder.ts";
+import type {ModelCatalog} from "../contracts.ts";
+import type {ProfessionalInferenceInput, ProfessionalInferenceResult} from "../professional-task.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import { professionalFailure } from "../drivers/openai-professional.ts";
 import type { createTelegramHost } from "../host/telegram-host.ts";
@@ -15,6 +18,35 @@ import { modelAllowed, verifiedInference } from "./model-policy.ts";
 import { boundRole } from "./role-bindings.ts";
 
 const nonChatModel=/image|audio|embedding|realtime|tts|transcribe|moderation|codex-auto-review/i;
+const inferenceOption=(o:ModelCatalog["options"][number])=>
+  modelAllowed(o.id) && !o.orgBlocked && !o.needsCliUpdate && !nonChatModel.test(o.id);
+
+// Native providers accept structured replies but never run mandate tools.
+// Keep the tool arguments as data for the same host validation as direct calls.
+function nativeStep(input:ProfessionalInferenceInput) {
+  const {tools=[],...request}=input;
+  const content="Return one object with operation and json. For a normal answer use operation=answer and encode the requested JSON object in json. "+
+    "For a host function use its name as operation and encode only its arguments in json. Never execute functions yourself. "+
+    "Available host functions: "+JSON.stringify(tools);
+  return {...request,messages:[{role:"system" as const,content},...input.messages],
+    responseSchema:{type:"object",additionalProperties:false,required:["operation","json"],
+      properties:{operation:{type:"string",enum:["answer",...tools.map(t=>t.name)]},json:{type:"string"}}}};
+}
+
+function nativeReply(input:ProfessionalInferenceInput,result:ProfessionalInferenceResult):ProfessionalInferenceResult {
+  if(result.error)return result;
+  const {toolCalls,...receipt}=result;
+  const invalid={...receipt,text:"",error:"professional_invalid_json"};
+  try{
+    const body=JSON.parse(result.text);
+    if(toolCalls?.length || Object.keys(body).length!==2 || typeof body.json!=="string")return invalid;
+    const payload=JSON.parse(body.json);
+    if(!payload || typeof payload!=="object" || Array.isArray(payload))return invalid;
+    if(body.operation==="answer")return {...receipt,text:body.json};
+    if(!input.tools?.some(t=>t.name===body.operation))return invalid;
+    return {...receipt,text:"",toolCalls:[{id:randomUUID(),name:body.operation,arguments:body.json}]};
+  }catch{return invalid;}
+}
 
 type Runtime = Omit<Parameters<typeof nativeExecution>[0],"delegatePlan"|"plan"> & {
   registry:ProviderRegistry;
@@ -37,8 +69,8 @@ export function investmentRuntime(deps:Runtime) {
   }
   function investmentApi(bot:BotRecord,selection=bot.modelSelection,state=registry.lastSnapshot(selection.instanceId)) {
     const instance=registry.get(selection.instanceId);
-    if(!modelAllowed(selection.model) || deps.held(bot.id) || !instance?.enabled || instance.driverKind!=="openai-compat" || !instance.professionalInference ||
-      !instance.models.options.some(o=>o.id===selection.model && !o.orgBlocked && !nonChatModel.test(o.id)) ||
+    if(deps.held(bot.id) || !instance?.enabled || !instance.professionalInference ||
+      !instance.models.options.some(o=>o.id===selection.model && inferenceOption(o)) ||
       executionRouterDeps(bot).unavailable?.(selection))return false;
     return !state || state.state==="available" && state.authenticated!==false;
   }
@@ -121,8 +153,8 @@ export function investmentRuntime(deps:Runtime) {
       id:b.id,name:b.name,thread:b.threadId,selectedModel:b.modelSelection.model,
       model:investmentApi(b)?b.modelSelection:undefined,canDelegate:!!delegatePlan(b)
     })),
-    models: () => registry.instances().filter(i=>i.enabled && i.driverKind==="openai-compat" && i.professionalInference)
-      .flatMap(i=>i.models.options.filter(o=>modelAllowed(o.id) && !o.orgBlocked && !nonChatModel.test(o.id))
+    models: () => registry.instances().filter(i=>i.enabled && i.professionalInference)
+      .flatMap(i=>i.models.options.filter(inferenceOption)
         .map(o=>({instanceId:i.instanceId,model:o.id,provider:i.displayName}))),
     channels: () => deps.telegram()?.channels() ?? [],
     liveNotice:(...args)=>deps.telegram()?.liveNotice(...args),
@@ -134,8 +166,10 @@ export function investmentRuntime(deps:Runtime) {
       deps.checkBudget();
       const identityVersion=standingIdentity(bot).version;
       const start=Date.now();
-      const result=verifiedInference(selection.model,await instance.professionalInference(input)
+      const native=input.actionStep && instance.professionalExecutionMode==="native";
+      const reply=verifiedInference(selection.model,await instance.professionalInference(native?nativeStep(input):input)
         .catch(error=>({text:"",error:professionalFailure(error)})));
+      const result=native?nativeReply(input,reply):reply;
       const metrics=work?.sections;
       const usage=result.usage;
       deps.bookUsage({botId:agent,botName:bot.name,identityVersion,identityScope:"mandate",actualModel:result.actualModel,threadId:work?.thread??bot.threadId,instanceId:selection.instanceId,
