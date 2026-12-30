@@ -321,6 +321,32 @@ def runner_probe():
         return dict(ok=False)
 
 
+def _float_tokens(result):
+    """Keep only whole floats whose JSON spelling changes on the Node round trip.
+
+    Ordinals count numbers in encoded() order. Booleans are not numbers. This
+    preserves the original digest without storing a second copy of the result.
+    """
+    tokens = {}
+    index = 0
+
+    def visit(value):
+        nonlocal index
+        if isinstance(value, list):
+            for child in value:
+                visit(child)
+        elif isinstance(value, dict):
+            for key in sorted(value):
+                visit(value[key])
+        elif type(value) in (int, float):
+            if type(value) is float and value.is_integer() and abs(value) < 1e21:
+                tokens[str(index)] = repr(value)
+            index += 1
+
+    visit(result)
+    return tokens
+
+
 def run_program(snapshot, code, question, *, product=None, inputs=None, expected=None):
     script = code.encode("utf-8")
     report = dict(version=VERSION, run_id=str(uuid4()), input=snapshot.get("id"), as_of=snapshot.get("as_of"),
@@ -358,6 +384,9 @@ def run_program(snapshot, code, question, *, product=None, inputs=None, expected
         if not isinstance(result, dict) or not result:
             raise ValueError("RESULT_MUST_BE_NONEMPTY_OBJECT")
         report.update(status="COMPLETED", result=result, result_hash=sha(encoded(result)))
+        tokens = _float_tokens(result)
+        if tokens:
+            report["result_float_tokens"] = tokens
     except subprocess.TimeoutExpired:
         report.update(status="FAILED", error="PYTHON_TIMEOUT")
     except (OSError, importlib.metadata.PackageNotFoundError) as exc:

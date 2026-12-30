@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any, Iterable
 
 if __package__:
-    from . import l4_activity, l4_decisions, l4_provenance as provenance
+    from . import l4_activity, l4_decisions, l4_programs, l4_provenance as provenance
 else:
-    import l4_activity, l4_decisions, l4_provenance as provenance
+    import l4_activity, l4_decisions, l4_programs, l4_provenance as provenance
 
 
 def _parse_iso_ms(value: str | int | float | None) -> int | None:
@@ -2533,6 +2533,7 @@ def verify_frozen_methods_from_ledger(
     return {
         "until_utc": _format_utc(until_ms),
         "frozen_receipts_total": len(frozen_rows),
+        "programs": l4_programs.audit(mandate, frozen_rows, lambda key: _read_verified_object(obj_root, key)[0]),
         "negative_receipts": sum(row.get("status") == "negative" for row in frozen_rows),
         "rejected_receipts": sum(row.get("status") == "rejected" for row in frozen_rows),
         "studies_total": studies_total,
@@ -4855,6 +4856,7 @@ def verify_l4_evidence(
                                                        "incomplete_requests", "ambiguous_usage_links", "unknown_usage"))
         and all(integrity[k] == 0 for k in ("digest_mismatched", "digest_missing", "non_json_objects", "pit_violation_count"))
         and not frozen_audit["invalid_samples"] and not frozen_audit["frozen_comparisons"]["invalid"]
+        and frozen_audit["programs"]["total"] == frozen_audit["programs"]["verified"]
     )
     ledger_candidates = _observed_trials(frozen_audit["gate_candidates"], costs, mandate, Path(objects_dir),
                                          from_ms, until_ms, sources_complete)

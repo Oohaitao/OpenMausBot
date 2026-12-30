@@ -35,7 +35,7 @@ type VerifierReport={
   historical_inventory:{assessments_by_result?:Record<string,number>;cutoff_utc:string;judgments:number;evaluations_total:number;evaluations_by_status:Record<string,number>;
     knowledge_cross_work_cited_all:number;studies_total:number};
   integrity_and_pit:{digest_valid:number;digest_mismatched:number;digest_missing:number;non_json_objects:number;pit_violation_count:number};
-  frozen_methods_audit:{sample_digest?:string;verified_samples?:number;until_utc:string;gate_candidates:Candidate[];invalid_samples:unknown[];frozen_comparisons:{invalid:unknown[]}};
+  frozen_methods_audit:{programs?:BusinessEvidence["programs"];sample_digest?:string;verified_samples?:number;until_utc:string;gate_candidates:Candidate[];invalid_samples:unknown[];frozen_comparisons:{invalid:unknown[]}};
   method_gain_evaluation:Gain;
 };
 
@@ -93,14 +93,14 @@ export function reconcileVerifier(source:AuditSource,report:VerifierReport,from:
   const assessments=h.assessments_by_result && {supported:0,refuted:0,inconclusive:0,...h.assessments_by_result};
   const business:BusinessEvidence|undefined=report.business_tools && a.business_outcomes && assessments &&
     f.verified_samples!=null?{
-      requestDigest:a.request_digest,methodDigest:f.sample_digest,
+      requestDigest:a.request_digest,methodDigest:f.sample_digest,programs:f.programs,
       tools:report.business_tools,decisions:a.business_outcomes,assessments,
       legacyEffective:c.verified_effective_original_problems,memoryEvaluations:h.evaluations_total,
       methods:f.verified_samples,methodKeys:f.gate_candidates.filter(x=>x.source==="c05_frozen_method")
         .map(x=>businessPairId(x.freeze_digest,x.later_freeze_digest)),
       sourcesComplete:head.version===source.version && Date.parse(window.from)===from && Date.parse(window.until)===until &&
         report.usage_source?.usage_conflicts===0 && report.usage_source.malformed===0 &&
-        !f.invalid_samples.length && !f.frozen_comparisons.invalid.length,
+        !f.invalid_samples.length && !f.frozen_comparisons.invalid.length && !!f.programs && f.programs.total===f.programs.verified,
     }:undefined;
   const totals=business?.assessments??h.evaluations_by_status;
   const evidence:AgyEvidence={
@@ -117,7 +117,8 @@ export function reconcileVerifier(source:AuditSource,report:VerifierReport,from:
     evaluations:business?Object.values(totals).reduce((sum,n)=>sum+n,0):h.evaluations_total,
     supported:totals.supported,refuted:totals.refuted,inconclusive:totals.inconclusive,crossWork:h.knowledge_cross_work_cited_all,studies:h.studies_total,
     methodGain:report.method_gain_evaluation.verdict,verifiedPairs:pairedProofs(report),
-    independentComplete:!report.drill_evidence?.issues && !report.drills?.conflicts && !report.drills?.unmatched && head.version===source.version && [p.digest_mismatched,p.digest_missing,p.non_json_objects,
+    independentComplete:!!f.programs && f.programs.total===f.programs.verified &&
+      !report.drill_evidence?.issues && !report.drills?.conflicts && !report.drills?.unmatched && head.version===source.version && [p.digest_mismatched,p.digest_missing,p.non_json_objects,
       c.ambiguous_usage_links,c.incomplete_requests,c.invalid_usage_links,c.orphan_usage_in_window,c.unmatched_usage].every(n=>n===0),
   };
   return integrationAudit(source,from,until,evidence);

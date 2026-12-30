@@ -4,6 +4,7 @@ import { provenResearchQuestion } from "./research-proof.ts";
 import { memoryStartMs } from "../memory-epoch.ts";
 import { receipt, type Ledger } from "./ledger.ts";
 import { independentTasks, proofHash, taskIdentity } from "./independence.ts";
+import { programEvidence } from "./program-evidence.ts";
 
 type Program={
   version:string; code_hash:string; dataset_hash:string; result_hash:string; status:string; runtime?:object;
@@ -138,6 +139,12 @@ export function methodPair(ledger:Reader,m:Mandate,earlier:string,later:string,p
   const a=frozenSample(ledger,prior,earlier),b=frozenSample(ledger,m,later);
   if(!a || !b || !independentMethods(a.sample,b.sample,a.row.at) || a.sample.negative || !a.sample.qualified ||
     !b.sample.qualified || b.sample.stance!=="adopt")return;
+  if(a.sample.criterion==="recomputable_output_only_v1"){
+    for(const [mandate,receipt] of [[prior,a.row],[m,b.row]] as const){
+      const evidence=programEvidence(mandate,receipt,ledger.read);
+      if(!evidence.bound || !evidence.dataset || !evidence.output)return;
+    }
+  }
   return {first:a.row.id,second:b.row.id,basis:[a.row.result!,b.row.result!],
     roots:[proofHash(a.sample.identity.roots),proofHash(b.sample.identity.roots)]};
 }

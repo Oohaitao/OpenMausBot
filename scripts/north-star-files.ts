@@ -9,7 +9,7 @@ import { baseline, requireCheck, reservation, steps, type Files, type Layout, ty
 
 export const root="/agent/OpenMausBot",host=join(root,"native/release"),quant="/opt/openmausbot/quant";
 const modules=["investment/api.py","investment/authorization.py","investment/execution.py","investment/live_ledger.py",
-  "investment/facts.py","investment/risk.py","services/service_health.py","services/news_collection.py","news_worker.py",
+  "investment/facts.py","investment/program.py","investment/risk.py","services/service_health.py","services/news_collection.py","news_worker.py",
   "services/canonical_market/repository.py","services/canonical_market/ingestion.py","services/canonical_market/binance_archive.py",
   "services/factor_market_evidence.py",
   "services/factor_materialization.py","factor_worker.py","services/signal_rules.py","services/market_context.py"].sort();

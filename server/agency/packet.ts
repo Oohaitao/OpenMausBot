@@ -257,7 +257,7 @@ export function compactFields(raw:Fields):Fields{
 }
 
 export function digestResult(value:Fields,maxChars=16_000):Fields {
-  const {holdout_ranges:ranges,...body}=value;
+  const {holdout_ranges:ranges,result_float_tokens,...body}=value;
   const base:Fields={...body,...(Array.isArray(ranges)?{ranges:ranges.length}:{})};
   if(JSON.stringify(base).length<=maxChars)return base;
   const state={compacted:false};
@@ -438,8 +438,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           items:info.items.map(({id,title,source_domain,source_url,published_at,available_at,correction,duplicate_of})=>
             ({id,title,source_domain,source_url,published_at,available_at,correction,duplicate_of}))});
       } else {
-        const body=item.stage==="fields" && !expanded?compactFields(raw):raw;
-        const data=expanded?raw:digestResult(body,item.stage==="program" || item.stage==="fields"?6000:12_000);
+        // Numeric source tokens are for byte verification only, including on expanded reads.
+        let body=item.stage==="fields" && !expanded?compactFields(raw):raw;
+        if(expanded && (item.stage==="program" || item.stage==="skill") && Object.hasOwn(raw,"result_float_tokens")){
+          body={...raw};
+          delete body.result_float_tokens;
+        }
+        const data=expanded?body:digestResult(body,item.stage==="program" || item.stage==="fields"?6000:12_000);
         results.push({...head,data});
       }
       if(expanded)shown[item.id]=results.pop();

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { businessAudit, type BusinessEvidence } from "./business-score.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { costAudit, type CostAuditReport } from "./cost-audit.ts";
@@ -120,6 +121,7 @@ export function integrationAudit(source:AuditSource,from:number,until:number,agy
   const gain=pairedGain(methods,report.comparison);
   const reconciliation=reconcileEvidence(report,agy,{history,proof,gain});
   const improved=agy.independentComplete===true && reconciliation.pass && observation.passed &&
+    methods.programs.total===methods.programs.verified && isDeepStrictEqual(methods.programs,agy.business?.programs) &&
     report.summary.problems===report.comparison.candidates &&
     crossCheckedGain(gain,agy.methodGain,agy.verifiedPairs);
   const levels={

@@ -27,6 +27,9 @@ class TestFrozenReview(unittest.TestCase):
         self.assertEqual(cost["counts"]["judged_original_problems"], 281)
         # Later-source children and withdrawn recall aliases cannot prove the original decision.
         self.assertEqual(cost["business_outcomes"]["verified"], 125)
+        programs = results["frozen_methods_audit"]["programs"]
+        self.assertEqual({k: v for k, v in programs.items() if k != "digest"},
+                         dict(total=43, bound=43, datasets=43, results=41, verified=41))
         self.assertEqual(results["method_gain_evaluation"]["verdict"], "REJECT_INCOMPARABLE")
         self.assertFalse(results["method_gain_evaluation"]["l4_accepted"])
 

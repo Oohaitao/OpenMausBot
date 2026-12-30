@@ -16,6 +16,42 @@ def close(t, c, delay=1):
 
 
 class InvestmentAutonomy(unittest.TestCase):
+    def test_program_preserves_integral_float_types_without_duplicating_the_result(self):
+        source = dict(as_of=901, scope=SCOPE, instruments=[dict(product=PRODUCT, data=dict(bars=[close(0, 10)]))])
+        data = {"😀": 2, "中": [True, 1e-7, 2., -0., None], "\ue000": "a\n", "10": 1e-5, "2": 1}
+        with patch("investment.program._compute", return_value=data) as compute:
+            report = run_program(source, "result = {}", "precision")
+            self.assertEqual(report["result_float_tokens"], {"3": "2.0", "4": "-0.0"})
+            from scripts.l4_programs import result_matches
+            merged = {**report, "result": {**data, "中": [True, 1e-7, 2, 0, None]}}
+            self.assertTrue(result_matches(merged))
+            for tokens in [[], {}, None, {"3": "2.00", "4": "-0.0"}, {"3": "2.0", "4": "0.0"},
+                           {"3": "2.0", "4": "-0.0", "6": "3.0"}]:
+                self.assertFalse(result_matches({**merged, "result_float_tokens": tokens}))
+            compute.return_value = {"ok": 1, "score": 1e-7}
+            normal = run_program(source, "result = {}", "precision")
+            self.assertNotIn("result_float_tokens", normal)
+            self.assertTrue(result_matches(normal))
+
+    def test_independent_program_projection_matches_the_producer_without_running_a_script(self):
+        from investment.program import market_dataset, skill_dataset
+        from scripts.l4_programs import dataset
+        from services.research_artifacts import encoded
+        item = dict(product=PRODUCT, units={"time": "s", "price": "USD", "volume": "lot"},
+                    data={"bars": [{**close(0, 2), "flow_available_at": 902, "taker_buy_volume": 5}, close(900, 4)]})
+        obs = dict(as_of=901, scope=SCOPE, instruments=[item])
+        inputs = dict(inputMode="single", intervalMode="fixed", minimumBars=1, requiredFields=["bars.c"])
+        for cutoff in [901, 902, 1801]:
+            snapshot = {**obs, "as_of": cutoff}
+            expected = market_dataset(snapshot)
+            self.assertEqual(encoded(dataset(snapshot, {})), encoded(expected))
+            skill_dataset(expected, inputs, "btc")
+            self.assertEqual(encoded(dataset(snapshot, {"inputs": inputs, "product": "btc"})), encoded(expected))
+        for change in [dict(minimumBars=2), dict(requiredFields=["bars.taker_buy_volume"]),
+                       dict(inputMode="basket"), dict(requiredFields=["bars.secret"])]:
+            with self.assertRaises(ValueError):
+                dataset(obs, {"inputs": {**inputs, **change}})
+
     def test_six_conditions_share_a_read_and_gap_reopens_only_on_new_input(self):
         product = {"btc": PRODUCT}
         for name, value in [("time", 3605), ("products", product), ("eligible_products", product),
