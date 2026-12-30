@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openS
   readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual as same } from "node:util";
-import { baseline, requireCheck, reservation, steps, type Files, type Layout, type ResumeState, type Step } from "./north-star-state.ts";
+import { baseline, requireCheck, reservation, steps, switched, type Files, type Layout, type Move, type ResumeState, type Step } from "./north-star-state.ts";
 
 export const root="/agent/OpenMausBot",host=join(root,"native/release"),quant="/opt/openmausbot/quant";
 const modules=["investment/api.py","investment/authorization.py","investment/execution.py","investment/live_ledger.py",
@@ -108,13 +108,16 @@ export function releaseBuild(target:string,build=false){
   return {files,python,bundle,web};
 }
 
-export function installation():Omit<Layout,"processes">{
+export function installation(move?:ReturnType<typeof readMove>):Omit<Layout,"processes">{
+  const moving=move?.moving;
   const markers=Object.fromEntries(steps.map(key=>{
+    if(move && key===move.moving.step)return [key,move.live.marker];
     const file=join(onHost(key)?host:quant,marker(key));
     return [key,lstatSync(file,{throwIfNoEntry:false})?version(file):null];
   })) as Layout["markers"];
-  return {markers,shared:version(join(quant,marker("host"))),files:{
-    python:fingerprint(pythonFiles(quant)),host:fingerprint(tree(join(host,"dist-server"))),
+  return {markers,...(moving?{moving}:{}),shared:version(join(quant,marker("host"))),files:{
+    python:move?.moving.step==="api"?move.live.files:fingerprint(pythonFiles(quant)),
+    host:move?.moving.step==="host"?move.live.files:fingerprint(tree(join(host,"dist-server"))),
     web:fingerprint(tree(join(host,"dist")))}};
 }
 
@@ -178,22 +181,87 @@ export function reopen<T>(id:string,digest:string){
   requireCheck(record.id===id && same(key,record.folders) && progress.digest===digest,"Retained release identity changed");
   return {folders,manifest:record.manifest,state:progress.state};
 }
-export function retainedFiles(folders:Pair,target:string,original:Layout,state:ResumeState):Files{
+export function retainedFiles(folders:Pair,target:string,original:Layout,state:ResumeState,markers:Layout["markers"]):Files{
   identity(folders);
+  const move=state.moving?readMove(folders,state.moving):undefined;
   for(const step of steps){
-    const done=step==="web"?state.web:!!state.ready[step];
+    const done=switched(state,step,markers,target);
     const file=join(onHost(step)?folders.h:folders.q,done?"prior":"next",marker(step));
     const wanted=done?original.markers[step]:target;
+    if(move?.moving.step===step){
+      requireCheck(move.source.marker===wanted,"Retained move marker changed");
+      continue;
+    }
     requireCheck(wanted===null?!lstatSync(file,{throwIfNoEntry:false}):version(file)===wanted,"Retained marker changed");
   }
-  return {python:fingerprint(pythonFiles(join(folders.q,state.ready.api?"prior":"next"))),
-    host:fingerprint(tree(join(folders.h,state.ready.host?"prior":"next","dist-server"))),
+  return {python:move?.moving.step==="api"?move.source.files:fingerprint(pythonFiles(join(folders.q,switched(state,"api",markers,target)?"prior":"next"))),
+    host:move?.moving.step==="host"?move.source.files:fingerprint(tree(join(folders.h,switched(state,"host",markers,target)?"prior":"next","dist-server"))),
     web:fingerprint(tree(join(folders.h,state.web?"prior":"next","dist")))};
 }
 
-// Rename only the fixed files for a single step. A rollback puts the new
-// files back in their original staging slots for a verified later attempt.
-export function replace(folders:Pair,step:Step,original:Layout){
+// Each step consists of live -> backup, then source -> live, with the
+// marker last. Reconstruct BOTH original file sets without writing, including
+// when a process was interrupted between the two renames of a single item.
+export function slotPhase(source:boolean,live:boolean,backup:boolean){
+  requireCheck(Number(source)+Number(live)+Number(backup)===2,"Missing or extra file in transition");
+  return !backup?0:!live?1:2;
+}
+export function moveProgress(phases:number[]){
+  const position=phases.reduce((n,p)=>n+p,0);
+  requireCheck(phases.length && Number.isSafeInteger(position) && phases.every((p,i)=>
+    p===Math.max(0,Math.min(2,position-2*i))),"Out-of-order file move");
+  return position;
+}
+export function readMove(folders:Pair,move:Move){
+  identity(folders);
+  const {step,restore}=move,api=step==="api";
+  requireCheck((api || step==="host") && typeof restore==="boolean","Unexpected file change");
+  const root=api?quant:host,stage=api?folders.q:folders.h;
+  const exists=(p:string)=>!!lstatSync(p,{throwIfNoEntry:false});
+  const slots=[...api?modules:["dist-server"],marker(step)].map(name=>{
+    const to=join(root,name),from=join(stage,restore?"prior":"next",name);
+    const backup=join(stage,restore?"next":"prior",name);
+    const phase=slotPhase(exists(from),exists(to),exists(backup));
+    return {from,to,backup,phase,live:phase===0?to:backup,source:phase===2?to:from};
+  });
+  const position=moveProgress(slots.map(s=>s.phase));
+  function side(which:"live"|"source"){
+    const files=api?new Map(modules.map((name,i)=>[name,bytes(slots[i][which])])):tree(slots[0][which]);
+    return {files:fingerprint(files),marker:version(slots.at(-1)![which])};
+  }
+  return {moving:{...move,position},live:side("live"),source:side("source"),slots};
+}
+
+// Only called after re-verifying the stopped invocation, ledger and release.
+// Leave the evidence in its current slots on error, including the half-step.
+export function finishMove(folders:Pair,move:Move,original:Layout,build:Files,target:string){
+  const {step,restore}=move,key=step==="host"?"host":"python";
+  const {source,live,slots}=readMove(folders,move);
+  const [previous,next]=restore?[source,live]:[live,source];
+  requireCheck(previous.marker===original.markers[step] && previous.files===original.files[key] &&
+    next.marker===target && next.files===build[key],"File move inputs changed");
+  for(const {from,to,backup,phase} of slots){
+    if(phase===2)continue;
+    directory(dirname(to));directory(dirname(from));
+    if(phase===0){
+      mkdirSync(dirname(backup),{recursive:true,mode:0o700});
+      directory(dirname(backup));
+      requireCheck(!lstatSync(backup,{throwIfNoEntry:false}),"Backup occupied");
+      renameSync(to,backup);
+      syncDir(dirname(to));syncDir(dirname(backup));
+    }
+    requireCheck(!lstatSync(to,{throwIfNoEntry:false}),"Destination occupied");
+    renameSync(from,to);
+    syncDir(dirname(to));syncDir(dirname(from));
+  }
+  const check=readMove(folders,move);
+  requireCheck(check.moving.position===slots.length*2 && same(check.source,source) && same(check.live,live),
+    "File move readback failed");
+}
+
+// Web and worker markers do not require a stopped process.
+export function replace(folders:Pair,step:Exclude<Step,"api"|"host">,original:Layout){
+  const source="next",destination="prior";
   identity(folders);
   const base=onHost(step)?host:quant,stage=onHost(step)?folders.h:folders.q;
   const changed:{from:string;to:string;backup?:string}[]=[];
@@ -206,10 +274,10 @@ export function replace(folders:Pair,step:Step,original:Layout){
     }
   }
   try{
-    const payload=step==="api"?modules:step==="host"?["dist-server"]:step==="web"?["dist"]:[];
+    const payload=step==="web"?["dist"]:[];
     for(const name of [...payload,marker(step)]){
-      const to=join(base,name),from=join(stage,"next",name);
-      const backup=name===marker(step) && original.markers[step]===null?undefined:join(stage,"prior",name);
+      const to=join(base,name),from=join(stage,source,name);
+      const backup=name===marker(step) && original.markers[step]===null?undefined:join(stage,destination,name);
       directory(dirname(to));directory(dirname(from));
       if(backup){
         mkdirSync(dirname(backup),{recursive:true,mode:0o700});

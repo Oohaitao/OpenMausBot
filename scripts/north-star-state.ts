@@ -2,6 +2,7 @@
 // private record, supplies live files/processes and independently reads SQLite.
 import { isDeepStrictEqual as same } from "node:util";
 import type { Mandate } from "../shared/agency.ts";
+import type { HostStop, Launch } from "./host-transfer.ts";
 import { digest } from "../server/agency/mandate-db.ts";
 import { verifiedCutover, type QuantEvidence } from "../server/agency/receipt-recovery.ts";
 
@@ -11,12 +12,22 @@ export const steps=[...services,"web"] as const;
 export type Worker=typeof workers[number];
 export type Service=typeof services[number];
 export type Step=typeof steps[number];
-export type Identity={pid:string;start:string;invocation:string;boot:string};
+export type Identity={pid:string;start:string;invocation:string;boot:string;failedJob?:string};
 export type Files={python:string;host:string;web:string};
-export type Layout={processes:Record<Service,Identity>;markers:Record<Step,string|null>;shared:string;files:Files};
+export type Move={step:"api"|"host";restore:boolean};
+export type Layout={processes:Record<Service,Identity>;markers:Record<Step,string|null>;shared:string;files:Files;
+  moving?:Move & {position:number}};
 export type ResumeState={
   attempt:number;ready:Partial<Record<Service,Identity>>;web:boolean;
-  starting?:{worker:Worker;started:number;process:Identity};fallback?:Identity;terminal?:QuantEvidence;
+  moving?:Move;
+  stopping?:HostStop;fallbackTarget?:string;
+  hostStart?:Launch;
+  hostRollback?:Launch & {failed:Identity};
+  launch?:{key:"api"|Worker;after:number;job?:string};
+  apiStopping?:Pick<HostStop,"process"|"since">;
+  apiRollback?:Pick<HostStop,"process"|"since">&{restore?:boolean;restart?:{after:number;job?:string}};
+  apiFallback?:Identity;
+  starting?:{worker:Worker;started:number;process:Identity;marking?:boolean};fallback?:Identity;terminal?:QuantEvidence;
 };
 export type Source={pid:string;active:string;committed:string;quant:QuantEvidence};
 export const baseline="cb622683ba937208acff6f737040bc9d3379ab04";
@@ -56,6 +67,23 @@ function changed(from:Identity,to:Identity){
     Number(to.start)>Number(from.start) && to.pid!==from.pid;
 }
 
+// A durable intent can span the final rename. The corresponding backup and
+// complete file set are verified separately, including on the first resume.
+export function switched(state:ResumeState,step:Step,markers:Layout["markers"],target:string){
+  if(step==="web")return state.web;
+  if(state.ready[step])return true;
+  if(step==="host" && state.hostRollback)return !state.hostRollback.job && markers.host===target;
+  if(step==="host")return !!state.hostStart && (!!state.hostStart.job || markers.host===target);
+  if(step==="api" && state.apiRollback?.restore)return markers.api===target;
+  if(step==="api")return state.launch?.key==="api" || !!state.apiStopping && markers.api===target;
+  return state.starting?.worker===step && !!state.starting.marking && markers[step]===target;
+}
+
+export function incidentCounts(c:{version:number;receipts:number;addedEvents:number;events:number;originals:number;scans:number}){
+  requireCheck(c.version===6571 && c.receipts===34 && c.addedEvents===31 && c.events===36 &&
+    c.originals===7 && c.scans===1,"Unexpected incident watermark or evidence counts");
+}
+
 // Verify both sides of the cutover. Each ready process must be the exact
 // invocation whose readiness was observed, including on the next --check.
 export function nextStage(target:string,build:Files,original:Layout,state:ResumeState,current:Layout,retained:Files){
@@ -70,20 +98,96 @@ export function nextStage(target:string,build:Files,original:Layout,state:Resume
   for(const step of steps){
     const complete=step==="web"?state.web:!!state.ready[step];
     if(!complete)first??=step;
-    requireCheck((!complete || !first) && current.markers[step]===(complete?target:original.markers[step]),
+    const launching=state.launch?.key===step;
+    requireCheck((!complete || !first) && current.markers[step]===(switched(state,step,current.markers,target)?target:original.markers[step]),
       "Unrecognized marker order");
     if(step==="web")continue;
     const before=original.processes[step],now=current.processes[step];
-    const next=state.ready[step]??(state.starting?.worker===step?state.starting.process:step==="host"?state.fallback:undefined);
-    requireCheck(next?changed(before,next) && same(next,now):same(before,now),"Service identity changed");
+    const next=state.ready[step]??(launching && state.launch?.job?now:state.starting?.worker===step?state.starting.process:
+      step==="host"?state.fallback:step==="api"?state.apiFallback:undefined);
+    if(step==="api" && (state.apiRollback || now.failedJob)){
+      const initial=state.apiStopping?.process??before,launch=state.launch;
+      const firstProcess=state.apiRollback?.process??now;
+      requireCheck(launching && launch?.job && /^[1-9]\d*$/.test(launch.job) && first==="api" && !complete &&
+        !state.apiFallback && !state.starting && !state.stopping && Number.isSafeInteger(launch.after) &&
+        launch.after>Number(initial.start) && (same(initial,before) || changed(before,initial)) &&
+        (firstProcess.failedJob ? state.apiStopping && launch.after>state.apiStopping.since && firstProcess.pid==="0" &&
+          firstProcess.failedJob===launch.job && firstProcess.boot===initial.boot && firstProcess.invocation!==initial.invocation &&
+          (firstProcess.start==="0" || Number(firstProcess.start)>launch.after) :
+          firstProcess.pid!=="0" && changed(initial,firstProcess) && Number(firstProcess.start)>launch.after),
+        "Unverified API failure");
+      if(!state.apiRollback)continue;
+      const {process:failed,since,restore,restart}=state.apiRollback;
+      requireCheck(Number.isSafeInteger(since) && since>Math.max(launch.after,Number(failed.start)) &&
+        (!restart || typeof restore==="boolean" && Number.isSafeInteger(restart.after) && restart.after>since &&
+          current.markers.api===(restore?original.markers.api:target)) &&
+        (restart?.job ? /^[1-9]\d*$/.test(restart.job) && restart.job!==launch.job &&
+          now.pid!=="0" && !now.failedJob && changed(failed,now) && Number(now.start)>restart.after :
+          same({...failed,pid:"0"},now) || restore===undefined && !restart && same(failed,now)),
+        "Unexpected API rollback identity");
+      continue;
+    }
+    if(launching)requireCheck(state.launch && !state.starting && (!state.apiFallback ||
+      step==="api" && state.apiStopping && !state.launch.job) && !state.fallback &&
+      first===step && !complete && Number.isSafeInteger(state.launch.after) &&
+      state.launch.after>Number(before.start) && (state.launch.job===undefined ?
+        step==="api" && now.pid==="0" || same(before,now):
+        /^[1-9]\d*$/.test(state.launch.job) && Number(now.start)>state.launch.after),"Invalid launch intent");
+    if(step==="api" && state.apiStopping && !state.launch?.job){
+      const prior=state.apiFallback??before,stop=state.apiStopping;
+      requireCheck(first==="api" && !complete && same(stop.process,prior) && Number.isSafeInteger(stop.since) &&
+        stop.since>Number(prior.start) && (!state.apiFallback || changed(before,prior)) &&
+        (same(now,{...prior,pid:"0"}) || same(now,prior) && current.markers.api===original.markers.api),
+        "Unexpected API stop");
+      continue;
+    }
+    if(step==="host" && state.stopping){
+      const prior=state.fallback??before,start=state.hostStart;
+      requireCheck(first==="host" && !complete && !state.launch && !state.starting && state.terminal &&
+        (!state.fallback || changed(before,prior)) && same(state.stopping.process,prior),
+        "Unexpected host stop or service identity");
+      if(start){
+        requireCheck(Number.isSafeInteger(start.after) && start.after>state.stopping.since,"Invalid host launch time");
+        const rollback=state.hostRollback,failed=rollback?.failed??now;
+        if(rollback || now.failedJob){
+          requireCheck(start.job && /^[1-9]\d*$/.test(start.job) && !start.process && failed.failedJob===start.job &&
+            failed.pid==="0" && failed.boot===prior.boot && failed.invocation!==prior.invocation &&
+            (failed.start==="0" || Number(failed.start)>start.after) && (!rollback || Number.isSafeInteger(rollback.after) &&
+              rollback.after>Math.max(start.after,Number(failed.start))),"Unverified host failure");
+          if(rollback?.job)requireCheck(/^[1-9]\d*$/.test(rollback.job) && rollback.job!==start.job &&
+            !now.failedJob && now.pid!=="0" && changed(failed,now) && Number(now.start)>rollback.after &&
+            (!rollback.process || same(rollback.process,now)),"Unverified legacy launch");
+          else requireCheck(!rollback?.process && same(failed,now),"Failed host changed");
+        }else requireCheck(start.job===undefined ? !start.process && same({...prior,pid:"0"},now) :
+          /^[1-9]\d*$/.test(start.job) && now.pid!=="0" && changed(prior,now) && Number(now.start)>start.after &&
+          (!start.process || same(start.process,now)),"Host launch identity changed");
+      }else requireCheck(same(prior,now) || same({...prior,pid:"0"},now),"Unexpected host stop or service identity");
+    }else requireCheck(next?changed(before,next) && same(next,now):same(before,now),"Service identity changed");
   }
+  requireCheck(!state.launch || state.launch.key===first && (state.launch.key==="api" || workers.includes(state.launch.key) &&
+    !!state.terminal),"Unexpected pending launch");
+  requireCheck(!state.apiStopping || first==="api","Unexpected API stop intent");
+  if(state.moving){
+    const {step,restore}=state.moving;
+    const change=current.moving,rollback=state.apiRollback;
+    requireCheck(change && change.step===step && change.restore===restore && typeof restore==="boolean" &&
+      Number.isSafeInteger(change.position) && change.position>=0 && first===step &&
+      current.processes[step].pid==="0" && current.markers[step]===(restore?target:original.markers[step]) &&
+      (step==="host" ? state.stopping && state.hostStart &&
+        (restore ? state.hostRollback && !state.hostRollback.job : !state.hostStart.job && !state.hostRollback) :
+        step==="api" && state.apiStopping && (rollback ? rollback.restore && !rollback.restart :
+          !restore && !state.launch)),"Unverified file move");
+  }else requireCheck(!current.moving,"Unexpected file move");
+  requireCheck(!state.apiFallback || first==="api" && !state.launch?.job,"Unexpected API fallback");
   requireCheck(!state.starting || state.starting.worker===first && workers.includes(state.starting.worker) &&
     Number.isSafeInteger(state.starting.started) && state.starting.started>0,"Unrecognized worker transition");
   requireCheck(!state.fallback || first==="host","Unexpected host fallback");
+  requireCheck(!state.hostStart || state.stopping,"Missing verified host transfer");
+  requireCheck(!state.hostRollback || state.hostStart?.job,"Missing failed host launch");
   requireCheck((!state.terminal || !!state.ready.api) && ((!state.starting && !state.ready.market) || !!state.terminal),
     "Missing reconciliation checkpoint");
   for(const key of ["python","host","web"] as const){
-    const complete=key==="python"?state.ready.api:key==="host"?state.ready.host:state.web;
+    const complete=switched(state,key==="python"?"api":key,current.markers,target);
     requireCheck(current.files[key]===(complete?build[key]:original.files[key]) &&
       retained[key]===(complete?original.files[key]:build[key]),"Installed or retained files changed");
   }
@@ -111,7 +215,7 @@ export function legacyProgress(original:Source,originalVersion:number,state:Resu
     requireCheck(!state.terminal,"Original resolution reverted");
     return "waiting";
   }
-  requireCheck(state.ready.api && verifiedCutover(original,now) && (!state.terminal || same(state.terminal,now.quant)),
+  requireCheck((state.ready.api || state.launch?.key==="api") && verifiedCutover(original,now) && (!state.terminal || same(state.terminal,now.quant)),
     "Unverified Quant change");
   return "resolved";
 }
