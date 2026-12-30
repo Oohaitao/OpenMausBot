@@ -1,5 +1,6 @@
 """One durable authorization and order journal per physical investment pool."""
 import json
+import math
 import os
 import sqlite3
 from contextlib import closing, contextmanager
@@ -19,13 +20,70 @@ ORDER_STATES = frozenset({
 })
 
 
+def _unique_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError("JOURNAL_DUPLICATE_KEY")
+        fields[key] = value
+    return fields
+
+
+def _finite_number(raw):
+    value = float(raw)
+    # An underflow must not turn a nonzero quantity into zero-fill evidence.
+    if not math.isfinite(value) or (value == 0 and raw.lower().partition("e")[0].strip("-0.")):
+        raise ValueError("JOURNAL_INVALID_NUMBER")
+    return value
+
+
+def journal_object(raw):
+    """Use one decoder for SQL selection and Python verification, including escaped keys."""
+    if not isinstance(raw, str):
+        raise ValueError("JOURNAL_INVALID_OBJECT")
+    try:
+        result = json.loads(raw, object_pairs_hook=_unique_fields,
+                            parse_constant=_finite_number, parse_float=_finite_number)
+        # Reject unpaired UTF-16 surrogates even inside an array or escaped key.
+        if "\\ud" in raw.lower():
+            json.dumps(result, ensure_ascii=False).encode("utf-8")
+    except RecursionError:
+        raise ValueError("JOURNAL_INVALID_OBJECT") from None
+    if not isinstance(result, dict):
+        raise ValueError("JOURNAL_INVALID_OBJECT")
+    return result
+
+
+def journal_field(raw, key):
+    # Invalid payloads stay visible to valid_order_identity without aborting unrelated sweep rows.
+    try:
+        value = journal_object(raw).get(key)
+        if key == "status" and (not isinstance(value, str) or not value):
+            return None
+        if isinstance(value, str):
+            value.encode("utf-8")
+            return value
+        if isinstance(value, int) and value in (0, 1):
+            return int(value)
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
 def order_detail(row):
     """Legacy details can omit scope keys. An explicit null or disagreement is invalid."""
-    plan = json.loads(row["detail"])
-    if (not isinstance(plan, dict) or type(row["owner"]) is not int
+    plan = journal_object(row["detail"])
+    symbol = plan.get("symbol")
+    protected = row["state"] in ("PROTECTING", "PROTECTED", "REPLACEMENT", "UNPROTECTED", "PROTECTION_UNKNOWN")
+    if (type(row["owner"]) is not int
             or not all(isinstance(row[k], str) and row[k].strip() for k in ("pool", "work", "client"))
             or row["state"] not in ORDER_STATES
             or plan.get("client") != row["client"]
+            or ((protected or "symbol" in plan or plan.get("remainingProtection") or plan.get("feePending"))
+                and (not isinstance(symbol, str) or not symbol or symbol.strip() != symbol))
+            or plan.get("remainingProtection") not in (None, "stop", "take")
+            or ("feePending" in plan and (type(plan["feePending"]) not in (bool, int)
+                                         or plan["feePending"] not in (0, 1)))
             or any(k in plan and (type(plan[k]) is not type(row[k]) or plan[k] != row[k])
                    for k in ("owner", "pool", "work", "state"))):
         raise ValueError("ORDER_DETAIL_MISMATCH")
@@ -75,6 +133,7 @@ def database():
     db = sqlite3.connect(root / "investment.sqlite", timeout=10)
     db.row_factory = sqlite3.Row
     db.create_function("valid_order_identity", 6, valid_order_identity, deterministic=True)
+    db.create_function("journal_field", 2, journal_field, deterministic=True)
     db.executescript("""
       CREATE TABLE IF NOT EXISTS grants (
         owner INTEGER, pool TEXT, revision INTEGER, enabled INTEGER, updated INTEGER,
@@ -159,7 +218,7 @@ class Journal:
     def usage(self):
         day = business_day()
         rows = self.db.execute("""SELECT amount FROM orders WHERE owner=? AND pool=? AND day=?
-                               AND state!='SKIPPED' AND coalesce(json_extract(detail, '$.protection_only'),0)=0""", (*self.key, day)).fetchall()
+                               AND state!='SKIPPED' AND coalesce(journal_field(detail,'protection_only'),0)=0""", (*self.key, day)).fetchall()
         return dict(day=day, used=str(sum((D(r["amount"]) for r in rows), D(0))), count=len(rows))
 
     def public(self):
@@ -170,7 +229,12 @@ class Journal:
     def previous(self, work):
         row = self.db.execute("SELECT result FROM intents WHERE owner=? AND pool=? AND work=?",
                               (*self.key, work)).fetchone()
-        return json.loads(row["result"]) if row else None
+        if not row:
+            return None
+        result = journal_object(row["result"])
+        if not isinstance(result.get("status"), str) or not result["status"]:
+            raise ValueError("INTENT_STATUS_INVALID")
+        return result
 
     def original_binding(self, work):
         row = self.db.execute("SELECT binding FROM intent_bindings WHERE owner=? AND pool=? AND work=?",
@@ -179,18 +243,18 @@ class Journal:
 
     def fees_pending(self):
         return self.db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
-                                AND json_extract(detail,'$.feePending')=1 LIMIT 1""", self.key).fetchone() is not None
+                                AND journal_field(detail,'feePending')=1 LIMIT 1""", self.key).fetchone() is not None
 
     def reserve(self, work, mandate, plans, *, binding=None):
         day = business_day()
         self.db.execute("INSERT INTO intents VALUES (?,?,?,?,?,?)", (*self.key, work, mandate, now_ms(),
-                         json.dumps(receipt(dict(status="PENDING", orders=[]), plans))))
+                         json.dumps(receipt(dict(status="PENDING", orders=[]), plans), allow_nan=False)))
         if binding is not None:
             # Keep the original account identity outside all public receipts and notices.
             self.db.execute("INSERT INTO intent_bindings VALUES (?,?,?,?)", (*self.key, work, binding))
         for plan in plans:
             self.db.execute("INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?)", (*self.key, work, plan["client"],
-                            day, plan["amount"], "RESERVED", json.dumps(plan), now_ms()))
+                            day, plan["amount"], "RESERVED", json.dumps(plan, allow_nan=False), now_ms()))
             row = self.db.execute("""SELECT o.*,i.mandate FROM orders o JOIN intents i USING(owner,pool,work)
                                    WHERE o.owner=? AND o.pool=? AND o.work=? AND o.client=?""",
                                   (*self.key, work, plan["client"])).fetchone()
@@ -222,7 +286,8 @@ class Journal:
         if not current or any(current[k] != row[k] for k in current.keys()):
             raise ValueError("ORDER_STALE_SNAPSHOT")
         if "mandate" in row and not self.db.execute(
-                "SELECT 1 FROM intents WHERE owner=? AND pool=? AND work=? AND mandate=?",
+                """SELECT 1 FROM intents WHERE owner=? AND pool=? AND work=? AND mandate=?
+                   AND journal_field(result,'status') IS NOT NULL""",
                 (*self.key, row["work"], row["mandate"])).fetchone():
             raise ValueError("ORDER_STALE_SNAPSHOT")
         return row
@@ -233,7 +298,8 @@ class Journal:
         if state not in ORDER_STATES:
             raise ValueError("ORDER_STATE_INVALID")
         row = self.check(plan)
-        detail = json.dumps(dict(plan, state=state))
+        detail = json.dumps(dict(plan, state=state), allow_nan=False)
+        order_detail(dict(row, detail=detail, state=state))
         updated = max(now_ms(), row["updated"] + 1)
         change = self.db.execute("""UPDATE orders SET state=?, detail=?, updated=?
                            WHERE owner=? AND pool=? AND work=? AND client=? AND state=? AND updated=?
@@ -267,7 +333,7 @@ class Journal:
     def finish(self, work, status, reason=None):
         row = self.db.execute("SELECT mandate,result FROM intents WHERE owner=? AND pool=? AND work=?",
                               (*self.key, work)).fetchone()
-        if not self.db.in_transaction or not row or json.loads(row["result"]).get("status") != "PENDING":
+        if not self.db.in_transaction or not row or journal_object(row["result"]).get("status") != "PENDING":
             raise ValueError("INTENT_STALE_SNAPSHOT")
         if status == "TRIPPED" and self.grant()["enabled"]:
             self.pause(reason)
@@ -278,7 +344,7 @@ class Journal:
         result = receipt(dict(status=status, reason=reason, orders=orders, pool=self.pool), orders)
         written = self.db.execute("""UPDATE intents SET result=?
                                   WHERE owner=? AND pool=? AND work=? AND mandate=? AND result=?""",
-                                  (json.dumps(result), *self.key, work, row["mandate"], row["result"]))
+                                  (json.dumps(result, allow_nan=False), *self.key, work, row["mandate"], row["result"]))
         if written.rowcount != 1:
             raise ValueError("INTENT_STALE_SNAPSHOT")
         self.notify(work, row["mandate"], result)
@@ -287,7 +353,7 @@ class Journal:
     def notify(self, work, mandate, result):
         result = receipt(result, result.get("orders", []))
         self.db.execute("INSERT INTO notices(owner,pool,work,mandate,at,body) VALUES (?,?,?,?,?,?)",
-                        (*self.key, work, mandate, now_ms(), json.dumps(result)))
+                        (*self.key, work, mandate, now_ms(), json.dumps(result, allow_nan=False)))
 
 
 def client_id(owner, pool, work, index):

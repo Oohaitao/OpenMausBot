@@ -725,6 +725,115 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(self.run_order()["reason"], "PRIOR_ORDER_UNCONFIRMED")
         ex.client_for.assert_not_called()
 
+    def test_duplicate_symbol_cannot_hide_prior_order_before_replacement(self):
+        old = self.managed_position()
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, exit="stop")]
+        with self.j.locked():
+            original = self.db.execute("SELECT detail FROM orders WHERE work='work'").fetchone()[0]
+            self.db.execute("UPDATE orders SET detail=?", ('{"symbol":"ETHUSDT",' + original[1:],))
+        with (patch.object(self.venue, "place_stop_order") as post, patch.object(self.venue, "submit_ioc") as send,
+              patch.object(self.venue, "cancel_algo_order") as cancel):
+            self.assertEqual(self.run_order()["reason"], "PRIOR_ORDER_UNCONFIRMED")
+            self.assertIsNone(self.j.previous("next"))
+            self.assertEqual(self.venue.protection, [old])
+            post.assert_not_called()
+            send.assert_not_called()
+            cancel.assert_not_called()
+
+    def test_ambiguous_json_never_reaches_order_lookup_or_settlement(self):
+        original = self.managed_position()
+        self.finish_leg(original, 88)
+        self.venue.positions["BTCUSDT"] = D(0)
+        source = self.db.execute("SELECT detail FROM orders WHERE work='work'").fetchone()[0]
+        grant = self.j.grant()
+        cases = [
+            '{"client":"wrong",' + source[1:],
+            '{"symbol":"ETHUSDT",' + source[1:],
+            r'{"\u0063lient":"wrong",' + source[1:],
+            r'{"extra":[{"price":1,"pr\u0069ce":2}],' + source[1:],
+            r'{"extra":["\ud800"],' + source[1:],
+            source.replace('"symbol": "BTCUSDT"', '"symbol": ["BTCUSDT"]', 1),
+            source.replace('"symbol": "BTCUSDT"', '"symbol": null', 1),
+            source.replace('"symbol": "BTCUSDT", ', '', 1),
+            *['{"extra":' + n + ',' + source[1:]
+              for n in ("NaN", "Infinity", "-Infinity", "1e10000", "-1e10000", "1e-10000")],
+            "{", "[1]", "null",
+        ]
+        for index, malformed in enumerate(cases):
+            with self.j.locked():
+                self.db.execute("UPDATE orders SET detail=? WHERE work='work'", (malformed,))
+            ex.client_for.reset_mock()
+            with self.subTest(index=index):
+                with self.assertRaises(ValueError):
+                    self.j.entries("work")
+                result = self.linked_sweep()
+                self.assertEqual((result["ok"], result["checked"], result["unresolved"]), (False, 0, 1))
+                ex.client_for.assert_not_called()
+                self.assertFalse(self.close_notices())
+                self.assertEqual(self.j.grant(), grant)
+        with self.j.locked():
+            self.db.execute("UPDATE orders SET detail=? WHERE work='work'", (source,))
+        self.assertTrue(self.linked_sweep()["ok"])
+        self.assertEqual(self.close_notices(), [("work", "STOPPED")])
+
+    def test_escaped_symbol_field_still_selects_the_original_protection(self):
+        old = self.managed_position()
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, exit="stop")]
+        with self.j.locked():
+            original = self.db.execute("SELECT detail FROM orders WHERE work='work'").fetchone()[0]
+            self.db.execute("UPDATE orders SET detail=?", (original.replace('"symbol"', r'"symb\u006fl"', 1),))
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        self.assertNotIn(old, self.venue.protection)
+        self.assertEqual(len(self.venue.protection), 1)
+        self.assertEqual(self.j.entries("work")[0]["state"], "REPLACED")
+
+    def test_duplicate_intent_status_cannot_allow_a_new_dispatch_or_settlement(self):
+        old = self.managed_position()
+        self.finish_leg(old, 88)
+        self.venue.positions["BTCUSDT"] = D(0)
+        self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=97, exit="stop")]
+        with self.j.locked():
+            self.db.execute("""UPDATE intents SET result='{"status":"PENDING","status":"EXECUTED"}'""")
+        ex.client_for.reset_mock()
+        self.assertEqual(self.run_order()["reason"], "PRIOR_ORDER_UNCONFIRMED")
+        self.assertFalse(self.linked_sweep()["ok"])
+        self.assertFalse(self.close_notices())
+        ex.client_for.assert_not_called()
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTED")
+
+    def test_malformed_detail_cannot_abort_independent_sweep(self):
+        self.managed_position()
+        with self.j.locked():
+            broken = dict(client="broken", amount="0", symbol="ETHUSDT")
+            self.j.reserve("other", "mandate", [broken])
+            self.j.mark(broken, "CLOSED")
+            self.j.finish("other", "EXECUTED")
+        for malformed in ('{"client":"broken","feePending":1,"feePending":0}', "{", '{"client":"broken","x":1e999}'):
+            with self.j.locked():
+                self.db.execute("UPDATE orders SET detail=? WHERE work='other'", (malformed,))
+            with self.subTest(detail=malformed), patch.object(self.venue, "get_open_algo_orders",
+                    wraps=self.venue.get_open_algo_orders) as read:
+                result = ex.reconcile(11)
+                self.assertEqual((result["ok"], result["scheduled"], result["checked"], result["unresolved"]),
+                                 (False, 2, 1, 1))
+                read.assert_called_once_with("BTCUSDT")
+                self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTED")
+
+    def test_invalid_json_cannot_enter_reserved_or_updated_order(self):
+        with self.j.locked():
+            plan = dict(client="x", amount="0", symbol="BTCUSDT")
+            self.j.reserve("first", "mandate", [plan])
+        for index, invalid in enumerate((float("nan"), float("inf"), {1: "x", "1": "y"})):
+            with self.subTest(invalid=invalid):
+                work = f"invalid-{index}"
+                with self.assertRaises(ValueError), self.j.locked():
+                    self.j.reserve(work, "mandate", [dict(client=work, amount="0", extra=invalid)])
+                self.assertIsNone(self.j.previous(work))
+                with self.assertRaises(ValueError), self.j.locked():
+                    plan["extra"] = invalid
+                    self.j.mark(plan, "SENDING")
+                self.assertNotIn("extra", self.j.entries("first")[0])
+
     def test_reserved_order_cannot_be_reused_after_it_left_reserved(self):
         self.enable()
         plan = dict(client="prior", amount="1", symbol="BTCUSDT", reduce=True, before="0", params={})
@@ -1283,6 +1392,51 @@ class LiveExecution(unittest.TestCase):
             self.assertEqual([tuple(row) for row in self.db.execute("SELECT * FROM orders ORDER BY client")], before)
             self.assertEqual(len(outstanding(11, [])), start)
         ex.client_for.assert_not_called()
+
+    def test_wrong_retired_original_cannot_hide_link_or_release_real_fill(self):
+        old, new = self.interrupted_replacement()
+        self.finish_leg(new, 88)
+        del old["actualQty"]
+        initial = self.j.entries("work")[0]
+        other = dict(initial, client="retired", symbol="ETHUSDT", product="ETHUSDT", state="REPLACED",
+                     stopClient="retireds", stopOrder="101")
+        with self.j.locked():
+            self.db.execute("""INSERT INTO orders SELECT owner,pool,work,'retired',day,amount,'REPLACED',?,updated
+                             FROM orders WHERE work='work'""", (json.dumps(other),))
+            self.db.execute("UPDATE protection_replacements SET old_client='retired'")
+        before = [tuple(row) for row in self.db.execute("SELECT * FROM orders ORDER BY client")]
+        start = len(outstanding(11, []))
+        ex.client_for.reset_mock()
+        for _ in range(2):
+            self.assertFalse(self.linked_sweep()["ok"])
+            self.assertFalse(self.close_notices())
+            self.assertEqual([tuple(row) for row in self.db.execute("SELECT * FROM orders ORDER BY client")], before)
+            self.assertEqual(len(outstanding(11, [])), start)
+        ex.client_for.assert_not_called()
+        with self.j.locked():
+            self.db.execute("UPDATE protection_replacements SET old_client=?", (initial["client"],))
+        old["actualQty"] = "0"
+        self.assertTrue(self.linked_sweep()["ok"])
+        self.assertEqual(self.close_notices(), [("next", "STOPPED")])
+
+    def test_legitimate_sequential_retirements_remain_historical(self):
+        self.managed_position()
+        for number, stop in enumerate((96.5, 97, 97.5)):
+            self.req.work = f"protect-{number}"
+            self.req.targets = [Target(product="BTCUSDT", intent="protect", quantity="1", stop=stop, exit="stop")]
+            result = self.run_order()
+            self.assertEqual(result["status"], "EXECUTED", result)
+            current, = self.venue.protection
+            self.account["orders"][0].update(order_id=str(current["algoId"]), trigger_price=current["triggerPrice"])
+            self.assertTrue(self.linked_sweep()["ok"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM protection_replacements").fetchone()[0], 3)
+        self.finish_leg(current, 88)
+        self.venue.positions["BTCUSDT"] = D(0)
+        self.assertTrue(self.linked_sweep()["ok"])
+        self.assertTrue(self.linked_sweep()["ok"])
+        self.assertEqual(self.close_notices(), [("protect-2", "STOPPED")])
+        self.assertEqual([self.j.entries(w)[0]["state"] for w in ("work", "protect-0", "protect-1", "protect-2")],
+                         ["REPLACED", "REPLACEMENT_DONE", "REPLACEMENT_DONE", "STOPPED"])
 
     def test_linked_close_and_both_states_roll_back_when_receipt_write_fails(self):
         _, new = self.interrupted_replacement()
