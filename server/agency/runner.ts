@@ -8,7 +8,7 @@ import {statedInConversation} from "../memory-capture.ts";
 import {isEnglishMemory} from "../memory-language.ts";
 import { investmentMode, canRun, investmentDestination, isReserveReview, type Delivery } from "../../shared/agency.ts";
 import type { Mandate, Observation, Report, Work } from "../../shared/agency.ts";
-import { digest, noticeTime, reserveReview, watchReserves } from "../life/commitments.ts";
+import { digest, noticeTime, requiresBinding, reserveReview, reviewDue, watchReserves } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
 import { capitalGap, type KnowledgeBase } from "./knowledge.ts";
 import { appliedFeedback, authoredDecision, ownerInput, priorCounterexample, reviewOpportunity, attendStall, stallEvidence } from "./continuity.ts";
@@ -652,18 +652,52 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     }
   }
   function send(m:Mandate,d:Delivery) {
-    if (d.at>Date.now() || !sending(d)) return;
-    const v=m.views.find(v=>v.id===d.view)!;
-    const w=m.work.find(row=>row.id===v.work)!;
-    const reference=m.id+"/"+v.id;
-    // Resolve only before the first send. A pending delivery belongs to
-    // its original bot, including after a restart or a new binding.
-    if(d.state==="scheduled" && m.domain==="investment" && d.channel.chat>0)
-      d.channel=investmentDestination(host.channels(),current(m).profile.agent,d.channel)!;
-    const result=host.notify(d.channel,d.id,reference,d.state==="scheduled"?digest(m,v,d.channel.chat<=0):undefined);
-    const status=result?.status ?? "unknown";
+    if(!sending(d))return;
+    const v=m.views.find(v=>v.id===d.view);
+    const w=v && m.work.find(row=>row.id===v.work && row.revision===v.revision);
+    if(!v || !w){
+      d.state=d.state==="scheduled"?"cancelled":"unknown";
+      ledger.save(m);
+      return;
+    }
+    const {profile,version}=current(m);
+    const now=Date.now();
+    let line:string|undefined;
+    if(d.state==="scheduled"){
+      const prior=m.receipts.findLast(r=>r.kind==="message" && r.action==="Telegram" && r.ref===v.id && r.work===w.id);
+      if(v.withdrawn || v.revision!==version || m.status==="closed" || m.status==="paused" && !w.once ||
+        profile.until!==undefined && profile.until<=now || requiresBinding(m) && (!m.owner || host.investmentOwner?.()!==m.owner)){
+        d.state="cancelled";
+        receipt(m,w,{kind:"event",action:"Unsent reminder cancelled",status:"cancelled",ref:v.id});
+        ledger.save(m);
+        return;
+      }
+      if(prior && prior.status!=="failed"){
+        d.state=prior.channel && ["sent","sending","pending"].includes(prior.status)?prior.status:"unknown";
+        if(prior.channel)d.channel=prior.channel;
+        d.message=prior.message;
+        ledger.save(m);
+        if(!sending(d))return;
+      }else{
+        if(d.at>now)return;
+        const original=d.channel;
+        if(m.domain==="investment" && d.channel.chat>0)
+          d.channel=investmentDestination(host.channels(),profile.agent,d.channel)!;
+        line=digest(m,v,d.channel.chat<=0);
+        // Freeze the exact sender before crossing the outbox boundary. A restart can only query it.
+        d.state="sending";
+        receipt(m,w,{kind:"message",action:"Telegram",status:"sending",ref:v.id,channel:d.channel});
+        try{ledger.save(m);}catch(error){
+          m.receipts.pop();d.state="scheduled";d.channel=original;
+          throw error;
+        }
+      }
+    }
+    const result=host.notify(d.channel,d.id,m.id+"/"+v.id,line);
+    const status=result?.status==="sent" && (!result.message || !Number.isSafeInteger(result.message) || result.message<1)
+      ?"unknown":result?.status??"unknown";
     if (status===d.state) return;
-    d.state=status; d.message=result?.message;
+    d.state=status; d.message=status==="sent"?result?.message:undefined;
     const row=receipt(m,w,{kind:"message",action:"Telegram",status,ref:v.id,channel:d.channel,message:d.message});
     if(status==="failed" && host.channels().some(t=>t.account===d.channel.account && t.chat===d.channel.chat && t.topic===d.channel.topic))
       repair.serviceFailure(m,w,"telegram",row.id,"绑定会话的投资回执投递失败");
@@ -716,15 +750,11 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       return;
     }
     if (active.has(m.id))return observations.scan(m,now,true);
-    if (p.due && p.due<=now && !m.work.some(w=>w.event==="due:"+current(m).version) && latest(m)?.next.kind!=="none") {
-      const planned=m.work.findLast(w=>w.wake && w.state==="waiting" && !w.dependency && !w.dependencies?.length);
-      enqueue(m,"due:"+current(m).version,"Commitment due. Check delivery and missing evidence.",
-        {original:planned?.original,wakeScope:planned?.wakeScope});
-      ledger.save(m);
-    }
     for(const w of m.work)if(w.stage!=="repair" && w.state==="waiting" && w.native &&
       !w.dependency && !w.dependencies?.length && ["accepted","running"].includes(w.native.status))w.state="ready";
     await checkWakes(m,now);
+    if(m.status!=="active" || current(m).profile!==p || p.until && p.until<=Date.now())return;
+    if(reviewDue(m,now))ledger.save(m);
     await jobs.checkPaper(m).catch(()=>console.warn("Paper state unavailable",m.id));
     const firstNew=m.questions.length;
     await observations.scan(m,now);

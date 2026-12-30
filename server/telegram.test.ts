@@ -5,8 +5,25 @@ import { expect, it, vi } from "vitest";
 import type { TelegramStatus } from "../shared/telegram.ts";
 import type { RouteContext } from "./routes/pass.ts";
 import type { Message } from "./store.ts";
-import { liveParts, queuedDelivery, readyPart } from "./telegram-outbox.ts";
+import { liveParts, mandateNoticeReceipt, queuedDelivery, readyPart, shortMandateNotice } from "./telegram-outbox.ts";
 import type { Delivery } from "./telegram-store.ts";
+
+it("checks the entire mandate notice identity before lookup, never falling back to a second sender",()=>{
+  const d:Delivery={kind:"notice",part:0,threadId:"",key:"k",chatId:7,topicId:1,messageId:"mandate-v",
+    version:"v1",status:"sent",telegramId:13,recordRef:"mandate/m/v"};
+  const channel={account:5,chat:7,topic:1,title:"Owner"};
+  const check=(...deliveries:Delivery[])=>mandateNoticeReceipt([{id:5,deliveries}],channel,d.messageId,"m/v");
+  expect(check()).toEqual({status:"absent"});
+  expect(check(d)).toEqual({status:"sent",message:13});
+  expect(check({...d,status:"pending",telegramId:undefined})).toEqual({status:"pending"});
+  for(const patch of [{topicId:2},{chatId:9},{part:1},{recordRef:"mandate/m/u"},{kind:"text" as const},{telegramId:0},{telegramId:undefined}])
+    expect(check({...d,...patch})).toEqual({status:"unknown"});
+  expect(check(d,d)).toEqual({status:"unknown"});
+  expect(mandateNoticeReceipt([{id:6,deliveries:[d]}],channel,d.messageId,"m/v")).toEqual({status:"unknown"});
+  expect(shortMandateNotice("复核结果已保存")).toBe(true);
+  expect(shortMandateNotice("")).toBe(false);
+  expect(shortMandateNotice("📈".repeat(2049))).toBe(false);
+});
 
 it("quarantines the old live queue and requires every private part before confirming delivery",()=>{
   const old:Delivery={kind:"notice",threadId:"",key:"k",messageId:"live-1-1",chatId:7,part:0,status:"pending",version:"v"};

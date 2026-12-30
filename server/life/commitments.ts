@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Domain, Mandate, Profile, Report, Risk } from "../../shared/agency.ts";
 import { decisionNumber, executionLabels, isReserveReview, nextLabels, riskLabel } from "../../shared/agency.ts";
 import { decimalEqual, decimalLess } from "../agency/intent.ts";
-import { current, enqueue } from "../agency/ledger.ts";
+import { current, enqueue, latest, receipt } from "../agency/ledger.ts";
 
 const knownOwner=(id?:number)=>id!==undefined && Number.isSafeInteger(id) && id>0;
 const effective=(p:Profile,at:number)=>(p.until===undefined || p.until>at) && (p.reserveUntil===undefined || p.reserveUntil>at);
@@ -109,6 +110,27 @@ export function reserveReview(risk:Risk,pool:string,snapshot:string,floor:Floor,
 export function noticeTime(p: Profile, view: Report) {
   return Math.max(view.at, p.quietUntil ?? 0);
 }
+
+// Run after checking the original watches. A matching trigger keeps its own scope and permissions.
+export function reviewDue(m:Mandate,now:number){
+  const {profile,version}=current(m);
+  const due=profile.due,event="due:"+version;
+  if(!due || now<due || m.status!=="active" || profile.until!==undefined && profile.until<=now ||
+     m.work.some(w=>w.event===event) || m.receipts.some(r=>r.kind==="event" && r.ref===event && r.status==="linked"))return false;
+  const view=latest(m);
+  if(!view || view.revision!==version || view.next.kind==="none")return false;
+  const same=m.work.find(w=>w.revision===version && !w.parent && !w.stage && !w.once && !w.revisit && !w.scenario &&
+    !w.riskReview && w.trigger!=="review" && w.state!=="cancelled" && w.wake &&
+    (w.original===view.id || w.linkedViews?.includes(view.id)) && isDeepStrictEqual(w.wake,view.next) &&
+    (w.wakeCause==="time" && w.wake.at===due || w.wakeCause==="deadline" && w.wake.deadline===due));
+  // A report delivered after the deadline has already performed this check.
+  const checked=same??(view.at>=due?m.work.find(w=>w.id===view.work && w.revision===version && w.state==="done"):undefined);
+  if(checked)receipt(m,checked,{kind:"event",status:"linked",ref:event,action:"Commitment deadline covered by the original work."});
+  else enqueue(m,event,"Commitment due. Check delivery and missing evidence.",
+    {trigger:"due",original:view.id,observationOnly:m.domain==="investment" || undefined});
+  return true;
+}
+
 export function digest(m: Mandate, v: Report, group: boolean) {
   const work=m.work.find(w=>w.id===v.work);
   const what = isReserveReview(work)?"现金预留复核":work?.trigger==="paper"?"模拟复盘":{investment:"投资观察",life:"生活安排",work:"工作进展",learning:"学习反馈"}[m.domain];

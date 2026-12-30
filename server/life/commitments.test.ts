@@ -1,10 +1,14 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { canRun, currentDecision, type Mandate, type Profile, type Report } from "../../shared/agency.ts";
-import { digest, householdReserve, requireReserveLink, watchReserves, reserveReview, requiresBinding, reserveMatches } from "./commitments.ts";
+import { digest, householdReserve, requireReserveLink, watchReserves, reserveReview, requiresBinding, reserveMatches,
+  noticeTime, reviewDue } from "./commitments.ts";
 import { packetSnapshot, type Turn } from "../agency/review-evidence.ts";
-import { creation, current } from "../agency/ledger.ts";
+import { creation, current, stopMandate } from "../agency/ledger.ts";
 import { auditSource } from "../agency/audit-source.ts";
 import { searchInvestments } from "../agency/records.ts";
+import { marketWakes } from "../agency/market-wakes.ts";
+import { runner } from "../agency/runner.ts";
+import type { Host } from "../agency/host.ts";
 
 const pool="b99757ff-1d5d-4b61-82ab-c22893ab0233";
 const market:NonNullable<Profile["market"]>={pool:"A",products:[],interval:900,lookback:1,include:[],required:[]};
@@ -14,6 +18,111 @@ function entry(id:string,domain:Mandate["domain"],at:number,profile:Partial<Prof
 }
 const investment=()=>entry(pool,"investment",10,{market,reserve:.2,reserveUsd:80});
 const life=()=>entry("life","life",12,{sharedWith:pool,reserve:.4,reserveUsd:60,reserveUntil:40,until:50});
+
+function commitment(){
+  const m=entry("task","life",10,{due:40,until:60,quietUntil:48});
+  const next={kind:"time" as const,reason:"Check",at:40};
+  m.views.push({id:"v",at:20,work:"initial",revision:1,claim:"已记录",action:"wait",next} as Report);
+  m.work.push({id:"initial",revision:1,at:11,state:"done",event:"start",task:"Check"},
+    {id:"clock",revision:1,at:20,state:"waiting",event:"follow:v:0",task:"Check",wake:next,original:"v"});
+  return m;
+}
+it("links a matching time or input deadline only once after restart and never treats a deadline as a hit",async()=>{
+  for(const wake of [{kind:"time" as const,at:40,reason:"Check"},{kind:"input" as const,deadline:40,reason:"Need input"}]){
+    const m=commitment();
+    m.views[0].next=wake;m.work[1].wake=wake;
+    const check=marketWakes({save:vi.fn()} as never,{} as never);
+    await check(m,39);
+    expect(reviewDue(m,39)).toBe(false);
+    await check(m,41);
+    expect(reviewDue(m,41)).toBe(true);
+    expect(reviewDue(m,49)).toBe(false);
+    expect(m.work.filter(w=>w.state==="ready").map(w=>w.id)).toEqual(["clock"]);
+    expect(m.work[1].hit).toBeUndefined();
+    expect(m.receipts.filter(r=>r.ref==="due:1")).toMatchObject([{work:"clock",status:"linked"}]);
+  }
+});
+
+it("keeps an unrelated watch, respects the original clock and does not grant order rights to a deadline check",()=>{
+  const m=commitment();
+  m.domain="investment";
+  current(m).profile.market=market;
+  m.work[1].original="other";m.work[1].observationOnly=true;
+  expect(reviewDue(m,41)).toBe(true);
+  expect(m.work.at(-1)).toMatchObject({event:"due:1",trigger:"due",original:"v",observationOnly:true});
+  expect(m.work[1].state).toBe("waiting");
+  expect(reviewDue(m,49)).toBe(false);
+  for(const status of ["paused","closed"] as const)expect(reviewDue({...commitment(),status},45)).toBe(false);
+  expect(reviewDue(commitment(),60)).toBe(false);
+  const none=commitment();
+  none.views[0].next={kind:"none",reason:"No reminder"};
+  expect(reviewDue(none,41)).toBe(false);
+  expect(noticeTime(current(m).profile,m.views[0])).toBe(48);
+});
+
+it("persists the destination before sending and only queries interrupted, pending or ended deliveries",()=>{
+  const m=commitment(),now=Date.now();
+  current(m).profile.until=now+60000;
+  const channel={account:4,chat:5,title:"Private"};
+  const queued=()=>({view:"v",state:"scheduled",id:"mandate-v",at:now-100,channel});
+  m.delivery=queued();
+  const persisted:string[]=[];
+  const notify=vi.fn<Host["notify"]>().mockImplementationOnce(()=>{
+    expect(persisted.at(-1)).toBe("sending");
+    return {status:"pending"};
+  }).mockReturnValueOnce({status:"sent",message:18});
+  const runtime=runner({all:()=>[m],save:()=>persisted.push(m.delivery!.state)} as never,
+    {notify,available:()=>true,channels:()=>[channel]} as never,{} as never,{} as never);
+  runtime.deliver(m);
+  expect(notify.mock.calls[0]?.[3]).toContain("生活安排");
+  current(m).profile.until=now-1;
+  runtime.deliver(m);
+  expect(notify.mock.calls[1]?.[3]).toBeUndefined();
+  expect(m.delivery.state).toBe("sent");
+  m.delivery=queued();
+  runtime.deliver(m);
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(m.delivery.state).toBe("cancelled");
+  m.delivery={...queued(),state:"sending"};
+  runtime.deliver(m);
+  expect(notify.mock.calls.at(-1)?.[3]).toBeUndefined();
+  expect(notify.mock.calls.filter(row=>row[3]!==undefined)).toHaveLength(1);
+  expect(m.work[1].state).toBe("waiting");
+});
+
+it("cannot submit an expired ordinary reminder, a withdrawn report or a write whose intent was not saved",()=>{
+  for(const reason of ["expired","withdrawn","write","unbound","unknown"]){
+    const m=commitment();
+    const channel={account:1,chat:3,title:"Private"};
+    if(reason!=="expired")current(m).profile.until=Date.now()+60000;
+    if(reason==="withdrawn")m.views[0].withdrawn=Date.now()-50;
+    if(reason==="unbound")current(m).profile.sharedWith=pool;
+    if(reason==="unknown")m.receipts.push({kind:"message",action:"Telegram",ref:"v",status:"unknown",work:"initial",at:22,id:"r",channel});
+    m.delivery={view:"v",state:"scheduled",id:"mandate-v",at:40,channel};
+    const notify=vi.fn<Host["notify"]>();
+    const runtime=runner({all:()=>[m],save:()=>{if(reason==="write")throw Error("storage");}} as never,
+      {notify,available:()=>true,channels:()=>[channel],investmentOwner:()=>3} as never,{} as never,{} as never);
+    if(reason==="write")expect(()=>runtime.deliver(m)).toThrow("storage");
+    else runtime.deliver(m);
+    expect(notify).not.toHaveBeenCalled();
+  }
+});
+
+it("closes a paused mandate without temporarily resuming it or losing an existing outbox obligation",()=>{
+  const m=commitment();
+  m.delivery={view:"v",state:"sending",id:"mandate-v",at:40,channel:{chat:1,account:2,title:"Private"}};
+  m.pendingDeliveries=[{...m.delivery,id:"other",state:"scheduled"}];
+  stopMandate(m,"pause","first","");
+  expect(m.status).toBe("paused");
+  expect(m.work[1].state).toBe("cancelled");
+  stopMandate(m,"close","second","");
+  expect(m.status).toBe("closed");
+  expect(m.work.at(-1)).toMatchObject({state:"done",event:"second"});
+  expect(m.work.some(w=>w.state==="ready")).toBe(false);
+  expect(m.delivery.state).toBe("sending");
+  expect(m.pendingDeliveries).toHaveLength(0);
+  expect(m.receipts.some(r=>r.ref==="v" && r.status==="cancelled")).toBe(true);
+});
 
 it("accepts only explicit, effective household instructions and never replaces the investment's own floor",()=>{
   const m=investment(),a=life(),b=entry("b","life",14,{sharedWith:pool,reserve:.1,reserveUsd:90,until:30});

@@ -20,7 +20,7 @@ import type { createSharedMemory } from "../shared-memory.ts";
 import { investmentAgenda, macroConsumption, ownerRequest, personalDecision } from "./continuity.ts";
 import type { Host } from "./host.ts";
 import { knowledgeBase } from "./knowledge.ts";
-import { attach, cancelActive, creation, current, enqueue, id, latest, market, newLedger, operationStatus,
+import { attach, stopMandate, creation, current, enqueue, id, latest, market, newLedger, operationStatus,
   profileSchema, question, receipt, revise, selection, topic } from "./ledger.ts";
 import { request, understand, resolveInvestmentScope, type StartReceipt } from "./intake.ts";
 import { runner, type InvestmentHooks } from "./runner.ts";
@@ -357,9 +357,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     let reviewReserve:(()=>void)|undefined;
     if(cmd.action==="pause" || cmd.action==="close") {
       reviewReserve=runtime.watchReserve(m,cmd.event);
-      cancelActive(m);
-      const w=enqueue(m,cmd.event,cmd.text || (cmd.action==="pause"?"暂停委托":"结束委托"));
-      w.state="done";w.finished=Date.now();m.status=cmd.action==="pause"?"paused":"closed";
+      stopMandate(m,cmd.action,cmd.event,cmd.text);
       ledger.save(m);reviewReserve?.();return {id:m.id,status:m.status};
     }
     if(cmd.action==="resume") {

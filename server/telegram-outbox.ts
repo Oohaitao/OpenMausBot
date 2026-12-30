@@ -10,12 +10,31 @@ import type { Store, Message, StoreChange } from "./store.ts";
 import { telegramChunks, TelegramError, telegramProblem, type TelegramButtons, type TelegramApi } from "./telegram-api.ts";
 import { deliverFile, telegramContent } from "./telegram-media.ts";
 import type { Account, Delivery } from "./telegram-store.ts";
+import type { Topic } from "../shared/agency.ts";
 
 export const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 28);
 export const destination = (chat: Pick<TelegramChat, "chatId" | "topicId">) => chat.chatId + ":" + (chat.topicId ?? 0);
 export const deliveredTo = (chat: TelegramChat, item: Delivery) => sameTelegramChat(chat, item) && item.threadId === chat.target?.threadId;
 type Chat = Account["chats"][number];
 type End = { account: Account; chat: Chat };
+
+// A mandate digest is deliberately one short message. Never infer delivery from a last part,
+// another thread or the account that happens to be selected after a restart.
+export function mandateNoticeReceipt(accounts:readonly Pick<Account,"id"|"deliveries">[],topic:Topic,key:string,ref:string){
+  const matches=accounts.flatMap(a=>a.deliveries.filter(d=>d.messageId===key).map(d=>({account:a.id,d})));
+  if(!matches.length)return {status:"absent" as const};
+  const {account,d}=matches[0];
+  if(matches.length!==1 || account!==topic.account || d.chatId!==topic.chat || d.topicId!==topic.topic ||
+    d.part!==0 || d.kind!=="notice" || d.live || d.repair || d.recordRef!=="mandate/"+ref ||
+    !["pending","sending","sent","unknown","failed"].includes(d.status) ||
+    d.status==="sent" && (!d.telegramId || !Number.isSafeInteger(d.telegramId) || d.telegramId<1))
+    return {status:"unknown" as const};
+  return d.status==="sent"?{status:d.status,message:d.telegramId}:{status:d.status};
+}
+
+export function shortMandateNotice(line:string){
+  return telegramChunks(redactSecretsInText(line)).length===1;
+}
 
 export function liveRow(row:Delivery) {
   return !!row.live || row.recordRef?.startsWith("live/") ||

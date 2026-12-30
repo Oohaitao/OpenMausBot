@@ -6,7 +6,7 @@ import { repairScope, sameTelegramChat, type TelegramAction, type TelegramState,
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
 import { telegramApi, telegramCanSend, TelegramError, telegramProblem, telegramToken, type TelegramApi, type TelegramUpdate } from "../telegram-api.ts";
-import { liveParts, liveRow, telegramOutbox, telegramThreadLink } from "../telegram-outbox.ts";
+import { liveParts, liveRow, mandateNoticeReceipt, shortMandateNotice, telegramOutbox, telegramThreadLink } from "../telegram-outbox.ts";
 import { telegramStore, type Account } from "../telegram-store.ts";
 import { telegramInbox, type TelegramTasks } from "./telegram-inbox.ts";
 
@@ -326,19 +326,20 @@ export function createTelegramHost(deps: TelegramTasks & {
         .map(c=>channelOf(a,c)));
   }
   function mandateNotice(topic:Topic,key:string,ref:string,line?:string) {
+    if(storageError)return;
+    const prior=mandateNoticeReceipt(accounts,topic,key,ref);
+    if(prior.status!=="absent")return prior;
+    if(!line)return;
     const a=accounts.find(item=>item.id===topic.account && item.enabled && item.ownerId);
     const chat=a?.chats.find(c=>c.chatId===topic.chat && c.topicId===topic.topic);
-    if(!a || !chat)return line ? {status:"failed"} : undefined;
-    let delivery=a.deliveries.findLast(d=>d.messageId===key && sameTelegramChat(d,chat));
-    if(!delivery && line) {
-      if(!canTrade(a,chat))return {status:"failed"};
-      const link=new URL("/trade",a.web);
-      link.hash=ref;
-      delivery=out.note(a,chat,key,line,!chat.group && chat.chatId>0 && link.protocol==="https:"?[[{text:"查看判断与依据",url:link.href}]]:undefined);
-      if(delivery)delivery.recordRef="mandate/"+ref;
-      save();
-    }
-    return delivery && {status:delivery.status,message:delivery.telegramId};
+    if(!a || !chat || !canTrade(a,chat) || !shortMandateNotice(line))return {status:"failed"};
+    const link=new URL("/trade",a.web);
+    link.hash=ref;
+    const delivery=out.note(a,chat,key,line,!chat.group && chat.chatId>0 && link.protocol==="https:"?[[{text:"查看判断与依据",url:link.href}]]:undefined);
+    if(!delivery)return;
+    delivery.recordRef="mandate/"+ref;
+    save();
+    return {status:delivery.status,message:delivery.telegramId};
   }
   function liveNotice(key:string,mandate:string,text:string|undefined,agent?:string,original?:Topic) {
     if(storageError || agent && agent!==ROLE_IDS.investChief)return;

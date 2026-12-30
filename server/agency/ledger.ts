@@ -108,8 +108,25 @@ export function cancelActive(m: Mandate) {
   for (const w of m.work.filter(unresolved)) {
     if (w.state !== "unknown") { w.state = "cancelled"; w.finished = Date.now(); }
   }
-  if (m.delivery?.state === "scheduled") m.delivery.state = "cancelled";
-  if(m.pendingDeliveries)m.pendingDeliveries=m.pendingDeliveries.filter(d=>d.state!=="scheduled");
+  for(const d of [m.delivery,...m.pendingDeliveries??[]]){
+    if(d?.state!=="scheduled")continue;
+    d.state="cancelled";
+    const view=m.views.find(v=>v.id===d.view);
+    const w=view && m.work.find(w=>w.id===view.work && w.revision===view.revision);
+    if(w)receipt(m,w,{kind:"event",action:"Unsent reminder cancelled",status:"cancelled",ref:d.view});
+  }
+  if(m.pendingDeliveries)m.pendingDeliveries=m.pendingDeliveries.filter(d=>d.state!=="cancelled");
+}
+
+export function stopMandate(m:Mandate,action:"pause"|"close",event:string,note:string) {
+  if(m.status==="closed" || m.work.some(w=>w.event===event))return;
+  cancelActive(m);
+  const at=Date.now();
+  const task=note || (action==="pause"?"Pause mandate":"End mandate");
+  const w:Work={id:id(),event,task,at,revision:current(m).version,state:"done",finished:at,trigger:action};
+  m.work.push(w);
+  m.status=action==="pause"?"paused":"closed";
+  receipt(m,w,{kind:"event",action:task,status:m.status,ref:event});
 }
 
 export function revise(m: Mandate, profile: Profile, reason: string, now: number, useAccount=false) {
