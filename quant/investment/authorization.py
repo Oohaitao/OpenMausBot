@@ -11,7 +11,7 @@ from services.evidence_hash import digest
 from services.trading_engines.binance_trading_client import BinanceTradingClient
 from services.trading_venue_positions import existing_cipher
 from .facts import _group, account_limits, bound_wallet, pools, select_account
-from .live_ledger import Journal, database, journal_path
+from .live_ledger import Journal, database, journal_path, order_detail
 
 
 class Control(BaseModel, extra="forbid"):
@@ -102,11 +102,11 @@ def controls(owner, request):
                 return dict(items=items)
             group = _group(conn, owner, request.pool)
             if request.action == "audit":
-                rows = db.execute("""SELECT client, state, updated, detail FROM orders
+                rows = db.execute("""SELECT owner, pool, work, client, state, updated, detail FROM orders
                     WHERE owner=? AND pool=? AND state!='SKIPPED' ORDER BY updated DESC""", (owner, group["id"]))
                 journals = []
                 for row in rows:
-                    p = json.loads(row["detail"])
+                    p = order_detail(row)
                     journals.append(dict(id=row["client"], symbol=p["symbol"], state=row["state"],
                                          stop_loss=p.get("stop"), take_profit=p.get("takeProfit"), updated_at=row["updated"],
                                          protection_status=p.get("stopOrder"), ledger_status=p.get("order")))
@@ -127,15 +127,14 @@ def controls(owner, request):
             with j.locked():
                 if j.grant()["revision"] != request.revision:
                     return dict(error="实盘状态已变化，请刷新后重新确认")
-                if request.enabled and db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
-                        AND state IN ('UNKNOWN','SENDING','PROTECTING','UNPROTECTED','PROTECTION_UNKNOWN','FILLED','RESERVED')""", j.key).fetchone():
+                if request.enabled and j.invalid_orders(before_reservation=True):
                     return dict(error="存在未确认订单或未完成保护，请先在交易所核对")
                 if not request.enabled:
                     j.pause("本人暂停")
                     return j.public()
                 if j.grant()["binding"] != version and db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
-                        AND (state IN ('PROTECTED','REPLACEMENT') OR json_extract(detail,'$.feePending')=1
-                             OR json_extract(detail,'$.remainingProtection') IS NOT NULL)""", j.key).fetchone():
+                        AND (state IN ('PROTECTED','REPLACEMENT') OR journal_field(CAST(detail AS BLOB),'feePending')=1
+                             OR journal_field(CAST(detail AS BLOB),'remainingProtection') IS NOT NULL)""", j.key).fetchone():
                     return dict(error="尚有保护单或费用待对账，不能切换执行账户")
                 j.change(True, version)
                 return j.public()

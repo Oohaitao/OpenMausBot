@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal as D
+from decimal import Decimal as D, InvalidOperation
 from pathlib import Path
 from time import time
 
@@ -18,6 +18,16 @@ ORDER_STATES = frozenset({
     "PROTECTED", "UNPROTECTED", "PROTECTION_UNKNOWN", "REPLACEMENT", "REPLACEMENT_DONE",
     "REPLACED", "STOPPED", "TAKE_PROFIT",
 })
+
+# Keep malformed rows visible to the sweep, and block dispatch for their pool.
+# The surrounding query always joins orders o and intents i on their full key.
+INVALID_ORDER_SQL = """(
+    typeof(o.pool)!='text' OR typeof(o.work)!='text' OR typeof(o.client)!='text' OR typeof(o.state)!='text'
+    OR typeof(o.detail)!='text' OR typeof(i.result)!='text' OR typeof(i.mandate)!='text' OR i.mandate=''
+    OR NOT valid_order_identity(o.owner,CAST(o.pool AS BLOB),CAST(o.work AS BLOB),CAST(o.client AS BLOB),
+                                CAST(o.state AS BLOB),CAST(o.detail AS BLOB))
+    OR journal_field(CAST(i.result AS BLOB),'status') IS NULL
+)"""
 
 
 def _unique_fields(pairs):
@@ -31,8 +41,12 @@ def _unique_fields(pairs):
 
 def _finite_number(raw):
     value = float(raw)
-    # An underflow must not turn a nonzero quantity into zero-fill evidence.
-    if not math.isfinite(value) or (value == 0 and raw.lower().partition("e")[0].strip("-0.")):
+    # Decimal(str(value)) is what the execution checks consume. Rounding
+    # cannot turn an overfill, a partial fill or a tiny amount into a match.
+    try:
+        if not math.isfinite(value) or D(raw) != D(str(value)):
+            raise ValueError("JOURNAL_INVALID_NUMBER")
+    except InvalidOperation:
         raise ValueError("JOURNAL_INVALID_NUMBER")
     return value
 
@@ -44,6 +58,15 @@ def journal_object(raw):
     try:
         result = json.loads(raw, object_pairs_hook=_unique_fields,
                             parse_constant=_finite_number, parse_float=_finite_number)
+        # Leave ample headroom for rollback snapshots and notification serialization.
+        stack = [(result, 0)]
+        while stack:
+            node, depth = stack.pop()
+            if depth > 64:
+                raise ValueError("JOURNAL_INVALID_DEPTH")
+            if isinstance(node, (dict, list)):
+                stack.extend((v, depth + 1) for v in (node.values() if isinstance(node, dict) else node)
+                             if isinstance(v, (dict, list)))
         # Reject unpaired UTF-16 surrogates even inside an array or escaped key.
         if "\\ud" in raw.lower():
             json.dumps(result, ensure_ascii=False).encode("utf-8")
@@ -54,10 +77,21 @@ def journal_object(raw):
     return result
 
 
+def _stored_text(value):
+    # SQLite decodes TEXT before invoking a Python UDF. Pass byte arguments
+    # to the functions and keep invalid bytes invalid in ordinary row reads.
+    if not isinstance(value, bytes):
+        return value
+    try:
+        return value.decode("utf-8")
+    except UnicodeDecodeError:
+        return value
+
+
 def journal_field(raw, key):
     # Invalid payloads stay visible to valid_order_identity without aborting unrelated sweep rows.
     try:
-        value = journal_object(raw).get(key)
+        value = journal_object(_stored_text(raw)).get(key)
         if key == "status" and (not isinstance(value, str) or not value):
             return None
         if isinstance(value, str):
@@ -92,6 +126,7 @@ def order_detail(row):
 
 def valid_order_identity(owner, pool, work, client, state, detail):
     try:
+        pool, work, client, state, detail = map(_stored_text, (pool, work, client, state, detail))
         order_detail(dict(owner=owner, pool=pool, work=work, client=client, state=state, detail=detail))
     except (TypeError, ValueError, RecursionError):
         return False
@@ -132,6 +167,7 @@ def database():
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(root / "investment.sqlite", timeout=10)
     db.row_factory = sqlite3.Row
+    db.text_factory = _stored_text
     db.create_function("valid_order_identity", 6, valid_order_identity, deterministic=True)
     db.create_function("journal_field", 2, journal_field, deterministic=True)
     db.executescript("""
@@ -218,7 +254,7 @@ class Journal:
     def usage(self):
         day = business_day()
         rows = self.db.execute("""SELECT amount FROM orders WHERE owner=? AND pool=? AND day=?
-                               AND state!='SKIPPED' AND coalesce(journal_field(detail,'protection_only'),0)=0""", (*self.key, day)).fetchall()
+                               AND state!='SKIPPED' AND coalesce(journal_field(CAST(detail AS BLOB),'protection_only'),0)=0""", (*self.key, day)).fetchall()
         return dict(day=day, used=str(sum((D(r["amount"]) for r in rows), D(0))), count=len(rows))
 
     def public(self):
@@ -243,7 +279,15 @@ class Journal:
 
     def fees_pending(self):
         return self.db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
-                                AND journal_field(detail,'feePending')=1 LIMIT 1""", self.key).fetchone() is not None
+                                AND journal_field(CAST(detail AS BLOB),'feePending')=1 LIMIT 1""", self.key).fetchone() is not None
+
+    def invalid_orders(self, *, before_reservation):
+        return self.db.execute(f"""SELECT 1 FROM orders o LEFT JOIN intents i USING(owner,pool,work)
+                   WHERE o.owner=? AND o.pool=? AND
+                     ({INVALID_ORDER_SQL}
+                      OR (? AND o.state IN ('RESERVED','SENDING','UNKNOWN','UNPROTECTED',
+                                            'PROTECTION_UNKNOWN','PROTECTING','FILLED'))) LIMIT 1""",
+                               (*self.key, before_reservation)).fetchone() is not None
 
     def reserve(self, work, mandate, plans, *, binding=None):
         day = business_day()
@@ -286,8 +330,8 @@ class Journal:
         if not current or any(current[k] != row[k] for k in current.keys()):
             raise ValueError("ORDER_STALE_SNAPSHOT")
         if "mandate" in row and not self.db.execute(
-                """SELECT 1 FROM intents WHERE owner=? AND pool=? AND work=? AND mandate=?
-                   AND journal_field(result,'status') IS NOT NULL""",
+                """SELECT 1 FROM intents WHERE owner=? AND pool=? AND work=? AND mandate=? AND typeof(result)='text'
+                   AND journal_field(CAST(result AS BLOB),'status') IS NOT NULL""",
                 (*self.key, row["work"], row["mandate"])).fetchone():
             raise ValueError("ORDER_STALE_SNAPSHOT")
         return row

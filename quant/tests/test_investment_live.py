@@ -752,6 +752,9 @@ class LiveExecution(unittest.TestCase):
             r'{"\u0063lient":"wrong",' + source[1:],
             r'{"extra":[{"price":1,"pr\u0069ce":2}],' + source[1:],
             r'{"extra":["\ud800"],' + source[1:],
+            '{"extra":' + '[' * 600 + '0' + ']' * 600 + ',' + source[1:],
+            source.replace('"stopQuantity": ' + json.dumps(json.loads(source)["stopQuantity"]),
+                           '"stopQuantity": 1.0000000000000001'),
             source.replace('"symbol": "BTCUSDT"', '"symbol": ["BTCUSDT"]', 1),
             source.replace('"symbol": "BTCUSDT"', '"symbol": null', 1),
             source.replace('"symbol": "BTCUSDT", ', '', 1),
@@ -808,9 +811,9 @@ class LiveExecution(unittest.TestCase):
             self.j.reserve("other", "mandate", [broken])
             self.j.mark(broken, "CLOSED")
             self.j.finish("other", "EXECUTED")
-        for malformed in ('{"client":"broken","feePending":1,"feePending":0}', "{", '{"client":"broken","x":1e999}'):
+        for malformed in ('{"client":"broken","feePending":1,"feePending":0}', "{", '{"client":"broken","x":1e999}', b"\xff"):
             with self.j.locked():
-                self.db.execute("UPDATE orders SET detail=? WHERE work='other'", (malformed,))
+                self.db.execute("UPDATE orders SET detail=CAST(? AS TEXT) WHERE work='other'", (malformed,))
             with self.subTest(detail=malformed), patch.object(self.venue, "get_open_algo_orders",
                     wraps=self.venue.get_open_algo_orders) as read:
                 result = ex.reconcile(11)
@@ -818,6 +821,24 @@ class LiveExecution(unittest.TestCase):
                                  (False, 2, 1, 1))
                 read.assert_called_once_with("BTCUSDT")
                 self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTED")
+        with self.j.locked():
+            self.db.execute("UPDATE intents SET result=CAST(X'FF' AS TEXT) WHERE work='other'")
+        result = ex.reconcile(11)
+        self.assertEqual((result["ok"], result["checked"], result["unresolved"]), (False, 1, 2))
+
+    def test_corrupt_history_blocks_reauthorization_but_never_blocks_pause(self):
+        from investment import authorization as auth
+        self.managed_position()
+        with self.j.locked():
+            self.db.execute("UPDATE orders SET detail=CAST(X'FF' AS TEXT)")
+        self.assertEqual(controls(11, Control(action="pause", pool="pool")), {"paused": ["pool"]})
+        paused = self.j.grant()
+        with (patch.object(auth, "read_engine"), patch.object(auth, "_group", return_value={"id": "pool"}),
+              patch.object(auth, "binding", return_value=({}, "binding")),
+              patch.object(auth, "permission", return_value={"canTrade": True, "oneWay": True})):
+            request = Control(action="save", pool="pool", enabled=True, revision=paused["revision"], confirmed=True)
+            self.assertIn("error", controls(11, request))
+        self.assertEqual(self.j.grant(), paused)
 
     def test_invalid_json_cannot_enter_reserved_or_updated_order(self):
         with self.j.locked():

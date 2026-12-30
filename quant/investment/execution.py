@@ -16,7 +16,7 @@ from services.trading_market_capital import binance_other_exposure
 from services.trading_risk_policy import runtime_policy
 from .authorization import binding, client_for, grant_group
 from .facts import _group, account_limits, capital, products
-from .live_ledger import Journal, client_id, database, historical_result, order_detail
+from .live_ledger import INVALID_ORDER_SQL, Journal, client_id, database, historical_result, order_detail
 from .risk import (INTENT_PROTOCOL, PortfolioLimits, assess, executable_contract, intent_error, position_effect,
                    one_way_positions, protected_stop, remaining_positions)
 
@@ -93,7 +93,7 @@ def check_open_residuals(j, symbol, orders):
     if not residuals:
         return
     siblings = j.db.execute("""SELECT * FROM orders WHERE owner=? AND pool=?
-        AND journal_field(detail,'symbol')=? AND journal_field(detail,'remainingProtection') IS NOT NULL""",
+        AND journal_field(CAST(detail AS BLOB),'symbol')=? AND journal_field(CAST(detail AS BLOB),'remainingProtection') IS NOT NULL""",
         (*j.key, symbol))
     owned = {p[p["remainingProtection"] + "Order"] for p in (order_detail(r) for r in siblings)}
     require(all(o.get("order_scope") == "ALGO" and str(o.get("order_id")) in owned for o in residuals),
@@ -186,7 +186,7 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
         if previous:
             managed = j.db.execute("""SELECT * FROM orders
                                    WHERE owner=? AND pool=? AND state IN ('PROTECTED','REPLACEMENT')
-                                   AND journal_field(detail,'symbol')=?""", (*j.key, symbol)).fetchall()
+                                   AND journal_field(CAST(detail AS BLOB),'symbol')=?""", (*j.key, symbol)).fetchall()
             require(len(managed) <= 1, "PRIOR_ORDER_UNCONFIRMED")
             if managed:
                 prior = order_detail(managed[0])
@@ -570,9 +570,9 @@ def active_replacements(j, client_id):
         WHERE (r.old_client=subject.client OR r.new_client=subject.client
            OR (r.owner=subject.owner AND r.pool=subject.pool AND
                ((r.old_work=subject.work AND (a.client IS NULL OR
-                  journal_field(b.detail,'symbol')=journal_field(subject.detail,'symbol')))
+                  journal_field(CAST(b.detail AS BLOB),'symbol')=journal_field(CAST(subject.detail AS BLOB),'symbol')))
                 OR (r.new_work=subject.work AND (b.client IS NULL OR
-                  journal_field(a.detail,'symbol')=journal_field(subject.detail,'symbol'))))))""",
+                  journal_field(CAST(a.detail AS BLOB),'symbol')=journal_field(CAST(subject.detail AS BLOB),'symbol'))))))""",
         (*j.key, client_id)).fetchall()
     active = []
     for link in links:
@@ -658,7 +658,7 @@ def update_protection(j, client, p, residual, guard):
     confirm_position(client, symbol, residual)
     previous = j.db.execute("""SELECT o.*, i.mandate FROM orders o LEFT JOIN intents i USING(owner,pool,work)
                               WHERE o.owner=? AND o.pool=? AND o.state IN ('PROTECTED','REPLACEMENT')
-                              AND journal_field(o.detail,'symbol')=?""",
+                              AND journal_field(CAST(o.detail AS BLOB),'symbol')=?""",
                             (*j.key, symbol)).fetchall()
     candidates = []
     for row in previous:
@@ -811,11 +811,11 @@ def clear_flat_protection(j, client, plan, guard):
         return
     require_pool_orders(j)
     require(not j.db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
-            AND journal_field(detail,'symbol')=? AND state IN ('PROTECTED','REPLACEMENT')""",
+            AND journal_field(CAST(detail AS BLOB),'symbol')=? AND state IN ('PROTECTED','REPLACEMENT')""",
             (*j.key, plan["symbol"])).fetchone(), "PRIOR_ORDER_UNCONFIRMED")
     symbol = plan["symbol"]
     rows = j.db.execute("""SELECT * FROM orders WHERE owner=? AND pool=?
-                        AND journal_field(detail,'symbol')=? AND journal_field(detail,'remainingProtection') IS NOT NULL""",
+                        AND journal_field(CAST(detail AS BLOB),'symbol')=? AND journal_field(CAST(detail AS BLOB),'remainingProtection') IS NOT NULL""",
                         (*j.key, plan["symbol"])).fetchall()
     def no_regular_orders():
         regular = client._request("GET", "/papi/v1/um/openOrders", {"symbol": symbol}, signed=True)
@@ -854,15 +854,7 @@ def clear_flat_protection(j, client, plan, guard):
 
 
 def require_pool_orders(j, *, before_reservation=False):
-    invalid = j.db.execute("""SELECT 1 FROM orders o LEFT JOIN intents i USING(owner,pool,work)
-                   WHERE o.owner=? AND o.pool=? AND
-                     (NOT valid_order_identity(o.owner,o.pool,o.work,o.client,o.state,o.detail)
-                      OR i.mandate IS NULL OR i.mandate=''
-                      OR journal_field(i.result,'status') IS NULL
-                      OR (? AND o.state IN ('RESERVED','SENDING','UNKNOWN','UNPROTECTED',
-                                            'PROTECTION_UNKNOWN','PROTECTING','FILLED'))) LIMIT 1""",
-                   (*j.key, before_reservation)).fetchone()
-    require(not invalid, "PRIOR_ORDER_UNCONFIRMED")
+    require(not j.invalid_orders(before_reservation=before_reservation), "PRIOR_ORDER_UNCONFIRMED")
 
 
 def require_reserved(j, p):
@@ -1113,7 +1105,7 @@ def dispatch(j, grant, request):
 def after_restart(db, owner):
     # The owner sweep also runs for paused mandates. Read-only reconciliation never submits an order.
     pending = db.execute("""SELECT pool, work FROM intents WHERE owner=?
-                         AND journal_field(result, 'status')='PENDING'""", (owner,)).fetchall()
+                         AND journal_field(CAST(result AS BLOB), 'status')='PENDING'""", (owner,)).fetchall()
     for row in pending:
         j = Journal(db, owner, row["pool"])
         lock = pool_lock(j.key)
@@ -1192,13 +1184,11 @@ def fail_protection(j, plan, *, pair=None):
 def reconcile(owner):
     with closing(database()) as db:
         after_restart(db, owner)
-        rows = db.execute("""SELECT o.*, i.mandate FROM orders o LEFT JOIN intents i USING(owner,pool,work)
+        rows = db.execute(f"""SELECT o.*, i.mandate FROM orders o LEFT JOIN intents i USING(owner,pool,work)
              WHERE o.owner=? AND (o.state IN ('UNKNOWN','UNPROTECTED','PROTECTED','REPLACEMENT','PROTECTION_UNKNOWN')
-             OR NOT valid_order_identity(o.owner,o.pool,o.work,o.client,o.state,o.detail)
-             OR i.mandate IS NULL OR i.mandate=''
-             OR journal_field(i.result,'status') IS NULL
-             OR journal_field(o.detail,'feePending')=1
-             OR journal_field(o.detail,'remainingProtection') IS NOT NULL)""", (owner,)).fetchall()
+             OR {INVALID_ORDER_SQL}
+             OR journal_field(CAST(o.detail AS BLOB),'feePending')=1
+             OR journal_field(CAST(o.detail AS BLOB),'remainingProtection') IS NOT NULL)""", (owner,)).fetchall()
         scheduled = {r["client"]: r for r in rows}
         checked, visited, failed = set(), set(), set()
         for row in rows:
@@ -1224,7 +1214,7 @@ def reconcile(owner):
                         source = db.execute("""SELECT o.*, i.mandate FROM orders o JOIN intents i USING(owner,pool,work)
                                                WHERE o.owner=? AND o.pool=? AND o.client=?""", (*j.key, key)).fetchone()
                         require(source and source["state"] in ("STOPPED", "TAKE_PROFIT", "CLOSED"), "STOP_QUERY_UNKNOWN")
-                    require(source["mandate"], "ORDER_SNAPSHOT_MISMATCH")
+                    require(isinstance(source["mandate"], str) and source["mandate"].strip(), "ORDER_SNAPSHOT_MISMATCH")
                     if links:
                         require(source["work"] == link["new_work" if index else "old_work"], "ORDER_SNAPSHOT_MISMATCH")
                     plan = j.load(source)
@@ -1255,7 +1245,7 @@ def reconcile(owner):
                 for plan in plans:
                     try:
                         fail_protection(j, plan, pair=pair)
-                    except (ValueError, KeyError, TypeError):
+                    except (ValueError, KeyError, TypeError, RecursionError):
                         # A concurrent or malformed snapshot cannot authorize a write.
                         continue
             finally:
@@ -1264,10 +1254,10 @@ def reconcile(owner):
             WHERE owner=? AND state IN ('RESERVED','SENDING','FILLED','PROTECTING','UNKNOWN',
                                            'UNPROTECTED','PROTECTION_UNKNOWN')""", (owner,)))
         counts = db.execute("""SELECT
-            count(*) FILTER (WHERE journal_field(detail,'feePending')=1) AS fees,
-            count(*) FILTER (WHERE journal_field(detail,'remainingProtection') IS NOT NULL) AS residual,
+            count(*) FILTER (WHERE journal_field(CAST(detail AS BLOB),'feePending')=1) AS fees,
+            count(*) FILTER (WHERE journal_field(CAST(detail AS BLOB),'remainingProtection') IS NOT NULL) AS residual,
             (SELECT count(*) FROM intents WHERE owner=? AND
-             coalesce(journal_field(result,'status'),'PENDING')='PENDING') AS pending
+             coalesce(journal_field(CAST(result AS BLOB),'status'),'PENDING')='PENDING') AS pending
             FROM orders WHERE owner=?""", (owner, owner)).fetchone()
         total = len(unresolved) + counts["pending"]
         return dict(ok=len(checked) == len(rows) and not total and not counts["fees"],
