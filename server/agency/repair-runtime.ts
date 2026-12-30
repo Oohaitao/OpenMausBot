@@ -22,6 +22,7 @@ export function releaseMarker(name:Exclude<typeof repairServices[number],"gbrain
     return ".deployed-web-git-sha";
   }
   if(name==="openmausbot-quant-api.service")return ".deployed-api-git-sha";
+  if(name==="openmausbot-quant-worker@market.service")return ".deployed-market-git-sha";
   if(name==="openmausbot-quant-worker@news.service")return ".deployed-news-git-sha";
   if(name==="openmausbot-quant-worker@factor.service")return ".deployed-factor-git-sha";
   if(name==="openmausbot-quant-worker@signal.service")return ".deployed-signal-git-sha";

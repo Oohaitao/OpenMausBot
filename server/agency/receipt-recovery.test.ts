@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
+import { legacyProgress, type ResumeState } from "../../scripts/north-star-state.ts";
 import type { Mandate, Receipt, Work } from "../../shared/agency.ts";
 import type { Notice } from "./delivery-proof.ts";
 import { ROLE_IDS } from "./role-bindings.ts";
@@ -49,6 +50,23 @@ it("requires a single same-order terminal proof before host recovery, never just
     inventory:[{...record,state:order.state,updated:126,order}],notices:[original,done],
     delivery:[...before.quant.delivery,{id:9,delivered:0}]}};
   expect(verifiedCutover(before,after)).toBe(true);
+  const service={pid:"later",start:"2",invocation:"next",boot:"boot"};
+  const stage:ResumeState={attempt:1,ready:{api:service},web:false};
+  expect(legacyProgress(before,2,stage,before,2,34,false)).toBe("waiting");
+  expect(legacyProgress(before,2,stage,after,2,34,false)).toBe("resolved");
+  expect(()=>legacyProgress(after,2,stage,after,2,34,false)).toThrow();
+  const invalid={...before,quant:{...before.quant,unknown:{...original,id:13}}};
+  expect(()=>legacyProgress(before,2,stage,invalid,2,34,false)).toThrow();
+  stage.terminal=after.quant;
+  expect(()=>legacyProgress(before,2,stage,before,2,34,false)).toThrow();
+  stage.fallback=service;
+  const fallback={...after,pid:service.pid,active:"later",committed:"later"};
+  expect(legacyProgress(before,2,stage,fallback,3,0,true)).toBe("committed");
+  expect(()=>legacyProgress(before,2,stage,fallback,3,0,false)).toThrow();
+  expect(()=>legacyProgress(before,2,stage,fallback,3,1,true)).toThrow();
+  expect(()=>legacyProgress(before,2,stage,fallback,2,0,true)).toThrow();
+  expect(()=>legacyProgress(before,2,stage,{...fallback,quant:before.quant},3,0,true)).toThrow();
+  expect(()=>legacyProgress(before,2,stage,{...fallback,quant:{...after.quant,delivery:[{id:8,delivered:1}]}},3,0,true)).toThrow();
   for(const reused of [{order:fill.order},{trades:fill.trades},{takeFill:fill}]){
     const other={...record,work:"other",client:"other",order:{...prior,client:"other",...reused}};
     expect(verifiedCutover({...before,quant:{...before.quant,inventory:[record,other]}},

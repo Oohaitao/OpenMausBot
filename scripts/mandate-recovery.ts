@@ -104,28 +104,42 @@ function verifyOriginal(hash:string){
       st.ctimeMs===fstatSync(fd).ctimeMs,"On-disk artifact mismatch");
   }finally{closeSync(fd);}
 }
-type Transfer={offset:number;receipts:string[];objects:string[];scanAt?:number;version:number;revision:number};
+export type Transfer={offset:number;prefix:string;receipts:string[];objects:string[];scanAt?:number;
+  version:number;revision:number;baseline:string|null};
 function verifyTransfer(m:Mandate,transfer:Transfer){
   const rows=m.receipts.slice(transfer.offset,transfer.offset+transfer.receipts.length);
-  check(equal(rows.map(r=>digest(JSON.stringify(r))),transfer.receipts),"Original receipt transfer incomplete");
+  check(digest(JSON.stringify(m.receipts.slice(0,transfer.offset)))===transfer.prefix &&
+    equal(rows.map(r=>digest(JSON.stringify(r))),transfer.receipts),"Original receipt transfer incomplete");
   for(const hash of transfer.objects)verifyOriginal(hash);
+}
+
+function transferred(file:string,expected:QuantEvidence,transfer:Transfer){
+  checkLedger(file);
+  legacy(file,transfer.baseline);
+  const {head,mandate}=readCommittedMandate(file);
+  check(head.id===expected.mandate && head.version>transfer.version && head.revision===transfer.revision &&
+    head.baseline===transfer.baseline && mandate.owner===expected.owner && mandate.id===expected.mandate &&
+    file===join(mandates,head.id+".sqlite"),"Installed mandate changed");
+  verifyTransfer(mandate,transfer);
+  return {head,mandate};
 }
 
 // Use the committed ledger, never the redacted Web projection or an in-memory
 // count. A delivery status is a separate observation from a business receipt.
-export function verifyInstalled(expected:QuantEvidence,transfer:Transfer){
+export function inspectInstalled(expected:QuantEvidence,transfer:Transfer){
   const file=sourceFile();
-  const {head,mandate}=readCommittedMandate(file);
-  check(head.id===expected.mandate && head.version>transfer.version && head.revision===transfer.revision &&
-    mandate.owner===expected.owner && mandate.id===expected.mandate,"Installed mandate changed");
-  verifyTransfer(mandate,transfer);
+  const {head,mandate}=transferred(file,expected,transfer);
   const current=quantEvidence(mandate);
   const {objects,...counts}=installedProof(mandate,expected,current);
   for(const hash of objects)verifyOriginal(hash);
   const reread=readCommittedMandate(file);
   check(equal(reread.head,head) && equal(quantEvidence(reread.mandate),current),"Evidence advanced during verification");
-  return {...counts,version:head.version,remainingProtection:current.inventory.filter(r=>r.order.remainingProtection).length,
-    scanAdvanced:Number(mandate.scan?.at)>Number(transfer.scanAt)};
+  return {plan:digest(JSON.stringify({head,committed:digest(JSON.stringify(mandate)),current})),
+    proof:{...counts,version:head.version,remainingProtection:current.inventory.filter(r=>r.order.remainingProtection).length,
+      scanAdvanced:Number(mandate.scan?.at)>Number(transfer.scanAt)}};
+}
+export function verifyInstalled(expected:QuantEvidence,transfer:Transfer){
+  return inspectInstalled(expected,transfer).proof;
 }
 function legacy(file:string,baseline:string|null){
   check(baseline && digest(readFileSync(regular(file.replace(/\.sqlite$/,".json")),"utf8"))===baseline,
@@ -182,12 +196,34 @@ export async function inspectRecovery(verifyDisk=false,allowQueryRepair=false){
       diskPending++;
     }
   }
-  const transfer:Transfer={offset:base.receipts.length,receipts:live.receipts.slice(base.receipts.length).map(r=>digest(JSON.stringify(r))),
-    objects:allObjects,scanAt:live.scan?.at,version:head.version,revision:head.revision};
+  const transfer:Transfer={offset:base.receipts.length,prefix:digest(JSON.stringify(base.receipts)),
+    receipts:live.receipts.slice(base.receipts.length).map(r=>digest(JSON.stringify(r))),
+    objects:allObjects,scanAt:live.scan?.at,version:head.version,revision:head.revision,baseline:head.baseline};
   if(quant.unknown)check(live.views.some(v=>v.work===quant.unknown!.work &&
     v.executions?.some(e=>e.event===quant.unknown!.id && equal(e.result,quant.unknown!.result))),
     "Host missing unresolved event");
   return {pid,head,committed,active,quant,plan,counts,originals:objects.length,transfer,proof:{...proof,deferred:Number(defer),checked:allObjects.length,diskPending},
+    verifyCommitted(original:Transfer){
+      const state=transferred(file,quant,original);
+      check(verifyDisk && !counts.added && equal(live,base) && equal(state.head,head) &&
+        equal(state.mandate,base) && equal(quantEvidence(base),quant),"Further changes after the original transfer");
+      const limit=proof.events;
+      const checked=receiptProof(base,quant.notices.slice(0,limit),quant.delivery.slice(0,limit));
+      for(const hash of checked.objects)verifyOriginal(hash);
+      return true;
+    },
+    async switchCommitted(expected:string,original:Transfer,switchHost:()=>void){
+      check(process.getuid?.()===0 && !allowQueryRepair && !quant.unknown && expected===plan &&
+        this.verifyCommitted(original),"Retry is not armed");
+      check(property("MainPID")===pid && digest(JSON.stringify(await host<Mandate>(head.id)))===active,
+        "Volatile changes before retry");
+      control("stop");
+      try{
+        check(property("ActiveState")==="inactive" && property("MainPID")==="0","Host is not stopped");
+        this.verifyCommitted(original);
+        switchHost();
+      }finally{control("start");}
+    },
     async commit(expected:string,switchHost?:()=>void){
       check(process.getuid?.()===0 && verifyDisk && !allowQueryRepair && !quant.unknown && counts.added>0,"Recovery is not armed");
       check(expected===plan,"Recovery digest changed");
