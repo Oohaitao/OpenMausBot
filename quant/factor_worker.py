@@ -234,12 +234,18 @@ def _calculate_cycle(completed, now, periods, source, symbols, repository, *, pe
                      source, symbol, period, bar_end, len(rows), written, len(missing), gaps)
             retry = not rows or bool(classify_missing_gaps(missing)['retryable_gap'])
             if retry:
-                attempts = 1 if changed else min(MAX_RETRYABLE_GAP_ATTEMPTS, state.get('attempts', 0) + 1)
+                attempts = 1 if changed else state.get('attempts', 0) + 1
                 due = bar_end + width
-                if attempts < MAX_RETRYABLE_GAP_ATTEMPTS:
+                if not rows and current_fp is None and not absent:
+                    # No evidence that the minute is still missing. Preserve
+                    # the existing 15s fallback only for this open interval.
+                    due = min(due, now + 15)
+                elif attempts < MAX_RETRYABLE_GAP_ATTEMPTS:
                     due = min(due, now + (300 if rows else 15))
-                elif current_fp is None and not absent:
-                    due = min(due, now + 300)
+                elif current_fp is None and not absent and now < due - 60:
+                    # For partial results without a reliable revision, reserve
+                    # a single last-minute check instead of polling indefinitely.
+                    due -= 60
                 result.update(status='retryable_gap', attempts=attempts, retry_at=due, absent=absent, probe=probe)
             else:
                 result['status'] = 'stable_missing' if missing else 'complete'

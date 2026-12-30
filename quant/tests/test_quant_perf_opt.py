@@ -317,6 +317,42 @@ class Opt06FingerprintAndRetryTests(unittest.TestCase):
                 self.assertEqual(report['incomplete_families'], 1)
             self.assertEqual(compute.call_count, 2)
 
+    def test_unverified_history_keeps_a_late_minute_eligible_before_three_minute_rollover(self):
+        completed = {}
+        end = 1798156800
+        with self.retry_cycle() as (repo, _, _, compute):
+            repo.klines_history_revision.return_value = None
+            compute.return_value = ([], [{'reason': 'missing_closed_bucket'}])
+            for offset in (8, 23, 38, 53, 68, 83, 84):
+                report = factor_worker.tick(completed, end+offset, ('3m',), persist_fingerprints=False)
+                self.assertEqual(report['incomplete_families'], 1)
+            self.assertEqual(compute.call_count, 6)
+            compute.return_value = ([{'factor_name': 'X'}], [])
+            report = factor_worker.tick(completed, end+128, ('3m',), persist_fingerprints=False)
+            self.assertEqual(compute.call_count, 7)
+            self.assertEqual(report['incomplete_families'], 0)
+
+    def test_partial_unknown_micro_stops_periodic_rebuilds_but_reserves_one_last_check(self):
+        completed = {}
+        end = 1798156800
+        with self.retry_cycle() as (repo, _, _, compute):
+            repo.klines_history_revision.return_value = {'bar_count': 30, 'last_ts': end-60}
+            repo.microstructure_window_revision.return_value = {}
+            compute.return_value = ([{'factor_name': 'X'}], [{'name': 'DEPTH_RATIO', 'reason': 'source_or_history_unavailable'}])
+            for offset in range(0, 14400, 300):
+                report = factor_worker.tick(completed, end+offset, ('4h',), persist_fingerprints=False)
+                self.assertEqual(report['incomplete_families'], 1)
+            self.assertEqual(compute.call_count, factor_worker.MAX_RETRYABLE_GAP_ATTEMPTS)
+            for offset in (14348, 14355, 14359, 14399):
+                factor_worker.tick(completed, end+offset, ('4h',), persist_fingerprints=False)
+            self.assertEqual(compute.call_count, 7)
+            self.assertEqual(completed[('fp', 'BTC', '4h')]['attempts'], compute.call_count)
+            repo.microstructure_window_revision.return_value = self.micro_revision()
+            compute.return_value = ([{'factor_name': 'X'}], [])
+            report = factor_worker.tick(completed, end+14399, ('4h',), persist_fingerprints=False)
+            self.assertEqual(compute.call_count, 8)
+            self.assertEqual(report['incomplete_families'], 0)
+
     def test_missing_micro_revision_still_allows_early_recovery_when_history_changes(self):
         completed = {}
         end = 1798156800
