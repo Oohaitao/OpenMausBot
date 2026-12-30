@@ -583,6 +583,17 @@ expect(limitFor(1.5)).toBeNull()
 
 ### T08　研究方法和现实反馈
 
+**程序原件双端复核（2026-12-30 16:24，UTC+8）**　`4aa00630a` 在 `program-evidence.ts` 和 `l4_programs.py` 分别从冻结记录、原工具回执、原工作代码和观察快照还原 `program/1` 公开字段、单位、截止时间、可见成交流和实际产品范围。校验每次执行的代码、输入和输出摘要。保留冻结记录原口径。缺失原件、回执歧义、复算不一致或两端结论冲突均不允许计作独立增益。配对进入长期记忆前复核两份原件。没有重跑历史研究脚本。
+
+| 正式水位 6571，时间窗同 T09 | 冻结程序 | 原工作及输入可核实 | 输出字节可核实 |
+|---|---:|---:|---:|
+| 12 月 20 至 28 日 UTC 完整日 | 43 | 43 | 41 |
+| 12 月 27 日 UTC 完整日 | 2 | 2 | 2 |
+| 12 月 28 日 UTC 完整日 | 41 | 41 | 39 |
+| B 窗口 | 30 | 30 | 28 |
+
+以上按程序回执计，包含首次研究任务已取消的父工作下独立持有回执的子程序。T09 冻结方法另验父任务及原问题。两类计数不得互换。两端逐条结论摘要一致，四窗均无独立配对。新输出仅在必要时保留整值浮点数原始写法，防止跨语言传输丢失数值类型或负零。读摘要和展开原件时不向模型发送这些格式信息。201 批 Python、Node 和 Python 往返核验通过。历史两处差异仍按未核实处理，没有证据证明原因。
+
 **原问题复核（2026-12-30 11:25，UTC+8）**　`750e0068b` 从正式账本按原工作核对研究问题。B 窗口 57 份冻结记录中，55 份依次匹配父模型工具调用、子工作和实交输入，1 份匹配原报告答复，1 份沿用原始问题。全账本纳入撤回、原任务、来源和时点校验，Python 通过 42/43 份方法记录及 48/52 份比较记录。未通过的记录涉及原提问工具取消、阻塞、课题原文缺证或原问题不匹配。独立方法配对依旧为零。冻结对照能配对不能单独证明方法迁移。
 
 **原件摘要与程序结果（2026-12-30 04:33，UTC+8）**　对下述 43 条记录逐一读取当次原观察、工作代码与已存程序输出。43 份源代码按 UTF-8 计算摘要均匹配，按 Quant 的 `market_dataset` 投影和 `encoded` 编码复算后，43 份输入摘要均匹配。同样编码保存的 `result`，41 份与程序报告中的 `result_hash` 一致，另 2 份均在 B 窗口内。两份宿主原件本身的摘要通过，程序输出字节差异的原因尚未证实。没有执行历史研究代码、猜测数字类型或重写历史。冻结记录、可复算结果、独立迁移和收益分别计数。
@@ -845,7 +856,7 @@ OMB_VITEST_WORKERS=8 ./node_modules/.bin/vitest run \
   server/agency/recall.test.ts server/agent-experience.test.ts server/shared-memory.test.ts \
   server/routes/nautilus-sim-tool.test.ts server/agency/signals.test.ts \
   server/routes/project-monitoring.test.ts src/modules/personal/TradeShell.test.ts \
-  server/agency/method-proof.test.ts server/life/commitments.test.ts \
+  server/agency/method-proof.test.ts server/agency/program-evidence.test.ts server/life/commitments.test.ts \
   server/agency/result-view.test.ts server/agency/receipt-recovery.test.ts \
   server/agency/business-score.test.ts server/agency/cost-audit.test.ts server/agency/integration-audit.test.ts \
   server/agency/prompt-audit.test.ts server/agency/outcome-proof.test.ts \
