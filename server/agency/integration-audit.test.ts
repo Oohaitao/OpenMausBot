@@ -15,11 +15,14 @@ it("checks fractional observation, publication and flow times for every series",
   const timing=(row:unknown,name="book",as_of=10)=>snapshotTiming({
     as_of,instruments:[{data:{[name]:[row]}}],
   } as unknown as Parameters<typeof snapshotTiming>[0]);
-  for(const kind of ["book","news","signals","derivatives","factors","newSeries"]){
+  for(const kind of ["book","news","signals","derivatives","newSeries"]){
     expect(timing({t:9.7,available_at:9.6},kind)).toEqual({checked:1,missing:0,violations:1});
     expect(timing({available_at:9},kind).missing).toBeGreaterThan(0);
     expect(timing({t:9,available_at:9,flow_available_at:8.99},kind).violations).toBe(1);
   }
+  expect(timing({t:9.9,close_at:9,available_at:9.5},"derivatives").violations).toBe(1);
+  expect(timing({t:8,available_at:9},"factors").missing).toBeGreaterThan(0);
+  expect(timing({close_at:9,available_at:9,taker_buy_volume:0},"bars").missing).toBeGreaterThan(0);
   expect(timing({t:8,available_at:9},"bars").missing).toBeGreaterThan(0);
   expect(timing({close_at:9,available_at:10.1},"bars").violations).toBe(1);
   expect(timing({t:8,available_at:9},"book",0).missing).toBeGreaterThan(0);

@@ -20,6 +20,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+if __package__:
+    from . import l4_provenance as provenance
+else:
+    import l4_provenance as provenance
+
 
 def _parse_iso_ms(value: str | int | float | None) -> int | None:
     if value is None:
@@ -1667,15 +1672,20 @@ def _audit_snapshot_pit(obj: dict[str, Any], obj_prefix: str, violations: list[d
                 if not isinstance(point, dict):
                     fail("series_row_missing")
                     continue
-                earliest = point.get("close_at")
-                if name != "bars" and earliest is None:
+                if name in ("bars", "factors"):
+                    earliest = point.get("close_at")
+                elif name in ("book", "derivatives", "news", "signals"):
                     earliest = point.get("t")
+                else:
+                    earliest = point.get("close_at") if point.get("close_at") is not None else point.get("t")
                 if not valid(earliest):
                     fail(label + "_time_missing")
                 edge = "bar_close_after_available" if name == "bars" else label + "_time_after_available"
                 visible(point.get("available_at"), label + "_available", earliest, edge)
-                if point.get("flow_available_at") is not None:
-                    visible(point["flow_available_at"], label + "_flow_available", earliest, label + "_time_after_flow")
+                if point.get("flow_available_at") is not None or name == "bars" and any(
+                    point.get(k) is not None for k in ("taker_buy_volume", "taker_sell_volume", "taker_buy_ratio")
+                ):
+                    visible(point.get("flow_available_at"), label + "_flow_available", earliest, label + "_time_after_flow")
     if not checked and len(violations) == initial:
         fail("snapshot_no_timed_data")
 
@@ -1859,133 +1869,6 @@ def _read_verified_object(obj_root: Path, digest: Any) -> tuple[dict[str, Any] |
     return obj, None
 
 
-def _only(rows):
-    """Do not resolve ambiguous provenance by arbitrary list or dictionary order."""
-    iterator = iter(rows)
-    first = next(iterator, None)
-    return first if next(iterator, None) is None else None
-
-
-def _answer_before(mandate, w, boundary, root):
-    """The received turn enabling the action, not any matching answer in the past."""
-    models = [r for r in mandate["receipts"] if r.get("kind") == "model" and r.get("trigger") != "intake"
-              and r.get("work") == w["id"] and _is_exact_int(r.get("at")) and w["at"] <= r["at"] <= boundary]
-    if not models:
-        return None
-    latest = models[-1]
-    if (latest.get("status") != "received" or latest.get("recallSuppressed")
-            or any(r["at"] >= latest["at"] for r in models[:-1])
-            or not _is_nonneg_int(latest.get("elapsedMs")) or latest["at"] + latest["elapsedMs"] > boundary):
-        return None
-    packet, _ = _read_verified_object(root, latest.get("input"))
-    if not packet or not isinstance(packet.get("messages"), list) or not packet["messages"]:
-        return None
-    return _read_verified_object(root, latest.get("result"))[0]
-
-
-def _source_matches(mandate, w, job, root):
-    inputs = job["inputs"]
-    if inputs.get("sourceMode") == "later":
-        return False
-    if not inputs.get("source"):
-        return bool(w.get("snapshot") and w["snapshot"] == job.get("snapshot"))
-    src = _only(c for c in mandate["work"] if c.get("id") == inputs["source"])
-    if (not src or src.get("stage") != "evidence" or src.get("state") != "done" or src.get("parent") != w["id"]
-            or src.get("revision") != w["revision"] or src.get("snapshot") != w.get("snapshot")
-            or src.get("artifact") != job.get("snapshot") or src["finished"] > job["at"]):
-        return False
-    base, _ = _read_verified_object(root, w["snapshot"])
-    extra, _ = _read_verified_object(root, job["snapshot"])
-    if (not base or not extra or not base.get("id") or extra.get("origin") != base["id"]
-            or extra["as_of"] != base["as_of"] or extra["scope"]["pool"] != base["scope"]["pool"]):
-        return False
-    accounts = (extra.get("portfolio") or {}).get("accounts")
-    return accounts is None or sorted(a["id"] for a in accounts) == sorted(a["id"] for a in base["portfolio"]["accounts"])
-
-
-def _tool_question(mandate, w, rq, root):
-    job = _only(j for j in mandate["work"] if j.get("id") == rq["ref"])
-    if (not job or job.get("parent") != w["id"] or job.get("revision") != w["revision"]
-            or job.get("question") != w["question"] or job.get("state") != "done"
-            or not w["at"] <= job["at"] <= job["finished"] <= w["finished"]):
-        return False
-    inputs = job["inputs"]
-    kind = inputs["kind"]
-    if (kind not in ("program", "skill", "study") or job["stage"] != ("research" if kind == "study" else kind)
-            or job["task"] != rq["text"] or inputs["question"] != rq["text"]
-            or not _source_matches(mandate, w, job, root)):
-        return False
-    tool = _only(r for r in mandate["receipts"] if r.get("kind") == "tool" and r.get("work") == job["id"])
-    if (not tool or tool.get("action") != kind or tool.get("status") != "returned"
-            or tool.get("result") != job["artifact"] or not _is_nonneg_int(tool.get("elapsedMs"))
-            or not job["at"] <= tool["at"] <= tool["at"] + tool["elapsedMs"] <= job["finished"]):
-        return False
-    submitted, _ = _read_verified_object(root, tool["input"])
-    result, _ = _read_verified_object(root, tool["result"])
-    if not submitted or not result or submitted.get("question") != rq["text"] or submitted.get("snapshot") != job["snapshot"]:
-        return False
-    answer = _answer_before(mandate, w, job["at"], root)
-    if not answer:
-        return False
-    args = _only(a for call in answer["toolCalls"] if call["name"] == kind
-                 for a in [json.loads(call["arguments"])] if a.get("question") == rq["text"])
-    if not args or any(inputs.get(k) != value for k, value in args.items()):
-        return False
-    if args.get("source") != inputs.get("source") or args.get("sourceMode") != inputs.get("sourceMode"):
-        return False
-    if kind != "program":
-        return True
-    code = inputs["code"]
-    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
-    if not code or code != submitted.get("code") or digest != result.get("code_hash"):
-        return False
-    if not args.get("fromMethod"):
-        return not inputs.get("fromMethod") and args.get("code") == code
-    original = _only(j for j in mandate["work"] if j.get("id") == args["fromMethod"])
-    if (args.get("code") or not original or original.get("state") != "done" or original["stage"] != "program"
-            or original["finished"] > job["at"] or original["inputs"].get("code") != code):
-        return False
-    prior, _ = _read_verified_object(root, original.get("artifact"))
-    return bool(prior and prior.get("code_hash") == digest)
-
-
-def _proven_question(mandate, w, root):
-    """Replay the planning transition. Stored text alone is not a question source."""
-    rq = w["researchQuestion"]
-    try:
-        if not isinstance(rq, dict) or not rq["text"].strip() or not rq["ref"] or root is None:
-            return False
-        if rq["source"] == "tool":
-            return _tool_question(mandate, w, rq, root)
-        if rq["source"] == "report":
-            saved, _ = _read_verified_object(root, w["artifact"])
-            if (not saved or saved["id"] != rq["ref"] or saved["work"] != w["id"] or saved["revision"] != w["revision"]
-                    or not w["at"] <= saved["at"] <= w["finished"]):
-                return False
-            answer = json.loads(_answer_before(mandate, w, saved["at"], root)["text"])
-            return (answer.get("kind") == "report" and answer.get("researchQuestion") == rq["text"]
-                    and all(answer[k] == saved[k] for k in ("action", "claim", "invalidation", "thesis", "counter")))
-        if rq["source"] == "plan":
-            question = _only(q for q in mandate["questions"] if q["id"] == rq["ref"])
-            if (not question or question["event"] != "plan:" + w["id"] or question["text"] != rq["text"]
-                    or not w["at"] <= question["at"] <= w["finished"]):
-                return False
-            answer = json.loads(_answer_before(mandate, w, question["at"], root)["text"])
-            return answer.get("kind") == "plan" and answer["questions"].count(rq["text"]) == 1
-        if rq["source"] == "topic":
-            topic = _only(t for t in mandate.get("topics", []) if t["id"] == rq["ref"])
-            if (not topic or topic.get("work") != w["id"] or topic["question"] != rq["text"]
-                    or not w["at"] <= topic["updated"] <= w["finished"]):
-                return False
-            answer = json.loads(_answer_before(mandate, w, topic["updated"], root)["text"])
-            focus = _only(t for t in answer["topics"] if t.get("id", topic["id"]) == topic["id"]
-                          and t["asset"] == topic["asset"] and t["question"] == rq["text"])
-            return bool(focus and not answer.get("researchQuestion"))
-    except (AttributeError, KeyError, TypeError, ValueError, OSError):
-        return False
-    return False
-
-
 def _verify_identity_against_work(
     ident: Any,
     mandate: dict[str, Any],
@@ -2011,6 +1894,10 @@ def _verify_identity_against_work(
     if issues:
         return issues
 
+    for table, key, value in (("work", "id", w.get("id")), ("questions", "id", w.get("question")),
+                              ("revisions", "version", w.get("revision")), ("views", "id", w.get("original"))):
+        if value is not None and sum(r.get(key) == value for r in mandate.get(table, [])) != 1:
+            issues.append("identity_ambiguous_" + table)
     if ident["work"] != w.get("id"):
         issues.append("identity_work_mismatch")
     if ident["mandate"] != mandate.get("id"):
@@ -2074,7 +1961,7 @@ def _verify_identity_against_work(
             issues.append("identity_question_merged")
         query = q_obj.get("text") or w["task"]
         if "researchQuestion" in w:
-            if not _proven_question(mandate, w, root):
+            if root is None or not provenance.proven_question(mandate, w, lambda key: _read_verified_object(root, key)[0]):
                 return [*issues, "identity_question_unverified"]
             query = w["researchQuestion"]["text"]
         elif w.get("scanEvents") and query == w["task"] and query.startswith("Identify the material question"):
@@ -2136,10 +2023,10 @@ def verify_frozen_methods_from_ledger(
     k_all_by_id = {k["id"]: k for k in mandate.get("knowledge") or [] if k.get("id")}
     knowledge = [k for k in mandate.get("knowledge") or [] if until_ms is None or int(k.get("at") or 0) < until_ms]
     skills = mandate.get("skills") or []
-    views = {v["id"]: v for v in mandate.get("views") or [] if v.get("id")}
-    work_by_id = {w["id"]: w for w in mandate.get("work") or [] if w.get("id")}
-    questions_by_id = {q["id"]: q for q in mandate.get("questions") or [] if q.get("id")}
-    revisions_by_ver = {r.get("version"): r for r in mandate.get("revisions") or [] if r.get("version") is not None}
+    views = provenance.unique_index(mandate.get("views") or [])
+    work_by_id = provenance.unique_index(mandate.get("work") or [])
+    questions_by_id = provenance.unique_index(mandate.get("questions") or [])
+    revisions_by_ver = provenance.unique_index(mandate.get("revisions") or [], "version")
     studies_total = sum(
         1 for s in mandate.get("studies") or []
         if until_ms is None or int(s.get("at") or 0) < until_ms
@@ -2233,10 +2120,10 @@ def verify_frozen_methods_from_ledger(
                 issues.append("sample_job_question_mismatch")
 
         # Verify UTC seconds vs ms chronology
-        start = int(sample.get("start") or 0) if _is_finite_num(sample.get("start")) else 0
-        end = int(sample.get("end") or 0) if _is_finite_num(sample.get("end")) else 0
-        cutoff = int(sample.get("cutoff") or 0) if _is_finite_num(sample.get("cutoff")) else 0
-        freeze_at = int(row.get("at") or 0) if _is_finite_num(row.get("at")) else 0
+        start = sample["start"] if _is_finite_num(sample.get("start")) else 0
+        end = sample["end"] if _is_finite_num(sample.get("end")) else 0
+        cutoff = sample["cutoff"] if _is_finite_num(sample.get("cutoff")) else 0
+        freeze_at = row["at"] if _is_exact_int(row.get("at")) else 0
         if not (0 < start < end <= cutoff):
             issues.append("invalid_sample_chronology")
         if cutoff * 1000 > freeze_at:
@@ -2263,7 +2150,7 @@ def verify_frozen_methods_from_ledger(
         if w and _is_rev_expired(revisions_by_ver, w.get("revision"), int(w.get("at") or 0), freeze_at):
             issues.append("mandate_revision_expired")
         if obs_obj is not None and _is_finite_num(obs_obj.get("as_of")):
-            if int(obs_obj["as_of"]) != cutoff:
+            if obs_obj["as_of"] != cutoff:
                 issues.append("observation_as_of_mismatch")
             if job and _is_finite_num(job.get("at")) and cutoff * 1000 > int(job["at"]):
                 issues.append("observation_after_job_start")
@@ -2483,6 +2370,8 @@ def verify_frozen_methods_from_ledger(
             if s_err or snap_obj is None:
                 issues.append(f"snapshot_{s_err}")
             else:
+                if snap_obj.get("as_of") != freeze.get("cutoff"):
+                    issues.append("observation_as_of_mismatch")
                 snap_pit = _snapshot_pit_count(snap_obj, str(snap_digest)[:12])
                 if snap_pit is not None and snap_pit > 0:
                     issues.append("observation_pit_violation")
@@ -2492,11 +2381,12 @@ def verify_frozen_methods_from_ledger(
         f_from = freeze.get("from")
         f_until = freeze.get("until")
         f_cut = freeze.get("cutoff")
-        freeze_at = int(row.get("at") or 0) if _is_finite_num(row.get("at")) else 0
+        freeze_at = row["at"] if _is_exact_int(row.get("at")) else 0
         if not (_is_finite_num(f_from) and _is_finite_num(f_until) and _is_finite_num(f_cut) and float(f_from) < float(f_until)):
             issues.append("invalid_comparison_window")
         else:
-            if float(f_cut) * 1000 > freeze_at or freeze_at >= float(f_until) * 1000:
+            if (not v or not _is_exact_int(v.get("at")) or f_cut <= 0 or f_cut * 1000 > v["at"]
+                    or not f_from * 1000 <= v["at"] <= freeze_at < f_until * 1000):
                 issues.append("comparison_freeze_time_invalid")
         if w and _is_finite_num(w.get("finished")) and freeze_at < int(w["finished"]):
             issues.append("comparison_freeze_before_finish")

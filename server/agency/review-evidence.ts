@@ -93,7 +93,20 @@ export function recordedReport(m:Mandate,w:Work,row:Receipt,read:Read){
   if(packet.prior)shown[packet.prior.id]=packet.prior;
   if(packet.cited)shown[packet.cited.id]=packet.cited;
   for(const item of w.recall?.items??[])if(item.invalid || rules.deniesItem(item))delete shown[item.ref];
-  for(const ref of Object.keys(shown))if(rules.deniesRef(ref))delete shown[ref];
+  // The same decision can arrive as a question, a historical job or a
+  // summarized review. Removal must precede normalization of short names.
+  const denied=(key:unknown)=>typeof key==="string" && (rules.deniesRef(key) ||
+    key.startsWith("outcome:") && rules.deniesRef(key.slice(8)) ||
+    m.questions.some(q=>q.id===key && q.view && rules.deniesRef(q.view)));
+  for(const [ref,value] of Object.entries(shown)){
+    const item=isRecord(value)?value:{};
+    const [,work,part,view]=ref.split("/");
+    if(denied(ref) || denied(item.view) || denied(item.work) || denied(item.id) ||
+      ref.startsWith("history/") && (denied(work) || denied(item.source)) ||
+      ref.startsWith("work/") && (denied(work) || part==="view" && denied(view)) ||
+      ref==="reviewResult" && (denied(item.question) || denied(packet.reviewQuestion)) ||
+      ref==="prior" && denied(packet.prior?.id) || ref==="cited" && denied(packet.cited?.id))delete shown[ref];
+  }
   if(w.trigger!=="paper")normalizePlan(m,w,answer,shown,packet.topics,packet);
   return {packet,shown,answer};
 }

@@ -24,11 +24,16 @@ export function originalAnswer(source:AuditSource,w:Work,r:Receipt){
     const jobs=m.work.filter(c=>c.id===ref);
     const c=jobs[0];
     const fail=()=>new AnswerIssue("reference","Unverified original tool result.",[ref],"unknown_ref","uses");
+    if(item?.citeAs && Object.values(shown).filter(value=>(value as {citeAs?:string}|null)?.citeAs===item.citeAs).length!==1)
+      throw fail();
     if(jobs.length!==1 || c.parent!==w.id || c.revision!==w.revision || !c.stage || c.state!=="done" ||
+      ![w.at,c.at,c.finished,r.at].every(Number.isSafeInteger) ||
       !c.artifact || frozen?.[ref]!==c.artifact || !c.finished || c.at<w.at || c.finished<c.at || c.finished>r.at ||
       !w.snapshot || !c.snapshot || c.inputs?.sourceMode==="later" || item?.ref!==ref ||
       item.kind!==c.stage || item.status!=="done" || !source.original(c.artifact))throw fail();
     if(c.snapshot!==w.snapshot && !sameCutoff(source.original<Observation>(w.snapshot),source.original<Observation>(c.snapshot)))
+      throw fail();
+    if(c.stage==="evidence" && !sameCutoff(source.original<Observation>(w.snapshot),source.original<Observation>(c.artifact)))
       throw fail();
   }
   return answer;
@@ -96,7 +101,8 @@ export function verifiedDecision(source:AuditSource,w:Work,v:Report,rows:Receipt
   const own=rows.filter(r=>r.work===w.id && r.at<until);
   const recorded=own.filter(r=>r.kind==="event" && r.status==="recorded" && r.ref===v.id && r.result===w.artifact);
   const last=own.findLast(r=>r.kind==="model" && r.at<=v.at && r.trigger!=="intake");
-  if(recorded.length!==1 || !last || last.at+(last.elapsedMs??0)>w.finished)return;
+  if(recorded.length!==1 || !last || !Number.isSafeInteger(last.elapsedMs) || last.elapsedMs!<0 ||
+    last.at+last.elapsedMs!>v.at || v.at>w.finished)return;
   const saved=source.original<Report>(w.artifact);
   const observation=source.original<Observation>(v.snapshot);
   if(saved.id!==v.id || saved.work!==w.id || saved.at!==v.at || saved.revision!==v.revision ||

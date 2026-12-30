@@ -29,10 +29,13 @@ export function snapshotTiming(obs:Observation){
       if(!Array.isArray(series)){missing++;continue;}
       for(const row of series as Point[]){
         if(!row || typeof row!=="object" || Array.isArray(row)){missing++;continue;}
-        const earliest=name==="bars"?row.close_at:row.close_at??row.t;
+        const earliest=["bars","factors"].includes(name)?row.close_at:
+          ["book","derivatives","news","signals"].includes(name)?row.t:row.close_at??row.t;
         if(!time(earliest))missing++;
         visible(row.available_at,earliest);
         if(row.flow_available_at!=null)visible(row.flow_available_at,earliest);
+        else if(name==="bars" && ["taker_buy_volume","taker_sell_volume","taker_buy_ratio"]
+          .some(key=>(row as Record<string,unknown>)[key]!=null))missing++;
       }
     }
   }

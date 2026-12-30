@@ -24,7 +24,7 @@ class TestFrozenReview(unittest.TestCase):
             return [i["check"] for i in issues]
 
         point = {"t": 9.1, "available_at": 9.3}
-        for name in ("derivatives", "book", "news", "signals", "factors", "newSeries"):
+        for name in ("derivatives", "book", "news", "signals", "newSeries"):
             self.assertEqual(checks(point, name), [])
             for row in (dict(point, t=9.31), dict(point, available_at=10.1),
                         dict(point, flow_available_at=9.01), dict(point, t=True), None,
@@ -33,9 +33,26 @@ class TestFrozenReview(unittest.TestCase):
         for cutoff in (None, 0, float("nan"), True):
             self.assertTrue(checks(point, cutoff=cutoff))
         self.assertTrue(checks(point, "bars"))
+        self.assertTrue(checks(point, "factors"))
+        self.assertTrue(checks(dict(point, t=9.5, close_at=9.0)))
+        self.assertTrue(checks(dict(point, close_at=9.1, taker_sell_volume=0), "bars"))
         self.assertTrue(checks(dict(point, close_at=9.2, flow_available_at=9.19), "bars"))
         self.assertTrue(checks(point, fx={}))
         self.assertTrue(checks(point, study_costs={"as_of": 10.1}))
+
+    def test_first_eligible_tool_owns_question_and_text_cannot_override_calls(self):
+        first = {"name": "program", "arguments": '{"question":" A ","code":"1"}'}
+        second = {"name": "program", "arguments": '{"question":"B","code":"2"}'}
+        delegated = {"name": "delegate", "arguments": '{"question":"delegate"}'}
+        report = '{"kind":"report","researchQuestion":"other"}'
+        answer = dict(toolCalls=[delegated, first, second], text=report)
+        self.assertEqual(vle.provenance.first_job(answer)["question"], "A")
+        self.assertIsNone(vle.provenance.text_action(answer))
+        self.assertEqual(vle.provenance.text_action(dict(text="```json\n" + report + "\n```"))["kind"], "report")
+        text_job = dict(text='{"kind":"parallel","jobs":[{"kind":"study","question":" Q "}]}')
+        self.assertEqual(vle.provenance.first_job(text_job)["question"], "Q")
+        self.assertIsNone(vle.provenance.first_job(dict(toolCalls=[first, first])))
+        self.assertEqual(vle.provenance.unique_index([{"id": 1}, {"id": 1}, {"id": 2}]), {2: {"id": 2}})
 
     @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires the committed ledger")
     def test_committed_questions_have_a_unique_pre_freeze_original(self):
@@ -76,6 +93,9 @@ class TestFrozenReview(unittest.TestCase):
             self.assertTrue(verify(revs={}))
             self.assertTrue(verify(qs={w["question"]: dict(questions[w["question"]], mergedInto="other")}))
             self.assertTrue(verify(ledger=dict(m, receipts=m["receipts"] + [{"work": w["id"], "kind": "input"}])))
+            for table, record in (("work", w), ("revisions", revisions[w["revision"]]),
+                                  ("questions", questions[w["question"]]), ("views", views[w["original"]])):
+                self.assertTrue(verify(ledger=dict(m, **{table: [record, *m[table]]})))
             if not rq:
                 continue
             # A mutually consistent edit of the stored field and hash is not an original.

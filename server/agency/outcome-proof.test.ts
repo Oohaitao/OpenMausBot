@@ -6,6 +6,8 @@ import {preparePlan} from "./planning.ts";
 import {briefing,factsForAgent,parseAction,shortWindow} from "./reasoning.ts";
 import {proofHash} from "./independence.ts";
 import {recordFeedback} from "./work-review.ts";
+import {recordedReport} from "./review-evidence.ts";
+import {originalAnswer} from "./cost-proof.ts";
 
 const db=process.env.OMB_L4_AUDIT_DB;
 function settled() {
@@ -161,6 +163,41 @@ it("defers a same-report closure for a refuted capital position without dropping
   expect(m.questions[0].disposition).toBeUndefined();
   expect(m.receipts).toContainEqual(expect.objectContaining({ref:q.id,status:"deferred"}));
   expect(report.assessments).toEqual([invalidation]);
+});
+
+it("withdraws prior answers through the original child, history, question and review aliases",()=>{
+  const {m,w,q,prior,proof,artifact,report}=reviewWindow();
+  m.work.push({...m.work[0],id:"child",parent:prior.work,stage:"evidence"});
+  const aliases={"history/child":{source:"child"},"work/original/view/prior/v1":{},
+    [q.id]:q,reviewResult:{question:q.id},prior:{id:prior.id},unrelated:{}};
+  const row={work:w.id,at:423000,kind:"model" as const,action:"Review",status:"received",id:"model",
+    input:artifact({messages:[{role:"user",content:JSON.stringify({shown:aliases,pending:[q],available:[],results:[]})}]}),
+    result:artifact({text:JSON.stringify(report)})};
+  expect(Object.keys(recordedReport(m,w,row,proof.read!)!.shown)).toEqual(Object.keys(aliases));
+  prior.withdrawn=430000;
+  expect(Object.keys(recordedReport(m,w,row,proof.read!)!.shown)).toEqual(["unrelated"]);
+});
+
+it("rejects malformed child times, ambiguous shortcuts and supplements with the wrong origin",()=>{
+  const {m,w,obs,proof,artifact,report}=reviewWindow();
+  const child:Work={...w,id:"child",parent:w.id,stage:"evidence",state:"done",finished:w.at+1,
+    artifact:artifact({...obs,origin:obs.id,id:"new"})};
+  m.work.push(child);
+  const shown={ref:"child",kind:"evidence",status:"done",citeAs:"R1"};
+  const request=(results:unknown[])=>artifact({messages:[{role:"user",content:JSON.stringify({shown:{},pending:[],available:[],results})}]});
+  const row={work:w.id,at:423000,kind:"model" as const,action:"Review",status:"received",id:"model",
+    originals:{child:child.artifact!},input:request([shown]),
+    result:artifact({text:JSON.stringify({...report,assessments:[],uses:[{ref:"R1",use:"adopt",reason:"Probe"}]})})};
+  const check=()=>originalAnswer({mandate:m,original:proof.read} as ReturnType<typeof auditSource>,w,row);
+  expect(check()?.uses[0].ref).toBe("child");
+  row.input=request([shown,{...shown,ref:"other"}]);
+  expect(check).toThrow();
+  row.input=request([shown]);
+  child.at=NaN;
+  expect(check).toThrow();
+  child.at=w.at;
+  row.originals.child=child.artifact=artifact({...obs,origin:"other",id:"new"});
+  expect(check).toThrow();
 });
 
 it("requires a verified recorded model input for a historical bar ref and preserves the raw receipt",()=>{
