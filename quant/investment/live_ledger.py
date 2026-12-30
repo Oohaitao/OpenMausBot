@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 from contextlib import closing, contextmanager
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
@@ -11,6 +12,32 @@ from time import time
 from services.evidence_hash import digest
 
 SG = timezone(timedelta(hours=8))
+ORDER_STATES = frozenset({
+    "RESERVED", "SENDING", "UNKNOWN", "SKIPPED", "FILLED", "UNFILLED", "CLOSED", "PROTECTING",
+    "PROTECTED", "UNPROTECTED", "PROTECTION_UNKNOWN", "REPLACEMENT", "REPLACEMENT_DONE",
+    "REPLACED", "STOPPED", "TAKE_PROFIT",
+})
+
+
+def order_detail(row):
+    """Legacy details can omit scope keys. An explicit null or disagreement is invalid."""
+    plan = json.loads(row["detail"])
+    if (not isinstance(plan, dict) or type(row["owner"]) is not int
+            or not all(isinstance(row[k], str) and row[k].strip() for k in ("pool", "work", "client"))
+            or row["state"] not in ORDER_STATES
+            or plan.get("client") != row["client"]
+            or any(k in plan and (type(plan[k]) is not type(row[k]) or plan[k] != row[k])
+                   for k in ("owner", "pool", "work", "state"))):
+        raise ValueError("ORDER_DETAIL_MISMATCH")
+    return plan
+
+
+def valid_order_identity(owner, pool, work, client, state, detail):
+    try:
+        order_detail(dict(owner=owner, pool=pool, work=work, client=client, state=state, detail=detail))
+    except (TypeError, ValueError, RecursionError):
+        return False
+    return True
 
 
 def now_ms():
@@ -47,6 +74,7 @@ def database():
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(root / "investment.sqlite", timeout=10)
     db.row_factory = sqlite3.Row
+    db.create_function("valid_order_identity", 6, valid_order_identity, deterministic=True)
     db.executescript("""
       CREATE TABLE IF NOT EXISTS grants (
         owner INTEGER, pool TEXT, revision INTEGER, enabled INTEGER, updated INTEGER,
@@ -92,9 +120,23 @@ class Journal:
 
     @contextmanager
     def locked(self):
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            yield
+        # A failed notice or commit rolls back the SQL and every in-memory cursor advanced by mark().
+        # Keep the old snapshot, never reload the row and adopt an unrelated writer's later changes.
+        saved = {key: (deepcopy(plan), row.copy()) for key, (plan, row) in self._sources.items()}
+        try:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                yield
+        except BaseException:
+            for key in self._sources.keys() - saved.keys():
+                del self._sources[key]
+            for key, (detail, source) in saved.items():
+                plan, row = self._sources[key]
+                plan.clear()
+                plan.update(detail)
+                row.clear()
+                row.update(source)
+            raise
 
     def grant(self):
         row = self.db.execute("SELECT enabled,revision,updated,binding,reason FROM grants WHERE owner=? AND pool=?", self.key).fetchone()
@@ -149,16 +191,16 @@ class Journal:
         for plan in plans:
             self.db.execute("INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?)", (*self.key, work, plan["client"],
                             day, plan["amount"], "RESERVED", json.dumps(plan), now_ms()))
-            row = self.db.execute("SELECT * FROM orders WHERE owner=? AND pool=? AND work=? AND client=?",
+            row = self.db.execute("""SELECT o.*,i.mandate FROM orders o JOIN intents i USING(owner,pool,work)
+                                   WHERE o.owner=? AND o.pool=? AND o.work=? AND o.client=?""",
                                   (*self.key, work, plan["client"])).fetchone()
+            order_detail(row)
             self._sources[id(plan)] = (plan, dict(row))
 
     def load(self, row):
         source = dict(row)
-        plan = json.loads(source["detail"])
-        if (not isinstance(plan, dict) or (source["owner"], source["pool"]) != self.key
-                or not source["client"] or not source["work"] or plan.get("client") != source["client"]
-                or any(plan.get(k, source[k]) != source[k] for k in ("owner", "pool", "work", "state"))):
+        plan = order_detail(source)
+        if (source["owner"], source["pool"]) != self.key:
             raise ValueError("ORDER_DETAIL_MISMATCH")
         plan["state"] = source["state"]
         self._sources[id(plan)] = (plan, source)
@@ -166,8 +208,10 @@ class Journal:
 
     def source(self, plan):
         original, row = self._sources.get(id(plan), (None, None))
-        if (row is None or original is not plan or plan.get("client") != row["client"]
-                or any(plan.get(k, row[k]) != row[k] for k in ("owner", "pool", "work", "state"))):
+        if (row is None or original is not plan or (row["owner"], row["pool"]) != self.key
+                or plan.get("client") != row["client"]
+                or any(k in plan and (type(plan[k]) is not type(row[k]) or plan[k] != row[k])
+                       for k in ("owner", "pool", "work", "state"))):
             raise ValueError("ORDER_SNAPSHOT_MISMATCH")
         return row
 
@@ -186,6 +230,8 @@ class Journal:
     def mark(self, plan, state):
         if not self.db.in_transaction:
             raise ValueError("ORDER_TRANSACTION_REQUIRED")
+        if state not in ORDER_STATES:
+            raise ValueError("ORDER_STATE_INVALID")
         row = self.check(plan)
         detail = json.dumps(dict(plan, state=state))
         updated = max(now_ms(), row["updated"] + 1)
