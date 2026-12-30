@@ -160,7 +160,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     const action=decision.action;
     checkReportReferences(m,w,decision,known,directory,memoryRefs);
     if(w.trigger==="paper")return finishPaper(m,w,decision);
-    if(obs)checkReviewWindows(m,decision.assessments,obs,reviewQuestion);
+    if(obs)checkReviewWindows(m,decision.assessments,obs,reviewQuestion,shown);
     if(w.scanEvents?.some(e=>e.kind==="signal" && e.trigger_value?.wake) &&
       !decision.uses.some(u=>u.ref==="trigger" && u.use!=="cite" && u.reason.trim()))
       throw new AnswerIssue("reference","Adopt or reject trigger in uses. Explain its window and counterevidence.",["trigger"],"trigger_evidence","uses");
@@ -505,15 +505,6 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       } else if(action.kind==="report"){
         w.savedReport=report;
         const review=shown.reviewResult as {question?:string;application?:unknown;readBeforeAssessment?:string}|undefined;
-        // Validate after recovering the directory so the existing correction
-        // queue can actually open the original, without another tool round.
-        const required=review?.readBeforeAssessment;
-        if(required){
-          const view=m.questions.find(q=>q.id===required)?.view;
-          const index=action.assessments?.findIndex(a=>a.ref===required || a.ref===view)??-1;
-          if(index>=0)throw new AnswerIssue("reference","Read the original decision before assessing its outcome.",
-            [required],"review_original","assessments["+index+"].ref");
-        }
         stage="plan";
         await finish(m,w,action,obs,known,value=>{stage=value;},directory,shown,access?.memory,review?.application?review.question:undefined,review?.question);
         delete w.savedReport;

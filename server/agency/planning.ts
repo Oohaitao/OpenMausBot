@@ -37,11 +37,26 @@ function editableMonitor(m:Mandate,w:Work,prior:Work,obs?:Observation,supplement
     return scope.products.every(p=>allowed.includes(p) && original.includes(p));
   });
 }
-export function stopBranch(m:Mandate,w:Work,reason:string) {
+function independentRisk(m:Mandate,w:Work,row:Work){
+  return m.domain==="investment" && row!==w && row.state!=="done" && row.state!=="cancelled" &&
+    (!!row.riskReview || row.trigger==="risk");
+}
+// Both an explicit monitor edit and an implicit question closure stop descendants.
+// Check the very same branch again after any asynchronous risk or execution work.
+function outsideBranch(m:Mandate,w:Work,row:Work,obs?:Observation,supplements:Observation[]=[],seen=new Set<Work>()):boolean {
+  if(m.domain!=="investment")return false;
+  if(independentRisk(m,w,row) || row===w || seen.has(row))return true;
+  if(!activeWork(row) || row.stage==="repair")return false;
+  seen.add(row);
+  return !!row.wake && !editableMonitor(m,w,row,obs,supplements) ||
+    m.work.some(child=>child.parent===row.id && outsideBranch(m,w,child,obs,supplements,seen));
+}
+export function stopBranch(m:Mandate,w:Work,reason:string,removed?:Set<Work>) {
   if(!activeWork(w) || w.stage==="repair")return;
   w.state="cancelled"; w.finished=Date.now();
+  removed?.add(w);
   receipt(m,w,{kind:"event",action:reason,status:"cancelled"});
-  for(const child of m.work.filter(c=>c.parent===w.id))stopBranch(m,child,reason);
+  for(const child of m.work.filter(c=>c.parent===w.id))stopBranch(m,child,reason,removed);
 }
 
 export function topicTransition(old:ResearchTopic|undefined,t:ResearchTopic){
@@ -73,56 +88,7 @@ export function rememberTopic(m:Mandate,t:ResearchTopic,revision?:"progress"|"ch
   (m.topicHistory??=[]).push({...t});
 }
 
-// 仅整理原答复中可唯一还原的写法。原始输入和模型回执照常留存。
-export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unknown>,visible:ResearchTopic[]=[],
-    headers?:{prior?:{id:string};cited?:{id:string}}) {
-  const ref=(key:string)=>{
-    if(Object.hasOwn(shown,key))return key;
-    if(/^R[1-9]\d*$/.test(key)){
-      const matches=m.work.filter(job=>{
-        if(job.parent!==w.id || job.revision!==w.revision || !Object.hasOwn(shown,job.id))return false;
-        const row=shown[job.id] as {ref?:string;citeAs?:string;kind?:string}|undefined;
-        return row?.ref===job.id && row.kind===job.stage && row.citeAs===key;
-      });
-      if(matches.length===1)return matches[0].id;
-    }
-    if(key.startsWith("shown.") && Object.hasOwn(shown,key.slice(6)))return key.slice(6);
-    const outcome="outcome:"+key;
-    const evidence=shown[outcome] as {id?:string;view?:string;claim?:string}|undefined;
-    if(evidence?.id===outcome && evidence.view===key && evidence.claim &&
-      m.questions.some(q=>q.id===outcome && q.view===key) &&
-      m.views.some(v=>v.id===key && !v.withdrawn && !v.scenario && v.claim===evidence.claim))return outcome;
-    // 只能沿本次请求实际发送的判断解析，不能用恢复时的最新判断替代。
-    const original=(key==="prior" || key==="cited") && headers?.[key]?.id;
-    return original && Object.hasOwn(shown,original)?original:key;
-  };
-  if(plan.kind==="report"){
-    for(const use of plan.uses)use.ref=ref(use.ref);
-    for(const item of plan.assessments??[]){item.ref=ref(item.ref);item.refs=item.refs.map(ref);}
-    for(const item of plan.retireSkills??[])item.refs=item.refs.map(ref);
-    if(plan.experience)plan.experience.refs=plan.experience.refs.map(ref);
-  }
-  for(const topic of plan.topics)topic.refs=topic.refs.map(ref);
-  plan.changes=plan.changes.filter(row=>{
-    row.refs=row.refs.map(ref);
-    // 课题编号只能表明该课题继续调查或等待，不能据此关闭、合并问题或恢复暂停的课题。
-    if(w.once || w.revisit || w.scenario || !["investigating","waiting"].includes(row.state) ||
-       m.questions.some(q=>q.id===row.question_id))return true;
-    const old=visible.find(t=>t.id===row.question_id && (t.status==="active" || t.status==="waiting"));
-    if(!old || !m.topics?.some(t=>t.id===old.id && t.updated===old.updated && t.status===old.status))return true;
-    const status=row.state==="waiting"?"waiting":"active";
-    const update=plan.topics.find(t=>t.id===old.id);
-    if(update){
-      if(update.status!==status)throw new AnswerIssue("plan","Set one status per topic in topics.",[],"plan","topics");
-      update.refs=[...new Set([...update.refs,...row.refs])];
-      if(update.reason!==row.reason)update.reason+="。"+row.reason;
-    }else{
-      plan.topics.push({id:old.id,asset:old.asset,question:old.question,reason:row.reason,refs:row.refs,
-        status,reviewAt:undefined});
-    }
-    return false;
-  });
-}
+export { normalizePlan } from "./references.ts";
 
 // Validate the whole change set first. An unrelated pending question is never
 // implicitly answered just because the model saw it in the same context.
@@ -137,6 +103,14 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   const predecessor=new Map<string,string>();
   const topicInputs=new Map<string,string|undefined>();
   const deferred=new Set<string>();
+  const removed=new Set<Work>();
+  const reserved=(key:string)=>m.work.some(row=>independentRisk(m,w,row) &&
+    (row.question===key || row.anchors?.includes(key) || row.alsoTriggered?.some(hit=>hit.question===key)));
+  const questionInputs=new Map<string,string|undefined>();
+  const questionVersion=(key:string)=>JSON.stringify(m.questions.find(q=>q.id===key));
+  function stop(row:Work,reason:string){
+    stopBranch(m,row,reason,removed);
+  }
   const historical=w.scenario || w.revisit || w.once;
   const dispositionFor=(q:Question)=>{
     const assessment=plan.kind==="report"?plan.assessments?.findLast(a=>a.ref===q.id || a.ref===q.view):undefined;
@@ -217,18 +191,33 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       topics.push(next);
     }
   }
+  for(const [key,q] of changes){
+    if(reserved(key) || q.mergedInto && reserved(q.mergedInto))
+      throw new AnswerIssue("plan","Only the assigned risk review may edit this question.",[],"denied","changes");
+    questionInputs.set(key,questionVersion(key));
+    if(q.mergedInto)questionInputs.set(q.mergedInto,questionVersion(q.mergedInto));
+  }
+  for(const t of topics)if(t.questionId){
+    if(reserved(t.questionId))throw new AnswerIssue("plan","Independent risk review pending.",[],"denied","topics");
+    questionInputs.set(t.questionId,questionVersion(t.questionId));
+  }
+  const conflicted=(key:string)=>reserved(key) || questionInputs.get(key)!==questionVersion(key);
   const closingQuestion=(key:string)=>!deferred.has(key) && !!changes.get(key)?.disposition;
   const closing=(row:Work)=>row!==w && (!!row.question && closingQuestion(row.question) && !w.riskReview ||
     topics.some(t=>t.id===row.topic && ["paused","closed"].includes(t.status)));
-  const outside=(row:Work)=>m.domain==="investment" && activeWork(row) && !!row.wake && !editableMonitor(m,w,row,obs);
+  const outside=(row:Work)=>outsideBranch(m,w,row,obs);
   if(m.work.some(row=>closing(row) && outside(row)))
     throw new AnswerIssue("plan","Monitor outside this work scope.",[],"denied","changes");
   const apply=(view?:string)=>{
     for(const [key,q] of changes) {
+      const original=m.questions.find(item=>item.id===key);
+      if(!original || conflicted(key) || q.mergedInto && conflicted(q.mergedInto) || disposed(original)){
+        receipt(m,w,{kind:"event",action:"Question update superseded",status:"deferred",ref:key});
+        continue;
+      }
       if(q.disposition) {
         // Preserve late obligations without failing a report after dispatch.
-        const original=m.questions.find(item=>item.id===key)!;
-        if(disposed(original) || deferred.has(key) || m.work.some(row=>row.question===key && closing(row) && outside(row))){
+        if(deferred.has(key) || m.work.some(row=>row.question===key && closing(row) && outside(row))){
           receipt(m,w,{kind:"event",action:"Question still pending",status:"deferred",ref:key});
           continue;
         }
@@ -241,9 +230,10 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
           }
           if(q.state==="answered" && status.review)q.answer=status.review;
         }
-        if(!w.riskReview)for(const row of m.work)if(row!==w && row.question===key)stopBranch(m,row,q.reason!);
+        if(!w.riskReview)for(const row of m.work)if(row!==w && row.question===key)stop(row,q.reason!);
       }
-      Object.assign(m.questions.find(x=>x.id===key)!,q);
+      Object.assign(original,q);
+      questionInputs.set(key,questionVersion(key));
     }
     for(const q of additions)m.questions.push({...q,view});
     if(!historical && !w.researchQuestion){
@@ -255,7 +245,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
     for(const topic of topics) {
       const previous=m.topics?.find(t=>t.id===topic.id);
       const stopping=["paused","closed"].includes(topic.status);
-      if(topicInputs.get(topic.id)!==JSON.stringify(previous) ||
+      if(topicInputs.get(topic.id)!==JSON.stringify(previous) || topic.questionId && conflicted(topic.questionId) ||
         !stopping && m.questions.some(q=>q.id===topic.questionId && disposed(q)) ||
         stopping && m.work.some(row=>row!==w && row.topic===topic.id && outside(row))){
         receipt(m,w,{kind:"event",action:"Topic still pending",status:"deferred",ref:topic.id});
@@ -284,7 +274,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
         result:w.snapshot});
       if(q && topic.reviewAt && (topic.reviewAt!==previous?.reviewAt || topic.version!==previous?.version)){
         for(const prior of m.work)if(prior!==w && prior.topic===topic.id && prior.question===q.id && prior.trigger==="review" &&
-          prior.state==="waiting" && !prior.dependency && !prior.dependencies?.length)stopBranch(m,prior,"复审时间已调整");
+          prior.state==="waiting" && !prior.dependency && !prior.dependencies?.length && !outside(prior))stop(prior,"复审时间已调整");
         const event="review:"+topic.id+":"+topic.reviewAt+":"+w.id;
         const next=enqueue(m,event,topic.question,{trigger:"review",question:q.id,topic:topic.id,topicVersion:topic.version,original:view,
           state:"waiting",observationOnly:true,tradeListRevision:w.tradeListRevision,
@@ -292,7 +282,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
         receipt(m,next,{kind:"event",action:"课题复审",status:"waiting",ref:topic.id});
       }
       if(["paused","closed"].includes(topic.status))
-        for(const row of m.work)if(row!==w && row.topic===topic.id)stopBranch(m,row,topic.reason);
+        for(const row of m.work)if(row!==w && row.topic===topic.id)stop(row,topic.reason);
     }
     if(plan.kind==="plan" && additions.length){
       w.anchors=[...new Set([...w.anchors??[],...additions.map(q=>q.id)])];
@@ -306,11 +296,11 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   // arrived while the risk check was pending.
   const changesWork=()=>topics.length>0 || m.work.some(row=>row!==w && row.question &&
     changes.get(row.question)?.disposition && activeWork(row) && row.stage!=="repair");
-  return Object.assign(apply,{bindings,additions,changesWork,topics,closing,closingQuestion});
+  return Object.assign(apply,{bindings,additions,changesWork,topics,closing,closingQuestion,removed});
 }
 
 export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,supplements:Observation[]=[],
-  projected?:Pick<ReturnType<typeof preparePlan>,"bindings"|"topics"|"closing"|"closingQuestion">) {
+  projected?:Pick<ReturnType<typeof preparePlan>,"bindings"|"topics"|"closing"|"closingQuestion"|"removed">) {
   if(w.riskReview && plan.monitors.length)
     throw new AnswerIssue("plan","Position reviews cannot edit monitors. Use next for a read-only check.",[],"denied","monitors");
   const observationOnly=w.riskReview?true:w.observationOnly,tradeListRevision=w.tradeListRevision;
@@ -328,10 +318,19 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
     checkQuestion(subject?.questionId,"monitors.topic");
     return {id,topic,condition,scope,observationOnly,revision:w.revision,question:subject?.questionId,topicVersion:subject?.version};
   }
-  function currentWatch(id:string,field:string) {
+  const requested=new Map<string,string>();
+  const canReuse=(prior:Work)=>editableMonitor(m,w,prior,obs,supplements);
+  const removedHere=(item:MonitorCandidate)=>!!item.cancel && !!item.id &&
+    m.work.some(row=>row.id===item.id && row.state==="cancelled" && projected?.removed.has(row));
+  function currentWatch(id:string,field:string,editing=true) {
     const prior=m.work.find(a=>a.id===id && a.state==="waiting" && a.wake && !a.dependency && !a.dependencies?.length);
     if(!prior)throw new AnswerIssue("plan","Select a waiting monitor id. Omit id to add.",[],"monitor_condition",field);
-    if(!editableMonitor(m,w,prior,obs,supplements))
+    const identity=JSON.stringify([prior.wake,prior.wakeScope,prior.topic,prior.topicVersion,prior.question,
+      prior.original,prior.wakeAfter,prior.at,prior.tradeList,prior.targetMarkets,prior.requestScope]);
+    if(requested.has(id) && requested.get(id)!==identity)
+      throw new AnswerIssue("plan","The selected monitor changed.",[],"monitor_condition",field);
+    requested.set(id,identity);
+    if(!canReuse(prior) || editing && outsideBranch(m,w,prior,obs,supplements))
       throw new AnswerIssue("plan","Monitor outside this work scope.",[],"denied",field);
     return prior;
   }
@@ -376,7 +375,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
   if(plan.next.kind==="monitor"){
     const {ref,reason}=plan.next;
     primary=keys.get(ref)??watches.find(a=>a.id===ref);
-    if(!primary)link=currentWatch(ref,"next.ref");
+    if(!primary)link=currentWatch(ref,"next.ref",false);
     checkQuestion(link?.question,"next.ref");
     const c=primary?.condition??link?.wake;
     if(!obs || w.riskReview || primary?.cancel || !c || !["bar","price","condition"].includes(c.kind) ||
@@ -422,7 +421,8 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
       if(!subject || !["active","waiting"].includes(subject.status) || subject.version!==version || subject.questionId!==question)
         throw new AnswerIssue("plan","The monitor topic changed.",[],"monitor_condition",field);
     };
-    for(const item of watches){
+    const pending=committing?watches.filter(item=>!removedHere(item)):watches;
+    for(const item of pending){
       if(item.id)currentWatch(item.id,"monitors");
       if(item.cancel)continue;
       checkSubject(item.topic,item.topicVersion,item.question,"monitors.topic");
@@ -430,15 +430,15 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
         throw new AnswerIssue("plan","Monitor scope changed.",[],"denied","monitors");
     }
     if(link){
-      currentWatch(link.id,"next.ref");
+      currentWatch(link.id,"next.ref",false);
       checkSubject(link.topic,link.topicVersion,link.question,"next.ref");
       if(link.wake?.deadline!=null && link.wake.deadline<=Date.now())
         throw new AnswerIssue("plan","Select a current monitor.",[],"monitor_condition","next.ref");
     }
-    const implicit=projected?m.work.flatMap(a=>a.state==="waiting" && a.wake && a.revision===w.revision &&
+    const implicit=!committing && projected?m.work.flatMap(a=>a.state==="waiting" && a.wake && a.revision===w.revision &&
       !a.dependency && !a.dependencies?.length && projected.closing(a) && !watches.some(c=>c.id===a.id)
       ?[{id:a.id,condition:a.wake,cancel:true}]:[]):[];
-    const policy=evaluateMonitorPolicy({mandate:m,work:w,candidates:[...watches,...implicit],nowMs:at});
+    const policy=evaluateMonitorPolicy({mandate:m,work:w,candidates:[...pending,...implicit],nowMs:at,canReuse});
     if(!policy.allowed){
       throw new AnswerIssue("plan",policy.reasons.join("; "),[],policy.deferredReason??"monitor_policy","monitors");
     }
@@ -447,7 +447,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
     validate(at,true);
     // Project all removals first, just as in evaluateMonitorPolicy. A later cancellation
     // must not remove a watch already reused by another row of this same report.
-    for(const item of watches)if(item.id)stopBranch(m,m.work.find(a=>a.id===item.id)!,"负责人调整了关注条件");
+    for(const item of watches)if(item.id && !removedHere(item))stopBranch(m,m.work.find(a=>a.id===item.id)!,"负责人调整了关注条件");
     function reuse(existing:Work,main:boolean) {
       if(main && existing.original!==view && !existing.linkedViews?.includes(view))(existing.linkedViews??=[]).push(view);
       receipt(m,w,{kind:"event",action:"沿用已登记的关注条件",status:"reused",ref:existing.id});
@@ -456,7 +456,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
     for(const [index,item] of watches.entries()) {
       if(item.cancel)continue;
       const {condition:c,question,topicVersion}=item;
-      const existing=m.work.find(a=>reusableMonitor(m,a,w,item,at));
+      const existing=m.work.find(a=>reusableMonitor(m,a,w,item,at) && canReuse(a));
       if(existing){
         reuse(existing,item===primary);
         continue;

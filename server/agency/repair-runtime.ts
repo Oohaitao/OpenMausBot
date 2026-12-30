@@ -10,11 +10,8 @@ import type { Host } from "./host.ts";
 import { current, type Ledger } from "./ledger.ts";
 import { capitalRecovery } from "./capital-recovery.ts";
 import { checkComponent, gbrainRelease, isComponent } from "./component-recovery.ts";
+import { repairServices } from "./repair-action.ts";
 
-export const repairServices = [
-  "gbrain", "openmausbot.service", "openmausbot-quant-api.service", "openmausbot-quant-worker@market.service",
-  "openmausbot-quant-worker@news.service", "openmausbot-quant-worker@factor.service", "openmausbot-quant-worker@signal.service",
-] as const;
 const systemctl = promisify(execFile);
 const gitVersion = z.string().regex(/^[0-9a-f]{40}$/i);
 

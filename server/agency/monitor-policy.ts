@@ -24,6 +24,7 @@ export type MonitorPolicyInput = {
   work: Work;
   candidates: readonly MonitorCandidate[];
   nowMs?: number;
+  canReuse?: (prior:Work)=>boolean;
 };
 
 export type MonitorPolicyGroup = {
@@ -136,7 +137,7 @@ function comparablePrice(mandate: Mandate, a: StoredMonitor, b: StoredMonitor) {
 }
 
 /** Project replacements, cancellations and reuses before enforcing the cap. */
-export function evaluateMonitorPolicy({mandate, work, candidates, nowMs = Date.now()}: MonitorPolicyInput): MonitorPolicyDecision {
+export function evaluateMonitorPolicy({mandate, work, candidates, canReuse, nowMs = Date.now()}: MonitorPolicyInput): MonitorPolicyDecision {
   const history = mandate.work.filter(w => w.revision === work.revision && w.wake).map(fromWork);
   const existing = history.filter(row => row.work.state === "waiting" && !row.work.dependency && !row.work.dependencies?.length);
   const byId = new Map(existing.map(row => [row.id!, row]));
@@ -181,7 +182,7 @@ export function evaluateMonitorPolicy({mandate, work, candidates, nowMs = Date.n
     const item: StoredMonitor = {...candidate, question:candidate.question ?? subject?.questionId,
       topicVersion:candidate.topicVersion ?? subject?.version, work, source:"proposed"};
     const duplicate = all.find(row => row.source === "existing"
-      ? reusableMonitor(mandate, row.work, work, item, nowMs)
+      ? reusableMonitor(mandate, row.work, work, item, nowMs) && (!canReuse || canReuse(row.work))
       : row.topic === item.topic && row.question === item.question && row.topicVersion === item.topicVersion &&
         row.condition.deadline === item.condition.deadline && row.condition.at === item.condition.at &&
         stable(row.scope) === stable(item.scope) && monitorKey(mandate, work, row) === monitorKey(mandate, work, item));

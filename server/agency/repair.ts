@@ -1,22 +1,18 @@
 import { observePublications } from "../host/publication-recovery.ts";
 import {businessResult,continuePublication} from "../host/publication-review.ts";
 import { isCliEngine } from "../../shared/agent-cli-config.ts";
-import { z } from "zod";
+import type { z } from "zod";
 import { faultKey, hostScope, incidentKey, noteIncident, repairOutcome, threadIssue, threadOutcome,
   type HostIncident, type HostIssues } from "../host/repair-coordination.ts";
-import { canRun, sources, type Topic, type Mandate, type Observation, type Work } from "../../shared/agency.ts";
-import { repairScope, componentChecks, type RepairChange, type RepairNotice, type RepairReply, type WebDecision } from "../../shared/telegram.ts";
+import { canRun, type Topic, type Mandate, type Observation, type Work } from "../../shared/agency.ts";
+import { repairScope, type RepairChange, type RepairNotice, type RepairReply, type WebDecision } from "../../shared/telegram.ts";
 import type { Host, NativeRequest } from "./host.ts";
 import { current, enqueue, receipt, type Ledger } from "./ledger.ts";
 import { resetRecall } from "./recall-visibility.ts";
-import { deploymentNote, engineeringReport, interruptedReport, readRecovery, repairServices, runningRelease } from "./repair-runtime.ts";
+import { deploymentNote, engineeringReport, interruptedReport, readRecovery, runningRelease } from "./repair-runtime.ts";
 import { componentServices, isComponent } from "./component-recovery.ts";
+import { repairAction } from "./repair-action.ts";
 
-const line=z.string().trim().min(1).max(350);
-export const repairAction=z.object({
-  kind:z.literal("repair"), problem:line, impact:line, scope:line, interruption:line, refs:z.array(line).min(1),
-  service:z.enum(repairServices), check:z.object({source:z.enum(["capital","catalog",...sources,...componentChecks]),product:line.optional(),field:line.optional()}),
-});
 type Spec = z.infer<typeof repairAction>;
 export interface RepairHost {
   team(): {chief?:string;engineer?:string};

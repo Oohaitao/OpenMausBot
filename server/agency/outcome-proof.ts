@@ -1,8 +1,8 @@
 import type { Bar, Mandate, Observation, Question, Report, Work } from "../../shared/agency.ts";
 import { evidenceReader } from "./evidence-domain.ts";
-import { reviewBasis } from "./feedback.ts";
+import { reviewBasis, sawDecision } from "./feedback.ts";
 import { marketProof } from "./feedback-audit.ts";
-import { packetSnapshot, previouslyShown, verifiedRead, type Turn } from "./review-evidence.ts";
+import { recordedReport, verifiedRead } from "./review-evidence.ts";
 import { sameCutoff } from "./evidence-access.ts";
 
 type Assessment=NonNullable<Report["assessments"]>[number];
@@ -72,11 +72,14 @@ function childSeries(value:unknown,child:Observation,id:string):Fields {
 
 function recordedFields(m:Mandate,w:Work,at:number,read:Read){
   const row=m.receipts.findLast(r=>r.work===w.id && r.kind==="model" && r.trigger!=="intake");
-  if(!row?.input || !row.result || row.status!=="received" || row.recallSuppressed || row.at>at ||
-    row.at<w.at || !read(row.result))return;
-  const packet=packetSnapshot(read<{messages:Turn[]}>(row.input).messages);
-  const shown={...packet.shown,...previouslyShown(m,w,row,packet,read)};
-  for(const result of packet.results)if(typeof result.ref==="string")shown[result.ref]??=result;
+  const reports=m.views.filter(v=>v.work===w.id);
+  const saved=reports[0];
+  if(!row || row.at>at || reports.length!==1 || saved.withdrawn || row.at>saved.at)return;
+  const replay=recordedReport(m,w,row,read);
+  if(!replay)return;
+  const {answer,shown}=replay;
+  const fields=["action","thesis","claim","counter","invalidation","uses","assessments"] as const;
+  if(!fields.every(key=>same(answer[key],saved[key])))return;
   return shown;
 }
 
@@ -102,6 +105,7 @@ export function outcomeProof(m:Mandate,q:Question,prior:Report,a:Assessment,revi
   const shown=review?recordedFields(m,w,review.at,read):proof.shown??
     (w.state==="done" && w.finished?recordedFields(m,w,w.finished,read):undefined);
   if(!shown)return "receipt";
+  if(!sawDecision(prior,q.id,shown))return "reference";
   if(a.refs.includes("reviewResult")){
     const result=shown.reviewResult as {question?:string;readBeforeAssessment?:string;decisionAt?:number;outcome?:Report["outcome"]}|undefined;
     return (review || proof.reviewQuestion===q.id) && result?.question===q.id && !result.readBeforeAssessment &&

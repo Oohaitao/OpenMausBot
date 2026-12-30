@@ -1,5 +1,5 @@
 import { assetKey } from "../../shared/investment-scope.ts";
-import type { Mandate, MarketHit, Observation, Work } from "../../shared/agency.ts";
+import type { Condition, Mandate, MarketHit, Observation, Work } from "../../shared/agency.ts";
 import type { Host } from "./host.ts";
 import {current, receipt, type Ledger} from "./ledger.ts";
 import { authorizationDomain, monitorKey } from "./monitor-policy.ts";
@@ -22,6 +22,12 @@ export function validMarketHit(w:Work,context:Observation["scope"],hit:MarketHit
 
 // Scheduling boundaries are separate commitments. Once each probe has
 // independently confirmed the same event, equivalent rules can share research.
+function measurement(c:Condition){
+  if(c.kind==="condition")return c.rule && JSON.stringify([c.rule,...c.and??[]].map(r=>[r.metric,r.window,r.operator]));
+  if(c.kind==="price")return JSON.stringify([c.kind,c.direction]);
+  return c.kind==="bar"?"bar":undefined;
+}
+
 function sameMarketReview(m:Mandate,a:Work,w:Work){
   const eligible=(row:Work)=>row.wakeCause==="market" && !!row.hit?.evidence && !row.snapshot && !row.stage && !row.parent &&
     !row.once && !row.revisit && !row.scenario && !row.riskReview && row.trigger!=="risk" &&
@@ -38,11 +44,14 @@ function sameMarketReview(m:Mandate,a:Work,w:Work){
     authorizationDomain(m,a)!==authorizationDomain(m,w) || JSON.stringify(a.wakeScope)!==JSON.stringify(w.wakeScope) ||
     JSON.stringify(a.replyTo)!==JSON.stringify(w.replyTo) || JSON.stringify(a.requestScope)!==JSON.stringify(w.requestScope) ||
     JSON.stringify(a.tradeList)!==JSON.stringify(w.tradeList) || JSON.stringify(a.targetMarkets)!==JSON.stringify(w.targetMarkets))return false;
-  if((a.wakeAfter??a.at)===(w.wakeAfter??w.at) && a.wake.deadline===w.wake.deadline)return true;
-  return !!hit.version && !!hit.source && !!a.wakeScope &&
-    [a,w].every(row=>(row.wakeAfter??row.at)<hit.close_at*1000 &&
-      (row.wake?.deadline==null || hit.available_at*1000<=row.wake.deadline)) &&
-    monitorKey(m,a,{condition:a.wake,scope:a.wakeScope})===monitorKey(m,w,{condition:w.wake,scope:w.wakeScope});
+  if(!hit.version?.trim() || !hit.source?.trim() || !a.wakeScope ||
+    ![a,w].every(row=>(row.wakeAfter??row.at)<hit.close_at*1000 &&
+      (row.wake?.deadline==null || hit.available_at*1000<=row.wake.deadline)))return false;
+  if((a.wakeAfter??a.at)===(w.wakeAfter??w.at) && a.wake.deadline===w.wake.deadline){
+    const basis=measurement(a.wake);
+    return !!basis && basis===measurement(w.wake);
+  }
+  return monitorKey(m,a,{condition:a.wake,scope:a.wakeScope})===monitorKey(m,w,{condition:w.wake,scope:w.wakeScope});
 }
 
 // A topic timer adds no authority. Only a separately triggered close from the

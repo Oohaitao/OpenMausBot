@@ -5,7 +5,7 @@ import { simRequestSchema } from "../routes/nautilus-sim-tool.ts";
 import { NAUTILUS_SIM_TOOL_DEFINITION as simulation } from "../drivers/agents-nautilus-sim.ts";
 import { AnswerIssue } from "./correction.ts";
 import { positionTarget as target } from "./intent.ts";
-import { repairAction } from "./repair.ts";
+import { repairAction } from "./repair-action.ts";
 import { assetKey } from "../../shared/investment-scope.ts";
 import { investmentMode } from "../../shared/agency.ts";
 import type { Condition, Mandate, Observation, Source, Work } from "../../shared/agency.ts";

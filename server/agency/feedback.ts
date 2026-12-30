@@ -8,6 +8,20 @@ export function reviewTarget(m:Pick<Mandate,"questions"|"views">,ref:string){
   return m.views.find(v=>v.id===id && !v.withdrawn && !v.scenario);
 }
 
+// A pending ID or a truncated cue is not the original decision. Each
+// assessment needs its own visible claim, including non-focus questions.
+export function sawDecision(prior:Report,question:string|undefined,shown:Record<string,unknown>){
+  const review=shown.reviewResult as {readBeforeAssessment?:string}|undefined;
+  if(question && review?.readBeforeAssessment===question)return false;
+  return [question,prior.id].some(key=>{
+    if(!key || !Object.hasOwn(shown,key))return false;
+    const item=shown[key] as {id?:string;view?:string;claim?:string;invalidation?:string;counter?:string}|undefined;
+    return item?.id===key && (key===prior.id || item.view===prior.id) && !!item.claim &&
+      (item.claim===prior.claim || key===prior.id && item.claim===prior.thesis) &&
+      (!prior.invalidation || item.invalidation===prior.invalidation) && (!prior.counter || item.counter===prior.counter);
+  });
+}
+
 export function reviewBasis(prior:Report,obs:Observation){
   const cutoff=obs.as_of*1000, scope=obs.scope, window=prior.reviewWindow, signal=prior.signalReview;
   if(prior.at>=cutoff || prior.withdrawn || prior.scenario)return;
@@ -22,7 +36,7 @@ export function reviewBasis(prior:Report,obs:Observation){
     return {kind:"signal",settledAt:Math.max(...signal.rows.map(r=>r.observedAt!))*1000,evidence:signal.evidence};
 }
 
-export function checkReviewWindows(m:Mandate,assessments:Report["assessments"],obs:Observation,question?:string){
+export function checkReviewWindows(m:Mandate,assessments:Report["assessments"],obs:Observation,question?:string,shown?:Record<string,unknown>){
   const seen=new Set<string>();
   for(const [index,a] of (assessments??[]).entries()){
     const target=reviewTarget(m,a.ref);
@@ -33,6 +47,11 @@ export function checkReviewWindows(m:Mandate,assessments:Report["assessments"],o
     if(!target || seen.has(target.id) || a.refs.includes("reviewResult") &&
       (!question || reviewTarget(m,question)?.id!==target.id))throw new AnswerIssue("reference",
       "Use reviewResult only for its visible question. Assess each original decision once.",[a.ref],"review_target",key+".ref");
+    const original=m.questions.find(q=>q.id===a.ref && q.view===target.id)??
+      m.questions.find(q=>q.event==="outcome:"+target.id && q.view===target.id);
+    if(shown && !sawDecision(target,original?.id,shown))
+      throw new AnswerIssue("reference","Open the original decision before assessing it.",[original?.id??target.id],
+        "review_original",key+".ref");
     seen.add(target.id);
     if(a.result!=="inconclusive" && (!reviewBasis(target,obs) || a.gap))
       throw new AnswerIssue("reference","Use an observed result in the original scope, interval and cutoff. Leave missing results inconclusive.",

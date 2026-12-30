@@ -23,7 +23,7 @@ import {discoveryEvents} from "./packet.ts";
 import {paperExposure} from "./research-jobs.ts";
 
 const grant={enabled:true,supported:true,revision:3,updated:1};
-const scope={pool:"one",products:["BTC"],interval:900,lookback:12,include:["bars"],required:[]};
+const scope:Observation["scope"]={pool:"one",products:["BTC"],interval:900,lookback:12,include:["bars"],required:[]};
 const active=()=>({id:"m",status:"active",domain:"investment",owner:1,questions:[],receipts:[],views:[],knowledge:[],attachments:[],
   revisions:[{version:3,profile:{goal:"管理持仓",market:scope}}],work:[{id:"a",event:"scan",at:1,revision:3,
   state:"running",targetMarkets:["CRYPTO"],context:scope}]}) as unknown as Mandate;
@@ -1109,4 +1109,112 @@ it("rejects a stale registration or reference after the topic, products or activ
   expect(m.questions).toHaveLength(1);
   expect(m.questions[0].disposition).toBe("Owner answered");
   expect(m.work).toHaveLength(1);
+});
+
+it("uses the actual remaining monitor count when a projected closure is deferred",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  const price={kind:"price" as const,product:"BTC",direction:"above" as const,price:45000,reason:"Check"};
+  m.questions.push({id:"q",event:"topic:q",text:"Check",at:1});
+  for(let i=0;i<3;i++)m.work.push({...w,id:"old"+i,state:"waiting",question:i===0?"q":undefined,
+    wakeScope:obs.scope,wake:{...price,price:40000+i*1000}});
+  const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"等待",next:price,
+    changes:[{question_id:"q",state:"answered",reason:"Complete"}]}));
+  if(plan.kind!=="report")throw Error("Expected report");
+  const apply=preparePlan(m,w,plan,new Set(["q"]),obs);
+  const watch=prepareMonitors(m,w,plan,obs,[],apply);
+  watch.validate(2_701_000);
+  m.work.push({...m.work[1],id:"late",wakeScope:{...scope,products:["ETH"]}});
+  apply("v");
+  expect(m.questions[0].disposition).toBeUndefined();
+  expect(()=>watch("v",2_701_000)).toThrow(/cap/);
+  expect(m.work.filter(x=>x.state==="waiting")).toHaveLength(4);
+});
+
+it("does not revert a concurrent answer or cancel a pending independent risk review",()=>{
+  for(const state of ["waiting","investigating","answered","abandoned"]){
+    const m=active(),w=m.work[0],obs=observed();
+    m.questions.push({id:"q",event:"review:q",text:"Check",at:1});
+    const plan=parseAction(JSON.stringify({kind:"report",action:"hold",claim:"复核",next:{kind:"scan",reason:"Check"},
+      changes:[{question_id:"q",state,reason:"Updated"}]}));
+    if(plan.kind!=="report")throw Error("Expected report");
+    const prepare=()=>preparePlan(m,w,plan,new Set(["q"]),obs);
+    const apply=prepare();
+    const original={...m.questions[0]};
+    const newer={...original,state:"answered" as const,disposition:"Independent resolution",answer:"other"};
+    m.questions[0]={...newer};
+    apply("v");
+    expect(m.questions[0]).toEqual(newer);
+    m.questions[0]=original;
+    const after=prepare();
+    const risk:Work={...w,id:"risk",event:"risk:invalidation",state:"ready",question:"q",
+      trigger:"risk",riskReview:{product:"BTC"} as Work["riskReview"]};
+    m.work.push(risk);
+    expect(prepare).toThrow(expect.objectContaining({code:"denied"}));
+    after("v");
+    expect(risk.state).toBe("ready");
+    expect(m.questions[0].state).toBeUndefined();
+    expect(m.questions[0].disposition).toBeUndefined();
+  }
+});
+
+it("accepts one cancellation shared with a question closure without losing an independent follow-up",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  const price={kind:"price" as const,product:"BTC",direction:"above" as const,price:45000,reason:"Check"};
+  m.questions.push({id:"q",event:"topic:q",text:"Check",at:1});
+  m.work.push({...w,id:"old",state:"waiting",question:"q",wakeScope:obs.scope,wake:{...price,price:40000}});
+  const plan=parseAction(JSON.stringify({kind:"report",action:"hold",claim:"复核",next:price,monitors:[{id:"old",cancel:true}],
+    changes:[{question_id:"q",state:"answered",reason:"Complete"}]}));
+  if(plan.kind!=="report")throw Error("Expected report");
+  const apply=preparePlan(m,w,plan,new Set(["q"]),obs);
+  const watch=prepareMonitors(m,w,plan,obs,[],apply);
+  watch.validate(2_701_000);
+  apply("v");
+  watch("v",2_701_000);
+  expect(m.work[1].state).toBe("cancelled");
+  expect(m.work.filter(row=>row.state==="waiting").map(row=>row.wake?.price)).toEqual([45000]);
+  expect(m.receipts.filter(r=>r.work==="old" && r.status==="cancelled")).toHaveLength(1);
+});
+
+it("never reuses an out-of-scope monitor by submitting its condition again",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  const price={kind:"price" as const,product:"BTC",direction:"above" as const,price:45000,reason:"Check"};
+  const plan=parseAction(JSON.stringify({kind:"report",action:"hold",claim:"复核",next:price}));
+  if(plan.kind!=="report")throw Error("Expected report");
+  const existing:Work={...w,id:"prior",state:"waiting",wakeScope:obs.scope,wake:price,wakeAfter:2_701_000,tradeList:["CRYPTO/ETH"]};
+  m.work.push(existing);
+  const watch=prepareMonitors(m,w,plan,obs);
+  expect(()=>watch.validate(2_701_000)).toThrow();
+  expect(()=>watch("v",2_701_000)).toThrow();
+  expect(existing.linkedViews).toBeUndefined();
+});
+
+it("keeps equal values separate across rule windows and unknown event versions",async()=>{
+  const m=active();
+  m.work=[2,20,2,2,2,2].map((window,i)=>({...m.work[0],id:String(i),topic:"a",state:"waiting",wakeAfter:1800000,wakeScope:scope,
+    wake:{kind:"condition",product:"BTC",rule:{metric:"return_pct",window,operator:"gte",threshold:0},reason:"Check"}}));
+  const tool=async()=>m.work.map((_,i)=>({changed:true,hit:{product:"BTC",version:i<2||i>=4?"v":undefined,
+    close_at:2700,available_at:2701,observed:0,source:i<4?"BINANCE":undefined,observations:[0],units:["%"]}}));
+  await marketWakes({save:vi.fn(),artifact:()=>"e"} as never,{tool} as never)(m,2702000);
+  expect(m.work.map(w=>w.state)).toEqual(Array(6).fill("ready"));
+});
+
+it("preserves a late nested risk obligation under either kind of monitor removal",()=>{
+  for(const explicit of [true,false]){
+    const m=active(),w=m.work[0],obs=observed();
+    m.questions.push({id:"q",event:"topic:q",text:"Check",at:1});
+    m.work.push({...w,id:"watch",state:"waiting",question:"q",wakeScope:obs.scope,
+      wake:{kind:"price",product:"BTC",direction:"above",price:45000,reason:"Check"}});
+    const plan=parseAction(JSON.stringify({kind:"report",action:"hold",claim:"复核",next:{kind:"scan",reason:"Check"},
+      ...(explicit?{monitors:[{id:"watch",cancel:true}]}:{changes:[{question_id:"q",state:"answered",reason:"Complete"}]})}));
+    if(plan.kind!=="report")throw Error("Expected report");
+    const apply=preparePlan(m,w,plan,new Set(["q"]),obs);
+    const watch=prepareMonitors(m,w,plan,obs,[],apply);
+    watch.validate(2_701_000);
+    m.work.push({...w,id:"sub",state:"ready",parent:"watch"},{...w,id:"risk",state:"ready",trigger:"risk",parent:"sub"});
+    apply("v");
+    if(explicit)expect(()=>watch("v",2_701_000)).toThrow(expect.objectContaining({code:"denied"}));
+    else watch("v",2_701_000);
+    expect(m.work.slice(1).map(row=>row.state)).toEqual(["waiting","ready","ready"]);
+    expect(m.questions[0].disposition).toBeUndefined();
+  }
 });

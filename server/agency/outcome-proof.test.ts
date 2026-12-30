@@ -101,7 +101,7 @@ function reviewWindow(){
   if(report.kind!=="report")throw Error("Expected report");
   const known=new Set([q.id,"0.bars","capital","reviewResult"]);
   const shown={...briefing(obs,factsForAgent(obs),["0.bars"]).shown,
-    reviewResult:{question:q.id,decisionAt:prior.at,outcome:prior.outcome},[q.id]:{...q,claim:prior.claim}};
+    reviewResult:{question:q.id,decisionAt:prior.at,outcome:prior.outcome},[q.id]:{...q,claim:prior.claim,counter:prior.counter,invalidation:prior.invalidation,action:prior.action}};
   const proof={read,reviewQuestion:q.id,known,shown};
   return {artifact,m,prior,w,q,obs,a,proof,report};
 }
@@ -111,6 +111,8 @@ it("requires the exact supplied sample, including its revision, for an immediate
   const check=(shown:Record<string,unknown>,refs=a.refs)=>questionDisposition(m,q,w,{...a,refs},{...proof,shown});
   const preview=briefing(obs,factsForAgent(obs),[]).shown;
   expect(check(proof.shown).canClose).toBe(true);
+  expect(check({...proof.shown,[q.id]:q}).canClose).toBe(false);
+  expect(check({...proof.shown,[q.id]:{...q,claim:"Different claim"}}).canClose).toBe(false);
   expect(check(preview)).toMatchObject({kind:"missing_evidence",canClose:false});
   expect(check({} as never).canClose).toBe(false);
   const tampered=structuredClone(proof.shown);
@@ -178,6 +180,19 @@ it("requires a verified recorded model input for a historical bar ref and preser
   expect(m.receipts).toEqual(before);
   row.input=request(proof.shown);
   expect(check().canClose).toBe(true);
+  const result=row.result;
+  for(const replacement of [{kind:"read",refs:[q.id],reason:"Read"},
+    {kind:"report",...review,assessments:[{...a,result:"supported"}]},
+    {kind:"report",...review,assessments:[{...a,ref:"other"}]},
+    {kind:"report",...review,assessments:[{...a,refs:["capital"]}]},
+    {kind:"report",...review,claim:"Other answer"}]){
+    row.result=artifact({text:JSON.stringify(replacement)});
+    expect(check().canClose).toBe(false);
+  }
+  row.result=result;
+  row.input=request({...proof.shown,[q.id]:q});
+  expect(check().canClose).toBe(false);
+  row.input=request(proof.shown);
   m.receipts.shift();
   expect(check().canClose).toBe(false);
 });

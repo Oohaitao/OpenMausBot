@@ -3,7 +3,8 @@ import {visibleBars} from "./bar-evidence.ts";
 import {marketProof} from "./feedback-audit.ts";
 import {proofHash} from "./independence.ts";
 import type {Access} from "./evidence-access.ts";
-import type {Judgment} from "./reasoning.ts";
+import {modelAction,type Judgment} from "./reasoning.ts";
+import {normalizePlan} from "./references.ts";
 
 type Read=<T>(hash:string)=>T;
 type Fields=Record<string,unknown>;
@@ -72,6 +73,25 @@ export function previouslyShown(m:Mandate,w:Work,row:Receipt,packet:Snapshot,rea
     for(const ref of candidates)if(Object.hasOwn(history.shown,ref))recovered[ref]=history.shown[ref];
   }
   return {};
+}
+
+/** Replay only references that were resolvable in this exact model turn.
+ * The parsed answer is new. Never rewrite the stored response or directory. */
+export function recordedReport(m:Mandate,w:Work,row:Receipt,read:Read){
+  if(!row.input || !row.result || row.work!==w.id || row.kind!=="model" || row.trigger==="intake" ||
+    row.status!=="received" || row.recallSuppressed || row.at<w.at)return;
+  const packet=packetSnapshot(read<{messages:Turn[]}>(row.input).messages);
+  const answer=modelAction(read<Parameters<typeof modelAction>[0]>(row.result),m.domain);
+  if(answer.kind!=="report")return;
+  const shown={...packet.shown,...previouslyShown(m,w,row,packet,read)};
+  if(packet.triggered)shown[shown.trigger?"marketHit":"trigger"]=packet.triggered;
+  for(const result of packet.results)if(typeof result.ref==="string")shown[result.ref]??=result;
+  for(const q of packet.pending)shown[q.id]??=q;
+  if(packet.prior)shown[packet.prior.id]=packet.prior;
+  if(packet.cited)shown[packet.cited.id]=packet.cited;
+  for(const item of w.recall?.items??[])if(item.invalid)delete shown[item.ref];
+  if(w.trigger!=="paper")normalizePlan(m,w,answer,shown,packet.topics,packet);
+  return {packet,shown,answer};
 }
 
 type Settlement={samples:{product:string;baseline:Bar;closes:Bar[]}[]};
