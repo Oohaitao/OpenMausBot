@@ -31,6 +31,7 @@ export type ResumeState={
 };
 export type Source={pid:string;active:string;committed:string;quant:QuantEvidence};
 export const baseline="cb622683ba937208acff6f737040bc9d3379ab04";
+export const clockPredecessor="267b0d889d5421ad6e14b807bc980c5ad0a6f7c1";
 
 export class Refused extends Error {}
 export function requireCheck(ok:unknown,message:string):asserts ok {if(!ok)throw new Refused(message);}
@@ -86,11 +87,15 @@ export function incidentCounts(c:{version:number;receipts:number;addedEvents:num
 
 // Verify both sides of the cutover. Each ready process must be the exact
 // invocation whose readiness was observed, including on the next --check.
-export function nextStage(target:string,build:Files,original:Layout,state:ResumeState,current:Layout,retained:Files){
-  requireCheck(original.markers.api===baseline && original.markers.host===baseline && original.markers.web===baseline &&
-    original.markers.news==="0d8f3a7779eab62ea38936bbbdf224b23d810e42" &&
+export function nextStage(target:string,build:Files,original:Layout,state:ResumeState,current:Layout,retained:Files,
+  predecessor?:string){
+  const marks=original.markers;
+  const initial=predecessor===undefined
+    ? marks.api===baseline && marks.market===null && marks.news==="0d8f3a7779eab62ea38936bbbdf224b23d810e42"
+    : predecessor===clockPredecessor && marks.api===predecessor && marks.market===predecessor && marks.news===predecessor;
+  requireCheck(initial && marks.host===baseline && marks.web===baseline &&
     original.shared==="932f31a0aa6268a461eeed9eb9b6f377df46ab5d" && current.shared===original.shared &&
-    ["market","factor","signal"].every(s=>original.markers[s as Worker]===null) &&
+    marks.factor===null && marks.signal===null &&
     !Object.values(original.markers).includes(target) && target!==original.shared,"Unexpected baseline");
   requireCheck(Number.isSafeInteger(state.attempt) && state.attempt>=0 && typeof state.web==="boolean" &&
     Object.keys(state.ready).every(key=>services.some(s=>s===key)),"Invalid progress");

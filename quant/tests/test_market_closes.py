@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from services.canonical_market.ingestion import BinanceMarketIngestion
-from services.canonical_market.repository import MarketDataRepository
+from services.canonical_market.repository import MarketDataRepository, metric_clock_ok
 
 from investment import facts
 from scripts.audit_market_closes import classify, group_minutes, summarize, signal_evidence, verified_closes
@@ -20,13 +20,37 @@ class CloseAuditTests(unittest.TestCase):
         self.assertEqual(facts.book_issue(60000, 61000, 62000, 0), "BOOK_NO_SAMPLES")
 
     def test_metrics_keep_other_buckets_and_use_the_actual_receive_cutoff(self):
-        rows = [dict(t=61, observed_ms=61110, received_ms=61109, available_at=62),
+        rows = [dict(t=61, observed_ms=61110, received_ms=61108, available_at=62),
+                dict(t=62, observed_ms=62001, received_ms=2001, available_at=3),
+                dict(t=63, observed_ms=63001, received_ms=3000, available_at=3),
+                dict(t=64, observed_ms=64001, received_ms=124002, available_at=125),
                 dict(t=123, observed_ms=123110, received_ms=123110, available_at=124),
                 dict(t=179, observed_ms=179999, received_ms=180001, available_at=181)]
         issues = {}
         actual = facts.verified_observations("derivatives", rows, 181, issues)
-        self.assertEqual(actual, [{"t": 123, "available_at": 124}, {"t": 179, "available_at": 181}])
+        self.assertEqual(actual, [{"t": 61, "available_at": 62}, {"t": 62, "available_at": 63},
+                                  {"t": 123, "available_at": 124}, {"t": 179, "available_at": 181}])
         self.assertEqual(issues, {"derivatives": "METRICS_CLOCK_UNVERIFIED"})
+
+    def test_metric_skew_does_not_move_the_visibility_cutoff(self):
+        for observed, received in [(119999, 120001), (120001, 119999)]:
+            issues = {}
+            self.assertFalse(facts.verified_observations("derivatives", [
+                dict(observed_ms=observed, received_ms=received, available_at=120)], 120, issues))
+            self.assertEqual(issues, {"derivatives": "NO_VERSION_VISIBLE_AT_CUTOFF"})
+
+    def test_context_checks_current_and_prior_metric_clocks_at_the_read_cutoff(self):
+        from services.market_context import build_factual_market
+        repo = MagicMock()
+        cutoff = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        end = int(cutoff.timestamp())
+        for delta, accepted in [(-60, True), (-60.001, False), (.999, True), (1.001, False)]:
+            asset = dict(ts=end-1, ingested_at=end-1+delta, funding_rate=.002)
+            repo.oi_boundary_records.return_value = [
+                dict(ts=end-86401, ingested_at=end-86401+delta, funding_rate=.001)]
+            result = build_factual_market(repo, "X", cutoff, {"timeframes": {}}, asset, {}, [])
+            self.assertEqual(result["market"]["funding"], .002 if accepted else None)
+            self.assertEqual(result["market"]["funding_change_24h"], .001 if accepted else None)
 
     def test_factor_is_never_replaced_by_a_different_or_later_reconstruction(self):
         row = dict(factor_name="DEPTH_RATIO", value=3.25, timestamp=60, written_ms=120100, source="binance")
@@ -56,7 +80,7 @@ class CloseAuditTests(unittest.TestCase):
         from services.factor_market_evidence import HistoricalMarketEvidenceService
         repository = MagicMock()
         records = [dict(ts=t, ingested_at=seen, source="binance", open_interest=1, funding_rate=.001)
-                   for t, seen in [(50, 51), (59, 58.999), (119, 120.001), (179, 179.2)]]
+                   for t, seen in [(50, 51), (59, 119.001), (119, 120.001), (179, 179.2)]]
         repository.oi_boundary_records.return_value = records
         reasons = {}
         service = HistoricalMarketEvidenceService(repository, rejected=reasons)
@@ -144,6 +168,21 @@ class MetricClockTests(unittest.TestCase):
         self.repo = MarketDataRepository.__new__(MarketDataRepository)
         self.repo.client = MagicMock()
 
+    def test_derivative_metric_tolerance_is_symmetric_and_inclusive(self):
+        for delta in (-60001, -60000, -2, 0, 60000, 60001):
+            with self.subTest(delta=delta):
+                received = self.start_ms + delta
+                self.assertEqual(metric_clock_ok(dict(ts=self.start_ms, ingested_at=received)), abs(delta) <= 60000)
+                self.repo.client.query.return_value.result_rows = [(received,)]
+                sample = self.observed.replace(microsecond=0)
+                if abs(delta) <= 60000:
+                    self.assertEqual(self.repo.await_metric_clock(sample, derivative=True), 1)
+                else:
+                    with self.assertRaises(TimeoutError):
+                        self.repo.await_metric_clock(sample, derivative=True)
+        self.assertFalse(metric_clock_ok(dict(ts=self.observed)))
+        self.assertFalse(metric_clock_ok(dict(ingested_at=self.observed)))
+
     def test_checks_milliseconds_against_database_and_rounds_up(self):
         self.repo.client.query.side_effect = [
             MagicMock(result_rows=[(self.start_ms,)]), MagicMock(result_rows=[(self.start_ms + 1,)])]
@@ -184,6 +223,7 @@ class MetricClockTests(unittest.TestCase):
         table, records = repository.write_records.call_args.args
         self.assertEqual(table, 'market_asset_metrics')
         self.assertIs(records[0]['ts'], repository.await_metric_clock.call_args.args[0])
+        self.assertEqual(repository.await_metric_clock.call_args.kwargs, {"derivative": True})
         self.assertNotIn('ingested_at', records[0])
 
 

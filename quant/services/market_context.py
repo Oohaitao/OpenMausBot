@@ -89,7 +89,7 @@ def build_factual_market(repository, symbol, cutoff, config, asset, available_kl
         rows=[r for r in observations if number(r.get(field)) and
               at-60<=epoch(r['ts']) and (epoch(r['ts'])<at if exclusive else epoch(r['ts'])<=at)]
         latest=max(rows,key=lambda r:epoch(r['ts']),default=None)
-        if latest and not metric_clock_ok(latest):
+        if latest and (not metric_clock_ok(latest) or epoch(latest['ingested_at']) > end):
             warnings.add('oi_clock_unverified')
             return None
         return latest.get(field) if latest else None
@@ -142,6 +142,8 @@ def build_factual_market(repository, symbol, cutoff, config, asset, available_kl
         asset={}; warnings.add('future_market_state_rejected')
     elif end-asset_ts>180:
         asset={}; warnings.add('market_state_stale')
+    elif not metric_clock_ok(asset) or epoch(asset['ingested_at']) > end:
+        asset={}; warnings.add('oi_clock_unverified')
     mark,oracle=asset.get('mark_price'),asset.get('oracle_price')
     price=mark if number(mark,True) else None
     if price is None:

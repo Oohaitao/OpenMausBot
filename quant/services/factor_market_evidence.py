@@ -101,7 +101,7 @@ class HistoricalMarketEvidenceService:
                 return reject("source")
             if not isfinite(row[key]) or key == "open_interest" and (row[key] < 0 or beginning and row[key] == 0):
                 return reject("value")
-            if not _visible(bar, utc_millis(row['ingested_at'])):
+            if not _visible(bar, max(utc_millis(row['ts']), utc_millis(row['ingested_at']))):
                 return reject("late")
             return float(row[key]), row['source']
 

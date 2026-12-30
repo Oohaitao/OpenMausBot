@@ -139,6 +139,10 @@ class Opt05MarketEvidenceTests(unittest.TestCase):
         repo.oi_boundary_records.return_value.append(dict(ts=bar_ts+3595, ingested_at=bar_ts+3594.99,
                                                           source='binance', open_interest=115., funding_rate=0.003))
         svc = HistoricalMarketEvidenceService(repo)
+        for metric, value in (('FUNDING_RATE', .3), ('OI_CHANGE_PCT', 15.)):
+            self.assertAlmostEqual(svc.series(metric, 'BTC', '1h', [late])[0][0][1], value)
+        repo.oi_boundary_records.return_value[-1]['ingested_at'] = bar_ts+3534.999
+        svc = HistoricalMarketEvidenceService(repo)
         for metric in ('FUNDING_RATE','OI_CHANGE_PCT'):
             self.assertEqual(svc.series(metric, 'BTC', '1h', [{'timestamp': bar_ts}])[0], [])
 

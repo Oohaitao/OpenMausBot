@@ -1,7 +1,7 @@
 import {expect,it} from "vitest";
 import { moveProgress, slotPhase } from "../../scripts/north-star-files.ts";
 import { checkLaunch, compatibleRoute, healthyStores, healthyWorker, legacyOutboxSafe, launchJob } from "../../scripts/north-star-health.ts";
-import { incidentCounts } from "../../scripts/north-star-state.ts";
+import { clockPredecessor, incidentCounts } from "../../scripts/north-star-state.ts";
 import {approvalDigest,baseline,freshHeartbeat,nextStage,reservation,services,steps,type Identity,type Layout,type ResumeState,
   type Service} from "../../scripts/north-star-state.ts";
 
@@ -30,6 +30,22 @@ function at(count:number){
   const check=()=>nextStage(target,build,original,state,live,retained);
   return {state,original,live,retained,check};
 }
+
+it("requires the exact prior API, market and news deployment for a clock update",()=>{
+  const {original,state}=at(0);
+  const check=(parent?:string)=>nextStage(target,build,original,state,original,build,parent);
+  expect(()=>check(clockPredecessor)).toThrow(/baseline/);
+  for(const key of ["api","market","news"] as const)original.markers[key]=clockPredecessor;
+  expect(()=>check()).toThrow(/baseline/);
+  expect(()=>check(target)).toThrow(/baseline/);
+  expect(check(clockPredecessor)).toBe("api");
+  for(const key of steps){
+    const prior=original.markers[key];
+    original.markers[key]="b".repeat(40);
+    expect(()=>check(clockPredecessor)).toThrow(/baseline/);
+    original.markers[key]=prior;
+  }
+});
 
 it("continues at only the first unfinished stage, with no restart for web or final proof",()=>{
   for(let i=0;i<=steps.length;i++)expect(at(i).check()).toBe(steps[i]??"verify");

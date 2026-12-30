@@ -7,12 +7,12 @@ import { isDeepStrictEqual as same } from "node:util";
 import { hostHandoff, inspectRecovery, inspectInstalled, verifyInstalled, type Transfer } from "./mandate-recovery.ts";
 import { failedStart, inactiveHost, type HostStop, type Launch } from "./host-transfer.ts";
 import { apiHealth, compatibleRoute, queueLaunch, requireLegacyOutboxSafe, verifyLaunch, workerReady } from "./north-star-health.ts";
-import { approvalDigest, incidentCounts, legacyProgress, nextStage, Refused, requireCheck, resolved, services, workers,
+import { approvalDigest, clockPredecessor, incidentCounts, legacyProgress, nextStage, Refused, requireCheck, resolved, services, workers,
   type Files, type Identity, type Layout, type ResumeState, type Service, type Source } from "./north-star-state.ts";
 import { checkSource, checkpoint, checksum, hash, host, installation, quant, releaseBuild, reopen, replace, finishMove, readMove,
   retain, retainedFiles, sha, unused } from "./north-star-files.ts";
 
-type Manifest={target:string;build:Files;original:Layout;source:Source;transfer:Transfer};
+type Manifest={target:string;build:Files;original:Layout;source:Source;transfer:Transfer;parent?:Token & {progress:string}};
 type Token={id:string;digest:string};
 type Recovery=Awaited<ReturnType<typeof inspectRecovery>>;
 type Pair=ReturnType<typeof reopen<Manifest>>["folders"];
@@ -117,7 +117,23 @@ function original(target:string,build:Files,original:Layout,now:Recovery):Manife
     quant.unknown && !proof.deferred && transfer.receipts.length===counts.added,"Expected original interrupted scan and protection");
   return {target,build,original,source:{pid,active,committed,quant},transfer};
 }
-function stage(m:Manifest,state:ResumeState,live:Layout,folders?:Pair){
+// Only the original factor wait may advance. Keep both private records and
+// verify the old slots against the exact layout at the handover, even on resume.
+function predecessor(token:Token,live:Layout){
+  const {manifest:m,state,folders}=reopen<Manifest>(token.id,token.digest);
+  requireCheck(!m.parent && m.target===clockPredecessor && state.starting?.worker==="factor" &&
+    !state.starting.marking && !state.launch && !state.stopping && !state.hostStart && !state.fallback &&
+    state.terminal && resolved(m.source,state.terminal) && stage(m,state,live,folders)==="factor",
+    "Expected the verified original factor wait");
+  return {m,terminal:state.terminal,progress:hash(JSON.stringify(state))};
+}
+function stage(m:Manifest,state:ResumeState,live:Layout,folders?:Pair):string{
+  if(m.parent){
+    const prior=predecessor(m.parent,m.original);
+    requireCheck(prior.progress===m.parent.progress && same(m.source,prior.m.source) &&
+      same(m.transfer,prior.m.transfer) && (!state.terminal || same(state.terminal,prior.terminal)),
+      "Original release or terminal changed");
+  }
   const t=m.transfer;
   incidentCounts({version:t.version,receipts:t.receipts.length,addedEvents:t.delta.events.length,
     events:m.source.quant.notices.length,originals:t.objects.length,scans:t.delta.work.length});
@@ -138,24 +154,43 @@ function stage(m:Manifest,state:ResumeState,live:Layout,folders?:Pair){
     else if(!live.processes.host.failedJob)verifyLaunch(unit("host"),after,state.stopping.process,live.processes.host,job);
   }
   const files=folders?retainedFiles(folders,m.target,m.original,state,live.markers):m.build;
-  return nextStage(m.target,m.build,m.original,state,live,files);
+  return nextStage(m.target,m.build,m.original,state,live,files,m.parent?clockPredecessor:undefined);
 }
 function checkLegacy(m:Manifest,state:ResumeState,now:Recovery){
+  if(m.parent){
+    const prior=predecessor(m.parent,m.original);
+    requireCheck(prior.progress===m.parent.progress && same(now.quant,prior.terminal),
+      "Original Quant resolution changed");
+    if(!state.ready.api){
+      requireCheck(now.pid===m.source.pid && now.active===m.source.active && now.committed===m.source.committed &&
+        now.head.version===m.transfer.version && same(now.transfer,m.transfer),"Original host or receipts changed");
+      return "resolved";
+    }
+  }
   const committed=state.fallback?now.verifyCommitted(m.transfer):false;
   if(committed)requireCheck(now.committed===state.fallbackTarget,"Fallback projection changed");
   if(!committed)requireCheck(same(m.transfer,now.transfer),"Uncommitted receipt evidence changed");
   return legacyProgress(m.source,m.transfer.version,state,now,now.head.version,now.counts.added,committed);
 }
 
-async function inspect(target:string,build:ReturnType<typeof releaseBuild>,apply:boolean,token?:Token){
+async function inspect(target:string,build:ReturnType<typeof releaseBuild>,apply:boolean,token?:Token,advance?:Token){
   const remote=await github();
-  if(apply || token)requireCheck(remote===target,"GitHub main does not match release");
+  if(apply || token || advance)requireCheck(remote===target,"GitHub main does not match release");
   const saved=token && reopen<Manifest>(token.id,token.digest);
   const state:ResumeState=saved?.state??{attempt:0,ready:{},web:false};
   const live=layout(state,saved?.folders);
   const stopped=live.processes.host.pid==="0";
-  const current=state.ready.host || state.hostStart || stopped?undefined:await inspectRecovery(apply || !!token,true);
-  const m=saved?.manifest??original(target,build.files,live,current!);
+  const current=state.ready.host || state.hostStart || stopped?undefined:await inspectRecovery(apply || !!token || !!advance,true);
+  const prior=advance && predecessor(advance,live);
+  if(prior){
+    requireCheck(!token && current && await apiReady() && await workerReady("market") && await workerReady("news"),
+      "Original services not ready for the clock update");
+    requireLegacyOutboxSafe();
+    await current.verifyLive();
+  }
+  const m:Manifest=saved?.manifest??(advance && prior?
+    {target,build:build.files,original:live,source:prior.m.source,transfer:prior.m.transfer,parent:{...advance,progress:prior.progress}}:
+    original(target,build.files,live,current!));
   requireCheck(m.target===target && same(build.files,m.build) && m.source.pid===m.original.processes.host.pid &&
     m.source.quant.unknown && m.transfer.scan && m.transfer.receipts.length>0,"Retained build or incident changed");
   const next=stage(m,state,live,saved?.folders);
@@ -181,13 +216,13 @@ async function inspect(target:string,build:ReturnType<typeof releaseBuild>,apply
   return {m,state,plan,summary,failedHost,failedApi:live.processes.api.failedJob?live.processes.api:undefined};
 }
 
-async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expected:string,token?:Token){
+async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expected:string,token?:Token,advance?:Token){
   // A directory lock shared by all incident identifiers. flock uses the
   // inherited open file description until this parent closes it.
   const lock=openSync(host,"r");
   try{
     execFileSync("/usr/bin/flock",["-n","3"],{stdio:["ignore","ignore","ignore",lock]});
-    const preflight=await inspect(target,build,true,token);
+    const preflight=await inspect(target,build,true,token,advance);
     requireCheck(preflight.plan===expected,"Live evidence or build changed. Run a new --check");
     process.umask(0o077);
     const retained=token??retain(preflight.m,build,target,preflight.state,expected);
@@ -218,7 +253,7 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
       requireCheck(verifyStage()===step && installation().markers[step]===(restore?m.original.markers[step]:target),
         "File change did not complete");
     };
-    const fresh=await inspect(target,build,true,token);
+    const fresh=await inspect(target,build,true,token,advance);
     requireCheck(fresh.plan===expected && same(releaseBuild(target).files,m.build),"Plan inputs changed while staging");
     state.attempt++;
     persist();
@@ -246,7 +281,7 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
       if(!state.launch?.job){
         const before=await inspectRecovery(true,true);
         const prior={...m.original.processes,api:state.apiFallback??m.original.processes.api};
-        requireCheck(checkLegacy(m,state,before)==="waiting","Incident changed before API switch");
+        requireCheck(checkLegacy(m,state,before)===(m.parent?"resolved":"waiting"),"Incident changed before API switch");
         if(!state.apiStopping){
           requireCheck(same(processes(),prior),"Service changed before API switch");
           state.apiStopping={process:prior.api,since:Number(process.hrtime.bigint()/1000n)};
@@ -532,14 +567,15 @@ async function run(){
   }
   const apply=action==="--deploy";
   const expected=apply?args.shift():undefined;
-  const token=args.length===3 && args[0]==="--resume"?{id:args[1],digest:args[2]}:undefined;
+  const link=args.length===3 && ["--resume","--advance"].includes(args[0])?{id:args[1],digest:args[2]}:undefined;
+  const token=args[0]==="--resume"?link:undefined,advance=args[0]==="--advance"?link:undefined;
   requireCheck((apply?expected && checksum.test(expected):action==="--check") &&
-    (!args.length || token && /^[a-f0-9]{32}$/.test(token.id) && checksum.test(token.digest)),
-    "Use --check SHA or --deploy SHA PLAN, optionally followed by --resume ID DIGEST");
-  if(apply || token)requireCheck(process.getuid?.()===0,"Authenticated administrator console required");
+    (!args.length || link && /^[a-f0-9]{32}$/.test(link.id) && checksum.test(link.digest)),
+    "Use --check SHA or --deploy SHA PLAN, optionally followed by --resume or --advance ID DIGEST");
+  if(apply || link)requireCheck(process.getuid?.()===0,"Authenticated administrator console required");
   const build=releaseBuild(target);
-  if(apply)return deploy(target,build,expected!,token);
-  const checked=await inspect(target,build,false,token);
+  if(apply)return deploy(target,build,expected!,token,advance);
+  const checked=await inspect(target,build,false,token,advance);
   if(!token)unused(checked.plan);
   console.log(JSON.stringify(checked.summary));
 }

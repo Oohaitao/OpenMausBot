@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine
 from services.canonical_market.equity_market import conversion_at
-from services.canonical_market.repository import MarketDataRepository, MINUTE_RECEIPT, book_issue
+from services.canonical_market.repository import MarketDataRepository, MINUTE_RECEIPT, book_issue, metric_times_match
 from services.canonical_market.source import get_primary_source, instrument_catalog, instrument_id
 from services.evidence_hash import digest
 from services.factor_reads import active_custom_factors
@@ -379,8 +379,9 @@ def verified_observations(name, rows, cutoff, issues):
         if name == "book":
             issue = book_issue(row.pop("minute_ms"), observed, received, row["sample_count"])
         else:
-            issue = "METRICS_CLOCK_UNVERIFIED" if observed > received else None
-        if issue or received > cutoff * 1000:
+            issue = None if metric_times_match(observed, received) else "METRICS_CLOCK_UNVERIFIED"
+            row["available_at"] = (max(observed, received) + 999) // 1000
+        if issue or max(observed, received) > cutoff * 1000:
             if issues is not None:
                 issues[name] = issue or "NO_VERSION_VISIBLE_AT_CUTOFF"
             continue

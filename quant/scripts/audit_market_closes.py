@@ -17,7 +17,7 @@ from sqlalchemy import text
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine
 from investment.facts import products, verified_factors
-from services.canonical_market.repository import MINUTE_RECEIPT
+from services.canonical_market.repository import METRIC_CLOCK_TOLERANCE_MS, MINUTE_RECEIPT
 from services.canonical_market.source import get_primary_source
 from services.collection_jobs import configured_symbols
 from services.evidence_hash import digest
@@ -116,7 +116,8 @@ def series(client, source, symbol, start, end, now):
         elif group == "book":
             condition += " AND modulo(toUnixTimestamp64Milli(ts),60000)=0"
         else:
-            condition = f"({condition}) AND ts<=ingested_at"
+            condition = (f"({condition}) AND abs(toUnixTimestamp64Milli(ts) - "
+                         f"toUnixTimestamp64Milli(ingested_at)) <= {METRIC_CLOCK_TOLERANCE_MS}")
         raw = client.query(f"""
             SELECT intDiv(toUnixTimestamp(ts),60)*60 AS bucket,
                 intDiv(toUnixTimestamp64Milli(ingested_at)+999,1000) AS available,

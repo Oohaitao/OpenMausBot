@@ -164,7 +164,7 @@ class BinanceMarketIngestion:
         sample = dict(source='binance', symbol=symbol, ts=datetime.now(timezone.utc), open_interest=float(oi),
                       funding_rate=float(premium['funding_rate']), mark_price=float(premium['mark_price']),
                       oracle_price=float(premium['index_price']), version=time.time_ns())
-        self.repository.await_metric_clock(sample['ts'])
+        self.repository.await_metric_clock(sample['ts'], derivative=True)
         return self.repository.write_records('market_asset_metrics', [sample])
 
     def collect_orderbook(self, symbol, *, cache_only=False):

@@ -8,6 +8,7 @@ import time
 # Validate the timestamp pair at the native millisecond precision. Rounding
 # either side to seconds can turn a premature receipt into a closed candle.
 MINUTE_RECEIPT = "modulo(toUnixTimestamp64Milli(ts),60000)=0 AND ts+INTERVAL 1 MINUTE<=ingested_at"
+METRIC_CLOCK_TOLERANCE_MS = 60_000
 
 
 def utc_seconds(value):
@@ -23,8 +24,14 @@ def utc_millis(value):
     return round(utc_seconds(value) * 1000)
 
 
+def metric_times_match(observed_ms, received_ms):
+    """Derivative samples and receipts use independent clocks. Visibility is checked separately."""
+    return abs(observed_ms - received_ms) <= METRIC_CLOCK_TOLERANCE_MS
+
+
 def metric_clock_ok(row):
-    return row.get("ingested_at") is not None and utc_millis(row["ts"]) <= utc_millis(row["ingested_at"])
+    return (row.get("ts") is not None and row.get("ingested_at") is not None
+            and metric_times_match(utc_millis(row["ts"]), utc_millis(row["ingested_at"])))
 
 
 def book_issue(minute_ms, observed_ms, received_ms, samples):
@@ -152,7 +159,7 @@ class MarketDataRepository:
             ranges.append((beginning, end_ts))
         return ranges
 
-    def await_metric_clock(self, observed):
+    def await_metric_clock(self, observed, *, derivative=False):
         """Check the database clock, without inventing a receipt timestamp.
 
         The server assigns ingested_at. A successful probe only permits the
@@ -176,6 +183,13 @@ class MarketDataRepository:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
+            if derivative:
+                # DateTime64(3) stores the sample at millisecond precision.
+                sample_ms = (elapsed.days * 86400 + elapsed.seconds) * 1000 + elapsed.microseconds // 1000
+                if metric_times_match(sample_ms, rows[0][0]):
+                    return attempt
+                break
+            # Candles and flow must still be closed on the database clock.
             lag = target - rows[0][0]
             if lag <= 0:
                 return attempt

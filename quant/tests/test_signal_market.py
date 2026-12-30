@@ -70,6 +70,9 @@ class SignalMarketTests(unittest.TestCase):
         self.assertAlmostEqual(points[0][1]["measure"],10)
         repo.oi_boundary_records.return_value[-1].update(ingested_at=10799.999,funding_rate=0.001)
         for metric in ("oi_delta_percent","funding_level"):
+            self.assertEqual(len(list(derivative_points(repo,metric,"BTC",3600,3600,10800))),1)
+        repo.oi_boundary_records.return_value[-1].update(ingested_at=10739.999)
+        for metric in ("oi_delta_percent","funding_level"):
             self.assertEqual(list(derivative_points(repo,metric,"BTC",3600,3600,10800)),[])
         bars=[dict(timestamp=i*180,open=100,close=101,volume=10) for i in range(22)]
         self.assertEqual(len(list(relative_points("volume_breakout",bars,180))),2)
