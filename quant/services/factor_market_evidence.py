@@ -11,8 +11,9 @@ def _visible(bar, received_ms):
 
 
 class HistoricalMarketEvidenceService:
-    def __init__(self, repository):
+    def __init__(self, repository, *, rejected=None):
         self.repository = repository
+        self._rejected = rejected
         self._flow_cache = {}
         self._oi_cache = {}
         self._depth_cache = {}
@@ -81,14 +82,27 @@ class HistoricalMarketEvidenceService:
             indexed[key] = ([p[0] for p in points], points)
 
         def at(boundary, key, bar):
+            beginning = boundary == int(bar["timestamp"])
+
+            def reject(reason):
+                if self._rejected is not None:
+                    side = "begin" if beginning else "end"
+                    self._rejected.setdefault((int(bar["timestamp"]) + width, name), []).append(side + "_" + reason)
+                return None
+
             times, points = indexed[key]
             i = bisect_right(times, boundary) - 1
             if i < 0 or times[i] < boundary - 60:
-                return None
+                return reject("missing")
             row = points[i][1]
-            if (not metric_clock_ok(row) or not row.get('source') or not isfinite(row[key])
-                    or not _visible(bar, utc_millis(row['ingested_at']))):
-                return None
+            if not metric_clock_ok(row):
+                return reject("clock")
+            if not row.get('source') or bar.get('source') and row['source'] != bar['source']:
+                return reject("source")
+            if not isfinite(row[key]) or key == "open_interest" and (row[key] < 0 or beginning and row[key] == 0):
+                return reject("value")
+            if not _visible(bar, utc_millis(row['ingested_at'])):
+                return reject("late")
             return float(row[key]), row['source']
 
         points = []
@@ -97,13 +111,14 @@ class HistoricalMarketEvidenceService:
             end = start + width
             if name == 'FUNDING_RATE':
                 value = at(end, 'funding_rate', bar)
-                if value is not None and (not bar.get('source') or value[1] == bar['source']):
+                if value is not None:
                     points.append((end, value[0] * 100))
             else:
                 begin, finish = at(start, 'open_interest', bar), at(end, 'open_interest', bar)
-                if (begin and finish and begin[1] == finish[1] and begin[0] > 0 and finish[0] >= 0
-                        and (not bar.get('source') or finish[1] == bar['source'])):
+                if begin and finish and begin[1] == finish[1]:
                     points.append((end, (finish[0] / begin[0] - 1) * 100))
+                elif begin and finish and self._rejected is not None:
+                    self._rejected[(end, name)] = ["mixed_sources"]
         return points, {
             'status': 'COMPLETE' if len(points) == len(bars) else 'OI_HISTORY_GAP',
             'expected_buckets': len(bars),

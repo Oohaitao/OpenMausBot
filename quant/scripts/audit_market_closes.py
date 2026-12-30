@@ -75,7 +75,8 @@ def close_gaps(streams, unmatched, changed, first, end, width, grace, now):
         causes = {k: status(k) for k in ("bars", "flow", "book", "derivatives", "online_factors")}
         rows.append(dict(close=close, state=state,
                          streams={k: v for k, v in causes.items() if v != "on_time"},
-                         microstructure=unmatched.get(close, []), factor_set_changed=close in changed))
+                         microstructure=sorted(unmatched.get(close, {})), factor_issues=unmatched.get(close, {}),
+                         factor_set_changed=close in changed))
         counts[state] += 1
     return dict(total=len(rows), counts=dict(counts), closes=rows)
 
@@ -150,6 +151,18 @@ def verified_closes(stored, present, matched, required):
             if required <= present.get(close, set())}
 
 
+def factor_gaps(present, matched, reasons, required):
+    result = {}
+    for close, names in present.items():
+        for name in sorted(required):
+            key = (close, name)
+            if name in matched.get(close, set()) and key not in reasons:
+                continue
+            fallback = "missing" if name not in names else "input_unverified"
+            result.setdefault(close, {})[name] = reasons.get(key, [fallback])
+    return result
+
+
 def factors(conn, params):
     rows = conn.execute(text("""
         SELECT timestamp, factor_name, id, ceil(extract(epoch from created_at AT TIME ZONE 'UTC'))::bigint, value,
@@ -161,11 +174,12 @@ def factors(conn, params):
     """), params)
     width = TIMEFRAMES[params["period"]]
     times, names, revisions, invalid = {}, defaultdict(set), [], set()
-    inputs = []
+    inputs, reasons = [], {}
     for t, name, key, at, value, written_ms in rows:
         close = t+width
         if t % width or name in names[close] or not math.isfinite(value) or written_ms < close*1000:
             invalid.add(close)
+            reasons[(close, name)] = ["invalid_online_record"]
             continue
         names[close].add(name)
         times[close] = max(times.get(close, 0), at)
@@ -176,11 +190,11 @@ def factors(conn, params):
     for close in invalid:
         times[close] = -1
     matched = defaultdict(set)
-    for row in verified_factors(inputs, params["symbol"], params["period"], None):
+    for row in verified_factors(inputs, params["symbol"], params["period"], None, rejected=reasons):
         matched[row["timestamp"]+width].add(row["factor_name"])
     counts = {name: {"stored": sum(name in s for s in names.values()),
                      "matched": sum(name in s for s in matched.values())} for name in sorted(MICRO)}
-    unmatched = {close: sorted(MICRO - matched[close]) for close in times if not MICRO <= matched[close]}
+    unmatched = factor_gaps(names, matched, reasons, MICRO)
     return times, names, digest(revisions), verified_closes(times, names, matched, MICRO), counts, unmatched
 
 

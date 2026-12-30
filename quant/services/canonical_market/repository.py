@@ -106,12 +106,10 @@ class MarketDataRepository:
                 self.client.insert(table, batch, column_names=columns)
 
 
-    def read_1m(self, symbol, start_ts, end_ts, *, inventory=False):
-        # Archive repair must see even unusable originals, or it would overwrite them as gaps.
-        verified = "" if inventory else " AND " + MINUTE_RECEIPT
+    def read_1m(self, symbol, start_ts, end_ts):
         result = self.client.query("""SELECT toUnixTimestamp(ts) AS timestamp, open, high, low, close,
             volume, quote_volume, trade_count, version, source FROM market_klines_1m FINAL
-            WHERE symbol = {symbol:String} AND is_closed = 1""" + verified + """
+            WHERE symbol = {symbol:String} AND is_closed = 1 AND """ + MINUTE_RECEIPT + """
             AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64}) ORDER BY ts""",
             parameters={"symbol": symbol, "start": int(start_ts), "end": int(end_ts)})
         return list(result.named_results())

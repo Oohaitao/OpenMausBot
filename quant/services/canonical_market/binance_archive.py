@@ -75,13 +75,21 @@ def repair_day(symbol: str, day: date, *, repository=None, http=requests, apply=
     end = min(end, int(end_ts)) if end_ts is not None else end
     if start >= end or start % 60 or end % 60:
         raise ValueError("BINANCE_ARCHIVE_RANGE_INVALID")
-    existing = {int(r["timestamp"]): r for r in repo.read_1m(symbol, start, end, inventory=True)}
+    # Inventory is deliberately independent of the version of read_1m loaded by
+    # the worker. A rejected receipt still occupies its minute in the archive.
+    params = {"symbol": symbol, "start": start, "end": end}
+    existing = {int(r["timestamp"]): r for r in repo.client.query("""
+        SELECT toUnixTimestamp(ts) AS timestamp, open, high, low, close, volume,
+               quote_volume, trade_count, version, source
+        FROM market_klines_1m FINAL WHERE symbol={symbol:String} AND is_closed=1
+          AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+    """, parameters=params).named_results()}
     flow_fields = ("taker_buy_volume","taker_sell_volume","taker_buy_notional","taker_sell_notional","cvd_delta")
     existing_flow = {int(row[0]):dict(zip((*flow_fields,"source"),row[1:])) for row in repo.client.query(
         "SELECT toUnixTimestamp(ts),"+",".join(flow_fields)+",source FROM market_flow_1m FINAL WHERE "
         "symbol={symbol:String} AND ts>=fromUnixTimestamp({start:Int64}) "
         "AND ts<fromUnixTimestamp({end:Int64})",
-        parameters={"symbol":symbol,"start":start,"end":end}).result_rows}
+        parameters=params).result_rows}
     expected_minutes = (end-start)//60
     if missing_only and len(existing)==len(existing_flow)==expected_minutes:
         return dict(day=day.isoformat(), missing_klines=0, missing_flow=0,

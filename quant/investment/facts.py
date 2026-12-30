@@ -486,7 +486,7 @@ def factor_matches(row, width, reconstructed):
             and isfinite(reconstructed) and isclose(row["value"], reconstructed, rel_tol=1e-9, abs_tol=1e-12))
 
 
-def verified_factors(rows, symbol, period, issues):
+def verified_factors(rows, symbol, period, issues, *, rejected=None):
     """Recheck retained microstructure inputs without replacing an original online value."""
     width = TIMEFRAMES[period]
     groups = {}
@@ -494,20 +494,27 @@ def verified_factors(rows, symbol, period, issues):
     for row in rows:
         if row["written_ms"] < (row["timestamp"] + width)*1000:
             excluded.add(row["id"])
+            if rejected is not None:
+                rejected[(row["timestamp"] + width, row["factor_name"])] = ["early_write"]
         elif FACTOR_BY_NAME.get(row["factor_name"], {}).get("compute_type") == "microstructure":
             groups.setdefault(row["factor_name"], []).append(row)
     evidence = None
     for name, group in groups.items():
+        missing = "input_unverified"
         try:
             if evidence is None:
-                evidence = HistoricalMarketEvidenceService(MarketDataRepository(group[0]["source"]))
+                evidence = HistoricalMarketEvidenceService(MarketDataRepository(group[0]["source"]), rejected=rejected)
             bars = [dict(timestamp=r["timestamp"], source=r["source"], observed_by_ms=r["written_ms"]) for r in group]
             points = dict(evidence.series(name, symbol, period, bars)[0])
         except (ClickHouseError, OSError, TimeoutError):
             points = {}
+            missing = "read_failed"
         for r in group:
-            if not factor_matches(r, width, points.get(r["timestamp"]+width)):
+            close = r["timestamp"] + width
+            if not factor_matches(r, width, points.get(close)):
                 excluded.add(r["id"])
+                if rejected is not None:
+                    rejected.setdefault((close, name), ["value_mismatch" if close in points else missing])
     if excluded and issues is not None:
         issues["factors"] = "FACTOR_INPUT_UNVERIFIED"
     for r in rows:

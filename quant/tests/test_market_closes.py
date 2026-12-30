@@ -43,6 +43,66 @@ class CloseAuditTests(unittest.TestCase):
         self.assertEqual(verified_closes(stored, present, matched, required), {60:65, 120:-1, 240:-1})
         self.assertEqual(stored[120], 129)
 
+    def test_factor_diagnostics_distinguish_missing_evidence_and_unmatched_values(self):
+        from scripts.audit_market_closes import factor_gaps
+        reasons = {(120, "OI_CHANGE_PCT"): ["begin_clock"], (180, "FUNDING_RATE"): ["value_mismatch"]}
+        names = {120: {"OI_CHANGE_PCT"}, 180: {"OI_CHANGE_PCT", "FUNDING_RATE"}}
+        matched = {180: {"OI_CHANGE_PCT"}}
+        self.assertEqual(factor_gaps(names, matched, reasons, {"OI_CHANGE_PCT", "FUNDING_RATE"}),
+                         {120: {"FUNDING_RATE": ["missing"], "OI_CHANGE_PCT": ["begin_clock"]},
+                          180: {"FUNDING_RATE": ["value_mismatch"]}})
+
+    def test_asset_diagnostics_prefer_the_nearest_observation_and_keep_both_boundaries(self):
+        from services.factor_market_evidence import HistoricalMarketEvidenceService
+        repository = MagicMock()
+        records = [dict(ts=t, ingested_at=seen, source="binance", open_interest=1, funding_rate=.001)
+                   for t, seen in [(50, 51), (59, 58.999), (119, 120.001), (179, 179.2)]]
+        repository.oi_boundary_records.return_value = records
+        reasons = {}
+        service = HistoricalMarketEvidenceService(repository, rejected=reasons)
+        bars = [dict(timestamp=t, source="binance", observed_by_ms=(t+60)*1000) for t in [60, 120]]
+        self.assertEqual(service.series("OI_CHANGE_PCT", "X", "1m", bars)[0], [(180, 0.)])
+        self.assertEqual(service.series("FUNDING_RATE", "X", "1m", bars)[0], [(180, .1)])
+        self.assertEqual(reasons, {(120, "OI_CHANGE_PCT"): ["begin_clock", "end_late"],
+                                   (120, "FUNDING_RATE"): ["end_late"]})
+        repository.oi_boundary_records.assert_called_once()
+
+    def test_factor_verification_reports_source_failures_and_disagreements_without_accepting_them(self):
+        repo = MagicMock()
+        repo.oi_boundary_records.return_value = [dict(ts=119, ingested_at=120, source="binance", funding_rate=.001)]
+        rows = [dict(id=i, timestamp=60, factor_name=name, value=1., written_ms=120100, source="binance")
+                for i, name in enumerate(["FUNDING_RATE", "OI_CHANGE_PCT", "DEPTH_RATIO"])]
+        repo.orderbook_depth_records.side_effect = TimeoutError()
+        reasons, issues = {}, {}
+        with patch.object(facts, "MarketDataRepository", return_value=repo):
+            self.assertEqual(facts.verified_factors(rows, "X", "1m", issues, rejected=reasons), [])
+        self.assertEqual(issues, {"factors": "FACTOR_INPUT_UNVERIFIED"})
+        self.assertEqual(reasons, {(120, "FUNDING_RATE"): ["value_mismatch"],
+                                   (120, "OI_CHANGE_PCT"): ["begin_missing", "end_missing"],
+                                   (120, "DEPTH_RATIO"): ["read_failed"]})
+
+    def test_asset_boundary_diagnostics_leave_the_production_projection_unchanged(self):
+        from services.factor_market_evidence import HistoricalMarketEvidenceService
+        bars = [dict(timestamp="60", source="binance", observed_by_ms=121000)]
+        for begin, finish, expected in [
+            ({"open_interest": 0}, {}, ["begin_value"]),
+            ({}, {"open_interest": -1}, ["end_value"]),
+            ({"source": "hyperliquid"}, {"source": ""}, ["begin_source", "end_source"]),
+            ({}, {"ingested_at": 121.001}, ["end_late"]),
+            ({}, {"open_interest": 0}, []),
+        ]:
+            repository = MagicMock()
+            repository.oi_boundary_records.return_value = [
+                {**dict(ts=t, ingested_at=t, open_interest=1., source="binance"), **overrides}
+                for t, overrides in [(59, begin), (119, finish)]]
+            reasons = {}
+            check = HistoricalMarketEvidenceService(repository, rejected=reasons)
+            plain = HistoricalMarketEvidenceService(repository)
+            verified = check.series("OI_CHANGE_PCT", "X", "1m", bars)
+            self.assertEqual(verified, plain.series("OI_CHANGE_PCT", "X", "1m", bars))
+            self.assertEqual(verified[0], [] if expected else [(120, -100.)])
+            self.assertEqual(reasons.get((120, "OI_CHANGE_PCT"), []), expected)
+
     def test_availability_is_bounded_by_both_the_requested_cutoff_and_the_read_time(self):
         self.assertEqual(classify(120, 123, 123, 125), "on_time")
         self.assertEqual(classify(120, 124, 123, 125), "late")
@@ -145,12 +205,14 @@ class ClosedMinuteTests(unittest.TestCase):
             end = minute + 60
             self.assertEqual(repo.present_minutes(symbol, minute, end), {minute})
             self.assertEqual(repo.missing_ranges(symbol, minute, end), [])
-            self.assertEqual(len(repo.read_1m(symbol, minute, end, inventory=True)), 1)
             self.assertFalse(repo.read_1m(symbol, minute, end))
             self.assertFalse(repo.recent_records("market_flow_1m", symbol, minute, end))
             from services.canonical_market.binance_archive import repair_day
             from datetime import date
-            with patch("services.canonical_market.binance_archive.requests.get", side_effect=AssertionError("unexpected download")):
+            # The outgoing worker can import archive repair after loading the previous repository.
+            # Its read_1m signature differs. Inventory must not depend on a filtered reader.
+            with patch.object(repo, "read_1m", side_effect=AssertionError("filtered reader used for inventory")), \
+                    patch("services.canonical_market.binance_archive.requests.get", side_effect=AssertionError("unexpected download")):
                 report = repair_day(symbol, date(2026, 12, 26), repository=repo, missing_only=True, start_ts=minute, end_ts=end)
             self.assertEqual((report["missing_klines"], report["written_klines"]), (0, 0))
             self.assertIsNone(repo.latest_closed_end(symbol, end))
@@ -168,14 +230,15 @@ class ClosedMinuteTests(unittest.TestCase):
         streams = dict(bars={60:60,120:148,180:181,240:242},flow={60:60,120:148,180:182,240:241},
                        book={60:61,180:180,240:240},derivatives={60:60,180:-1,240:240},
                        online_factors={60:64,180:188,240:245},aligned_verified={60:64,180:-1})
-        actual = audit.close_gaps(streams, {180: ["FUNDING_RATE"], 240: ["OI_CHANGE_PCT"]},
+        actual = audit.close_gaps(streams, {180: {"FUNDING_RATE": ["end_clock"]}, 240: {"OI_CHANGE_PCT": ["missing"]}},
                                   {240}, 60, 300, 60, 10, 304)
         self.assertEqual(actual["total"], 4)
         self.assertEqual(actual["counts"], {"missing":2,"invalid":1,"pending":1})
         self.assertEqual(actual["closes"][0], dict(close=120, state="missing",
             streams={"bars":"late","flow":"late","book":"missing","derivatives":"missing","online_factors":"missing"},
-            microstructure=[], factor_set_changed=False))
+            microstructure=[], factor_issues={}, factor_set_changed=False))
         self.assertEqual(actual["closes"][1]["microstructure"], ["FUNDING_RATE"])
+        self.assertEqual(actual["closes"][1]["factor_issues"], {"FUNDING_RATE": ["end_clock"]})
         self.assertTrue(actual["closes"][2]["factor_set_changed"])
         self.assertEqual(actual["closes"][3]["state"], "pending")
 
