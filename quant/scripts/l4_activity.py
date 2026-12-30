@@ -30,7 +30,9 @@ def _dispatch(m, w, v, row, pool, read):
             and data.get("intent_protocol") == intent.get("protocol") == response.get("intent_protocol")
             and pool == snapshot["scope"]["pool"] == portfolio["pool"] == intent["pool"]
             and all(intent.get(k) == v["intent"].get(k) for k in ("targets", "accounts", "pool", "protocol", "expiresAt"))
-            and grant["account_id"] == portfolio["execution_account_id"] and grant["revision"] == data["revision"]
+            and natural(grant["account_id"]) and grant["account_id"] > 0
+            and natural(portfolio["execution_account_id"]) and grant["account_id"] == portfolio["execution_account_id"]
+            and grant["account_id"] in intent["accounts"] and grant["revision"] == data["revision"]
             and sorted(a["id"] for a in portfolio["accounts"]) == sorted(intent["accounts"])
             and (not data.get("proposal") or
                  ((proposal.get("preflight") or {}).get("refreshed") or proposal["risk"])["snapshot_id"] == snapshot["id"]

@@ -4,6 +4,7 @@ import json
 import math
 import re
 from collections import defaultdict
+from datetime import datetime, timezone
 
 if __package__:
     from . import l4_provenance as provenance
@@ -58,15 +59,74 @@ def _settled(v, obs, before, read):
     return True
 
 
-def _recorded_answer(m, w, v, read):
-    row, packet, reply = provenance.turn(m, w, v["at"], read)
+def problem_key(origin):
+    # Question IDs can survive a mandate revision. Evidence and grants cannot.
+    return origin.get("revision"), str(origin.get("question") or origin["id"])
+
+
+def _prior_reads(m, w, row, packet, read, scope):
+    """A directory alone is not evidence. Restore only a previously opened item in this same model session."""
+    if not row.get("promptBoundary"):
+        return {}
+    allowed = set(packet.get("available", [])) & set(packet.get("readPreviously", [])) & set(w.get("expanded", []))
+    allowed -= packet.get("shown", {}).keys()
+    if not allowed:
+        return {}
+    found = {}
+    identity = packet.get("identity") or {}
+    for prior in m["receipts"]:
+        if prior is row:
+            return found
+        if (prior["work"] != w["id"] or prior["kind"] != "model" or prior["status"] != "received"
+                or prior.get("trigger") == "intake" or scope.suppressed(prior) or not prior.get("input")
+                or prior.get("promptBoundary") != row["promptBoundary"] or prior["at"] > row["at"]):
+            continue
+        if any(not provenance.only(c for c in m["work"] if c["id"] == ref and c.get("parent") == w["id"]
+                                   and c["state"] == "done" and c.get("artifact") == artifact)
+               for ref, artifact in (prior.get("originals") or {}).items()):
+            continue
+        history = provenance.delivered(read(prior["input"])["messages"])
+        past = history.get("identity") or {}
+        if all(past.get(k) == identity.get(k) for k in ("botId", "version")):
+            found.update({k: history["shown"][k] for k in allowed if k in history["shown"]})
+    return {}
+
+
+def _child_result(m, c, row, item, read):
+    if "originals" in row or item.get("citeAs"):
+        return c["artifact"] == row["originals"][c["id"]]
+    # Older full-ID results predate the originals map. Never use this fallback
+    # for short aliases or an incomplete modern map.
+    tool = provenance.only(r for r in m["receipts"] if r["work"] == c["id"] and r["kind"] == "tool")
+    return (tool and tool["status"] == "returned" and tool["action"] == c["stage"]
+            and tool["result"] == c["artifact"] and type(tool["elapsedMs"]) is int and tool["elapsedMs"] >= 0
+            and c["at"] <= tool["at"] <= tool["at"] + tool["elapsedMs"] <= c["finished"]
+            and read(tool["input"])["snapshot"] == c["snapshot"])
+
+
+def _action_time(raw):
+    if not isinstance(raw, str) or not re.search(r"(Z|[+-]\d\d:\d\d)$", raw):
+        raise ValueError("missing time offset")
+    value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    elapsed = value - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (elapsed.days * 86400 + elapsed.seconds) * 1000 + elapsed.microseconds // 1000
+
+
+def _recorded_answer(m, w, v, read, scope):
+    row, packet, reply = provenance.turn(m, w, v["at"], read, scope)
     action = provenance.text_action(reply)
     if not action or action["kind"] != "report":
         return False
     # The runtime normalizes this shorthand before validating the next action.
     if "reviewBars" in action["next"] and "reviewBars" not in action:
         action["reviewBars"] = action["next"].pop("reviewBars")
+    for key in ("at", "deadline"):
+        if action["next"].get(key) is not None:
+            action["next"][key] = _action_time(action["next"][key])
+        else:
+            action["next"].pop(key, None)
     shown = dict(packet["shown"])
+    shown.update(_prior_reads(m, w, row, packet, read, scope))
     for k, value in packet["results"].items():
         shown.setdefault(k, value)
     for q in packet.get("pending", []):
@@ -78,7 +138,7 @@ def _recorded_answer(m, w, v, read):
         shown["marketHit" if "trigger" in shown else "trigger"] = packet["triggered"]
     children = provenance.unique_index([c for c in m["work"] if c.get("parent") == w["id"]])
     denied = {i["ref"] for i in (w.get("recall") or {}).get("items", []) if i.get("invalid")}
-    denied.update(x["id"] for x in m["views"] if x.get("withdrawn"))
+    denied.update(scope.local)
     denied.update(q["id"] for q in m["questions"] if q.get("view") in denied)
 
     def resolve(key):
@@ -100,17 +160,18 @@ def _recorded_answer(m, w, v, read):
                 key = alias
             elif key in ("prior", "cited"):
                 key = packet[key]["id"]
-        if not key or key not in shown or key in denied:
+        if (not key or key not in shown or key in denied or scope.denied(key)
+                or key.startswith("outcome:") and scope.denied(key[8:])):
             raise ValueError("reference unavailable")
         item = shown[key]
-        if isinstance(item, dict) and any(item.get(k) in denied for k in ("original", "assessment", "view")
+        if isinstance(item, dict) and any(item.get(k) in denied for k in ("original", "assessment", "view", "id", "work")
                                           if isinstance(item.get(k), str)):
             raise ValueError("withdrawn reference")
         if key in children or key in (row.get("originals") or {}) or isinstance(item, dict) and item.get("citeAs"):
             c = children[key]
             if not (item["ref"] == key and item["kind"] == c["stage"] and item["status"] == c["state"] == "done"
                     and c["revision"] == w["revision"] and w["at"] <= c["at"] <= c["finished"] <= row["at"]
-                    and (c.get("inputs") or {}).get("sourceMode") != "later" and c["artifact"] == row["originals"][key]
+                    and (c.get("inputs") or {}).get("sourceMode") != "later" and _child_result(m, c, row, item, read)
                     and read(c["artifact"])):
                 raise ValueError("unproven child")
             if c["snapshot"] != w["snapshot"] and not provenance._same_cutoff(read(w["snapshot"]), read(c["snapshot"])):
@@ -127,7 +188,7 @@ def _recorded_answer(m, w, v, read):
     return all(action.get(k) == v.get(k) for k in ("action", "claim", "counter", "invalidation", "uses", "next", "assessments"))
 
 
-def _decision(m, w, v, receipts, before, read):
+def _decision(m, w, v, receipts, before, read, scope):
     if (v.get("action") not in ("wait", "hold") or w["state"] != "done" or w.get("revisit")
             or v.get("withdrawn") or v.get("scenario") or not w["at"] <= v["at"] <= w["finished"] < before
             or v["revision"] != w["revision"] or not v["uses"] or any(not u["reason"].strip() for u in v["uses"])
@@ -162,12 +223,13 @@ def _decision(m, w, v, receipts, before, read):
             or mode["authorized"] is not obs["accountGrant"]["enabled"]
             or rev["profile"].get("executionPolicy") == "observe" and not mode["restricted"]):
         return False
-    return _recorded_answer(m, w, v, read) and _settled(v, obs, before, read)
+    return _recorded_answer(m, w, v, read, scope) and _settled(v, obs, before, read)
 
 
 def outcomes(m, views, eligible, root, start, end, read, digest):
     """An eligible problem must pass every original judgment, including its investigations."""
     work = provenance.unique_index(m["work"])
+    scope = provenance.mandate_scope(m)
     grouped, history = defaultdict(list), defaultdict(list)
     for r in m["receipts"]:
         at = r.get("startedAtMs", r["at"]) + (r.get("elapsedMs") or 0)
@@ -178,13 +240,13 @@ def outcomes(m, views, eligible, root, start, end, read, digest):
         if not w:
             continue
         origin = root(w, follow_attention=True)
-        pid = origin.get("question") or origin["id"]
-        if pid in eligible:
-            grouped[(origin["revision"], pid)].append((w, v))
+        key = problem_key(origin)
+        if key in eligible:
+            grouped[key].append((w, v))
     verified = []
     for (revision, pid), items in grouped.items():
         try:
-            if all(_decision(m, w, v, history[w["id"]], end, read) for w, v in items):
+            if all(_decision(m, w, v, history[w["id"]], end, read, scope) for w, v in items):
                 key = json.dumps([m["id"], revision, pid], ensure_ascii=False, separators=(",", ":"))
                 verified.append(digest(key))
         except (ValueError, TypeError, KeyError, AttributeError, IndexError, OSError, ArithmeticError):

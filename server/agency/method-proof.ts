@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Mandate, Observation, Report, Study, Work } from "../../shared/agency.ts";
+import { provenResearchQuestion } from "./research-proof.ts";
 import { memoryStartMs } from "../memory-epoch.ts";
 import { receipt, type Ledger } from "./ledger.ts";
 import { independentTasks, proofHash, taskIdentity } from "./independence.ts";
@@ -118,12 +119,15 @@ export function recordMethods(ledger:Ledger,m:Mandate,view:Report){
 }
 
 export function frozenSample(ledger:Reader,m:Mandate,id:string){
-  const row=m.receipts.find(r=>r.action===frozenAction && r.ref===id);
+  const rows=m.receipts.filter(r=>r.action===frozenAction && r.ref===id);
+  const row=rows.length===1?rows[0]:undefined;
   if(!row?.result || !["frozen","insufficient","rejected","negative"].includes(row.status))return;
   const view=m.views.find(v=>v.work===row.work && !v.withdrawn);
   const job=m.work.find(w=>w.id===id && w.artifact===row.input);
   if(!view || !job || view.corrections?.some(c=>c.effect!=="same") ||
     m.knowledge.some(k=>k.view===view.id && (k.withdrawn || k.reviewRequired)))return;
+  const parent=m.work.find(w=>w.id===row.work);
+  if(!parent || !provenResearchQuestion(m,parent,ledger.read))return;
   const sample=methodSample(ledger,m,view,job);
   if(!sample || proofHash(sample)!==row.result || proofHash(ledger.read(row.result))!==row.result ||
     row.at<view.at || row.at<sample.identity.started)return;

@@ -8,6 +8,17 @@ import { checkReportReferences } from "./references.ts";
 
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 
+// A legacy full-ID citation must still identify exactly one returned tool.
+// Never downgrade a present but incomplete originals map to legacy evidence.
+function legacyTool(source:AuditSource,c:Work){
+  const rows=source.mandate.receipts.filter(r=>r.work===c.id && r.kind==="tool");
+  const tool=rows[0];
+  return rows.length===1 && tool.status==="returned" && tool.action===c.stage && tool.result===c.artifact &&
+    Number.isSafeInteger(tool.at) && Number.isSafeInteger(tool.elapsedMs) && tool.elapsedMs!>=0 &&
+    c.at<=tool.at && tool.at+tool.elapsedMs!<=c.finished! && !!tool.input &&
+    source.original<{snapshot:string}>(tool.input).snapshot===c.snapshot;
+}
+
 export function originalAnswer(source:AuditSource,w:Work,r:Receipt){
   const m=source.mandate;
   const replay=recordedReport(m,w,r,source.original);
@@ -20,17 +31,19 @@ export function originalAnswer(source:AuditSource,w:Work,r:Receipt){
   const frozen=(r as Receipt & {originals?:Record<string,string>}).originals;
   for(const ref of refs){
     const item=shown[ref] as {ref?:string;kind?:string;status?:string;citeAs?:string}|undefined;
-    if(!item?.citeAs && !frozen?.[ref])continue;
     const jobs=m.work.filter(c=>c.id===ref);
+    if(!item?.citeAs && !frozen?.[ref] && !jobs.some(c=>c.parent===w.id))continue;
     const c=jobs[0];
     const fail=()=>new AnswerIssue("reference","Unverified original tool result.",[ref],"unknown_ref","uses");
     if(item?.citeAs && Object.values(shown).filter(value=>(value as {citeAs?:string}|null)?.citeAs===item.citeAs).length!==1)
       throw fail();
     if(jobs.length!==1 || c.parent!==w.id || c.revision!==w.revision || !c.stage || c.state!=="done" ||
       ![w.at,c.at,c.finished,r.at].every(Number.isSafeInteger) ||
-      !c.artifact || frozen?.[ref]!==c.artifact || !c.finished || c.at<w.at || c.finished<c.at || c.finished>r.at ||
+      !c.artifact || !c.finished || c.at<w.at || c.finished<c.at || c.finished>r.at ||
       !w.snapshot || !c.snapshot || c.inputs?.sourceMode==="later" || item?.ref!==ref ||
-      item.kind!==c.stage || item.status!=="done" || !source.original(c.artifact))throw fail();
+      item.kind!==c.stage || item.status!=="done" ||
+      ("originals" in r || item.citeAs ? frozen?.[ref]!==c.artifact : !legacyTool(source,c)) ||
+      !source.original(c.artifact))throw fail();
     if(c.snapshot!==w.snapshot && !sameCutoff(source.original<Observation>(w.snapshot),source.original<Observation>(c.snapshot)))
       throw fail();
     if(c.stage==="evidence" && !sameCutoff(source.original<Observation>(w.snapshot),source.original<Observation>(c.artifact)))

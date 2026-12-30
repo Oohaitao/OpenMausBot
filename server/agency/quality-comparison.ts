@@ -1,4 +1,5 @@
 import type { Mandate, Observation, Receipt, Report, Work } from "../../shared/agency.ts";
+import { provenResearchQuestion } from "./research-proof.ts";
 import { comparisonKey } from "./efficiency.ts";
 import { receipt, type Ledger } from "./ledger.ts";
 import { independentTasks, proofHash, taskIdentity, type TaskIdentity } from "./independence.ts";
@@ -66,7 +67,7 @@ export function frozenComparison(m:Mandate,w:Work,v:Report,obs:Observation,read:
   if(!saved?.result || saved.ref!==v.id || saved.status!=="frozen" || !saved.input || saved.input!==w.artifact || saved.at<(w.finished??Infinity))return;
   const models=m.receipts.filter(r=>r.work===w.id && r.kind==="model" && r.trigger!=="intake" && r.at<=saved.at);
   const proof=read<{criteria:typeof criteria;freeze:FrozenComparison}>(saved.result);
-  if(proofHash(read(saved.input))!==saved.input)return;
+  if(proofHash(read(saved.input))!==saved.input || !provenResearchQuestion(m,w,read))return;
   const expected=comparisonEvidence(m,w,v,obs,models);
   if(!expected || saved.at>=expected.until*1000 || proofHash(proof)!==saved.result || proofHash({criteria,freeze:expected})!==saved.result)return;
   return {...expected,at:saved.at,digest:saved.result};

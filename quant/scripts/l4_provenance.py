@@ -6,6 +6,69 @@ import hashlib
 import json
 import re
 from collections import Counter
+from typing import NamedTuple
+
+
+class RecallScope(NamedTuple):
+    local: set
+    blocked: set
+    revisions: set
+
+    def denies_key(self, key, revision):
+        return bool(key and (key in self.blocked or revision and (key, revision) in self.revisions))
+
+    def denied(self, ref):
+        return ref in self.local or (isinstance(ref, str) and ref.startswith("fact:") and "fact/" + ref[5:] in self.blocked)
+
+    def suppressed(self, row):
+        return bool(row.get("recallSuppressed") or any(
+            s.get("invalid") or self.denied(s.get("ref")) or self.denies_key(s.get("key"), s.get("revision"))
+            for s in row.get("recallSources") or []))
+
+
+def recall_scope(work, knowledge, views, ignored):
+    """Index aliases only within this committed mandate, without exposing memory bodies."""
+    scope = RecallScope(set(), {i["slug"] for i in ignored}, set())
+    aliases = []
+    hidden = {v["work"] for v in views if v.get("withdrawn")}
+    while hidden - scope.local:
+        scope.local.update(hidden)
+        hidden.update(w["id"] for w in work if w.get("parent") in hidden)
+    scope.local.update(v["id"] for v in views if v["work"] in hidden)
+    for w in work:
+        for item in w.get("retiredRecall") or []:
+            aliases.append((item["ref"], item.get("key"), item.get("revision"), item.get("invalid")))
+        record = w.get("recall") or {}
+        scope.blocked.update(c["slug"] for c in record.get("candidates") or [] if c.get("status") == "ignored")
+        for item in record.get("items") or []:
+            external = item.get("external") or {}
+            key = "fact/" + item["remote"] if external.get("kind") == "fact" else external.get("slug")
+            aliases.append((item["ref"], key, external.get("revision"), item.get("invalid")))
+    for ref, key, revision, state in aliases:
+        if state not in ("withdrawn", "ignored"):
+            continue
+        if not key:
+            scope.local.add(ref)
+        elif state == "withdrawn" and not key.startswith("fact/") and revision:
+            scope.revisions.add((key, revision))
+        else:
+            scope.blocked.add(key)
+    scope.local.update(ref for ref, key, rev, _ in aliases if scope.denies_key(key, rev))
+    prior = -1
+    while prior != len(scope.local):
+        prior = len(scope.local)
+        for k in knowledge:
+            evidence = k.get("evidence") or {}
+            if (k.get("withdrawn") or k.get("reviewRequired") or k.get("state") in ("withdrawn", "withdrawal_pending")
+                    or scope.denied(k.get("view")) or scope.denied(evidence.get("work"))
+                    or any(scope.denied(ref) for key in ("sources", "parents", "validationSources")
+                           for ref in evidence.get(key) or [])):
+                scope.local.add(k["id"])
+    return scope
+
+
+def mandate_scope(m):
+    return recall_scope(m.get("work", []), m.get("knowledge", []), m.get("views", []), m.get("ignoredMemory") or [])
 
 
 def unique_index(rows, key="id"):
@@ -59,6 +122,8 @@ def delivered(messages):
             state, shown, results = {}, {}, {}
         for key in body.get("clear", []):
             state.pop(key, None)
+        if body.get("moreAvailable") and isinstance(state.get("available"), list):
+            state["available"].extend(body["moreAvailable"])
         state.update(body)
         shown.update(body.get("shown", {}))
         for result in body.get("results", []):
@@ -67,13 +132,14 @@ def delivered(messages):
     return dict(state, shown=shown, results=results)
 
 
-def turn(mandate, w, boundary, read):
+def turn(mandate, w, boundary, read, scope=None):
     rows = [r for r in mandate["receipts"] if r["kind"] == "model" and r.get("trigger") != "intake"
             and r.get("work") == w["id"] and w["at"] <= r["at"] <= boundary]
     if not rows:
         return None
     latest = rows[-1]
-    if (latest.get("status") != "received" or latest.get("recallSuppressed")
+    scope = scope or mandate_scope(mandate)
+    if (latest.get("status") != "received" or scope.suppressed(latest) or scope.denied(w["id"])
             or any(r["at"] >= latest["at"] for r in rows[:-1])
             or type(latest.get("elapsedMs")) is not int or latest["elapsedMs"] < 0
             or latest["at"] + latest["elapsedMs"] > boundary):

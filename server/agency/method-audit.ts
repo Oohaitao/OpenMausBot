@@ -55,6 +55,7 @@ export function methodAudit(source:AuditSource,until:number,from=-Infinity){
   const sampleDigest=proofHash(freezes.map(({sample:s,row:r})=>proofHash([r.id,r.result,r.status,r.at,
     s.method,s.version,s.signature,s.criterion,s.input,s.observation,s.start,s.end,s.cutoff,s.stance,s.qualified,s.negative])).sort());
   return {used,completed,distinct:programs.size,trace,frozen:freezes.length,sampleDigest,pairs,independent,
+    unverifiedCount:receipts.length-freezes.length,
     unverified:receipts.length!==freezes.length || freezes.some(f=>!eligible(f)),
     negative:freezes.some(f=>f.sample.negative) || receipts.some(r=>r.status==="negative"),
     rejected:receipts.some(r=>r.status==="rejected"),

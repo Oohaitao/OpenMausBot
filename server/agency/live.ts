@@ -104,8 +104,9 @@ export function priorDispatch(m:Mandate,w:Work,ledger:Pick<Ledger,"read">,report
         !isDeepStrictEqual(report.intent.targets,intent.targets) || !isDeepStrictEqual(report.intent.accounts,intent.accounts)))
       return {execution:pending};
     const basis=ledger.read<Observation>(data.snapshot);
-    if(basis.scope.pool!==pool || basis.portfolio.pool!==pool ||
-      basis.accountGrant?.account_id!==basis.portfolio.execution_account_id ||
+    const account=basis.accountGrant?.account_id;
+    if(basis.scope.pool!==pool || basis.portfolio.pool!==pool || !account || !Number.isSafeInteger(account) ||
+      account<1 || !intent.accounts.includes(account) || account!==basis.portfolio.execution_account_id ||
       basis.accountGrant?.revision!==data.revision ||
       !isDeepStrictEqual(basis.portfolio.accounts.map(a=>a.id).sort(),[...intent.accounts].sort()) ||
       saved && ((saved.preflight?.refreshed??saved.risk)?.snapshot_id!==basis.id ||

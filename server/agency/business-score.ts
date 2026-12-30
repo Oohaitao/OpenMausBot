@@ -165,6 +165,7 @@ export function businessAudit(
     assessments:Object.values(audit.assessments).reduce((sum,n)=>sum+n,0),
     memoryEvaluations:remote?.memoryEvaluations??null,effective:verified.length,
     independentEffective:remote?.decisions.verified??null,legacyEffective:remote?.legacyEffective??null,
+    verifiedMethods:methods.frozen,unverifiedMethods:methods.unverifiedCount,
     methodPairs:methods.pairs.length,independentReuse,independentRejection,
     unitCost:unitCost(chain.all.tokens,verified.length,verdict==="validated"),
     // These comparisons cover observation quality and cost only.

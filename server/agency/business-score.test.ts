@@ -133,3 +133,37 @@ it.runIf(db)("matches the independently verified problem set and keeps financial
   const mismatch=reconcileVerifier(source,verifier,from,until).business;
   expect(mismatch).toMatchObject({toolsMatch:false,requestsMatch:false,methodsMatch:false,problemSetMatch:false,unitCost:null,verdict:"pending"});
 },30000);
+
+it.runIf(db)("keeps whole days separate by revision and never fills missing historical account bindings",()=>{
+  for(const [day,problems,judged,verified] of [[27,50,46,34],[28,37,35,16]]){
+    const raw=execFileSync(process.execPath,["scripts/audit-north-star.ts",
+      "2026-12-"+day+"T00:00:00Z","2026-12-"+(day+1)+"T00:00:00Z"],{encoding:"utf8",maxBuffer:16384});
+    const report=JSON.parse(raw);
+    expect(report.summary).toMatchObject({problems,judged,effective:verified});
+    expect(report.reconciliation).toMatchObject({status:"partial",mismatches:[]});
+    expect(report.business).toMatchObject({effective:verified,independentEffective:verified,problemSetMatch:true,
+      methodsMatch:true,toolsMatch:true,requestsMatch:true,unitCost:null,investmentReturn:null});
+    if(day===27)expect(report.business.tools).toMatchObject({dispatches:1,confirmed:0,unverified:2,rejected:1});
+    if(day===28)expect(report.business).toMatchObject({verifiedMethods:40,unverifiedMethods:1,methodPairs:0});
+  }
+},60000);
+
+it.runIf(db)("rejects ambiguous or missing tool evidence on legacy decisions with no original map",async()=>{
+  const {originalAnswer}=await import("./cost-proof.ts");
+  const source=auditSource(db!),m=source.mandate;
+  const candidate=m.views.find(v=>v.at>=Date.parse("2026-12-24T00:00:00Z") && v.at<Date.parse("2026-12-26T00:00:00Z")
+    && v.action==="wait" && v.uses.some(u=>m.work.some(w=>w.id===u.ref && w.parent===v.work && w.stage==="evidence")));
+  expect(!!candidate).toBe(true);
+  const v=candidate!,parent=m.work.find(w=>w.id===v.work)!;
+  const job=m.work.find(w=>w.parent===v.work && w.stage==="evidence" && v.uses.some(u=>u.ref===w.id))!;
+  const model=m.receipts.findLast(r=>r.kind==="model" && r.work===v.work && r.at<=v.at)!;
+  const tool=m.receipts.find(r=>r.kind==="tool" && r.work===job.id && r.status==="returned")!;
+  expect("originals" in model).toBe(false);
+  expect(!!originalAnswer(source,parent,model)).toBe(true);
+  const rest=m.receipts.filter(r=>r!==tool);
+  for(const rows of [[],[tool,tool],[{...tool,result:job.snapshot}],[{...tool,status:"cancelled"}],
+    [{...tool,at:model.at+1}],[{...tool,elapsedMs:-1}],[{...tool,input:tool.result}]]){
+    const changed={...source,mandate:{...m,receipts:[...rest,...rows]}};
+    expect(()=>originalAnswer(changed,parent,model)).toThrow();
+  }
+});

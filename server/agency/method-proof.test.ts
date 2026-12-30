@@ -85,3 +85,23 @@ it("keeps the holdout floor and rejects missing costs, changed confidence and ne
   expect(independentStudy({...s,questionId:"a"},[earlier])).toBeUndefined();
   expect(independentStudy({...s,input:"initial"},[earlier])).toBeUndefined();
 });
+
+it.runIf(db)("requires the assigned research question to come from a completed original request",()=>{
+  const source=auditSource(db!),m=source.mandate;
+  const start=Date.parse("2026-12-28T00:00:00Z"),end=Date.parse("2026-12-29T00:00:00Z");
+  const receipts=m.receipts.filter(r=>r.action==="冻结研究方法" && r.at>=start && r.at<end);
+  const origins=receipts.flatMap(r=>{
+    const parent=m.work.find(w=>w.id===r.work);
+    const rq=parent?.researchQuestion;
+    return parent && rq?.source==="tool"?[{parent,job:m.work.find(w=>w.id===rq.ref)!}]:[];
+  });
+  expect(origins.filter(o=>o.job.state==="cancelled")).toHaveLength(1);
+  const before=methodAudit(source,end,start);
+  expect(before).toMatchObject({frozen:40,unverifiedCount:1,rejected:true});
+  const {parent,job}=origins.find(o=>o.job.state==="done")!;
+  const assigned=m.receipts.findLast(r=>r.work===parent.id && r.kind==="model" && r.at<=job.at)!;
+  for(const remove of [assigned,m.receipts.find(r=>r.work===job.id && r.kind==="tool" && r.status==="returned")!]){
+    const data={...source,mandate:{...m,receipts:m.receipts.filter(r=>r!==remove)}};
+    expect(methodAudit(data,end,start).frozen).toBeLessThan(before.frozen);
+  }
+});

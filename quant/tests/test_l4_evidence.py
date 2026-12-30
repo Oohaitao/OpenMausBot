@@ -16,6 +16,44 @@ from scripts import verify_l4_evidence as vle
 
 
 class TestFrozenReview(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires the committed ledger")
+    def test_historical_problems_retain_revision_and_negative_methods_cannot_disappear(self):
+        db = Path(os.environ["OMB_L4_AUDIT_DB"])
+        results = vle.verify_l4_evidence(mandate_db=db, objects_dir=db.parent / "objects",
+                                         usage_jsonl=[db.parent.parent / "usage/2026-12.jsonl"],
+                                         from_utc="2026-12-20T00:00:00Z", until_utc="2026-12-29T00:00:00Z")
+        cost = results["accounting"]
+        self.assertEqual(cost["counts"]["distinct_original_problems"], 310)
+        self.assertEqual(cost["counts"]["judged_original_problems"], 281)
+        # Later-source children and withdrawn recall aliases cannot prove the original decision.
+        self.assertEqual(cost["business_outcomes"]["verified"], 125)
+        self.assertEqual(results["method_gain_evaluation"]["verdict"], "REJECT_INCOMPARABLE")
+        self.assertFalse(results["method_gain_evaluation"]["l4_accepted"])
+
+    def test_recall_restrictions_follow_document_revision_fact_and_derived_lesson(self):
+        scope = vle.provenance.recall_scope(
+            [{"id": "w", "retiredRecall": [{"ref": "first", "key": "doc", "revision": "a", "invalid": "withdrawn"}],
+              "recall": {"items": [
+                  {"ref": "pinned", "external": {"kind": "document", "slug": "doc", "revision": "a"}},
+                  {"ref": "new", "external": {"kind": "document", "slug": "doc", "revision": "b"}},
+                  {"ref": "alias", "remote": "10", "external": {"kind": "fact"}},
+                  {"ref": "private", "remote": "10"}]}}],
+            [{"id": "next", "evidence": {"parents": ["lesson"]}},
+             {"id": "lesson", "evidence": {"sources": ["alias"]}}],
+            [{"id": "gone", "withdrawn": 1, "work": "hidden"}], [{"slug": "fact/10"}])
+        self.assertTrue(all(scope.denied(k) for k in ("gone", "hidden", "pinned", "alias", "lesson", "next", "fact:10")))
+        self.assertFalse(any(scope.denied(k) for k in ("new", "private", "w")))
+        self.assertTrue(scope.suppressed({"recallSources": [{"key": "doc", "revision": "a", "ref": "other"}]}))
+        self.assertFalse(scope.suppressed({"recallSources": [{"key": "doc", "revision": "b", "ref": "other"}]}))
+
+    def test_unpaired_negative_or_declined_method_prevents_gain(self):
+        for key, expected in (("negative_receipts", "REJECT_NEGATIVE_GAIN"),
+                              ("rejected_receipts", "REJECT_INCOMPARABLE")):
+            result = vle.evaluate_non_overlapping_windows_and_gain([], ledger_audit={key: 1})
+            self.assertFalse(result["l4_accepted"])
+            self.assertEqual(result["verdict"], expected)
+
+
     def test_all_point_in_time_edges_require_positive_untruncated_timestamps(self):
         def checks(row, name="derivatives", *, cutoff=10, **extra):
             issues = []

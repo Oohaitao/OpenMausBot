@@ -801,7 +801,8 @@ def reconstruct_lineage(mandate: dict[str, Any]):
         if r.get("kind") != "event" or r.get("status") != "attention" or not r.get("ref"):
             continue
         parent = receipt_by_id.get(r["ref"])
-        if not parent or parent.get("status") != "blocked":
+        if (not parent or parent.get("kind") != "event" or parent.get("status") != "blocked"
+                or not _is_nonneg_int(parent.get("at")) or not _is_nonneg_int(r.get("at")) or parent["at"] > r["at"]):
             continue
         pw = work_by_id.get(parent.get("work"))
         cw = work_by_id.get(r.get("work"))
@@ -954,7 +955,7 @@ def recompute_window_accounting(
     tool_calls = 0
     request_proofs = []
 
-    work_problem: dict[str, str] = {}
+    work_problem: dict[str, tuple[int, str]] = {}
     work_tool_bytes: dict[str, list[int]] = defaultdict(list)
     work_all_starts: dict[str, list[int]] = defaultdict(list)
     work_all_ends: dict[str, list[int]] = defaultdict(list)
@@ -962,7 +963,7 @@ def recompute_window_accounting(
     work_has_active_before_until: set[str] = set()
     work_has_unfinished_receipt: set[str] = set()
     first_block: dict[str, int] = {}
-    measured_owners: dict[str, str] = {}
+    measured_owners: dict[str, tuple[int, str]] = {}
     billed_owners: set[str] = set()
     for event in mandate.get("receipts") or []:
         if event.get("kind") != "event" or event.get("status") != "blocked":
@@ -986,7 +987,7 @@ def recompute_window_accounting(
             continue
         owner = root_work(w, follow_attention=False)
         origin = root_work(owner, follow_attention=True)
-        problem_id = str(origin.get("question") or origin["id"])
+        problem_id = l4_decisions.problem_key(origin)
 
         r_start = _receipt_started_ms(r)
         r_end = _receipt_completed_ms(r)
@@ -1138,7 +1139,7 @@ def recompute_window_accounting(
                 owner["id"],
                 {
                     "work_prefix": owner["id"][:10],
-                    "problem_prefix": problem_id[:10],
+                    "problem_prefix": problem_id[1][:10],
                     "trigger": owner.get("trigger") or r.get("trigger") or "unknown",
                     "state": owner.get("state"),
                     "is_attention": is_attention,
@@ -1314,10 +1315,10 @@ def recompute_window_accounting(
     ]
     judgments = len(views_in_window)
     judged_works = len({v["work"] for v in views_in_window if v.get("work") in work_by_id})
-    judgments_by_problem: Counter[str] = Counter()
-    delivered: Counter[str] = Counter()
-    settled: Counter[str] = Counter()
-    verified: Counter[str] = Counter()
+    judgments_by_problem: Counter[tuple[int, str]] = Counter()
+    delivered: Counter[tuple[int, str]] = Counter()
+    settled: Counter[tuple[int, str]] = Counter()
+    verified: Counter[tuple[int, str]] = Counter()
     for v in views_in_window:
         vw = v.get("work")
         if vw not in work_by_id:
@@ -1325,7 +1326,7 @@ def recompute_window_accounting(
         wobj = work_by_id[vw]
         owner_obj = root_work(wobj, follow_attention=False)
         origin_obj = root_work(owner_obj, follow_attention=True)
-        pid = work_problem.get(vw, str(origin_obj.get("question") or origin_obj["id"]))
+        pid = work_problem.get(vw, l4_decisions.problem_key(origin_obj))
         judgments_by_problem[pid] += 1
 
         clean_done = (
@@ -1358,7 +1359,7 @@ def recompute_window_accounting(
         if clean_done and delivery_proven and settled_proven:
             verified[pid] += 1
 
-    def all_judgments(counts: Counter[str]) -> set[str]:
+    def all_judgments(counts: Counter[tuple[int, str]]) -> set[tuple[int, str]]:
         return {pid for pid, n in judgments_by_problem.items() if counts[pid] == n}
 
     incomplete_problems = {measured_owners[wid] for wid in cross_window_work_ids | unfinished_work_ids}
@@ -2532,6 +2533,8 @@ def verify_frozen_methods_from_ledger(
     return {
         "until_utc": _format_utc(until_ms),
         "frozen_receipts_total": len(frozen_rows),
+        "negative_receipts": sum(row.get("status") == "negative" for row in frozen_rows),
+        "rejected_receipts": sum(row.get("status") == "rejected" for row in frozen_rows),
         "studies_total": studies_total,
         "verified_samples": len(verified_samples),
         "sample_digest": _proof_hash(sorted(_proof_hash([
@@ -2797,11 +2800,18 @@ def evaluate_non_overlapping_windows_and_gain(
     scout_gate = _evaluate_scout_gate(market_scout, required=scout_involved)
     scout_allowed = (scout_gate["passes"] is True) if scout_involved else None
 
+    # Pair selection must not erase an unpaired negative result or an explicit refusal.
+    adverse = None
+    if (ledger_audit or {}).get("negative_receipts"):
+        adverse = ("REJECT_NEGATIVE_GAIN", "negative_method_receipt")
+    elif (ledger_audit or {}).get("rejected_receipts"):
+        adverse = ("REJECT_INCOMPARABLE", "rejected_method_receipt")
     if not candidates:
+        fallback = "unmatched_method_and_cost_evidence" if joint and frozen else "no_independent_frozen_task_b_pairs"
         return {
-            "verdict": "PENDING_OBSERVATION",
+            "verdict": adverse[0] if adverse else "PENDING_OBSERVATION",
             "l4_accepted": False,
-            "reason": "unmatched_method_and_cost_evidence" if joint and frozen else "no_independent_frozen_task_b_pairs",
+            "reason": adverse[1] if adverse else fallback,
             "math_gain": {
                 "d_values": [],
                 "mean_d": None,
@@ -3204,7 +3214,9 @@ def evaluate_non_overlapping_windows_and_gain(
         "positive": (mean_d is not None and mean_d > 0) if d_values else None,
     }
 
-    if comparable == 0:
+    if adverse and (adverse[0] == "REJECT_NEGATIVE_GAIN" or not negative_or_degraded):
+        verdict, reason = adverse
+    elif comparable == 0:
         verdict = "REJECT_INCOMPARABLE"
         reason = "no_comparable_cohort_pairs"
     elif negative_or_degraded > 0 or (mean_d is not None and mean_d <= 0):
