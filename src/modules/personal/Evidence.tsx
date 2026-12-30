@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { Collection, Condition, DecisionPreview, Desk, Mandate, Observation, Outcome, Receipt, Report, Source, Study, Work } from "../../../shared/agency";
 import { newsTriggers, sources } from "../../../shared/agency";
 import { safeHttpUrl } from "@/lib/app-links";
-import { Artifact, detailHref, get, kind, labels, PageList, percent, Raw, stamp, state } from "./common";
+import { Artifact, detailHref, get, kind, labels, PageList, percent, Raw, stamp, startRead, state } from "./common";
 
 const amount=(value:unknown)=>value==null?"未核实":Number(value).toLocaleString("zh-CN",{maximumFractionDigits:8});
 const direction:Record<string,string>={BUY:"拟买入",SELL:"拟卖出",NONE:"维持现状"};
@@ -41,30 +41,28 @@ const toolName:Record<string,string>={intelligence:"查询公开情报",program:
 
 // 读取这一版实际交给负责人的材料，跨次补查只取同一原件最多提供的行数。
 export function useProvided(m:Pick<DecisionPreview,"id"|"receipts">,v?:Report) {
-  const [packet,set]=useState<{view:string;counts?:Map<string,{count:number;focus?:Focus}>}>();
+  const [packet,set]=useState<{key:string;counts?:Map<string,{count:number;focus?:Focus}>}>();
   const inputs=[...new Set(m.receipts.filter(r=>r.work===v?.work && ownerRequest(r) && r.status==="received")
     .flatMap(r=>r.input?[r.input]:[]))].join(",");
   const view=v?.id;
+  const key=JSON.stringify([m.id,view,inputs]);
   useEffect(()=>{
     if(!view || !inputs)return;
-    let live=true;
-    void Promise.all(inputs.split(",").map(async id=>{
-      const request=await get<{messages:{content:string}[]}>("mandates/"+m.id+"/artifacts/"+id);
+    return startRead(signal=>Promise.all(inputs.split(",").map(async id=>{
+      const request=await get<{messages:{content:string}[]}>("mandates/"+m.id+"/artifacts/"+id,undefined,signal);
       const packet=JSON.parse(request.messages.at(-1)!.content) as {shown:Record<string,unknown>;results?:{ref:string}[]};
       return [...Object.entries(packet.shown),...(packet.results??[]).map(row=>[row.ref,row] as const)];
-    })).then(items=>{
-      if(!live)return;
+    })),items=>{
       const counts=new Map<string,{count:number;focus?:Focus}>();
       for(const [ref,value] of items.flat()){
         const focus=/^\d+\.focus$/.test(ref)?value as Focus:undefined;
         counts.set(ref,{count:Math.max(counts.get(ref)?.count??0,providedRows(value)),focus});
       }
-      set({view,counts});
-    }).catch(()=>{if(live)set({view});});
-    return ()=>{live=false;};
-  },[m.id,view,inputs]);
+      set({key,counts});
+    },()=>set({key}));
+  },[m.id,view,inputs,key]);
   if(!inputs)return null;
-  return packet?.view===view?packet?.counts??null:undefined;
+  return packet?.key===key?packet.counts??null:undefined;
 }
 
 function materialName(m:Mandate,ref:string) {
@@ -240,13 +238,17 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
   </section>;
 }
 
-export function MarketEvidence({m,v,provided}:{m:Pick<DecisionPreview,"id"|"work">;v:Report;provided:ReturnType<typeof useProvided>}) {
-  const [obs,set]=useState<Observation>(),[failed,fail]=useState(false);
+function useObservation(id:string,hash?:string):{obs?:Observation;failed?:boolean}{
+  const path="mandates/"+id+"/artifacts/"+hash;
+  const [result,set]=useState<{path:string;obs?:Observation;failed?:boolean}>();
   useEffect(()=>{
-    let live=true;
-    void get<Observation>("mandates/"+m.id+"/artifacts/"+v.snapshot).then(x=>{if(live)set(x);}).catch(()=>{if(live)fail(true);});
-    return ()=>{live=false;};
-  },[m.id,v.snapshot]);
+    if(hash)return startRead(signal=>get<Observation>(path,undefined,signal),obs=>set({path,obs}),()=>set({path,failed:true}));
+  },[path,hash]);
+  return result?.path===path?result:{};
+}
+
+export function MarketEvidence({m,v,provided}:{m:Pick<DecisionPreview,"id"|"work">;v:Report;provided:ReturnType<typeof useProvided>}) {
+  const {obs,failed}=useObservation(m.id,v.snapshot);
   if(!obs)return <p role="status">{failed?"原件暂不可用，不使用最新行情替代。":"正在读取当时的行情…"}</p>;
   const p=obs.portfolio, risk=v.risk;
   const w=m.work.find(item=>item.id===v.work);
@@ -350,12 +352,7 @@ export function MarketEvidence({m,v,provided}:{m:Pick<DecisionPreview,"id"|"work
   </>;
 }
 function Supplement({m,hash,asOf}:{m:Pick<Mandate,"id">;hash:string;asOf:number}) {
-  const [obs,set]=useState<Observation>(),[failed,fail]=useState(false);
-  useEffect(()=>{
-    let live=true;
-    void get<Observation>("mandates/"+m.id+"/artifacts/"+hash).then(data=>{if(live)set(data);}).catch(()=>{if(live)fail(true);});
-    return ()=>{live=false;};
-  },[hash,m.id]);
+  const {obs,failed}=useObservation(m.id,hash);
   if(!obs)return <p role="status">{failed?"未能读取关联证据。":"正在读取关联证据…"}</p>;
   return <div className="tx-costs">
     <h4>原截止时点的资料</h4>

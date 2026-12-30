@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronRight, Clock3, ShieldCheck } from "lucide-react";
 import { investmentMode, nextLabels, riskLabel, type DecisionTimeline, type Summary } from "../../../shared/agency";
-import { get, Pages, stamp, state, subject, verdicts } from "./common";
+import { get, PageList, Pages, stamp, startRead, state, subject, verdicts } from "./common";
 import { triggerDetail } from "./Evidence";
 import { useLive } from "./LiveControls";
 
@@ -14,17 +14,40 @@ export function needsFullMandate(route:string){
 export function overviewRefresh(prior:Summary,brief:Summary){
   if(prior.id!==brief.id || brief.domain!=="investment")return "reject";
   if(brief.current.version!==prior.current.version || brief.status!==prior.status ||
+    brief.current.profile.agent!==prior.current.profile.agent || brief.current.profile.market?.pool!==prior.current.profile.market?.pool ||
     brief.history?.access!==prior.history?.access || brief.history?.settings!==prior.history?.settings)return "reset";
   return "brief";
 }
 
-export function OverviewStatus({summary:m,settingsError}:{summary:Summary;settingsError?:string}){
+// A report records a suggestion. Only a waiting work item confirms scheduling.
+export function commitment(m:Summary,now=Date.now()){
+  const p=m.current.profile,w=m.active;
+  const expired=p.until!=null && p.until<=now;
+  const tracking=m.status==="active" && !expired && !m.onceCompleted;
+  const superseded=m.latest && w?.original===m.latest.id && m.latest.revision!==m.current.version;
+  const work=tracking && !superseded && w?.revision===m.current.version && w.state!=="cancelled" && w.state!=="done"?w:undefined;
+  const wake=work?.state==="waiting" && !work.once && !work.revisit && !work.scenario && work.trigger!=="paper"?work.wake:undefined;
+  const next=wake && (wake.deadline==null || wake.deadline>now) && (wake.at==null || wake.at>now)?wake:undefined;
+  return {tracking,expired,work,next};
+}
+
+export function OverviewStatus({summary:m,settingsError,children}:{summary:Summary;settingsError?:string;children?:ReactNode}){
   const {items,error}=useLive();
   const p=m.current.profile,op=m.operation;
   const grant=items?.find(item=>item.pool===p.market?.pool);
   const mode=investmentMode(p,m.status,grant,undefined,settingsError);
-  const next=m.active?.wake??m.latest?.next;
-  const detail=next && triggerDetail(next,m.active?.wakeScope?.interval??m.latestScope?.interval);
+  const {expired,work,next}=commitment(m);
+  const [clock,tick]=useState(0);
+  const now=Date.now();
+  const deadline=Math.min(...[p.until,next?.deadline,next?.at].filter((t):t is number=>t!=null && t>now));
+  useEffect(()=>{
+    if(!Number.isFinite(deadline))return;
+    const timer=setTimeout(()=>tick(n=>n+1),Math.min(deadline-Date.now(),2_147_483_647));
+    return ()=>clearTimeout(timer);
+  },[deadline,clock]);
+  const suggestion=m.latest?.next;
+  const detail=next && triggerDetail(next,next.interval??work?.wakeScope?.interval??p.market?.interval);
+  const products=m.latestScope?.products??[];
   const href="#"+m.id;
   return <>
     <section className="tx-card om-attention" aria-label="需要处理">
@@ -32,25 +55,30 @@ export function OverviewStatus({summary:m,settingsError}:{summary:Summary;settin
       {settingsError && <p role="alert">{settingsError}</p>}
       {op?.pendingCommit && <p className="om-alert" role="alert">尚有未确认保存的变化。判断和历史记录仅显示最近一次提交，请核对保护与通知回执。</p>}
       <p>待处理工作 {m.inference?.pending??0} 项 · 未结问题 {m.questions} 个 · 送达未知 {op?.unknown??0} 条</p>
-      {next?.kind==="input" && <a className="tx-request" href={href+"?tab=report"}>等待本人补充资料，打开原判断回复</a>}
+      {work?.problem && <p role="alert">{work.problem}</p>}
+      {next?.kind==="input" && <a className="tx-request" href={href+(work?.original?"/"+work.original:"")+"?tab=report"}>等待本人补充资料，打开原判断回复</a>}
       {!!op?.unknown && <a href={href+"?tab=work"+(op.uncertainWork?"&work="+encodeURIComponent(op.uncertainWork):"")}>核对未确认的原投递记录</a>}
     </section>
+    {children}
     <div className="om-summary-grid">
       <section className="tx-card">
         <h3><ShieldCheck/>当前风险与授权</h3>
-        <strong>{grant?grant.enabled?"账户实盘已开":"账户实盘已关":"实盘授权待核实"} · {op?.tracking??state(m.status)}</strong>
-        <p>{error??mode.reason}</p>
+        <strong>{grant?grant.enabled?"账户实盘已开":"账户实盘已关":"实盘授权待核实"} · {expired?"委托已到期":op?.tracking??state(m.status)}</strong>
+        <p>{error??mode.reason}{mode.restricted && " · 本版仅观察"}</p>
+        {p.market && <p>资金池 {p.market.pool.slice(0,8)} · {p.assessmentScope==="BINANCE_UM"?"仅币安 U 本位合约":"全账户核算"} · {p.market.products?.length?p.market.products.length+" 项指定产品":"沿用交易配置"}</p>}
         <p>保护 · {op?.protection??"待核实"}</p>
         <small>历史回执只说明当时状态。{grant?.updated?"授权更新于 "+stamp(grant.updated):""}</small>
         <p>普通投递 · {op?.delivery??"待核实"}</p>
         <a href={href+"?tab=log"}>查看执行和投递回执 <ArrowUpRight/></a>
       </section>
       <section className="tx-card">
-        <h3><Clock3/>{m.status==="active"?"下次跟进":"暂停或结束前的安排"}</h3>
-        <strong>{next?nextLabels[next.kind]:"未记录后续安排"}</strong>
+        <h3><Clock3/>下次跟进</h3>
+        <strong>{next?nextLabels[next.kind]:work && work.state!=="waiting"?state(work.state):"当前无已确认的安排"}</strong>
         {detail && <p>{detail}</p>}
-        {m.status!=="active" && <p>当前不会按这项安排自动跟进。</p>}
-        {p.due && <p>约定到期 {stamp(p.due)}</p>}
+        {m.onceCompleted && <p>单次观察已完成，后续建议未启动。</p>}
+        {!next && suggestion && suggestion.kind!=="none" && <p>历史建议 · {suggestion.kind==="input"?"当时需要补充资料":nextLabels[suggestion.kind]}，未确认继续执行。</p>}
+        {p.due && <p>最迟检查 {stamp(p.due)}</p>}
+        {p.until && <p>委托{expired?"已到期":"结束"} {stamp(p.until)}</p>}
         <p>最近巡查 · {m.scan?.at?stamp(m.scan.at):"尚无记录"}</p>
         {m.scan?.error && <p role="alert">本次巡查有缺口，请查看工作记录。</p>}
         <a href={href+"?tab=topics"}>核对课题与条件 <ArrowUpRight/></a>
@@ -61,7 +89,9 @@ export function OverviewStatus({summary:m,settingsError}:{summary:Summary;settin
       {m.latest?<><p>{m.latest.claim}</p><div className="tx-line">
         <small>{verdicts[m.latest.action]} · 当时核算 {m.latest.risk?riskLabel(m.latest.risk):"待核实"}</small>
         <a href={href+"/"+m.latest.id}>查看当时依据与原件 <ArrowUpRight/></a>
-      </div></>:<p>尚未收到负责人结论。</p>}
+      </div>
+      {!!products.length && <details><summary>当时观察 · {products.length} 项产品</summary>
+        <PageList items={products} render={id=><p key={id}>{id}</p>}/></details>}</>:<p>尚未收到负责人结论。</p>}
     </section>
   </>;
 }
@@ -89,21 +119,17 @@ function Timeline({summary:m}:{summary:Summary}){
   const version=cursor?undefined:m.history?.results;
   const [firstSeen,remember]=useState(version);
   useEffect(()=>{
-    let current=true;
     setPage(undefined);fail("");
     const path="mandates/"+m.id+"/timeline"+(cursor?"?cursor="+encodeURIComponent(cursor):"");
-    void get<DecisionTimeline>(path).then(data=>{
-      if(!current)return;
+    return startRead(signal=>get<DecisionTimeline>(path,undefined,signal),data=>{
       if(data.mandate!==m.id || data.revision!==m.current.version || !Array.isArray(data.items))
         throw Error("判断范围已变化");
       if(!cursor)remember(version);
       setPage(data);
-    }).catch(e=>{
-      if(!current)return;
-      if(cursor && e?.status===409){move([]);return;}
+    },e=>{
+      if(cursor && (e as {status?:number})?.status===409){move([]);return;}
       fail("暂时无法读取判断时间线。");
     });
-    return ()=>{current=false;};
   },[m.id,m.current.version,version,cursor,retry]);
   return <section className="tx-card" aria-label="判断时间线">
     <div className="tx-line"><h2>判断时间线{page?" · "+page.total+" 版":""}</h2>

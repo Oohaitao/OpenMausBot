@@ -1,12 +1,13 @@
-import { executionSummary, investmentMode, liveReadOnlyConflicts, riskLabel, styleNames } from "../../../shared/agency";
+import { executionSummary, liveReadOnlyConflicts, riskLabel, styleNames } from "../../../shared/agency";
 import { useEffect, useState } from "react";
-import { ArrowUpRight, RefreshCw, ScanLine } from "lucide-react";
+import { ArrowUpRight, RefreshCw } from "lucide-react";
 import type { Catalog, Desk, MarketContext, Observation, Pool, Product, Summary } from "../../../shared/agency";
-import { detailHref, get, kind, PageList, Raw, stamp, state, subject, verdicts } from "./common";
+import { get, kind, PageList, Raw, stamp, state, subject, verdicts } from "./common";
 import { listedProducts, marketDirectory } from "../../../shared/investment-scope";
 import { MyUniverse, poolName, productName, searchText, TopicList } from "./Universe";
 import { newScope } from "./Edit";
-import { RiskReasons, triggerDetail } from "./Evidence";
+import { RiskReasons } from "./Evidence";
+import { commitment, OverviewStatus } from "./MandateOverview";
 import {LiveMode,executionLabels,useLive} from "./LiveControls";
 import {NewsStatus} from "../quant/NewsHealth";
 import "./trade.css";
@@ -26,21 +27,20 @@ function useRead<T>(path:string,body?:object,refresh=0,period=0) {
   const key=JSON.stringify(body);
   const [result,set]=useState<{key?:string;value?:T;error?:boolean}>({});
   useEffect(()=>{
-    let active=true,running=false;
+    const controller=new AbortController();
+    let running=false;
     const run=async()=>{
-      if(running)return;
+      if(running || document.hidden || controller.signal.aborted)return;
       running=true;
       try{
-        const value=await get<T>(path,key?JSON.parse(key):undefined);
-        if(active)set({key,value});
-      }catch{if(active)set({key,error:true});}
+        const value=await get<T>(path,key?JSON.parse(key):undefined,controller.signal);
+        if(!controller.signal.aborted)set({key,value});
+      }catch{if(!controller.signal.aborted)set({key,error:true});}
       finally{running=false;}
     };
-    const visible=()=>{if(!document.hidden)void run();};
-    visible();
-    const timer=period?setInterval(visible,period):undefined;
-    document.addEventListener("visibilitychange",visible);
-    return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",visible);};
+    void run();
+    const timer=period?setInterval(run,period):undefined;
+    return ()=>{controller.abort();clearInterval(timer);};
   },[key,path,refresh,period]);
   return result.key===key?result:{};
 }
@@ -195,29 +195,12 @@ function Mission({pool,active,blocked,create,start,busy,desk}:Controls & {pool:P
 }
 
 function Focus({active}:{active?:Summary}){
-  const latest=active?.latest, next=active?.active?.wake??latest?.next;
-  const check=next && triggerDetail(next,active?.active?.wakeScope?.interval??active?.latestScope?.interval);
   const topics=(active?.topics??[]).filter(t=>t.status!=="closed");
-  const products=active?.latestScope?.products??[];
-  return <aside className="tx-side">
-    <section className="tx-card tx-decision">
-      <div className="tx-line"><h3>AI 投资判断</h3><ScanLine/></div>
-      {!active?<p>当前账户还没有委托。提交目标后可查看负责人选择的依据和等待条件。</p>:<>
-        <h2>{active.onceCompleted?"单次观察已完成":active.status==="paused"?"委托已暂停":latest?verdicts[latest.action]:state(active.active?.state??active.status)}</h2>
-        {active.onceCompleted && <p>委托已暂停，后续建议未启动。可在判断详情手动继续跟踪。</p>}
-        {latest && <><small>{stamp(latest.at)} · 委托第 {latest.revision} 版</small><p>{latest.claim}</p></>}
-        {!!products.length && <details><summary>当时观察 · {products.length} 项产品</summary>
-          <PageList items={products} render={id=><p key={id}>{id}</p>}/></details>}
-        {active.active && <p className={active.active.problem?"om-alert":""}>{state(active.active.state)} · {active.active.problem||active.active.task}</p>}
-        {next && <p>{active.status==="paused"?"建议条件 · ":"下次检查 · "}{next.reason}{check && <><br/>{check}</>}</p>}
-        <a href={"#"+active.id}>查看输入、判断与回执 <ArrowUpRight/></a>
-      </>}
-    </section>
-    <section className="tx-card">
-      <div className="tx-line"><h3>{active?.status==="paused"?"暂停时的研究课题":"AI 正在研究"}</h3>{active && <a href={"#"+active.id+"?tab=topics"}>全部课题</a>}</div>
-      {topics.length && active?<TopicList topics={topics} mandate={active.id} readOnly={active.status!=="active"}/>:<p>暂无进行中的课题。</p>}
-    </section>
-  </aside>;
+  const tracking=active && commitment(active).tracking;
+  return <section className="tx-card">
+    <div className="tx-line"><h3>{tracking?"AI 正在研究":"研究课题"}</h3>{active && <a href={"#"+active.id+"?tab=topics"}>全部课题</a>}</div>
+    {topics.length && active?<TopicList topics={topics} mandate={active.id} readOnly={!tracking}/>:<p>暂无进行中的课题。</p>}
+  </section>;
 }
 
 function RiskPanel({active,pool}:{active?:Summary;pool:Pool}){
@@ -266,12 +249,11 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
   const info=live.items?.find(p=>p.pool===pool.id);
   const market=active?.current.profile.market??newScope(pool.id);
   const blocked=!!desk.settingsError || (!!ids.length && !listed.length);
-  const mode=active && investmentMode(active.current.profile,active.status,info,undefined,desk.settingsError);
+  const expired=active && commitment(active).expired;
   const health=active?.inference, operation=active?.operation;
   const liveConflicts=active?liveReadOnlyConflicts(active.current.profile):[];
-  return <>
-    <section className="tx-status" data-active={operation?.healthy}>
-      <div><strong>{!active?"待启动":operation?.tracking??"巡查待核实"}</strong>
+  const status=<section className="tx-status" data-active={!expired && operation?.healthy}>
+      <div><strong>{!active?"待启动":expired?"委托已到期":operation?.tracking??"巡查待核实"}</strong>
         <small>{styleNames[active?.current.profile.style??desk.defaults?.style??"aggressive"]} · {market.interval/60} 分钟 · {poolName(pool)}</small></div>
       {info?<LiveMode key={info.pool} item={info} restriction={liveConflicts[0]}/>:<span>{live.error??"确认实盘状态…"}</span>}
       <div className="om-actions">{active?<button disabled={controls.busy} className={active.status==="paused"?"om-primary":""}
@@ -279,27 +261,22 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
         {active.status==="paused"?"恢复跟踪":"暂停跟踪"}</button>:<button className="om-primary" disabled={blocked||controls.busy}
         onClick={()=>create("",market)}>开始跟踪</button>}
         <a href={"#settings?section=risk&account_id="+(info?.account_id??pool.accounts[0]?.id)}>账户边界 <ArrowUpRight/></a></div>
-    </section>
+    </section>;
+  return <>
+    {active?<div className="tx-side"><OverviewStatus summary={active} settingsError={desk.settingsError}>
+      {status}
+      {info?.enabled && liveConflicts.length>0 && <div role="alert" className="tx-card om-alert">
+        <strong>第 {active.current.version} 版仅观察 · 修改目标不会解除原限制</strong>
+        {liveConflicts.map((line,i)=><p key={i}>{line}</p>)}
+        <a href={"#"+active.id+"?edit=1"}>查看限制并修订 <ArrowUpRight/></a>
+      </div>}
+    </OverviewStatus></div>:status}
     <NewsStatus compact revision={refresh}/>
-    {active && mode && <div className="tx-line" role="status" aria-atomic="true">
-      <strong>{mode.reason}</strong>
+    {active && <div className="tx-line" role="status" aria-atomic="true">
       <small>巡查 {active.active?.probeGap??active.scan?.error??(active.scan?stamp(active.scan.at):"待首次检查")}</small>
       <small>推理成功 {health?.success?stamp(health.success):"暂无记录"}</small>
       {health?.failure && health.failure>(health.success??0) && <small className="tx-unknown">最近异常 {health.error} · {stamp(health.failure)}</small>}
       {health?.retry && <small>原模型重试 {stamp(health.retry)}</small>}
-      <small>最近判断 {active.latest?stamp(active.latest.at):"尚未形成"}</small>
-      {operation && <><small>保护 · {operation.protection}</small><small>最近判断投递 · {operation.delivery}</small>
-        {operation.unknown>0 && <a href={detailHref(active.id,undefined,"work",operation.uncertainWork)}>
-          {operation.unknown} 条送达未知，未自动重发</a>}</>}
-      <a href={"#"+active.id+"?tab=work"}>待处理 {health?.pending??0} · 未决问题 {active.questions}</a>
-    </div>}
-    {info?.enabled && liveConflicts.length>0 && active && <div role="alert" className="tx-card om-alert">
-      <strong>第 {active.current.version} 版仅观察 · 修改目标不会解除原限制</strong>
-      {liveConflicts.map((line,i)=><p key={i}>{line}</p>)}
-      <div className="om-actions">
-        <a href={"#"+active.id+"?edit=1"}>查看限制并修订 <ArrowUpRight/></a>
-
-      </div>
     </div>}
     <div className="tx-columns">
     <div className="tx-side">

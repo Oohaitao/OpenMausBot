@@ -1,27 +1,29 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Search } from "lucide-react";
 import {nextLabels,type Desk,type Report,type DecisionPreview} from "../../../shared/agency";
-import { dateFilters, get, kind, MarketFilters, PageList, Pages, Sheet, periodText, stamp, state, subject, verdicts } from "./common";
+import { dateFilters, get, kind, MarketFilters, PageList, Pages, Sheet, periodText, stamp, startRead, state, subject, verdicts } from "./common";
 import { DecisionNotes, hitDetail, triggerDetail, MarketEvidence, useProvided } from "./Evidence";
 
-import { ExecutionRows } from "./LiveControls";
+import { ExecutionHistory } from "./LiveControls";
 
-function Preview({row,from,close}:{row:Decision;from:string;close:()=>void}){
+function Preview({row,from,close,invalidate}:{row:Decision;from:string;close:()=>void;invalidate:()=>void}){
   const [data,set]=useState<DecisionPreview>(),[error,fail]=useState(false);
   useEffect(()=>{
-    let valid=true;
-    void get<DecisionPreview>("mandates/"+row.mandate+"/decisions/"+encodeURIComponent(row.id)).then(m=>{
-      if(valid && m.id===row.mandate && m.view?.id===row.id && !m.view.withdrawn)set(m);
-      else if(valid)fail(true);
-    }).catch(()=>{if(valid)fail(true);});
-    return ()=>{valid=false;};
-  },[row.mandate,row.id]);
+    const path="mandates/"+row.mandate+"/decisions/"+encodeURIComponent(row.id);
+    return startRead(signal=>get<DecisionPreview>(path,undefined,signal),m=>{
+      if(m.id!==row.mandate || m.view?.id!==row.id || m.view.withdrawn || !m.work.some(w=>w.id===m.view.work))invalidate();
+      else set(m);
+    },error=>{
+      if([401,403,404,409].includes((error as {status?:number})?.status??0))invalidate();
+      else fail(true);
+    });
+  },[row.mandate,row.id,invalidate]);
   const v=data?.view;
   return <Sheet title={"判断详情 · 第 "+row.version+" 版"} close={close}>
     <div className="tx-line"><strong>{row.symbol} · {actions[row.status]}</strong><small>{stamp(row.at*1000)}</small></div>
-    <p>{row.claim}</p>
-    <a href={"#"+row.mandate+"/"+row.id+"?from="+encodeURIComponent(from)}>完整判断、研究与记忆 <ArrowUpRight/></a>
-    {data && v?<PreviewEvidence m={data} v={v}/>:<p>{error?"读取原件失败":"正在加载判断与证据…"}</p>}
+    {data && v?<><p>{v.claim}</p>
+      <a href={"#"+row.mandate+"/"+row.id+"?from="+encodeURIComponent(from)}>完整判断、研究与记忆 <ArrowUpRight/></a>
+      <PreviewEvidence m={data} v={v}/></>:<p>{error?"读取原件失败":"正在加载判断与证据…"}</p>}
   </Sheet>;
 }
 function PreviewEvidence({m,v}:{m:DecisionPreview;v:Report}){
@@ -30,8 +32,8 @@ function PreviewEvidence({m,v}:{m:DecisionPreview;v:Report}){
   const trigger=triggerDetail(v.next,v.next.interval??m.work.find(w=>w.id===v.work)?.context?.interval);
   return <>
     <DecisionNotes v={v}/>
-    {v.execution && <ExecutionRows result={v.execution}/>}
-    <h3>下一步</h3><p>{[nextLabels[v.next.kind],trigger].filter(Boolean).join(" · ")}</p>
+    <ExecutionHistory view={v}/>
+    <h3>当时的后续建议</h3><p>{[nextLabels[v.next.kind],trigger].filter(Boolean).join(" · ")}</p>
     {v.snapshot && (expanded?<MarketEvidence m={m} v={v} provided={provided}/>:
       <button type="button" onClick={()=>expand(true)}>读取当时的行情与核算原件</button>)}
   </>;
@@ -41,7 +43,7 @@ type Decision={once?:boolean;exchange?:string;market?:string;period?:number;id:s
 type Results={items:Decision[];total:number;hasMore:boolean};
 const actions={...verdicts,paper:"模拟复盘",scenario:"现金情景",revisit:"按原行情重新核实"};
 
-export function Journal({route,desk}:{route:string;desk:Desk}){
+export function Journal({route,desk,invalidate}:{route:string;desk:Desk;invalidate:()=>void}){
   const params=new URLSearchParams(route.split("?")[1]);
   const page=Math.max(1,Number(params.get("page"))||1);
   const [result,set]=useState<{query:string;rows:Results}>(),[error,fail]=useState(false);
@@ -51,7 +53,8 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
   const saved=Object.fromEntries(params);
   const query=JSON.stringify({kind:"decisions",q:saved.q,symbol:saved.symbol,status:saved.status,
     period:saved.period?Number(saved.period):undefined,exchange:saved.exchange,market:saved.market,...dateFilters(saved),page});
-  const rows=result?.query===query+access?result.rows:undefined;
+  const key=query+access+version;
+  const rows=result?.query===key?result.rows:undefined;
   const focus=params.get("focus");
   const selected=rows?.items.find(r=>r.id===saved.row);
   function inspect(id?:string){
@@ -66,10 +69,10 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
     entry?.focus({preventScroll:true});entry?.scrollIntoView({block:"nearest"});
   },[focus,query,!!rows,selected?.id]);
   useEffect(()=>{
-    let alive=true;fail(false);
-    void get<Results>("records",JSON.parse(query)).then(r=>{if(alive){set({query:query+access,rows:r});fail(false);}}).catch(()=>{if(alive){set(undefined);fail(true);}});
-    return ()=>{alive=false;};
-  },[query,version,access]);
+    fail(false);
+    return startRead(signal=>get<Results>("records",JSON.parse(query),signal),
+      rows=>set({query:key,rows}),()=>{set(undefined);fail(true);});
+  },[query,key]);
   function go(next:URLSearchParams){next.delete("focus");location.hash="records?"+next.toString();document.querySelector(".om-desk")?.scrollTo(0,0);}
   function from(id:string){return "records?"+new URLSearchParams({...saved,row:"",focus:id});}
   return <>
@@ -116,7 +119,7 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
             {r.status==="paper"?<span>独立模拟结果</span>:<span>{r.riskText??state(r.risk)}<small>{r.executionText??"执行待核实"} · {r.warnings??0} 项提示 · {r.issues??0} 项待核实</small></span>}<ArrowUpRight/>
           </button>)}
         </div>
-        {selected && <Preview key={selected.id+version} row={selected} from={from(selected.id)} close={()=>inspect()}/>}
+        {selected && <Preview key={selected.id+key} row={selected} from={from(selected.id)} close={()=>inspect()} invalidate={invalidate}/>}
         {(rows.hasMore || page>1) && <Pages page={page} more={rows.hasMore} turn={p=>{params.set("page",String(p));go(params);}}/>}
       </>}
     </section>

@@ -4,8 +4,36 @@ import { riskLabels } from "../../../shared/agency";
 import { api } from "../../state/api";
 import type { Domain, Mandate, Source, Report } from "../../../shared/agency";
 
-export function get<T>(path: string, data?: object, signal?:AbortSignal) {
-  return api<T>("/api/agency/"+path, data ? {method:"POST",body:JSON.stringify(data),signal} : {signal});
+export async function get<T>(path: string, data?: object, signal?:AbortSignal) {
+  // Some read-only endpoints use POST. Never cancel a submitted mutation on hide.
+  const action=(data as {action?:string}|undefined)?.action;
+  const read=!data || ["records","lab","market","balance","frozen-balance"].includes(path)
+    || path==="live" && (action==="list" || action==="probe") || action==="recall";
+  const init=data?{method:"POST",body:JSON.stringify(data)}:{};
+  const url="/api/agency/"+path;
+  if(!read)return api<T>(url,init);
+  const controller=new AbortController();
+  const stop=()=>controller.abort();
+  const visible=()=>{if(document.hidden)stop();};
+  if(document.hidden || signal?.aborted)stop();
+  signal?.addEventListener("abort",stop);
+  document.addEventListener("visibilitychange",visible);
+  try{
+    controller.signal.throwIfAborted();
+    const answer=await api<T>(url,{...init,signal:controller.signal});
+    controller.signal.throwIfAborted();
+    return answer;
+  }finally{
+    signal?.removeEventListener("abort",stop);
+    document.removeEventListener("visibilitychange",visible);
+  }
+}
+
+export function startRead<T>(read:(signal:AbortSignal)=>Promise<T>,done:(data:T)=>void,fail:(error:unknown)=>void){
+  const request=new AbortController();
+  const valid=()=>!request.signal.aborted && !document.hidden;
+  if(valid())void read(request.signal).then(data=>{if(valid())done(data);}).catch(e=>{if(valid())fail(e);});
+  return ()=>request.abort();
 }
 // 从某版判断进入子工作时保留判断编号和列表筛选，避免回到最新判断。
 export function detailHref(mandate:string,view?:string,tab?:string,work?:string) {
@@ -17,8 +45,14 @@ export function detailHref(mandate:string,view?:string,tab?:string,work?:string)
   return "#"+mandate+(view?"/"+view:"")+(query.size?"?"+query:"");
 }
 export function reportForWork(m:Mandate,id:string) {
-  const work=m.work.find(w=>w.id===id);
-  return m.views.find(v=>v.work===id)??(work?.parent?m.views.find(v=>v.work===work.parent):undefined);
+  const seen=new Set<string>();
+  let current:string|undefined=id;
+  while(current && !seen.has(current)){
+    seen.add(current);
+    const report=m.views.find(v=>v.work===current);
+    if(report)return report.withdrawn?undefined:report;
+    current=m.work.find(w=>w.id===current)?.parent;
+  }
 }
 export function subject(goal:string) {
   const first=goal.split(/[。！？!?\n]/,1)[0].trim()||goal;
@@ -53,11 +87,15 @@ export function Raw({value,title="查看原始字段"}:{value:unknown;title?:str
     {open && <pre tabIndex={0}>{JSON.stringify(value,null,2)}</pre>}</details>;
 }
 export function Artifact({mandate,hash,title}:{mandate:string;hash:string;title:string}) {
-  const [value,set]=useState<unknown>();
-  return <details className="om-raw" onToggle={e=>{
-    if(e.currentTarget.open && !value)void get("mandates/"+mandate+"/artifacts/"+hash).then(set).catch(()=>set("原件当前不可用"));
-  }}><summary><FileText/>{title}<ChevronDown/></summary>
-    {value!==undefined && <pre tabIndex={0}>{JSON.stringify(value,null,2)}</pre>}</details>;
+  const [open,toggle]=useState(false);
+  const [value,set]=useState<{path:string;body:unknown}>();
+  const path="mandates/"+mandate+"/artifacts/"+hash;
+  useEffect(()=>{
+    if(!open || value?.path===path)return;
+    return startRead(signal=>get(path,undefined,signal),body=>set({path,body}),()=>set({path,body:"原件当前不可用"}));
+  },[open,path,value?.path]);
+  return <details className="om-raw" onToggle={e=>toggle(e.currentTarget.open)}><summary><FileText/>{title}<ChevronDown/></summary>
+    {open && value?.path===path && <pre tabIndex={0}>{JSON.stringify(value.body,null,2)}</pre>}</details>;
 }
 export function Sheet({title,close,children}:{title:string;close:()=>void;children:ReactNode}) {
   const [node,set]=useState<HTMLDialogElement|null>(null);

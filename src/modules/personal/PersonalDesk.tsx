@@ -1,7 +1,9 @@
 import { repairScope } from "../../../shared/telegram";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ChartCandlestick, Settings2 } from "lucide-react";
 import type { Desk, Mandate, MarketContext, Product, Summary } from "../../../shared/agency";
+import { api } from "../../state/api";
+import type { SessionState } from "../../lib/session";
 import { get, Sheet } from "./common";
 import { Defaults, Edit } from "./Edit";
 import { productName } from "./Universe";
@@ -19,6 +21,25 @@ const CollectionWorkspace=lazy(()=>import("../quant/CollectionWorkspace").then(m
 const SignalWorkspace=lazy(()=>import("../quant/SignalWorkspace").then(m=>({default:m.SignalWorkspace})));
 const MacroWorkspace=lazy(()=>import("../quant/MacroWorkspace").then(m=>({default:m.MacroWorkspace})));
 
+type Snapshot={scope:string;desk:Desk;record?:Mandate;results?:string};
+
+async function identity(signal:AbortSignal){
+  const session=await api<SessionState>("/api/auth/session",{signal,cache:"no-store"});
+  if(session.kind==="loopback" && session.trust!=="service")return JSON.stringify([session.kind,session.speaker]);
+  if(session.kind==="session" && session.id && session.expiresAt>Date.now())
+    return JSON.stringify([session.id,session.speaker,session.email,session.scopes]);
+  throw Error("请重新核对本人登录状态");
+}
+
+function scopeChanged(previous:Desk,next:Desk){
+  const settings=(desk:Desk)=>JSON.stringify([desk.defaults,desk.settingsError,desk.agents,desk.channels]);
+  return settings(previous)!==settings(next) || previous.mandates.length!==next.mandates.length ||
+    previous.mandates.some(row=>{
+      const updated=next.mandates.find(v=>v.id===row.id);
+      return !updated || overviewRefresh(row,updated)!=="brief";
+    });
+}
+
 export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount=0}:{embedded?:boolean;onOpenChat?:(path?:string)=>void;unreadCount?:number;alertCount?:number}={}) {
   useEffect(()=>{
     const previous=document.title;
@@ -26,10 +47,10 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
     return ()=>{ document.title=previous; };
   },[]);
   const [route,setRoute]=useState(location.hash.slice(1)||"home");
-  const [desk,show]=useState<Desk>(),[m,display]=useState<Mandate>();
+  const [snapshot,show]=useState<Snapshot>();
+  const generation=useRef(0),submitting=useRef(false);
   const [error,fail]=useState(""),[busy,setBusy]=useState(false);
   const [readError,readFailed]=useState("");
-  const [checking,check]=useState(false);
   const [draft,prepare]=useState<{goal:string;domain:"investment";market:MarketContext;existing?:Summary;evidenceProducts?:string[];evidenceTitle?:string}|undefined>();
   const [sheet,open]=useState<"create"|"edit"|"once"|"settings">();
   const [refresh,update]=useState(0);
@@ -39,84 +60,115 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
   const mandate=/^[a-f0-9-]{36}$/.test(key);
   const home=!settings && !lab && !journal && !collection && !macro && !signals && !mandate;
   const full=mandate && needsFullMandate(route);
+  const scope=JSON.stringify([key,full,refresh]);
+  const desk=snapshot?.scope===scope?snapshot.desk:undefined;
   const summary=desk?.mandates.find(row=>row.id===key);
-  const record=full && m?.id===key?m:undefined;
+  const record=desk && full?snapshot?.record:undefined;
+  const discard=useCallback(()=>{
+    generation.current++;
+    show(undefined);open(undefined);prepare(undefined);fail("");readFailed("");
+  },[]);
+  const reload=useCallback(()=>{discard();update(n=>n+1);},[discard]);
+  const invalidateJournal=useCallback(()=>{
+    const params=new URLSearchParams(location.hash.split("?")[1]);
+    params.delete("row");params.delete("focus");
+    const next="records?"+params;
+    history.replaceState(history.state,"","#"+next);setRoute(next);
+    reload();
+  },[reload]);
   useEffect(()=>{
     const hash=()=>{setRoute(location.hash.slice(1)||"home");fail("");readFailed("");open(undefined);prepare(undefined);};
     window.addEventListener("hashchange",hash);
     return ()=>window.removeEventListener("hashchange",hash);
   },[]);
   useEffect(()=>{
-    let live=true,running:AbortController|undefined,snapshot:Desk|undefined,loaded=false;
-    if(!full)display(undefined);
+    let running:AbortController|undefined,previous:Snapshot|undefined,owner:string|undefined;
+    function clear(){
+      running?.abort();running=undefined;previous=undefined;owner=undefined;
+      discard();
+    }
     const fetchData=async()=>{
       if(running || document.hidden)return;
-      const request=running=new AbortController();
-      const valid=()=>live && running===request && !document.hidden && !request.signal.aborted;
+      const request=running=new AbortController(),epoch=generation.current;
+      const {signal}=request;
+      const valid=()=>epoch===generation.current && request===running && !document.hidden && !signal.aborted;
       try{
-        const prior=snapshot?.mandates.find(row=>row.id===key);
-        const brief=mandate && prior?await get<Summary>("mandates/"+key+"/brief",undefined,request.signal):undefined;
+        const currentOwner=await identity(signal);
+        if(!valid())return;
+        const prior=previous?.desk.mandates.find(row=>row.id===key);
+        const brief=mandate && prior && owner===currentOwner?await get<Summary>("mandates/"+key+"/brief",undefined,signal):undefined;
         if(!valid())return;
         const change=brief && prior?overviewRefresh(prior,brief):undefined;
-        if(change==="reject")throw Object.assign(Error("无法确认当前委托范围"),{status:403});
-        if(change==="reset"){
-          loaded=false;snapshot=undefined;display(undefined);show(undefined);open(undefined);prepare(undefined);
-          if(full){location.hash=key;return;}
+        if(change==="reject")throw Error("无法确认当前委托范围");
+        if((owner && owner!==currentOwner) || change==="reset"){
+          clear();
+          if(full)location.hash=key;
+          else if(journal)invalidateJournal();
+          else update(n=>n+1);
+          return;
         }
-        const data:Desk=snapshot && brief && change==="brief"?
-          {...snapshot,mandates:snapshot.mandates.map(row=>row.id===key?brief:row)}:await get<Desk>("trading",undefined,request.signal);
+        const data=previous && brief?
+          {...previous.desk,mandates:previous.desk.mandates.map(row=>row.id===key?brief:row)}:await get<Desk>("trading",undefined,signal);
         if(!valid())return;
-        if(snapshot && !brief && snapshot.mandates.some(row=>{
-          const updated=data.mandates.find(v=>v.id===row.id);
-          return !updated || overviewRefresh(row,updated)!=="brief";
-        })){open(undefined);prepare(undefined);display(undefined);}
-        const current=data.mandates.find(row=>row.id===key && row.domain==="investment");
-        if(mandate && !current)throw Object.assign(Error("未找到可查看的交易委托"),{status:404});
-        snapshot=data;show(data);
-        if(full && !loaded){
-          const entry=await get<Mandate>("mandates/"+key,undefined,request.signal);
-          if(!valid())return;
-          if(entry.id!==key || entry.domain!=="investment" || entry.status!==current?.status ||
-             entry.revisions.at(-1)?.version!==current?.current.version)
-            throw Object.assign(Error("委托范围已变化，请重新读取"),{status:403});
-          loaded=true;
-          display(entry);
+        if(previous && !brief && scopeChanged(previous.desk,data)){
+          clear();
+          if(journal)invalidateJournal();else update(n=>n+1);
+          return;
         }
-        readFailed("");check(false);
+        const current=data.mandates.find(row=>row.id===key && row.domain==="investment");
+        if(mandate && !current)throw Error("未找到可查看的交易委托");
+        let entry=previous?.record;
+        if(full && current && !entry){
+          entry=await get<Mandate>("mandates/"+key,undefined,signal);
+          if(!valid())return;
+          const confirmed=await get<Summary>("mandates/"+key+"/brief",undefined,signal);
+          if(!valid())return;
+          if(entry.id!==key || entry.domain!=="investment" || entry.status!==current.status ||
+             entry.revisions.at(-1)?.version!==current.current.version || overviewRefresh(current,confirmed)!=="brief")
+            throw Error("委托范围已变化，请重新读取");
+        }
+        owner=currentOwner;
+        previous={scope,desk:data,record:entry,results:previous?.results??current?.history?.results};
+        show(previous);readFailed("");
       }catch(e){
         if(!valid())return;
-        if([401,403,404,409].includes((e as {status?:number})?.status??0)){
-          snapshot=undefined;loaded=false;
-          display(undefined);show(undefined);open(undefined);prepare(undefined);check(false);
-        }
+        clear();
         readFailed(e instanceof Error?e.message:"当前无法连接投资服务");
       }
       finally {if(request===running)running=undefined;}
     };
-    const visible=()=>{
-      if(!document.hidden){void fetchData();return;}
-      running?.abort();running=undefined;
-      check(true);
-    };
+    const visible=()=>{if(document.hidden)clear();else void fetchData();};
     void fetchData();
-    const job=mandate || home || journal?setInterval(visible,mandate?15000:30000):undefined;
+    const job=mandate || home || journal?setInterval(fetchData,mandate?15000:30000):undefined;
     document.addEventListener("visibilitychange",visible);
-    return ()=>{live=false;running?.abort();clearInterval(job);document.removeEventListener("visibilitychange",visible);};
-  },[key,refresh,mandate,home,journal,full]);
+    return ()=>{
+      generation.current++;running?.abort();clearInterval(job);
+      document.removeEventListener("visibilitychange",visible);
+    };
+  },[key,scope,mandate,home,journal,full,discard,invalidateJournal]);
   useEffect(()=>{
     if(!record || record.status==="closed" || !new URLSearchParams(route.split("?")[1]).has("edit"))return;
     prepare(undefined);open("edit");
     const report=record.id+"?tab=report";
     history.replaceState(history.state,"","#"+report);setRoute(report);
   },[record?.id,route]);
-  async function send<T>(url:string,body:object) {
-    if(busy)return;
-    fail("");setBusy(true);
+  const epoch=generation.current;
+  async function send<T>(url:string,body:object,signal?:AbortSignal) {
+    if(submitting.current || epoch!==generation.current || document.hidden || !desk)return;
+    const recall="action" in body && body.action==="recall";
+    const current=()=>epoch===generation.current && !signal?.aborted && !document.hidden;
+    submitting.current=true;fail("");setBusy(true);
     try {
-      const data=await get<T>(url,{event:crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-"),...body});
-      update(n=>n+1);open(undefined);return data;
-    } catch(e){fail(e instanceof Error?e.message:"未能提交，请稍后再试");}
-    finally {setBusy(false);}
+      const data=await get<T>(url,{event:crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-"),...body},signal);
+      const result=current()?data:undefined;
+      if(!recall && !document.hidden)reload();
+      return result;
+    } catch(e){
+      const report=current();
+      if(!document.hidden && (!recall || report && [401,403,404,409].includes((e as {status?:number})?.status??0)))reload();
+      if(report)fail(e instanceof Error?e.message:"未能确认提交结果，请核对原记录");
+    }
+    finally {submitting.current=false;setBusy(false);}
   }
   function create(goal:string,market:MarketContext,existing?:Summary,evidence?:Product) {
     prepare({goal,market,domain:"investment",existing,evidenceProducts:evidence?[evidence.id]:undefined,evidenceTitle:evidence?productName(evidence):undefined});
@@ -129,10 +181,15 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
     const result=await send<{id:string}>("mandates",{domain:"investment",profile:{goal,agent,market,delivery,timezone:"Asia/Singapore",memory:true,constraints:""}});
     if(result)location.hash=result.id;
   }
-  const act=(data:Record<string,unknown>)=>send("mandates/"+key+"/action",{version:record?.revisions.at(-1)?.version??summary?.current.version,...data});
-  const errorBox=(error || readError) && <div className="om-alert" role="alert">{error||readError}<button onClick={()=>{fail("");readFailed("");update(n=>n+1);}}>重新读取</button></div>;
-  return <LiveProvider>{checking && (errorBox || <p role="status">正在重新核对账户和查看范围…</p>)}
-    <div className="om-desk tx" style={checking?{display:"none"}:undefined} data-embedded={embedded || undefined} lang="zh-CN"><button className="om-skip" onClick={()=>document.getElementById("desk-content")?.focus()}>跳到主要内容</button><header className="om-mast"><div>
+  const act=(data:Record<string,unknown>,signal?:AbortSignal)=>send("mandates/"+key+"/action",{version:record?.revisions.at(-1)?.version??summary?.current.version,...data},signal);
+  const errorBox=(error || readError) && <div className="om-alert" role="alert">{error||readError}<button onClick={reload}>重新读取</button></div>;
+  if(document.hidden)return null;
+  if(!desk)return <div className="om-desk tx" lang="zh-CN"><main>
+    {errorBox || <p role="status">正在重新核对账户和查看范围…</p>}
+    <a href="#home">交易概览</a><PauseLive/>
+  </main></div>;
+  return <LiveProvider>
+    <div className="om-desk tx" data-embedded={embedded || undefined} lang="zh-CN"><button className="om-skip" onClick={()=>document.getElementById("desk-content")?.focus()}>跳到主要内容</button><header className="om-mast"><div>
     {!embedded && <a href="/trade" className="om-brand"><ChartCandlestick/>OpenMausBot</a>}
     <nav aria-label="交易"><a href="#home" aria-current={home?"page":undefined}>交易概览</a>
       <a href="#records" aria-current={journal||mandate?"page":undefined}>决策记录</a>
@@ -148,7 +205,6 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
     <LiveNotices/>
     {desk?.mandates.some(row=>row.operation?.pendingCommit) && (!summary || full) &&
       <p role="alert" className="om-alert">尚有未确认保存的变化。历史页只显示已提交记录。</p>}
-    {!desk && !errorBox && <p role="status">读取账户目录…</p>}
     {desk?.hostRepairs?.filter(c=>key==="repairs" || c.status==="pending" || c.status==="deferred").map(c=>
       <details key={c.id} open={key==="repairs"}><summary className="tx-request">
         大总管 · {c.status==="pending"?"待本人决定":c.status==="deferred"?"已暂缓":"宿主维修"} · {c.problem}
@@ -169,11 +225,11 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
     {collection && <div className="tx-collection">
       <Suspense fallback={<p role="status">正在读取采集配置…</p>}><CollectionWorkspace/></Suspense>
     </div>}
-    {desk && (home?<Trading key={route} desk={desk} create={create} start={start} busy={busy} change={(id,version,action)=>void send("mandates/"+id+"/action",{action,version})} configure={()=>open("settings")}/>:journal?<Journal route={route} desk={desk}/>:lab?<Laboratory route={route}/>:
+    {desk && (home?<Trading key={route} desk={desk} create={create} start={start} busy={busy} change={(id,version,action)=>void send("mandates/"+id+"/action",{action,version})} configure={()=>open("settings")}/>:journal?<Journal route={route} desk={desk} invalidate={invalidateJournal}/>:lab?<Laboratory route={route}/>:
       summary && !full?<MandateOverview summary={summary} settingsError={desk.settingsError} busy={busy} change={action=>void act({action})}/>:
-      record?<>{summary && summary.updated>record.updated && <p role="status" className="tx-request">委托已有更新，当前显示打开时的原件。
-        <button type="button" onClick={()=>update(n=>n+1)}>重新读取原件</button> <a href={"#"+record.id}>查看最新概况</a></p>}
-        <Details key={record.id} m={record} desk={desk} route={route} viewId={view} busy={busy} edit={once=>{prepare(undefined);open(once?"once":"edit");}} act={act}/></>:
+      record?<>{summary && (summary.updated>record.updated || summary.history?.results!==snapshot?.results) && <p role="status" className="tx-request">委托已有更新，当前显示打开时的原件。
+        <button type="button" onClick={reload}>重新读取原件</button> <a href={"#"+record.id}>查看最新概况</a></p>}
+        <Details key={JSON.stringify([epoch,record.id,view,new URLSearchParams(route.split("?")[1]).get("work")])} m={record} desk={desk} route={route} viewId={view} busy={busy} edit={once=>{prepare(undefined);open(once?"once":"edit");}} act={act}/></>:
       mandate && !errorBox?<p role="status">正在读取委托…</p>:null)}
   </main>
   {sheet && desk && <Sheet title={{settings:"交易配置",create:"交代投资目标",edit:"修订投资目标与约束",once:draft?.evidenceProducts?"补充关联证据":"单次提问"}[sheet]} close={()=>{open(undefined);fail("");}}>

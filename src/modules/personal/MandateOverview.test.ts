@@ -58,3 +58,27 @@ it("retains original positions and marks paper results without claiming a live e
   expect(html).toContain("#m/v");
   expect(html).not.toContain("实盘成交");
 });
+
+it("only promotes an unexpired waiting commitment for the current mandate revision",()=>{
+  const now=Date.now(),wake={kind:"input" as const,reason:"More information.",deadline:now+10_000};
+  const active={...summary,status:"active",latest:{...summary.latest,revision:4,next:wake},
+    active:{revision:4,state:"waiting",wake,original:"view"}} as unknown as Summary;
+  const render=(m:Summary)=>renderToStaticMarkup(createElement(OverviewStatus,{summary:m}));
+  expect(render(active)).toContain("打开原判断回复");
+  for(const row of [
+    {...active,status:"paused" as const},
+    {...active,status:"closed" as const},
+    {...active,current:{...active.current,profile:{...active.current.profile,until:now-1}}},
+    {...active,active:undefined},
+    {...active,latest:{...active.latest!,revision:3}},
+    {...active,active:{...active.active!,revision:3}},
+    {...active,active:{...active.active!,state:"cancelled" as const}},
+    {...active,active:{...active.active!,wake:{...wake,deadline:now-1}}},
+  ]){
+    const html=render(row);
+    expect(html).not.toContain("打开原判断回复");
+    expect(html).toContain("历史建议");
+    expect(html).toContain("最近回执含止损单");
+    expect(html).not.toContain("More information.");
+  }
+});

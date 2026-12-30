@@ -1,39 +1,80 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Activity, CirclePause } from "lucide-react";
-import { executionLabels, executionReasons, type LivePool, type Execution, type LiveDeliveryView, type LiveDelivery } from "../../../shared/agency";
+import { executionLabels, executionReasons, type LivePool, type Execution, type LiveDeliveryView, type LiveDelivery, type Report } from "../../../shared/agency";
 import {detailHref,get,PageList,stamp} from "./common";
 
 type Controls={items?:LivePool[]; refresh:()=>void; error?:string; notices?:LiveDeliveryView; noticeError?:boolean};
 const Live=createContext<Controls>({refresh:()=>{}});
 export const useLive=()=>useContext(Live);
-export function LiveProvider({children}:{children:ReactNode}){
-  const [items,set]=useState<LivePool[]>(),[error,fail]=useState<string>();
-  const [notices,setNotices]=useState<LiveDeliveryView>(),[noticeError,noticeFailed]=useState(false);
-  const ticket=useRef(0);
-  const refresh=useCallback(()=>{
-    if(document.hidden)return;
-    const seq=++ticket.current;
-    void get<LiveDeliveryView>("live-notices").then(data=>{
-      if(seq===ticket.current){setNotices(data);noticeFailed(false);}
-    }).catch(()=>{if(seq===ticket.current){setNotices(undefined);noticeFailed(true);}});
-    void get<{items:LivePool[]}>("live",{action:"list"}).then(data=>{
-      if(seq===ticket.current){set(data.items);fail(undefined);}
-    }).catch((e)=>{if(seq===ticket.current){fail(e?.status===403?"请使用已绑定交易账户的本人邮箱登录":"实盘状态未确认");set(undefined);}});
-  },[]);
+const pollPeriod=15_000;
+const readTimeout=35_000;
+
+// List and notification reads have separate deadlines. A focus or timer tick
+// joins the current read. Only a completed change supersedes an in-flight read.
+function usePoll<T>(read:(signal:AbortSignal)=>Promise<T>,versions:(data:T)=>[string,number][]){
+  const [result,set]=useState<{data?:T;failed?:boolean;status?:number}>({});
+  const reload=useRef<()=>void>(()=>{});
   useEffect(()=>{
-    refresh();
-    const timer=setInterval(()=>{if(!document.hidden)refresh();},15000);
+    let pending:AbortController|undefined,deadline:ReturnType<typeof setTimeout>|undefined;
+    const latest=new Map<string,number>();
+    function cancel(){
+      clearTimeout(deadline);
+      pending?.abort();
+      pending=undefined;
+    }
+    function poll(){
+      if(document.hidden || pending)return;
+      const request=pending=new AbortController();
+      deadline=setTimeout(()=>{
+        cancel();
+        set({failed:true});
+      },readTimeout);
+      void read(request.signal).then(data=>{
+        if(request!==pending)return;
+        const rows=versions(data);
+        if(rows.some(([id,n])=>!Number.isFinite(n) || n<(latest.get(id)??0)))throw Error("Stale version");
+        for(const [id,n] of rows)latest.set(id,n);
+        set({data});
+      }).catch(e=>{
+        if(request===pending)set({failed:true,status:e?.status});
+      }).finally(()=>{
+        if(request===pending){clearTimeout(deadline);pending=undefined;}
+      });
+    }
     const visible=()=>{
-      if(!document.hidden){refresh();return;}
-      ticket.current++;
-      set(undefined);
-      setNotices(undefined);
+      if(!document.hidden){poll();return;}
+      cancel();latest.clear();set({});
     };
+    reload.current=()=>{cancel();poll();};
+    poll();
+    const job=setInterval(poll,pollPeriod);
     document.addEventListener("visibilitychange",visible);
-    window.addEventListener("focus",refresh);
-    return ()=>{ticket.current++;clearInterval(timer);document.removeEventListener("visibilitychange",visible);window.removeEventListener("focus",refresh);};
-  },[refresh]);
-  return <Live.Provider value={{items,refresh,error,notices,noticeError}}>{children}</Live.Provider>;
+    window.addEventListener("focus",poll);
+    return ()=>{
+      reload.current=()=>{};
+      cancel();clearInterval(job);
+      document.removeEventListener("visibilitychange",visible);
+      window.removeEventListener("focus",poll);
+    };
+  },[read,versions]);
+  return {...result,refresh:useCallback(()=>reload.current(),[])};
+}
+const readNotices=(signal:AbortSignal)=>get<LiveDeliveryView>("live-notices",undefined,signal);
+const readPools=(signal:AbortSignal)=>get<{items:LivePool[]}>("live",{action:"list"},signal);
+const poolVersions=({items}:{items:LivePool[]}):[string,number][]=>items.map(item=>[item.pool,item.revision]);
+function noticeVersion(data:LiveDeliveryView):[string,number][]{
+  if(!Array.isArray(data.items))throw Error("Invalid notices");
+  return data.checkedAt?[["checked",data.checkedAt]]:[];
+}
+
+export function LiveProvider({children}:{children:ReactNode}){
+  const pools=usePoll(readPools,poolVersions),delivery=usePoll(readNotices,noticeVersion);
+  const {refresh:refreshPools}=pools,{refresh:refreshNotices}=delivery;
+  const refresh=useCallback(()=>{refreshPools();refreshNotices();},[refreshPools,refreshNotices]);
+  const error=pools.failed?(pools.status===403?"请使用已绑定交易账户的本人邮箱登录":"实盘状态未确认"):undefined;
+  return <Live.Provider value={{items:pools.data?.items,refresh,error,notices:delivery.data,noticeError:delivery.failed}}>
+    {children}
+  </Live.Provider>;
 }
 
 const noticeReason:Record<NonNullable<LiveDelivery["reason"]>,string>={
@@ -163,6 +204,18 @@ export function ProbeConnection({account}:{account?:number}){
 }
 
 export {executionLabels};
+export function ExecutionHistory({view}:{view:Report}){
+  const events=[...view.executions??[]].sort((a,b)=>a.event-b.event);
+  if(!view.execution && !events.length)return null;
+  return <>
+    {view.execution && <><h4>首次执行 · {stamp(view.at)}</h4><ExecutionRows result={view.execution}/></>}
+    {events.map(e=><div key={e.event}>
+      <h4>交易所回执 #{e.event} · {stamp(e.at)}</h4>
+      <ExecutionRows result={e.result}/>
+    </div>)}
+  </>;
+}
+
 export function ExecutionRows({result}:{result:Execution}){
   return <section className="tx-executions">
     <strong>{executionLabels[result.status]}</strong> {result.reason && (executionReasons[result.reason]??result.reason)}

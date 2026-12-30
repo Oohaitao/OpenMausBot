@@ -1,16 +1,16 @@
 import { executionReasons, executionSummary, modeText, reviewTiming, riskLabel } from "../../../shared/agency";
-import { useState,useEffect } from "react";
+import { useState,useEffect,useRef } from "react";
 import { ArrowLeft, Paperclip, Send, SlidersHorizontal } from "lucide-react";
 import { currentDecision, decisionNumber, investmentDestination } from "../../../shared/agency";
 import type { Desk, Mandate, Product, Report } from "../../../shared/agency";
-import { detailHref, domains, PageList, Raw, stamp, state, subject, verdicts } from "./common";
+import { detailHref, domains, PageList, Raw, reportForWork, stamp, state, subject, verdicts } from "./common";
 import { DecisionNotes, DecisionPath, evidenceName, MarketEvidence, OutcomeDetails, Receipts, Research, useName, useProvided } from "./Evidence";
 
-import { ExecutionRows, executionLabels } from "./LiveControls";
+import { ExecutionHistory, executionLabels } from "./LiveControls";
 import { EvidencePicker, TopicList } from "./Universe";
 import { EfficiencySummary, Progress } from "./WorkTrack";
 
-type Change = (data:Record<string,unknown>)=>Promise<unknown>;
+type Change = (data:Record<string,unknown>,signal?:AbortSignal)=>Promise<unknown>;
 export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:Desk;m:Mandate;viewId?:string;busy:boolean;edit:(once:boolean)=>void;act:Change}) {
   const params=new URLSearchParams(route.split("?")[1]);
   const selected=params.get("work");
@@ -19,7 +19,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const listUrl=back?.startsWith("records?")?"#"+back:"#records";
   const select=(tab:string)=>{
     const query=new URLSearchParams({tab});
-    if(selected && ["work","log","evidence"].includes(tab))query.set("work",selected);
+    if(selected)query.set("work",selected);
     if(back)query.set("from",back);
     location.hash=route.split("?")[0]+"?"+query;
   };
@@ -29,8 +29,8 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const [revisit,historical]=useState(false), [reserve,minimum]=useState("");
   const revision=m.revisions.at(-1)!,p=revision.profile;
   const live=currentDecision(m);
-  const onceCompleted=m.status==="paused" && m.work.some(w=>w.id===live?.work && w.once && w.state==="done");
-  const v=viewId?m.views.find(x=>x.id===viewId):live;
+  const v=selected!==null?reportForWork(m,selected):viewId?m.views.find(x=>x.id===viewId && !x.withdrawn):live;
+  const onceCompleted=m.status==="paused" && v===live && m.work.some(w=>w.id===live?.work && w.once && w.state==="done");
   const source=m.work.find(w=>w.id===v?.work);
   const review=source?.riskReview;
   const paper=source?.trigger==="paper";
@@ -52,6 +52,8 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const target=params.get("tab")??"report";
   const tab=["work","log","topics"].includes(target)?"work":["memory","versions"].includes(target)?"versions":"report";
   const [raw,toggleRaw]=useState(false);
+  const mounted=useRef(false);
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   useEffect(()=>{
     const anchor=document.getElementById("tx-"+target);
     anchor?.scrollIntoView({block:"start"});
@@ -60,6 +62,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     error("");
     if(file && file.size>1_500_000){error("请提供 1.5 MB 以内的文本材料。");return;}
     const attachment=file?{name:file.name,body:await file.text()}:undefined;
+    if(!mounted.current)return;
     if(await act({action:"ask",text:line.trim(),topic:topic?.id,view:v?.id,file:attachment,
         evidenceProducts:evidence.length?evidence.map(p=>p.id):undefined,
         revisit:!topic && !evidence.length && v?.revision===revision.version && revisit||undefined,
@@ -89,9 +92,10 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     {row && !history && tab==="report" && m.status==="active" && row.state!=="waiting" && <a className="om-mini" href={"#"+m.id+"?tab=work&work="+row.id}>{state(row.state)} · {row.problem||row.task}　查看工作</a>}
     <div className="om-switch om-tabs">{Object.entries(tabs).map(([k,t])=>
       <button key={k} aria-pressed={tab===k} onClick={()=>select(k)}>{t}</button>)}</div>
-    {!viewId && m.views.at(-1)?.scenario && <p className="om-mini">已保存独立的现金情景。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看最近一次测算</a></p>}
-    {!viewId && m.work.find(w=>w.id===m.views.at(-1)?.work)?.revisit && <p className="om-mini">已按原始行情重新核实。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看核实结果</a></p>}
-    {viewId && !v && <p role="alert">未找到这版判断。请在历史版本中重新选择。</p>}
+    {!selected && !viewId && m.views.at(-1)?.scenario && <p className="om-mini">已保存独立的现金情景。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看最近一次测算</a></p>}
+    {!selected && !viewId && m.work.find(w=>w.id===m.views.at(-1)?.work)?.revisit && <p className="om-mini">已按原始行情重新核实。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看核实结果</a></p>}
+    {selected!==null && !v?<p role="status">这项工作没有可查看的对应判断。</p>:
+      viewId && !v && <p role="alert">未找到这版判断。请在历史版本中重新选择。</p>}
     {v && history && <p className="om-alert">{paper?"模拟结果，仅供复盘":source?.once?"单次观察结果":"正在查看历史判断"} · {stamp(v.at)} <a href={"#"+m.id}>查看最新版</a></p>}
     {params.has("topic") && !topic && <p role="alert">该课题已不可用。请在 AI 课题中重新选择。</p>}
     {tab==="report" && <div className="om-split">
@@ -126,7 +130,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
       </section>:<div className="om-paper"><h3>尚未收到负责人结论</h3><p>可以先查看已取得的工具结果和进度。</p>
         <button onClick={()=>select("log")}>查看回执</button></div>}</div>
       <aside>
-        {!paper && m.status==="active" && (!params.has("topic") || topic) && (!viewId || v) && <form className="om-paper" onSubmit={e=>{e.preventDefault();void submit();}}>
+        {!paper && m.status==="active" && (!params.has("topic") || topic) && (!viewId && selected===null || v) && <form className="om-paper" onSubmit={e=>{e.preventDefault();void submit();}}>
           {desk.settingsError && <p role="alert">{desk.settingsError}</p>}
           {topic && <div className="om-mini"><strong>纠正课题 · {topic.question}</strong><p>{topic.reason}</p>
             <a href={"#"+m.id+"?tab=topics"}>取消纠正</a></div>}
@@ -163,9 +167,8 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
         <TopicList topics={m.topicHistory} mandate={m.id} readOnly/></details>}
     </section>}
     {tab==="work" && <>
-      {v?.execution && <div className="om-paper"><h3>实盘与成交保护</h3><ExecutionRows result={v.execution}/>
-        {v.executions?.filter(e=>e.result.status==="STOPPED" || e.result.status==="RECONCILED" || e.result.status!==v.execution?.status)
-          .map(e=><ExecutionRows key={e.event} result={e.result}/>)}</div>}
+      {v && (v.execution || !!v.executions?.length) && <div className="om-paper">
+        <h3>实盘与成交保护</h3><ExecutionHistory view={v}/></div>}
       {!selected && <EfficiencySummary updated={m.updated}/>}
       {selected && <a href={detailHref(m.id,v?.id,"work")}>查看全部工作与投资用量</a>}
       {!works.length && <p>未找到对应工作。</p>}
@@ -200,6 +203,14 @@ function memoryLink(source:string|undefined,id:string) {
 function Memory({m,view,act,busy}:{m:Mandate;view?:Report;act:Change;busy:boolean}) {
   const [text,set]=useState(m.knowledge.find(x=>x.view===view?.id && !x.withdrawn)?.text??view?.finding??"");
   const [result,show]=useState<unknown>();
+  const reading=useRef<AbortController>(null);
+  useEffect(()=>()=>reading.current?.abort(),[]);
+  async function recallText(){
+    const request=reading.current=new AbortController();
+    show(undefined);
+    const value=await act({action:"recall",text},request.signal);
+    if(!request.signal.aborted)show(value);
+  }
   const k=m.knowledge.find(x=>x.view===view?.id && !x.withdrawn && x.remote);
   const work=m.work.find(w=>w.id===view?.work);
   const recall=work?.recall;
@@ -252,7 +263,7 @@ function Memory({m,view,act,busy}:{m:Mandate;view?:Report;act:Change;busy:boolea
       <div className="om-actions">
         {view && <button className="om-primary" disabled={busy||!text.trim()||text===k?.text}
           onClick={()=>void act({action:k?"correct":"publish",view:view.id,text,knowledge:k?.id})}>{k?"纠正并重议":"保存经验"}</button>}
-        <button disabled={busy} onClick={()=>void act({action:"recall",text}).then(show)}>查看召回</button>
+        <button disabled={busy} onClick={()=>void recallText()}>查看召回</button>
       </div>
       {result!=null && <Raw value={result} title="本次召回原件"/>}</>}
     <PageList key={focus} items={entries} render={a=><div key={a.id} className="om-mini">
