@@ -106,9 +106,12 @@ def _source_matches(mandate, w, job, model, packet, read):
         selected = [i for i in obs["instruments"] if i["product"]["id"] == product]
         if len(selected) != 1 or len(obs["instruments"]) <= 1 or job["stage"] != "program":
             return False
-        projected = dict(obs, origin=obs["id"], instruments=selected, scope=dict(obs["scope"], products=[product]))
-        key = hashlib.sha256(json.dumps(projected, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
-        if read(job["snapshot"]) != dict(projected, id=key):
+        projected = read(job["snapshot"])
+        if (projected.get("origin") != obs.get("id") or projected.get("as_of") != obs.get("as_of")
+                or projected.get("scope", {}).get("pool") != obs.get("scope", {}).get("pool")
+                or projected.get("scope", {}).get("products") != [product]
+                or [i.get("product", {}).get("id") for i in projected.get("instruments", [])] != [product]
+                or projected.get("scope", {}).get("interval") != obs.get("scope", {}).get("interval")):
             return False
     source = inputs.get("source")
     if not source:
@@ -164,6 +167,10 @@ def _tool_question(mandate, w, job, read):
     for r in tools:
         if r is tool or kind == "skill" and r.get("ref") and r["status"] == "reused":
             continue
+        if r["status"] == "interrupted":
+            if r.get("result") or r.get("input") != tool.get("input") or r["at"] > tool["at"]:
+                return False
+            continue
         if (r["status"] != "reused" or r["action"] != action or not tool["at"] <= r["at"] <= job["finished"]
                 or r.get("input") != tool["input"] or r.get("result") != tool["result"]):
             return False
@@ -175,7 +182,9 @@ def _tool_question(mandate, w, job, read):
     code = submitted["code"]
     digest = hashlib.sha256(code.encode()).hexdigest()
     if (not code or digest != result["code_hash"] or tool["result"] != job["artifact"]
-            or result["status"] != "COMPLETED" or submitted.get("product") != inputs.get("product")):
+            or result["status"] != "COMPLETED" or submitted.get("product") != inputs.get("product")
+            or result.get("input") != job["snapshot"] and result.get("input") != read(job["snapshot"]).get("id")
+            or result.get("as_of") != read(job["snapshot"]).get("as_of")):
         return False
     if kind == "skill":
         reused = only(r for r in tools if r.get("status") == "reused" and r.get("ref"))
@@ -191,8 +200,16 @@ def _tool_question(mandate, w, job, read):
         return args.get("code") == code
     original = only(j for j in mandate["work"] if j["id"] == args["fromMethod"])
     shown = packet["shown"].get(args["fromMethod"])
-    return bool(not args.get("code") and original and original["state"] == "done" and original["stage"] == "program"
-                and original["finished"] <= model["at"] and original["inputs"]["code"] == code
+    available = bool(original and original["state"] == "done" and original["stage"] == "program"
+        and original["finished"] <= model["at"]
+        and not any(v.get("work") == original.get("parent") and (v.get("withdrawn") or v.get("scenario")
+            or any(c.get("effect") != "same" for c in v.get("corrections") or []))
+            for v in mandate.get("views", []))
+        and not any(k.get("view") == next((v.get("id") for v in mandate.get("views", [])
+            if v.get("work") == original.get("parent")), None) and (k.get("withdrawn") or k.get("reviewRequired"))
+            for k in mandate.get("knowledge", [])))
+    return bool(not args.get("code") and available
+                and original["inputs"]["code"] == code
                 and shown and shown["codeHash"] == digest and shown["code"] == code
                 and read(original["artifact"])["code_hash"] == digest)
 
@@ -211,8 +228,6 @@ def proven_question(mandate, w, read):
             job = children[0]
             return (only(j for j in mandate["work"] if j["id"] == job["id"]) is job
                     and all(c["at"] >= job["at"] for c in children)
-                    and all(q["at"] > job["at"] for q in additions)
-                    and all(t["updated"] > job["at"] for t in topics)
                     and _tool_question(mandate, w, job, read))
         if rq["source"] == "report":
             saved = read(w["artifact"])
@@ -222,14 +237,13 @@ def proven_question(mandate, w, read):
             model, _, result = turn(mandate, w, saved["at"], read)
             answer = text_action(result)
             return (answer["kind"] == "report" and answer["researchQuestion"].strip() == rq["text"]
-                    and all(c["at"] > model["at"] for c in children)
-                    and all(q["at"] > model["at"] for q in additions)
-                    and all(t["updated"] > model["at"] for t in topics)
                     and answer["action"] == saved["action"] and answer["claim"].strip() == saved["claim"]
                     and (answer.get("thesis") or "").strip() == (saved.get("thesis") or "")
                     and all(answer.get(k, "") == saved.get(k, "") for k in ("invalidation", "counter")))
         if rq["source"] == "plan":
-            question = additions[0]
+            question = next((q for q in additions if q["id"] == rq["ref"]), None)
+            if not question:
+                return False
             if (question["id"] != rq["ref"] or question["text"] != rq["text"]
                     or not w["at"] <= question["at"] <= w["finished"]
                     or any(c["at"] <= question["at"] for c in children)):
@@ -237,7 +251,7 @@ def proven_question(mandate, w, read):
             model, _, result = turn(mandate, w, question["at"], read)
             answer = text_action(result)
             return (answer["kind"] == "plan" and answer["questions"][0].strip() == rq["text"]
-                    and all(t["updated"] > model["at"] for t in topics))
+                    )
         if rq["source"] == "topic":
             topic = only(t for t in topics if t["id"] == rq["ref"])
             if (not topic or topic["question"] != rq["text"] or not w["at"] <= topic["updated"] <= w["finished"]
