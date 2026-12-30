@@ -22,6 +22,15 @@ export function requireLegacyOutboxSafe(){
     accounts.every(a=>legacyOutboxSafe(a.deliveries)),"Unsafe legacy sender queue");
 }
 const nonnegative=(v:unknown)=>Number.isSafeInteger(v) && Number(v)>=0;
+export function compatibleRoute(status:number,allow:string|null){
+  return status===405 && !!allow?.split(",").some(method=>method.trim()==="POST");
+}
+export function healthyStores(rows:readonly Pick<Observation,"id"|"status">[]){
+  return ["postgres","clickhouse","redis"].every(id=>{
+    const matches=rows.filter(r=>r?.id===id);
+    return matches.length===1 && matches[0].status==="available";
+  });
+}
 export function healthyWorker(worker:Worker,rows:Observation[],start:number,now:number){
   const id=worker==="market"?"worker":worker+"Worker";
   const selected=rows.filter(r=>r.id===id),row=selected[0];
@@ -30,7 +39,12 @@ export function healthyWorker(worker:Worker,rows:Observation[],start:number,now:
   const counts=row.counters??{};
   for(const key of ["failed_sources","failed_steps","failures","failed_families","incomplete_families"])
     if(key in counts && counts[key]!==0)return false;
-  return (worker!=="news" || counts.failed_steps===0) && (worker!=="factor" || nonnegative(counts.processed));
+  // Both producers are assigned here. Old heartbeats can have a valid clock
+  // but lack the counters needed to tell a successful pass from missing data.
+  if(worker==="news")return nonnegative(counts.sources) && Number(counts.sources)>0 &&
+    counts.failed_steps===0 && counts.failed_sources===0;
+  if(worker==="factor")return nonnegative(counts.processed) && counts.failures===0 && counts.incomplete_families===0;
+  return true;
 }
 
 async function health(){
@@ -50,14 +64,11 @@ async function health(){
   return data.status==="available" && Array.isArray(data.services)?data.services:[];
 }
 export async function workerReady(worker:Worker,start=0){
-  return healthyWorker(worker,await health(),start,Math.trunc(Date.now()/1000));
+  const rows=await health();
+  return healthyStores(rows) && healthyWorker(worker,rows,start,Math.trunc(Date.now()/1000));
 }
 export async function apiHealth(){
-  const rows=await health();
-  return ["postgres","clickhouse","redis"].every(id=>{
-    const matches=rows.filter(r=>r?.id===id);
-    return matches.length===1 && matches[0].status==="available";
-  });
+  return healthyStores(await health());
 }
 
 // Only PID 1's UNIT_STARTED records on this boot qualify. A later independent

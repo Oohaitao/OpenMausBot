@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import { moveProgress, slotPhase } from "../../scripts/north-star-files.ts";
-import { checkLaunch, healthyWorker, legacyOutboxSafe, launchJob } from "../../scripts/north-star-health.ts";
+import { checkLaunch, compatibleRoute, healthyStores, healthyWorker, legacyOutboxSafe, launchJob } from "../../scripts/north-star-health.ts";
 import { incidentCounts } from "../../scripts/north-star-state.ts";
 import {approvalDigest,baseline,freshHeartbeat,nextStage,reservation,services,steps,type Identity,type Layout,type ResumeState,
   type Service} from "../../scripts/north-star-state.ts";
@@ -107,19 +107,39 @@ it("requires a heartbeat strictly newer than the observed new worker and no late
   expect(freshHeartbeat(20,23,22)).toBe(false);
 });
 
+it("checks the exact notice method and all three independent storage probes",()=>{
+  expect(compatibleRoute(405,"POST")).toBe(true);
+  expect(compatibleRoute(405,"OPTIONS, POST")).toBe(true);
+  for(const allow of [null,"","REPOST","POSTFIX","post","GET"])
+    expect(compatibleRoute(405,allow)).toBe(false);
+  for(const status of [200,401,403,404,500])expect(compatibleRoute(status,"POST")).toBe(false);
+  const stores=["postgres","redis","clickhouse"].map(id=>({id,status:"available"}));
+  expect(healthyStores([...stores,{id:"other",status:"unknown"}])).toBe(true);
+  for(const store of stores){
+    const rest=stores.filter(s=>s!==store);
+    expect(healthyStores(rest)).toBe(false);
+    expect(healthyStores([...stores,store])).toBe(false);
+    for(const status of ["unavailable","unknown","notConfigured",undefined])
+      expect(healthyStores([...rest,{...store,status}])).toBe(false);
+  }
+});
+
 it("distinguishes a fresh clock from available worker output",()=>{
   const row={id:"newsWorker",heartbeat:"fresh",status:"available",observedAt:22,
-    counters:{failed_steps:0,failed_sources:0}};
+    counters:{sources:10,failed_steps:0,failed_sources:0}};
   const check=(changes:object)=>healthyWorker("news",[{...row,...changes}],20,23);
   expect(check({})).toBe(true);
   for(const changed of [{id:"worker"},{status:"unavailable"},{heartbeat:"expired"},{observedAt:20},
-    {counters:{}},{counters:{failed_steps:1}},{counters:{failed_steps:0,failed_sources:1}}])
+    {counters:{}},{counters:{failed_steps:0}},{counters:{failed_steps:0,failed_sources:0}},
+    {counters:{...row.counters,sources:0}},{counters:{...row.counters,sources:-1}},
+    {counters:{...row.counters,failed_steps:1}},{counters:{...row.counters,failed_sources:1}}])
     expect(check(changed)).toBe(false);
   expect(healthyWorker("news",[row,row],20,23)).toBe(false);
-  const factor={...row,id:"factorWorker",counters:{processed:0}};
+  const factor={...row,id:"factorWorker",counters:{processed:0,failures:0,incomplete_families:0}};
   expect(healthyWorker("factor",[factor],20,23)).toBe(true);
-  for(const processed of [-1,undefined,0.2,"0"])
-    expect(healthyWorker("factor",[{...factor,counters:{processed}}],20,23)).toBe(false);
+  for(const changes of [{processed:-1},{processed:undefined},{processed:0.2},{processed:"0"},
+    {failures:undefined},{failures:1},{incomplete_families:undefined},{incomplete_families:1}])
+    expect(healthyWorker("factor",[{...factor,counters:{...factor.counters,...changes}}],20,23)).toBe(false);
   expect(healthyWorker("market",[{...row,id:"worker"}],20,23)).toBe(true);
   expect(healthyWorker("signal",[{...row,id:"signalWorker",counters:{failures:1}}],20,23)).toBe(false);
 });
@@ -171,6 +191,26 @@ it("retains the compatibility files before readiness and never equates a launch 
   expect(rollback.check()).toBe("api");
   rollback.live.processes.api=identity("api",3);
   expect(rollback.check).toThrow();
+});
+
+it("pins protocol readiness to the same job and forbids rollback on a subsequent storage timeout",()=>{
+  const {state,live,retained,original,check}=at(0),active=identity("api",2);
+  state.apiStopping={process:original.processes.api,since:1200};
+  state.launch={key:"api",after:1300,job:"100",process:active};
+  live.markers.api=target;
+  live.files.python=build.python;
+  retained.python=original.files.python;
+  live.processes.api=active;
+  expect(check()).toBe("api");
+  live.processes.api=identity("api",3);
+  expect(check).toThrow();
+  live.processes.api=active;
+  state.apiRollback={process:active,since:2100};
+  expect(check).toThrow();
+  const pending=at(2);
+  pending.state.launch={key:"news",after:1500,job:"176",process:identity("news",2)};
+  pending.live.processes.news=identity("news",2);
+  expect(pending.check).toThrow();
 });
 
 it("limits the migration to the inspected incident including the linked scan receipt",()=>{

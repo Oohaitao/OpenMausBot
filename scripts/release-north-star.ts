@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual as same } from "node:util";
 import { hostHandoff, inspectRecovery, inspectInstalled, verifyInstalled, type Transfer } from "./mandate-recovery.ts";
 import { failedStart, inactiveHost, type HostStop, type Launch } from "./host-transfer.ts";
-import { apiHealth, queueLaunch, requireLegacyOutboxSafe, verifyLaunch, workerReady } from "./north-star-health.ts";
+import { apiHealth, compatibleRoute, queueLaunch, requireLegacyOutboxSafe, verifyLaunch, workerReady } from "./north-star-health.ts";
 import { approvalDigest, incidentCounts, legacyProgress, nextStage, Refused, requireCheck, resolved, services, workers,
   type Files, type Identity, type Layout, type ResumeState, type Service, type Source } from "./north-star-state.ts";
 import { checkSource, checkpoint, checksum, hash, host, installation, quant, releaseBuild, reopen, replace, finishMove, readMove,
@@ -85,9 +85,12 @@ async function github(){
   requireCheck(res.ok && sha.test(commit),"GitHub main cannot be verified");
   return commit;
 }
-async function apiReady(){
+async function routeReady(){
   const result=await local("http://127.0.0.1:8165/investment/live-notices");
-  return result.status===405 && (result.headers.get("allow")??"").includes("POST");
+  return compatibleRoute(result.status,result.headers.get("allow"));
+}
+async function apiReady(){
+  return await routeReady() && await apiHealth();
 }
 async function legacyHostReady(m:Manifest){
   const result=await local("http://127.0.0.1:8799/api/agency/mandates/"+m.source.quant.mandate);
@@ -156,6 +159,7 @@ async function inspect(target:string,build:ReturnType<typeof releaseBuild>,apply
   requireCheck(m.target===target && same(build.files,m.build) && m.source.pid===m.original.processes.host.pid &&
     m.source.quant.unknown && m.transfer.scan && m.transfer.receipts.length>0,"Retained build or incident changed");
   const next=stage(m,state,live,saved?.folders);
+  if(!token)requireCheck(await apiHealth(),"Legacy API or storage probes failed");
   if(state.ready.api)requireCheck(await apiReady(),"Compatibility API not ready");
   for(const key of workers)if(state.ready[key])requireCheck(await workerReady(key),"Previously verified worker not ready");
   if(state.ready.host)requireCheck(state.terminal && resolved(m.source,state.terminal) && await hostReady(m),"Host identity or proof changed");
@@ -250,7 +254,7 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
         }
         const active=running("api",state.apiStopping);
         if(active.pid!=="0"){
-          requireCheck(same(active,prior.api) && verifyStage()==="api","Unexpected API before stop");
+          requireCheck(same(active,prior.api) && await apiHealth() && verifyStage()==="api","Unexpected API or storage state before stop");
           system("api","stop");
         }
         requireCheck(running("api",state.apiStopping).pid==="0" && verifyStage()==="api","API stop unverified");
@@ -262,7 +266,7 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
       requireCheck(start?.key==="api" && start.job && verifyStage()==="api","Missing API launch evidence");
       // Only a completed, authenticated launch can fail its readiness check.
       // Returning from a timed-out systemd call alone never arms a rollback.
-      if(!state.apiRollback){
+      if(!state.apiRollback && !start.process){
         if(fresh.failedApi){
           requireCheck(token && fresh.failedApi.failedJob===start.job,"Failed API needs a verified resume");
           state.apiRollback={process:fresh.failedApi,since:Number(process.hrtime.bigint()/1000n)};
@@ -270,11 +274,18 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
         }else{
           const active=running("api");
           verifyLaunch(unit("api"),start.after,state.apiStopping?.process??m.original.processes.api,active,start.job);
-          try{await until(apiReady,"Quant API failed readiness",35);}
+          try{await until(routeReady,"Quant API failed route readiness",35);}
           catch(error){
             if(!(error instanceof Refused))throw error;
             requireCheck(verifyStage()==="api" && same(active,running("api")),"API changed while checking readiness");
             state.apiRollback={process:active,since:Number(process.hrtime.bigint()/1000n)};
+            persist();
+          }
+          // Pin a successful protocol probe before checking dependencies. A
+          // later outage, even on resume, must not re-arm legacy rollback.
+          if(!state.apiRollback){
+            requireCheck(verifyStage()==="api" && same(active,running("api")),"API changed during route probe");
+            start.process=active;
             persist();
           }
         }
@@ -330,7 +341,7 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
         requireCheck(recovery?.job,"Missing recovery job");
         const active=await awaitLaunch("api",recovery.after,rollback.process,recovery.job);
         await until(async()=>same(running("api"),active) && await apiHealth() && (rollback.restore?
-          (await local("http://127.0.0.1:8165/investment/live-notices")).status===404:await apiReady()),
+          (await local("http://127.0.0.1:8165/investment/live-notices")).status===404:await routeReady()),
           "API recovery pending. Resume to verify the same job.",90);
         requireCheck(verifyStage()==="api" && same(running("api"),active),"API recovery changed");
         delete state.apiRollback;
@@ -344,7 +355,9 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
         throw new Refused(rollback.restore?"Legacy API restored. Verify and resume the retained release.":
           "Compatibility API retained. Verify before resuming the same release.");
       }
-      requireCheck(verifyStage()==="api" && await apiReady(),"Compatibility API not ready");
+      requireCheck(start.process && same(start.process,running("api")),"Missing verified API invocation");
+      await until(apiReady,"API or storage not ready. Resume to verify the same job.",60);
+      requireCheck(verifyStage()==="api","API changed during storage verification");
       const launched=running("api");
       verifyLaunch(unit("api"),start.after,state.apiStopping?.process??m.original.processes.api,launched,start.job);
       state.ready.api=launched;
@@ -367,7 +380,7 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
     requireCheck(terminal && resolved(m.source,terminal),"Missing original terminal transition");
     for(const worker of workers){
       if(state.ready[worker])continue;
-      requireCheck(await guard()===worker,"Unexpected worker stage");
+      requireCheck(await guard()===worker && await apiReady(),"Unexpected worker stage or API unavailable");
       checkLegacy(m,state,await inspectRecovery(true));
       if(!state.starting){
         const active=await launch(worker);
@@ -492,7 +505,7 @@ async function deploy(target:string,build:ReturnType<typeof releaseBuild>,expect
     await until(async()=>!!verifyInstalled(terminal,m.transfer),
       "Host installed. Original business receipts still need verification.",120);
     if(!state.web){
-      requireCheck(await guard()==="web" && await hostReady(m),"Unexpected web stage");
+      requireCheck(await guard()==="web" && await apiReady() && await hostReady(m),"Unexpected web stage");
       verifyInstalled(terminal,m.transfer);
       const restore=replace(folders,"web",m.original);
       try{

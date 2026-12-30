@@ -23,7 +23,7 @@ export type ResumeState={
   stopping?:HostStop;fallbackTarget?:string;
   hostStart?:Launch;
   hostRollback?:Launch & {failed:Identity};
-  launch?:{key:"api"|Worker;after:number;job?:string};
+  launch?:Launch & {key:"api"|Worker};
   apiStopping?:Pick<HostStop,"process"|"since">;
   apiRollback?:Pick<HostStop,"process"|"since">&{restore?:boolean;restart?:{after:number;job?:string}};
   apiFallback?:Identity;
@@ -166,6 +166,9 @@ export function nextStage(target:string,build:Files,original:Layout,state:Resume
   }
   requireCheck(!state.launch || state.launch.key===first && (state.launch.key==="api" || workers.includes(state.launch.key) &&
     !!state.terminal),"Unexpected pending launch");
+  if(state.launch?.process)requireCheck(state.launch.key==="api" && state.launch.job && state.apiStopping &&
+    !state.apiRollback && !state.launch.process.failedJob && state.launch.process.pid!=="0" &&
+    same(state.launch.process,current.processes.api),"Previously verified API invocation changed");
   requireCheck(!state.apiStopping || first==="api","Unexpected API stop intent");
   if(state.moving){
     const {step,restore}=state.moving;
