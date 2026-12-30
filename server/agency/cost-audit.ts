@@ -1,4 +1,5 @@
 import type { Observation, Receipt, Work } from "../../shared/agency.ts";
+import { auditBusinessTools, groupBy } from "./business-tools.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { autonomous, disjointTrials, proofHash } from "./independence.ts";
 import { AnswerIssue, diagnosisOf } from "./correction.ts";
@@ -74,21 +75,24 @@ function pairChronologically(candidates:FrozenCost[]){
   return {policy:lossVersion,candidates:candidates.length,unpaired:waiting.length,independent,pairs};
 }
 
-function groupBy<T,K>(list:T[],key:(item:T)=>K){
-  const groups=new Map<K,T[]>();
-  for(const item of list){
-    const id=key(item);
-    const values=groups.get(id)??[];
-    values.push(item);
-    groups.set(id,values);
-  }
-  return groups;
-}
-
 type Problem={calls:RequestRow[];receipts:Receipt[];all:Receipt[];members:Work[]};
 type Result={problem:string;group?:string;works:number;judgments:number;verified:number;observed:boolean;silent:number;citations:number[];
   outcome:string;unfinished:boolean;crosses:boolean;spanMs:number|null;spend:ReturnType<typeof requestSpend>;
   stats:ReturnType<typeof activity>;blockedTokens:number;terminalBlockedTokens:number;postBlockTokens:number;};
+
+// Compare provider attribution per request. Use binary64 for prices so that
+// Python and JS need not agree on decimal/exponent spelling.
+function requestDigest(mandate:string,rows:RequestRow[]){
+  const amount=(usd:number|null)=>{
+    if(usd==null)return null;
+    const bytes=Buffer.alloc(8);
+    bytes.writeDoubleBE(usd);
+    return bytes.toString("hex");
+  };
+  return proofHash(rows.map(c=>proofHash([mandate,c.r.id,c.r.work,c.r.request,c.r.source,c.r.model?.instanceId,
+    c.sample?.turnId,c.sample?.actualModel??c.r.actualModel,c.owner.id,c.origin.id,c.w.revision,c.start,c.end,
+    c.input,c.output,c.cached,c.ok,c.main,c.correction,c.attention,c.scout,c.elapsed,amount(c.costUsd),amount(c.estimate)])).sort());
+}
 
 export function costAudit(source:AuditSource,from:number,until:number){
   const m=source.mandate,{issue,work,root}=lineage(m);
@@ -215,7 +219,8 @@ export function costAudit(source:AuditSource,from:number,until:number){
       perResult:complete && !unknown && !crosses && !incomplete && effective && judged===effective?total/effective:null};
   }
   const strata=[...groupBy(results,r=>r.group)].map(([group,set])=>({group,...summary(set)}));
-  return {from,until,integrity,complete,drills:usage.drillsSpent,checked:checked.size,chain:chainSpend(rows),results,strata,
+  return {from,until,integrity,complete,requestDigest:requestDigest(m.id,rows),
+    businessTools:auditBusinessTools(source,from,until),drills:usage.drillsSpent,checked:checked.size,chain:chainSpend(rows),results,strata,
     summary:{...summary(results),judgments:views.length},
     comparison:pairChronologically(complete?samples:[])};
 }

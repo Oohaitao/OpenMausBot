@@ -70,6 +70,32 @@ class TestFrozenReview(unittest.TestCase):
             [tool, dict(reused, result="other")], tool, "program", 40))
 
     @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires the committed ledger")
+    def test_effective_problems_use_original_assessments_not_memory_receipt_counts(self):
+        db = Path(os.environ["OMB_L4_AUDIT_DB"])
+        result = vle.verify_l4_evidence(mandate_db=db, objects_dir=db.parent / "objects",
+                                        usage_jsonl=[db.parent.parent / "usage/2026-12.jsonl"],
+                                        from_utc="2026-12-28T05:48:02.000Z", until_utc="2026-12-28T14:23:58.914Z")
+        inventory = result["historical_inventory"]
+        self.assertEqual(inventory["evaluations_total"], 241)
+        self.assertEqual(inventory.get("assessments_by_result"), dict(supported=116, refuted=32, inconclusive=142))
+        accounting = result["accounting"]
+        self.assertEqual(accounting["counts"]["verified_effective_original_problems"], 23)
+        self.assertEqual(accounting.get("business_outcomes", {}).get("verified"), 15)
+        self.assertTrue(vle._is_sha256(accounting["business_outcomes"]["digest"]))
+
+    @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires the committed ledger")
+    def test_real_business_activity_excludes_passive_events_and_preserves_unknown_time(self):
+        path = Path(os.environ["OMB_L4_AUDIT_DB"])
+        m = vle.load_mandate_readonly(path)
+        low = vle._parse_iso_ms("2026-12-28T05:48:02.000Z")
+        high = vle._parse_iso_ms("2026-12-28T14:23:58.914Z")
+        self.assertTrue(callable(getattr(vle, "audit_business_tools", None)))
+        data = vle.audit_business_tools(m, path.parent / "objects", low, high)
+        self.assertEqual(data, dict(receipts=249, active=220, passive=5, local=24, dispatches=3, confirmed=3,
+                                    tripped=1, reconciled=1, rejected=1, failures=0, unverified=0,
+                                    measured=217, measuredMs=343727, unmeasured=3, totalMs=None))
+
+    @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires the committed ledger")
     def test_committed_questions_have_a_unique_pre_freeze_original(self):
         path = Path(os.environ["OMB_L4_AUDIT_DB"])
         root = path.parent / "objects"

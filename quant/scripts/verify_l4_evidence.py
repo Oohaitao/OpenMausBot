@@ -13,6 +13,7 @@ import json
 import math
 import re
 import sqlite3
+import struct
 import sys
 import unicodedata
 from collections import Counter, defaultdict
@@ -21,9 +22,9 @@ from pathlib import Path
 from typing import Any, Iterable
 
 if __package__:
-    from . import l4_provenance as provenance
+    from . import l4_activity, l4_decisions, l4_provenance as provenance
 else:
-    import l4_provenance as provenance
+    import l4_activity, l4_decisions, l4_provenance as provenance
 
 
 def _parse_iso_ms(value: str | int | float | None) -> int | None:
@@ -897,6 +898,7 @@ def recompute_window_accounting(
     *,
     require_usage: bool = False,
     trial_costs: dict[str, dict[str, Any]] | None = None,
+    objects: Path | None = None,
 ) -> dict[str, Any]:
     """Independently recompute UTC [from_ms, until_ms) accounting from raw receipts and usage."""
     work_by_id, _receipt_by_id, _links, root_work = reconstruct_lineage(mandate)
@@ -950,6 +952,7 @@ def recompute_window_accounting(
     failures = 0
     manual_resumes = 0
     tool_calls = 0
+    request_proofs = []
 
     work_problem: dict[str, str] = {}
     work_tool_bytes: dict[str, list[int]] = defaultdict(list)
@@ -1155,6 +1158,16 @@ def recompute_window_accounting(
                 estimated_cost_usd += cost_usd
                 estimated_cost_requests += 1
             has_cost = valid_amount and source == "reported"
+            cached = usage_obj.get("cachedInput") if known else None
+            money = struct.pack(">d", cost_usd).hex() if valid_amount else None
+            request_proofs.append(_proof_hash([
+                mid, r["id"], r["work"], r.get("request"), r.get("source"), (r.get("model") or {}).get("instanceId"),
+                (sample or {}).get("turnId"), (sample or {}).get("actualModel") or r.get("actualModel"),
+                owner["id"], origin["id"], w.get("revision"), started_ms, finished_ms,
+                inp if known else None, out if known else None,
+                cached if _is_nonneg_int(cached) and cached <= inp else None, ok, main, is_correction, is_attention,
+                is_scout, provider_elapsed, money if has_cost else None, money if source == "estimated" else None,
+            ]))
             if has_cost:
                 known_cost_usd += cost_usd
                 known_cost_requests += 1
@@ -1382,10 +1395,17 @@ def recompute_window_accounting(
         for wid, sizes in work_tool_bytes.items()
     }
     total_with_provider = {**total, "provider_elapsed_ms": provider_elapsed_ms_total}
+    decisions = None
+    if objects is not None:
+        decisions = l4_decisions.outcomes(
+            mandate, views_in_window, effective_ids, root_work, from_ms, until_ms,
+            lambda ref: _read_verified_object(objects, ref)[0], _proof_hash)
 
     return {
         "window_utc": {"from": _format_utc(from_ms), "until": _format_utc(until_ms), "half_open": True},
         "total": total_with_provider,
+        "business_outcomes": decisions,
+        "request_digest": _proof_hash(sorted(request_proofs)),
         "breakdown": {
             "business": business,
             "correction": correction,
@@ -1580,6 +1600,8 @@ def recompute_historical_inventory(mandate: dict[str, Any], cutoff_ms: int) -> d
         if r.get("kind") == "memory" and r.get("action") == "核对原假设" and int(r.get("at") or 0) < cutoff_ms
     ]
     hyp_counts = Counter(str(r.get("status") or "unknown") for r in mem_hyps)
+    assessments = Counter(str(a.get("result") or "unknown") for v in views if not v.get("scenario")
+                          for a in v.get("assessments") or [])
 
     outcome_states = Counter()
     for v in views:
@@ -1611,6 +1633,7 @@ def recompute_historical_inventory(mandate: dict[str, Any], cutoff_ms: int) -> d
         "judgments": len(views),
         "evaluations_total": len(mem_hyps),
         "evaluations_by_status": dict(sorted(hyp_counts.items())),
+        "assessments_by_result": dict(sorted(assessments.items())),
         "outcome_status_counts": dict(sorted(outcome_states.items())),
         "knowledge_total": len(knowledge),
         "knowledge_by_layer": dict(sorted(layers.items())),
@@ -1867,6 +1890,13 @@ def _read_verified_object(obj_root: Path, digest: Any) -> tuple[dict[str, Any] |
     if not isinstance(obj, dict):
         return None, "non_object_json"
     return obj, None
+
+
+def audit_business_tools(mandate, obj_root, from_ms, until_ms):
+    def read(digest):
+        return _read_verified_object(obj_root, digest)[0]
+
+    return l4_activity.activity(mandate, from_ms, until_ms, read)
 
 
 def _verify_identity_against_work(
@@ -2504,6 +2534,10 @@ def verify_frozen_methods_from_ledger(
         "frozen_receipts_total": len(frozen_rows),
         "studies_total": studies_total,
         "verified_samples": len(verified_samples),
+        "sample_digest": _proof_hash(sorted(_proof_hash([
+            s["receipt_id"], s["freeze_digest"], s["status"], s["freeze_at_ms"], s["method"], s["version"],
+            s["signature"], s["criterion"], s["input"], s["observation"], s["start"], s["end"], s["cutoff"],
+            s["stance"], s["qualified"], s["negative"]]) for s in verified_samples)),
         "invalid_samples": invalid_samples,
         "independent_pairs": independent_pairs,
         "independent_pair_count": len(independent_pairs),
@@ -4794,7 +4828,8 @@ def verify_l4_evidence(
     drills = drill_spend(mandate["id"], mandate.get("drills") or [], manual_rows, from_ms, until_ms,
                          (r["id"] for r in mandate["receipts"]))
     costs: dict[str, dict[str, Any]] = {}
-    accounting = recompute_window_accounting(mandate, usage_map, from_ms, until_ms, require_usage=True, trial_costs=costs)
+    accounting = recompute_window_accounting(mandate, usage_map, from_ms, until_ms, require_usage=True, trial_costs=costs,
+                                             objects=Path(objects_dir))
     recurrence_window = recompute_error_recurrence(mandate, from_ms, until_ms)
     recurrence_all = recompute_error_recurrence(mandate)
     inventory = recompute_historical_inventory(mandate, inv_cutoff)
@@ -4863,6 +4898,7 @@ def verify_l4_evidence(
         "drills": drills,
         "drill_evidence": drill_evidence,
         "accounting": accounting,
+        "business_tools": audit_business_tools(mandate, Path(objects_dir), from_ms, until_ms),
         "error_recurrence": {"window": recurrence_window, "all_history": recurrence_all},
         "historical_inventory": inventory,
         "integrity_and_pit": integrity,

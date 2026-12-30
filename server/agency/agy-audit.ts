@@ -1,3 +1,4 @@
+import { businessPairId, type BusinessEvidence } from "./business-score.ts";
 import type { AuditSource } from "./audit-source.ts";
 import type { GainVerdict, PairProof } from "./gain-audit.ts";
 import { proofHash } from "./independence.ts";
@@ -19,18 +20,22 @@ type Gain={
 type VerifierReport={
   drills?:AgyEvidence["drills"];
   drill_evidence?:{issues:number};
+  business_tools?:BusinessEvidence["tools"];
+  usage_source?:{usage_conflicts:number;malformed:number};
   verifier:string;independent_from_codex:boolean;read_only:boolean;
   mandate_head:{id_prefix:string;version:number;revision:number};
   accounting:{
+    request_digest?:string;
+    business_outcomes?:BusinessEvidence["decisions"];
     window_utc:{from:string;until:string;half_open:boolean};total:Record<string,number>;
     counts:Record<string,number>;ratios:Record<string,number>;cost_dimensions:Record<string,number>;
     breakdown:{correction_total_tokens:number;attention_correction:{tokens:number};attention:{tokens:number};
       correction_or_attention_union:{tokens:number};blocked_work:{tokens:number}};
   };
-  historical_inventory:{cutoff_utc:string;judgments:number;evaluations_total:number;evaluations_by_status:Record<string,number>;
+  historical_inventory:{assessments_by_result?:Record<string,number>;cutoff_utc:string;judgments:number;evaluations_total:number;evaluations_by_status:Record<string,number>;
     knowledge_cross_work_cited_all:number;studies_total:number};
   integrity_and_pit:{digest_valid:number;digest_mismatched:number;digest_missing:number;non_json_objects:number;pit_violation_count:number};
-  frozen_methods_audit:{until_utc:string;gate_candidates:Candidate[];invalid_samples:unknown[];frozen_comparisons:{invalid:unknown[]}};
+  frozen_methods_audit:{sample_digest?:string;verified_samples?:number;until_utc:string;gate_candidates:Candidate[];invalid_samples:unknown[];frozen_comparisons:{invalid:unknown[]}};
   method_gain_evaluation:Gain;
 };
 
@@ -84,18 +89,33 @@ export function reconcileVerifier(source:AuditSource,report:VerifierReport,from:
     head.id_prefix!==source.mandate.id.slice(0,8) || head.revision!==source.mandate.revisions.at(-1)?.version ||
     window.half_open!==true || Date.parse(h.cutoff_utc)!==until || Date.parse(report.frozen_methods_audit.until_utc)!==until)
     throw new Error("Unverified evidence source or cutoff");
+  const f=report.frozen_methods_audit;
+  const assessments=h.assessments_by_result && {supported:0,refuted:0,inconclusive:0,...h.assessments_by_result};
+  const business:BusinessEvidence|undefined=report.business_tools && a.business_outcomes && assessments &&
+    f.verified_samples!=null?{
+      requestDigest:a.request_digest,methodDigest:f.sample_digest,
+      tools:report.business_tools,decisions:a.business_outcomes,assessments,
+      legacyEffective:c.verified_effective_original_problems,memoryEvaluations:h.evaluations_total,
+      methods:f.verified_samples,methodKeys:f.gate_candidates.filter(x=>x.source==="c05_frozen_method")
+        .map(x=>businessPairId(x.freeze_digest,x.later_freeze_digest)),
+      sourcesComplete:head.version===source.version && Date.parse(window.from)===from && Date.parse(window.until)===until &&
+        report.usage_source?.usage_conflicts===0 && report.usage_source.malformed===0 &&
+        !f.invalid_samples.length && !f.frozen_comparisons.invalid.length,
+    }:undefined;
+  const totals=business?.assessments??h.evaluations_by_status;
   const evidence:AgyEvidence={
+    business,
     drills:report.drills,from:Date.parse(window.from),until:Date.parse(window.until),requests:t.requests,input:t.input,output:t.output,tokens:t.tokens,
     correctionTokens:b.correction_total_tokens,attentionCorrectionTokens:b.attention_correction.tokens,
     attentionTokens:b.attention.tokens+b.attention_correction.tokens,unionTokens:b.correction_or_attention_union.tokens,
     cacheInput:q.subsequent_cached_input,cacheDenominator:q.subsequent_reported_input,subsequent:q.subsequent_total_requests,
     reported:q.subsequent_reported_requests,hits:q.subsequent_cache_hits,blockedTokens:b.blocked_work.tokens,
     judgments:c.judgments,problems:c.distinct_original_problems,judged:c.judged_original_problems,
-    effective:c.verified_effective_original_problems,providerMs:t.provider_elapsed_ms,
+    effective:business?.decisions.verified??c.verified_effective_original_problems,providerMs:t.provider_elapsed_ms,
     unknownCost:a.cost_dimensions.unknown_cost_requests,toolReceipts:c.tool_calls,manual:c.manual_resumes,
     digestValid:p.digest_valid,pitViolations:p.pit_violation_count,historicalJudgments:h.judgments,
-    evaluations:h.evaluations_total,supported:h.evaluations_by_status.supported,refuted:h.evaluations_by_status.refuted,
-    inconclusive:h.evaluations_by_status.inconclusive,crossWork:h.knowledge_cross_work_cited_all,studies:h.studies_total,
+    evaluations:business?Object.values(totals).reduce((sum,n)=>sum+n,0):h.evaluations_total,
+    supported:totals.supported,refuted:totals.refuted,inconclusive:totals.inconclusive,crossWork:h.knowledge_cross_work_cited_all,studies:h.studies_total,
     methodGain:report.method_gain_evaluation.verdict,verifiedPairs:pairedProofs(report),
     independentComplete:!report.drill_evidence?.issues && !report.drills?.conflicts && !report.drills?.unmatched && head.version===source.version && [p.digest_mismatched,p.digest_missing,p.non_json_objects,
       c.ambiguous_usage_links,c.incomplete_requests,c.invalid_usage_links,c.orphan_usage_in_window,c.unmatched_usage].every(n=>n===0),

@@ -1,3 +1,4 @@
+import { businessAudit, type BusinessEvidence } from "./business-score.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { costAudit, type CostAuditReport } from "./cost-audit.ts";
 import { delegateAudit, delegationLead, promptAudit } from "./prompt-audit.ts";
@@ -8,6 +9,7 @@ import { crossCheckedGain, pairedGain, type GainVerdict, type PairProof } from "
 import { observationEvidence, windowEvidence } from "./window-evidence.ts";
 
 export type AgyEvidence={
+  business?:BusinessEvidence;
   drills?:import("./drill-accounting.ts").DrillSpend;
   from:number;until:number;requests:number;input:number;output:number;tokens:number;
   correctionTokens:number;attentionCorrectionTokens:number;attentionTokens:number;unionTokens:number;
@@ -100,7 +102,8 @@ export function integrationAudit(source:AuditSource,from:number,until:number,agy
   const continuation=researchContinuation(source,until,from);
   const topics=prompt.filter(r=>r.topics>0).length;
   const methods=methodAudit(source,until,from);
-  const allFeedback=feedbackAudit(source,until);
+  const available=new Set(source.mandate.views.filter(v=>!v.withdrawn && !v.scenario).map(v=>v.id));
+  const allFeedback=feedbackAudit(source,until).filter(f=>available.has(f.assessment));
   const history={
     judgments:source.mandate.views.filter(v=>v.at<until && !v.withdrawn && !v.scenario).length,
     evaluations:allFeedback.length,
@@ -148,7 +151,10 @@ export function integrationAudit(source:AuditSource,from:number,until:number,agy
   if(!observation.passed)pending.push("Observation safety not verified");
   if(!improved)pending.push("No cross-checked independent method and gain evidence");
   if(!reconciliation.pass)pending.push("Reconciliation "+reconciliation.status);
-  return {window:{from,until},reconciliation,levels,pending,drills:report.drills,
+  const {supported,refuted,inconclusive}=history;
+  const business=businessAudit(report,methods,{assessments:{supported,refuted,inconclusive},
+    gain:gain.verdict,pit:proof.pitViolations,reconciled:reconciliation.pass,validated:improved,independent:agy.business});
+  return {window:{from,until},reconciliation,levels,pending,drills:report.drills,costs:report.chain.all,business,
     runtime:{...packets,cache:report.chain.cache,delegations,observation,proof},summary:report.summary};
 }
 

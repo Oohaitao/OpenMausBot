@@ -84,7 +84,7 @@ type DispatchRecord = {mode:string; owner?:number; mandate:string; work:string; 
 
 // Historical evidence is bound to the original mandate revision and frozen input.
 // No current role, grant, snapshot refresh or transport is needed to read it.
-function priorDispatch(m:Mandate,w:Work,ledger:Ledger,report?:Report) {
+export function priorDispatch(m:Mandate,w:Work,ledger:Pick<Ledger,"read">,report?:Report) {
   const rows=m.receipts.filter(r=>r.work===w.id && r.kind==="tool" && r.action==="实盘派单");
   if(!rows.length)return;
   const pending:Execution={status:"PENDING",reason:"PRIOR_ORDER_UNCONFIRMED",orders:[]};

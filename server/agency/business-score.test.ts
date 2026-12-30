@@ -1,3 +1,9 @@
+import {auditSource} from "./audit-source.ts";
+import {costAudit} from "./cost-audit.ts";
+import {execFileSync} from "node:child_process";
+import {dirname,join} from "node:path";
+import {reconcileVerifier} from "./agy-audit.ts";
+import {auditBusinessTools} from "./business-tools.ts";
 import {expect,it} from "vitest";
 import {businessScore,pairBusinessTrials,unitCost} from "./business-score.ts";
 
@@ -29,3 +35,101 @@ it("does not report unit cost for missing denominator or incomplete evidence",()
   expect(unitCost(1200,2,false)).toBeNull();
   expect(unitCost(1200,2,true)).toBe(600);
 });
+
+
+const sample=(i:number)=>({
+  id:"s"+i,method:"m",signature:"s",work:"w"+i,fromMs:20*i,untilMs:20*i+10,knownMs:20*i+12,
+  quality:"supported" as const,costTokens:100-i,
+});
+
+it("keeps unknown totals unknown and never promotes token-only evidence",()=>{
+  const trials=[0,1,2,3].map(sample);
+  expect(businessScore([],trials)).toMatchObject({verdict:"pending",unitCost:null});
+  expect(businessScore([],trials,394).verdict).toBe("pending");
+  expect(businessScore([],trials.map((r,i)=>i===3?{...r,quality:"refuted"}:r),394).verdict).toBe("rejected");
+  for(const n of [NaN,-1,0.5,Infinity,Number.MAX_SAFE_INTEGER+1]){
+    expect(unitCost(n,1,true)).toBeNull();
+    expect(unitCost(5,n,true)).toBeNull();
+  }
+});
+
+it("does not pair before settlement, reuse a trial, or discard an unknown cost",()=>{
+  const a=sample(0),b=sample(1);
+  expect(pairBusinessTrials([{...a,knownMs:b.fromMs+1},b])).toEqual([]);
+  expect(pairBusinessTrials([{...a,knownMs:b.fromMs},b])).toHaveLength(1);
+  expect(pairBusinessTrials([a,{...b,id:a.id}])).toEqual([]);
+  expect(pairBusinessTrials([a,b,{...sample(2),work:a.work},sample(3)])).toHaveLength(0);
+  expect(pairBusinessTrials([a,{...b,costTokens:null},sample(2)])).toEqual([
+    {first:a.id,second:b.id,method:a.method,costDelta:null},
+  ]);
+  for(const costTokens of [-1,NaN,1.5])expect(pairBusinessTrials([{...a,costTokens},b])).toEqual([]);
+});
+
+it("retains inconsistent receipts as unresolved instead of accepting the first result",()=>{
+  const row={key:"d",kind:"dispatch" as const,work:"w",status:"EXECUTED",at:1,elapsedMs:2};
+  const score=businessScore([row,{...row,status:"PENDING"}],[]);
+  expect(score.unresolved).toBe(1);
+  expect(score.measuredLatencyMs).toBeNull();
+  expect(businessScore([{...row,elapsedMs:-1}],[]).measuredLatencyMs).toBeNull();
+});
+
+const db=process.env.OMB_L4_AUDIT_DB;
+const from=Date.parse("2026-12-28T05:48:02Z"),until=Date.parse("2026-12-28T14:23:58.914Z");
+
+it.runIf(db)("separates the committed B window's actual calls from exchange events and local opens",()=>{
+  const report=costAudit(auditSource(db!),from,until);
+  expect(report.businessTools).toMatchObject({
+    receipts:249,active:220,passive:5,local:24,dispatches:3,confirmed:3,
+    tripped:1,reconciled:1,rejected:1,failures:0,unverified:0,
+    measured:217,measuredMs:343727,unmeasured:3,totalMs:null,
+  });
+  expect(report.summary).toMatchObject({effective:15,unfinished:1,crosses:1,perResult:null});
+});
+
+it.runIf(db)("does not confirm a replay, a receipt with a wrong event or a response outside the window",()=>{
+  const source=auditSource(db!),m=source.mandate;
+  const attempt=m.receipts.find(r=>r.action==="实盘派单" && r.at>=from && r.at<until)!;
+  const event=m.receipts.find(r=>r.action==="交易所回执" && r.work===attempt.work && r.result===attempt.result)!;
+  expect(auditBusinessTools(source,from,event.at)).toMatchObject({confirmed:0,dispatches:1,unverified:1});
+  const altered=(patch:Partial<typeof event>)=>auditBusinessTools({...source,mandate:{...m,
+    receipts:m.receipts.map(r=>r===event?{...r,...patch}:r)}},from,until);
+  for(const patch of [{ref:"live-0-1"},{result:attempt.input},{work:"unknown"},{status:"other"}]){
+    expect(altered(patch)).toMatchObject({confirmed:2,unverified:2});
+  }
+  expect(auditBusinessTools({...source,mandate:{...m,receipts:[...m.receipts,event]}},from,until))
+    .toMatchObject({confirmed:2,unverified:3});
+});
+
+it.runIf(db)("exposes only aggregated evidence from the read-only command",()=>{
+  const result=JSON.parse(execFileSync(process.execPath,["scripts/audit-north-star.ts",new Date(from).toISOString(),
+    new Date(until).toISOString()],{encoding:"utf8",maxBuffer:16384}));
+  expect(result).toMatchObject({version:auditSource(db!).version,
+    summary:{total:2501106,effective:15},reconciliation:{status:"partial",mismatches:[]},
+    costs:{requests:138,unknownCost:138,costUsd:null},business:{requestsMatch:true,verdict:"pending"}});
+  expect(JSON.stringify(result)).not.toMatch(/[a-f0-9]{64}|[a-f0-9]{8}-[a-f0-9]{4}-|"work"|"claim"|"channel"|"mandate"/);
+},30000);
+
+it.runIf(db)("matches the independently verified problem set and keeps financial improvement unproven",()=>{
+  const source=auditSource(db!),dir=dirname(db!);
+  const verifier=JSON.parse(execFileSync("/opt/openmausbot/quant/.venv/bin/python",["-B",
+    "quant/scripts/verify_l4_evidence.py","--mandate-db",db!,"--objects-dir",join(dir,"objects"),
+    "--usage-jsonl",join(dir,"../usage/2026-12.jsonl"),"--from-utc",new Date(from).toISOString(),
+    "--until-utc",new Date(until).toISOString()],{encoding:"utf8",maxBuffer:8388608}));
+  const result=reconcileVerifier(source,verifier,from,until);
+  expect(result.business).toMatchObject({
+    tools:{active:220,passive:5,confirmed:3,totalMs:null},toolsMatch:true,requestsMatch:true,methodsMatch:true,
+    effective:15,independentEffective:15,problemSetMatch:true,legacyEffective:23,
+    assessments:290,memoryEvaluations:241,assessmentsMatch:true,methodPairs:0,
+    independentReuse:0,independentRejection:0,unitCost:null,investmentReturn:null,verdict:"pending",
+  });
+  expect(result.business.gaps).toEqual(expect.arrayContaining(["incomplete_window","point_in_time","missing_costs","insufficient_pairs"]));
+  expect(result.levels.E07.level).toBe("L0");
+  expect(result.reconciliation.mismatches).toEqual([]);
+  expect(result.reconciliation.unverified).toContain("request_integrity");
+  verifier.accounting.request_digest="changed";
+  verifier.frozen_methods_audit.sample_digest="changed";
+  verifier.business_tools.active++;
+  verifier.accounting.business_outcomes.digest="other";
+  const mismatch=reconcileVerifier(source,verifier,from,until).business;
+  expect(mismatch).toMatchObject({toolsMatch:false,requestsMatch:false,methodsMatch:false,problemSetMatch:false,unitCost:null,verdict:"pending"});
+},30000);
