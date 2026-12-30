@@ -12,6 +12,16 @@
 
 [决策摘要](#v2-1) · [现场证据](#v2-2) · [架构取舍](#v2-3) · [设计契约](#v2-4) · [开发任务](#v2-5) · [测试验收](#v2-6) · [发布回退](#v2-7)
 
+### 三项优先级进展（2026-12-30 22:37，UTC+8）
+
+工程提交 [`7ef169723`](https://github.com/Oohaitao/OpenMausBot/commit/7ef16972371df60358bfbcb6f9d2ee75a390721a) 已推送 GitHub。以下结论只覆盖正式账本水位 6571 和同一旧宿主的实时读数。切换后重新运行[现场复核](#v2-6)。
+
+| 优先级 | 已经核实 | 退出条件及现有缺口 |
+|---|---|---|
+| 一 · 安全切换 | 宿主、API、Web 仍为 `cb622683b`。旧宿主可读到 34 条待提交回执及 7 份原件。已加入进程、路由、存储和 Worker 计数核验 | 按 [7.2](#v2-7) 用本次构建及实际预检摘要执行。仍需管理员读盘 2 份、核实原保护终态、一次性入账和各组件实切 |
+| 二 · T01–T07 | 真实角色、原拒绝与退出、现有责任、撤回过滤及数据时效已复核。旧宿主时间线和专用通知接口均返回 404 | 上线后核对新目录、全部页面、专用通知及原业务。自然触发、实际送达、换模型接续和新数据消费各自取证 |
+| 三 · T08/T09 | 43 份历史输出已复核。双端核对 52 份对照和 413 个候选，未补登记 | 零有效预登记、零独立配对。自然独立复用或有据拒用、两对同方法改善及完整成本仍待实证。投资收益未判定 |
+
 ## 全局约束
 
 本轮授权更新于 2026-12-29 03:47:56（新加坡时间 UTC+8），以 [AGENTS.md 第 4 节](../AGENTS.md) 为准。第 2 节是 2026-12-28 的现场快照。事件按 UTC 存储。下文“已见”指已有原件，“推断”指原因待检验，“建议”指尚待实施。
@@ -480,6 +490,8 @@ expect(liveEvidenceOnly([])).toBe(false)
 
 ### T06　行情、因子、信号与情报的可用性
 
+**在役入口复核（2026-12-30 22:34，UTC+8）**　约定的 ClickHouse 地址在 8123 端口未连通。Quant 在役配置指向同一主机的 18123 端口，`/ping` 返回 200。按在役只读配置核验了原始分钟线、PostgreSQL 和 ClickHouse，没有修改端口、服务或历史数据。以 14:30 UTC 为末次收盘，最近 96 个十五分钟窗口沿用 15 秒宽限。五类均及时 84 个，其中 77 个还能核实因子输入。K 线和成交流分别有 4 个迟到，盘口和线上因子分别缺失 4 个，衍生品有 8 个时序异常、4 个缺失。原因有交集。新闻 10 个来源无失败，旧进程缺少新版步骤计数。
+
 **复算原因与切换兼容（2026-12-30 16:06，UTC+8）**　`5db66777f` 将补采清点和可用行情读取分开。在役进程可能先加载旧读取模块，再动态加载新补采模块。用在役读取模块与新版补采同查下述原件，缺失和写入均为零，未发起归档下载。复核下述同一窗口，资金费率 88 项中 9 项期末时序异常。持仓量变化 86 项中 12 项时序异常，其中仅期初 4 项、仅期末 3 项、两端 5 项。另有 2 个收盘有其他因子但缺此项。每个异常收盘可从 `gaps.closes` 查到数据流、因子集合变化或 `factor_issues`，保留所有重叠原因。
 
 **分钟收盘精度（2026-12-30 16:00，UTC+8）**　`3fcf40371` 在正式库复核 12 月 26 日 11:50 开始、11:51 收盘的 UTC 分钟。K 线与同源成交流分别提前 400 和 388 毫秒入库，旧实现按秒取整后误判为有效。新实现逐项检查毫秒时序，写入前核验数据库时钟。补采先查现存原件，禁止把被拒记录当空缺覆盖。原件保持不变。正常的 96 个收盘对照结果摘要一致。
@@ -583,6 +595,10 @@ expect(limitFor(1.5)).toBeNull()
 
 ### T08　研究方法和现实反馈
 
+**两份历史差异已定位（2026-12-30 22:37，UTC+8）**　新增只读命令 `node scripts/audit/t08/t08-legacy.ts`。按 12 月 20 至 28 日 UTC 完整日的冻结回执核对全量原件，含 1 份拒用。原有直接摘要匹配 41 份。另 2 份原始表达式计算相同正数的相对收益，结果是正浮点零。宿主存储后只剩数字 0。两端各自从原输入和语法树核对选行、直接列、收益、成交量、低点、盘口及风险回报等全部实际输出，按原浮点格式还原后两份均与原摘要一致。总计 **43/43**。
+
+两端共用 Python 语法解析器，分别实现数据校验和数值复算。不执行历史程序，不枚举可匹配的数值类型，不修改生产准入。多余字段、歧义输入、负零和无法证明的表达式均拒绝。下方 41 份是生产直验口径。静态证明只解释固定窗口的输出字节，不能据此上调方法等级。
+
 **提问与方法来源（2026-12-30 17:39，UTC+8）**　`9caec7c08` 扩展 `research-proof.ts` 和 `l4_provenance.py`。原来两端对 77 项工作各认可 67 项，认可的集合不同。Python 漏掉父子均无原问题编号的 6 次明确提问，TypeScript 因历史交易字段缺失而连带拒绝 3 份报告和 3 次独立研究调用。现分别检查首次提问和各次执行，按正式水位 6571、左闭右开窗口逐条比对。历史交易字段不补写，不由提问证明交易资格。
 
 | 时间窗 | 提问可追溯 / 有提问工作 | 无原问题绑定 | 关联模拟的工作 | 原调用可核实 / 冻结记录 | 通过来源限制 |
@@ -637,6 +653,20 @@ expect(windowReady({fromMs: 0, untilMs: 30, knownMs: 31},
 <a id="v2-t09"></a>
 
 ### T09　独立审计、完整成本与投资能力分账
+
+**候选与成本复算（2026-12-30 22:37，UTC+8）**　`scripts/audit/t09` 下的 TypeScript 和 Python 分别读取正式账本、原件及用量文件。两端逐项核对请求摘要、有效原问题集合、业务工具分类、冻结对照及方法、登记、配对和完成组数。按原工作时间选择首个合格对照，每项只能入选一次。跨对也排除共用问题、事件、根引用、来源、输入或观察。前项方法冻结与验证结算均不得晚于后项输入和验证期的最早开始时间。成本、结果正负及方法立场不参与挑选。无法归组、失败、负结果、账务不完整和只出现一次改善都不能通过全窗判定。
+
+| 水位 6571，重叠窗口不可相加 | 请求 | 用量未知 | 工具主动调用 / 被动事件 / 本地读取 | 冻结对照 / 可链接 | 预登记 / 配对 |
+|---|---:|---:|---:|---:|---:|
+| 12 月 20 至 28 日 UTC | 2,058 | 577 | 2,907 / 5 / 91 | 52 / 2 | 0 / 0 |
+| 12 月 27 日 UTC | 219 | 2 | 290 / 0 / 30 | 13 / 0 | 0 / 0 |
+| 12 月 28 日 UTC | 202 | 0 | 307 / 5 / 33 | 39 / 2 | 0 / 0 |
+| B 窗口 | 138 | 0 | 220 / 5 / 24 | 27 / 2 | 0 / 0 |
+| 12 月 29 日 UTC | 0 | 0 | 0 / 0 / 0 | 0 / 0 | 0 / 0 |
+
+前四窗均为 `partial`。29 日为 `no_committed_activity`，水位时间只到 28 日 19:49:26 UTC。待接管的 34 条回执中，5 条发生在 28 日、29 条发生在 29 日。接管后重算两日，禁止把旧水位的空窗计为健康、无故障或零成本。
+
+52 份对照中有 16 份无方法、7 份方法不唯一，余下 29 份中 26 份未通过核验、1 份不完整、2 份能链接方法和成本原件。两份链接均无有效事前登记，且未满足质量条件。413 个候选全部计入分母，未追认或挑选。完整日合计已计 26,696,555 个 Token，1 次请求耗时未知，144 次主动工具调用缺耗时，2,058 次请求均无已报金额，只有 57 次有估算。另有用量链接未匹配 2 项、未完成请求 9 项、未核实项 10 项。310 个原问题中 281 个已有判断、125 个为有据等待、已解决 0 个。全成本、每成果成本和投资增益保留空值。既有审计的九类核验结论一致，10,552 份原件摘要有效，仍有 1 项时点异常，业务判定 `pending`。
 
 **对照原件与结算（2026-12-30 17:53，UTC+8）**　`685e697fd` 增加 `comparison-audit.ts` 和 `l4_comparisons.py`。两端从正式快照、工作、出站模型回执及原报告独立计算 `cost-v1` 的规则、全部输入、模型与复杂度分组、验证窗口和反证。按原宿主数字格式和字段顺序复算，52 份快照、输入及分组均可重现。这一结论不解释 T08 的两份历史程序输出差异。逐项复核原问题与行情结算，未完成的对照继续阻止正增益。
 
@@ -803,6 +833,21 @@ expect(completion(true, true, false)).toBe("cancelled")
 
 下列命令仅输出版本及汇总。仅限本机已获授权的访问环境。遇到 401、403 或缺项应明确记录，禁止修改权限取得漂亮结果。不得把含真实业务内容的完整 JSON 保存到仓库。
 
+**本轮入口**　先按 6.4 选定唯一正式账本并导出 `OMB_L4_AUDIT_DB`。以下命令不触发交易、确认、发送或补写。仅在实际切换后追加所列的最后一条命令。
+
+```bash
+node scripts/audit/v2-site.ts
+node scripts/audit-investment-history.ts
+node scripts/audit-outcome-questions.ts
+node scripts/audit/t08/t08-legacy.ts
+node scripts/audit/t09/t09-audit.ts 2026-12-20T00:00:00Z 2026-12-29T00:00:00Z
+node scripts/audit/t09/t09-audit.ts 2026-12-28T00:00:00Z 2026-12-29T00:00:00Z
+node scripts/audit/t09/t09-audit.ts 2026-12-29T00:00:00Z 2026-12-30T00:00:00Z
+node scripts/audit/v2-site.ts --installed
+```
+
+现场报告的 `projection` 按当前源码推演角色、历史意图、监控及来源。旧版 404 会明确记录。带 `--installed` 时要求两条新版接口均可读，全部页逐条匹配正式水位、专用通知集合及状态与提交记录一致，否则返回失败。接口接通、专用消息实际送达、本人确认和原业务恢复分别核验。进程身份和构建版本仍按 7.2 核实。
+
 ```bash
 cd /agent/OpenMausBot
 git -c safe.directory=/agent/OpenMausBot status --short --branch
@@ -890,8 +935,14 @@ tsc -p tsconfig.json --noEmit
 tsc --ignoreConfig --noEmit --strict --skipLibCheck --target ES2023 --module NodeNext \
   --moduleResolution NodeNext --allowImportingTsExtensions --types node --noUnusedLocals \
   --noUnusedParameters --erasableSyntaxOnly \
-  scripts/{release-north-star,recover-mandate,audit-investment-history,audit-outcome-questions,audit-north-star}.ts
+  scripts/{release-north-star,recover-mandate,audit-investment-history,audit-outcome-questions,audit-north-star}.ts \
+  scripts/audit/v2-site{,.test}.ts scripts/audit/t0*/*.ts
+for dir in scripts/audit/t08 scripts/audit/t09; do
+  PYTHONDONTWRITEBYTECODE=1 /opt/openmausbot/quant/.venv/bin/python -m unittest discover -s "$dir"
+done
 OMB_VITEST_WORKERS=8 ./node_modules/.bin/vitest run \
+  scripts/audit/{v2-site,t08/t08-legacy,t09/t09-audit,t09/t09-cohorts}.test.ts \
+  server/agency/{host-transfer,release-state,trial-registration,research-proof,comparison-audit}.test.ts \
   server/agency/department-policy.test.ts server/agency/investment-hooks.test.ts \
   shared/department-reach.test.ts server/agency/intent.test.ts server/telegram.test.ts \
   server/agency/recovery.test.ts server/agency/investment.test.ts server/agency/autonomy.test.ts \
@@ -939,6 +990,10 @@ PYTHONPATH=. /opt/openmausbot/quant/.venv/bin/python -m unittest discover -s tes
 按里程碑推进，不用固定日期替代自然证据。每一轮只改变可归因的一项主要因素。以首个普通自然窗口、首个事件密集窗口、首次自然重启和首次新反例为检查点。异常即时升级，平静期不额外唤醒模型进行汇报。
 
 ### 7.2 发布操作边界
+
+**切换顺序补充（2026-12-30 22:37，UTC+8）**　从 `7ef169723` 起，初次预检和停旧 API 前直接认证核对三项存储。新 API 的只读路由探测须准确识别 POST，成功后先保存本次进程和系统启动作业，再认证检查 PostgreSQL、ClickHouse 与 Redis。存储异常只等待或接续同一进程，不重新启动或切回旧协议。新闻须有启用源且失败来源和失败步骤计数为零，因子须有处理量且无失败和不完整项。处理量可为零。心跳缺少必要计数不能通过。
+
+首次切换须保持预检时的授权、宿主与原回执不变。管理员直接读取 7 份原件无误后才能执行。若已保留的终态和剩余保护发生变化，核对原记录及真实原因后再处理，禁止直接改写水位或重发。GitHub、工作树、构建或指纹变化后旧命令失效。出现留存目录时，先按本节接续流程复核，不重新发起。
 
 **本次切换的失败处理（2026-12-30 21:23，UTC+8）**　以本段更新下文旧版操作说明。先核实 GitHub、构建、在役进程、账本与原件。新 API 启动后若探测失败，保留本次启动作业和进程，先写入停机意图，再停该 API 并重读原单、通知、授权、宿主和发件箱。还原文件与再次启动分别留存进度，接续时重新核实。只有证据完全未变且原文件核对通过时才可退回旧协议。其余情况保持兼容协议，禁止把核实后的结果交回旧发送器。Worker 重启前记录意图，按同一系统启动周期的服务启动记录、进程身份、独立 Quant 健康接口、新心跳和失败计数核实。慢停机进入接续，不能因客户端超时重复重启。
 
