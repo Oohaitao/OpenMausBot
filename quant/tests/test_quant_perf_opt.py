@@ -332,6 +332,25 @@ class Opt06FingerprintAndRetryTests(unittest.TestCase):
             self.assertEqual(compute.call_count, 7)
             self.assertEqual(report['incomplete_families'], 0)
 
+    def test_empty_bucket_retries_do_not_consume_partial_repair_budget(self):
+        completed = {}
+        end = 1798156800
+        with self.retry_cycle() as (repo, _, _, compute):
+            repo.klines_history_revision.return_value = None
+            compute.return_value = ([], [{'reason': 'missing_closed_bucket'}])
+            for offset in (8, 23, 38, 53, 68, 83):
+                factor_worker.tick(completed, end+offset, ('4h',), persist_fingerprints=False)
+            compute.return_value = ([{'factor_name': 'X'}], [{'name': 'DEPTH_RATIO', 'reason': 'source_or_history_unavailable'}])
+            for offset in (98, 397):
+                factor_worker.tick(completed, end+offset, ('4h',), persist_fingerprints=False)
+            self.assertEqual(compute.call_count, 7)
+            state = completed[('fp', 'BTC', '4h')]
+            self.assertEqual((state['attempts'], state['partial_attempts']), (7, 1))
+            compute.return_value = ([{'factor_name': 'X'}], [])
+            report = factor_worker.tick(completed, end+398, ('4h',), persist_fingerprints=False)
+            self.assertEqual(compute.call_count, 8)
+            self.assertEqual(report['incomplete_families'], 0)
+
     def test_partial_unknown_micro_stops_periodic_rebuilds_but_reserves_one_last_check(self):
         completed = {}
         end = 1798156800
