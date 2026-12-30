@@ -143,6 +143,23 @@ def _study(mandate, w, job, submitted, result, read):
             and submitted == dict(job["inputs"], snapshot=job["snapshot"]))
 
 
+def _valid_tool_chain(tools, tool, kind, job_finished):
+    """Accept one execution plus only its interrupted/reused ledger continuations."""
+    for row in tools:
+        if row is tool or kind == "skill" and row.get("ref") and row.get("status") == "reused":
+            continue
+        if row.get("status") == "interrupted":
+            if (row.get("result") or row.get("input") != tool.get("input")
+                    or row.get("at", 0) > tool.get("at", 0)):
+                return False
+            continue
+        if (row.get("status") != "reused" or row.get("action") != tool.get("action")
+                or not tool["at"] <= row.get("at", 0) <= job_finished
+                or row.get("input") != tool.get("input") or row.get("result") != tool.get("result")):
+            return False
+    return True
+
+
 def _tool_question(mandate, w, job, read):
     rq, inputs = w["researchQuestion"], job["inputs"]
     kind = inputs["kind"]
@@ -163,17 +180,8 @@ def _tool_question(mandate, w, job, read):
     if (not tool or type(tool.get("elapsedMs")) is not int or tool["elapsedMs"] < 0
             or not job["at"] <= tool["at"] <= tool["at"] + tool["elapsedMs"] <= job["finished"]):
         return False
-    # Local resume receipts are never a second execution.
-    for r in tools:
-        if r is tool or kind == "skill" and r.get("ref") and r["status"] == "reused":
-            continue
-        if r["status"] == "interrupted":
-            if r.get("result") or r.get("input") != tool.get("input") or r["at"] > tool["at"]:
-                return False
-            continue
-        if (r["status"] != "reused" or r["action"] != action or not tool["at"] <= r["at"] <= job["finished"]
-                or r.get("input") != tool["input"] or r.get("result") != tool["result"]):
-            return False
+    if not _valid_tool_chain(tools, tool, kind, job["finished"]):
+        return False
     submitted, result = read(tool["input"]), read(tool["result"])
     if submitted["question"] != rq["text"] or submitted["snapshot"] != job["snapshot"]:
         return False

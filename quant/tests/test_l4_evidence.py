@@ -54,6 +54,19 @@ class TestFrozenReview(unittest.TestCase):
         self.assertIsNone(vle.provenance.first_job(dict(toolCalls=[first, first])))
         self.assertEqual(vle.provenance.unique_index([{"id": 1}, {"id": 1}, {"id": 2}]), {2: {"id": 2}})
 
+    def test_tool_chain_allows_only_matching_interrupted_and_reused_receipts(self):
+        tool = {"status": "returned", "action": "program", "at": 20,
+                "elapsedMs": 5, "input": "in", "result": "out"}
+        interrupted = {"status": "interrupted", "at": 10, "input": "in"}
+        reused = {"status": "reused", "action": "program", "at": 30,
+                  "input": "in", "result": "out"}
+        self.assertTrue(vle.provenance._valid_tool_chain(
+            [interrupted, tool, reused], tool, "program", 40))
+        self.assertFalse(vle.provenance._valid_tool_chain(
+            [tool, dict(interrupted, at=21)], tool, "program", 40))
+        self.assertFalse(vle.provenance._valid_tool_chain(
+            [tool, dict(reused, result="other")], tool, "program", 40))
+
     @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires the committed ledger")
     def test_committed_questions_have_a_unique_pre_freeze_original(self):
         path = Path(os.environ["OMB_L4_AUDIT_DB"])
