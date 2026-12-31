@@ -1,0 +1,62 @@
+{
+    "validBookMinutes": 4084,
+    "past15mRmsBpsMedian": 23.430469,
+    "minDepthMedian": 2.428,
+    "groups": {
+        "all": {
+            "samples": 3062,
+            "spreadBpsP50": 0.016693,
+            "spreadBpsP95": 0.017135,
+            "midMoveBpsP50": 3.834391,
+            "midMoveBpsP90": 12.297407,
+            "midMoveBpsP95": 16.620393,
+            "receiptDelayMsP50": 451,
+            "receiptDelayMsP95": 1082,
+            "singleQuotes": 3062
+        },
+        "quiet_deep": {
+            "samples": 828,
+            "spreadBpsP50": 0.016549,
+            "spreadBpsP95": 0.016974,
+            "midMoveBpsP50": 2.723318,
+            "midMoveBpsP90": 7.981333,
+            "midMoveBpsP95": 10.797059,
+            "receiptDelayMsP50": 449,
+            "receiptDelayMsP95": 1010,
+            "singleQuotes": 828
+        },
+        "quiet_thin": {
+            "samples": 703,
+            "spreadBpsP50": 0.01653,
+            "spreadBpsP95": 0.016954,
+            "midMoveBpsP50": 2.859842,
+            "midMoveBpsP90": 8.578605,
+            "midMoveBpsP95": 10.943095,
+            "receiptDelayMsP50": 443,
+            "receiptDelayMsP95": 979,
+            "singleQuotes": 703
+        },
+        "volatile_deep": {
+            "samples": 703,
+            "spreadBpsP50": 0.016833,
+            "spreadBpsP95": 0.017215,
+            "midMoveBpsP50": 5.549874,
+            "midMoveBpsP90": 16.041646,
+            "midMoveBpsP95": 21.872262,
+            "receiptDelayMsP50": 459,
+            "receiptDelayMsP95": 1250,
+            "singleQuotes": 703
+        },
+        "volatile_thin": {
+            "samples": 828,
+            "spreadBpsP50": 0.016801,
+            "spreadBpsP95": 0.017208,
+            "midMoveBpsP50": 5.199707,
+            "midMoveBpsP90": 16.122572,
+            "midMoveBpsP95": 22.511254,
+            "receiptDelayMsP50": 454,
+            "receiptDelayMsP95": 1133,
+            "singleQuotes": 828
+        }
+    }
+}

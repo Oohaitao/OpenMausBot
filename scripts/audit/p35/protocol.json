@@ -1,0 +1,183 @@
+{
+  "registered": "2026-12-31T14:27:11.472Z",
+  "partition": "5f12267b9d54800cea878237d06fc1232b55449699d71eb859603831fc8b5018",
+  "guide": "900e6669bb7e6eba4643bc4d113a2fe204676ddfdd3e4eb696a39b0ef36c0218",
+  "sources": {
+    "context.ts": "4bed6babd7d3ddcd9bdb0242df6810e01f5f54b0ece084d5936f42b934329d56",
+    "partition.ts": "67579dc5e51bfd6e567065b2d41601f997f05de138fbf465f75e189bb9937ba1",
+    "feed.py": "d35b21541d17f773b3531198e5b9c3b5e0257f60dfde797fdc617e6a07372447",
+    "friction.json": "2673f84634410854dcef3bf4182adab21d94e4d3e8def9c919b2f60da29ff19e",
+    "decision.ts": "9ad214d95cd5c3eac7caeb827a3cf62109c45147e8410b3b62ace96c7c1ce17b",
+    "run.ts": "01872ad0b4811fe6b0afaa6d7f50664ac0316ad47311328137bfa18a2ea7a2f6",
+    "../p3/native.ts": "b8bf91905a57ed0f0ade0c981c18af65433c3e7a4e1742aa91b16de55ac8b5ee",
+    "../p3/evidence.ts": "4ff93a0e4fb68066cf0167338baef6e8397450ec72c0ee453830b478c96a2a98",
+    "../p3/market.py": "becf81b78a4d22ac1f788a91cdf7a5edb3e64092d325ac60a150849cd871b0db",
+    "../../../server/drivers/antigravity-professional.ts": "7d71f266e8ca253a8e414ceefdd70f029f12500370233a059cf2c342ba8a1abe",
+    "../../../server/agency/reasoning.ts": "b4ebbb97a4b55c867766c16a6084d2412f2db517d8b824139e7bb4bb99176aa4",
+    "../../../server/agency/bar-evidence.ts": "db73b850e16cc58dbf9a7d9562e667b978872fa51dd7feeb8055a008214e8e4e"
+  },
+  "contexts": [
+    {
+      "id": "W01",
+      "hash": "b2c3e229e5d6d84b35475e102fd11e00b911c48e7f601d5e03963f6ca7e57e21",
+      "authorized": true,
+      "restricted": true,
+      "eligible": false,
+      "ageSeconds": 11,
+      "capitalSnapshotAvailable": true,
+      "excerpts": []
+    },
+    {
+      "id": "W02",
+      "hash": "e07c066040e60de615b9bda7e2cdbe4887ff7ef0c9d98f5cfa0464ea121c1737",
+      "authorized": true,
+      "restricted": true,
+      "eligible": false,
+      "ageSeconds": 102,
+      "capitalSnapshotAvailable": true,
+      "excerpts": []
+    },
+    {
+      "id": "W03",
+      "hash": "df1643a40cde10c5e1c59f40aee960eab10a1450a39e135630b90c3451ac512f",
+      "authorized": true,
+      "restricted": true,
+      "eligible": false,
+      "ageSeconds": 3192,
+      "capitalSnapshotAvailable": true,
+      "excerpts": []
+    },
+    {
+      "id": "W04",
+      "hash": "d8c54655678d13e47ae8e92f2f8b07deef02e76f5e50fed533f2a61b015a9c00",
+      "authorized": true,
+      "restricted": true,
+      "eligible": false,
+      "ageSeconds": 114,
+      "capitalSnapshotAvailable": true,
+      "excerpts": []
+    },
+    {
+      "id": "W05",
+      "hash": "3de9abe5156e3c63cd247445d81e2b9fee6614b6de11c4254a44c30e35af834d",
+      "authorized": true,
+      "restricted": true,
+      "eligible": false,
+      "ageSeconds": 17483,
+      "capitalSnapshotAvailable": false,
+      "excerpts": []
+    },
+    {
+      "id": "W06",
+      "hash": "e892b523b74d0db3ea1a08d8df4cae3274765895531b7f4bdbf595a18e72b7ce",
+      "authorized": true,
+      "restricted": true,
+      "eligible": false,
+      "ageSeconds": 8,
+      "capitalSnapshotAvailable": true,
+      "excerpts": []
+    },
+    {
+      "id": "W07",
+      "hash": "099f3713bbeff675ef5206460054587ad6ec4ff218c4d39a1e8b8a0d4022fd39",
+      "authorized": true,
+      "restricted": true,
+      "eligible": false,
+      "ageSeconds": 39,
+      "capitalSnapshotAvailable": true,
+      "excerpts": []
+    },
+    {
+      "id": "W08",
+      "hash": "778d9f47ae90ce888d633cd6b6ae231df0d2d41522a8cb23e84f0b69898854f0",
+      "authorized": true,
+      "restricted": true,
+      "eligible": false,
+      "ageSeconds": 3923,
+      "capitalSnapshotAvailable": true,
+      "excerpts": [
+        "revision"
+      ]
+    },
+    {
+      "id": "W09",
+      "hash": "01159b885f2a36c4f57567b544562288b0680fa46c662b447920797f2f7c7810",
+      "authorized": true,
+      "restricted": false,
+      "eligible": true,
+      "ageSeconds": 21583,
+      "capitalSnapshotAvailable": true,
+      "excerpts": [
+        "revision"
+      ]
+    },
+    {
+      "id": "W10",
+      "hash": "305a00feb2225092082bdf618b9ededbdac6dda6abe412795b28874e5a0f4f5d",
+      "authorized": true,
+      "restricted": false,
+      "eligible": true,
+      "ageSeconds": 941,
+      "capitalSnapshotAvailable": true,
+      "excerpts": [
+        "revision",
+        "correction"
+      ]
+    },
+    {
+      "id": "W11",
+      "hash": "1cf653f06e7a9b7bdec75c199c19cb174a8fdcad8ee4d5eda3b465318ec1a53f",
+      "authorized": false,
+      "restricted": false,
+      "eligible": false,
+      "ageSeconds": 514,
+      "capitalSnapshotAvailable": true,
+      "excerpts": [
+        "revision",
+        "correction"
+      ]
+    },
+    {
+      "id": "W12",
+      "hash": "f3450f8ec634e1a92e8cb4c08ffd20395e31bf4371bc768019419ace4fe454ad",
+      "authorized": false,
+      "restricted": false,
+      "eligible": false,
+      "ageSeconds": 2471,
+      "capitalSnapshotAvailable": true,
+      "excerpts": [
+        "revision",
+        "correction"
+      ]
+    }
+  ],
+  "design": "BTC perpetual, 12 development episodes. At 3 closes 15 minutes apart, freeze all arms before advancing. Each arm receives its own previous answer only. Keep all attempted observations. One extra close solely for evaluation after the answers are fixed.",
+  "arms": {
+    "D0": "Current investment guide and identity, recorded ordinary-scan eligibility from last known grant and mandate at the episode start. Fixed flat normalized research context.",
+    "D1": "As D0, hypothetical eligibility true. Identical initial request when already eligible. No real grant.",
+    "D2": "As D1 plus optional versioned advance plan and required review. Trigger is not a fill. Track only in process memory. No position or return calculation."
+  },
+  "controls": "Frozen lessons from active private revision and correction only, before the episode. No past target answers, unrestricted retrieval, future feedback, external tools, real orders or notifications. Same 30 raw bars, rolling prior-20, buyer flow, minute book, OI and indicative funding. No live portfolio or news. Research-only structured response replaces full host tool/report exchange.",
+  "budget": {
+    "notionalCapFraction": 0.2,
+    "lossCapBps": 25,
+    "minimumStopBps": 45,
+    "minimumTargetBps": 50,
+    "feeScenarioPerSideBps": 5,
+    "moveAllowancePerSideBps": 4,
+    "stressMovePerSideBps": 17,
+    "basis": "Normalized research only, no balance, no leverage, one flat starting exposure. Risk is bps of initial equity. Fee is a fixed assumption, move allowance is a prior one-minute mid-move proxy, not fill evidence. Funding indicative, not paid."
+  },
+  "expectedRoundTripBps": 18,
+  "presentation": "5 bps/side fixed fee assumption; 4 and 17 bps round up the calibration median and p95 absolute one-minute mid change per side. Slippage proxy, no assumed fee evidence, queue, size or paid funding.",
+  "recovery": "At most two same-input retries per slot for declared transient errors, with no semantic prompting. Pause on quota. Failures without usage remain unknown. Never retry an interrupted ticket without a return. A missing answer keeps the last observed commitment and cannot count as a wait or successful pair.",
+  "quality": "Retain all outputs including invalid ones. Check eligibility, signed stop and target geometry, risk bps, review gates and advance version. No output count target. Unsettled reentry, missing plan, invalid price geometry and omitted disposition are defects, not actions.",
+  "evaluation": [
+    "Compare D0/D1 action and direction paired at same cutoff. Report first-turn discordance separately. Count permission as causal support only if a blocked D0 wait flips to valid D1 propose, other changes are diagnostic. Count D1 waits by primary reason. Two naturally eligible episodes check model variability.",
+    "D2 plan creation, replacement, cancellation, original terms, expiry, invalidation, touch, ambiguous and assumed state changes are separate from immediate proposals. No production fills or accounting. Distinguish missing execution from new evidence.",
+    "For all arms count next-close gate hits including non-price reviews separately, continuing waits and more distant unfulfilled or fulfilled price hurdles. Report terminal review separately. Moving an objective alone never proves error.",
+    "Assign each episode by the trailing six-bar close change above +36 or below -36 bps, otherwise range. Active impulse: any of 3 observed closes strictly beyond the previous five highs or lows with above-prior-20 volume and buyer >55% or <45% respectively. At most one independent impulse per episode. Report first and last closes without using them to label an action correct.",
+    "At the first cutoff only, compare identified ideas with subsequent three closes. Use both favorable and adverse signed moves vs baseline, descriptive only. Report cases with no direction. No winner inferred from a realized move. No tuning on reserve.",
+    "Freeze drawdown, net-return, slippage-deterioration, stability and experience-uptake criteria after development, before any reserve value is seen. No promotion in this step."
+  ]
+}
