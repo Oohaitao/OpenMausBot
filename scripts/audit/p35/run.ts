@@ -34,17 +34,28 @@ export function requestHash(b:Identity,system:string,data:unknown,arm:Arm){
     messages:[{role:"system",content:system},{role:"user",content:JSON.stringify({identity:b.identity,task:data})}],
     outputTokenParameter:"max_tokens",responseSchema:schema(arm)});
 }
-export function integrity(r:Reply,b:Identity){
+function transport(r:Reply,b:Identity){
   check(same(r.route,b.route)&&(!r.selected||r.selected===b.route.model)&&
     (!r.actualModel||r.actualModel===b.route.model)&&r.steps.every(permits)&&
     !["professional_native_tool_or_unknown_step","professional_native_config_mismatch"].includes(r.error??"")&&
-    (!r.turns||r.turns===1)&&(!r.usage?.cachedInput||r.usage.cachedInput===0),
-    "unexpected tool, cache, model, driver or identity");
-  if(!r.error)check(r.turns===1&&r.receipt&&r.session&&r.init&&r.selected===b.route.model&&
+    (!r.turns||(Number.isSafeInteger(r.turns)&&r.turns>0))&&
+    (!r.usage?.cachedInput||(Number.isSafeInteger(r.usage.cachedInput)&&r.usage.cachedInput>0)),
+    "unexpected tool, counter, model, driver or identity");
+  if(!r.error)check(r.turns&&r.receipt&&r.session&&r.init&&r.selected===b.route.model&&
     r.usage&&r.usageScope==="provider_reported_request"&&sha(r.text)===r.response,"invalid original receipt");
 }
-function stageError(o:Reply,arm:Arm){
+export function integrity(r:Reply,b:Identity){
+  transport(r,b);
+  check((!r.turns||r.turns===1)&&!r.usage?.cachedInput,"unexpected multiple turns or cache");
+}
+// A returned ticket with a non-cold or multi-turn answer is evidence of cost only.
+// Do not parse it or pass any of its data to a later request.
+export function classification(o:Reply,b:Identity,arm:Arm){
+  transport(o,b);
   if(o.error)return o.error;
+  if(o.turns!==1)return o.usage?.cachedInput?"multiple_turns_and_cache":"multiple_turns";
+  if(o.usage?.cachedInput)return "cached_input";
+  integrity(o,b);
   try{parse(o.text,arm);return null;}catch{return "invalid_form";}
 }
 
@@ -82,8 +93,7 @@ async function attempt(index:number,arm:Arm,system:string,data:ReturnType<typeof
     const sent=read(stem+".request");
     check(reply.request===input&&sent.id===reply.id&&sent.started===reply.started&&sent.request===input&&
        same(sent.route,b.route),"attempt changed");
-    integrity(reply,b);
-    const error=stageError(reply,arm);
+    const error=classification(reply,b,arm);
     rows.push({file:digestFile(stem+".result"),wait,error});
     if(!error)return {input,rows,answer:parse(reply.text,arm)};
     // Never discard a failed or incomplete usage record. Rate limits are a pause, not a different route.
@@ -92,7 +102,8 @@ async function attempt(index:number,arm:Arm,system:string,data:ReturnType<typeof
       throw Error("Wait for the configured route");
     }
     if(!["professional_native_timeout","professional_native_execution_failed","professional_usage_limit",
-      "professional_invalid_json","invalid_form","professional_native_no_result"].includes(error))break;
+      "professional_invalid_json","invalid_form","professional_native_no_result","multiple_turns_and_cache",
+      "multiple_turns","cached_input"].includes(error))break;
   }
   return {input,rows,answer:undefined};
 }
@@ -101,13 +112,23 @@ function published(){
   const commit=git("rev-parse","HEAD");
   check(!git("status","--porcelain") && git("ls-remote","origin","refs/heads/main").split(/\s/)[0]===commit &&
     git("show",commit+":docs/NORTH_STAR_EXECUTION_PLAN_V3.md").includes("| ☐ | P3.5-01 |"),"not published or already closed");
-  check(digestFile(path("partition.json"))===signature&&same(hashes(),read(path("protocol.json")).sources),
-    "changed split or protocol");
-  if(!existsSync(purchase))append(purchase,{checked:Date.now(),commit,partition:signature,protocol:digestFile(path("protocol.json"))});
+  verifyRecovery();
+  check(existsSync(purchase),"recovery only");
   const p=read(purchase);
   check(p.partition===signature&&p.protocol===digestFile(path("protocol.json"))&&
     git("show",p.commit+":scripts/audit/p35/protocol.json")===readFileSync(path("protocol.json"),"utf8").trim(),
     "unbound start");
+}
+
+export function verifyRecovery(){
+  const patch=read(path("recovery.json")),p=read(purchase),protocol=read(path("protocol.json"));
+  check(p.commit==="bfed999d2034e6d0cdaf0e6f840d69ef1030fbeb"&&p.commit===patch.base&&
+    digestFile(path("partition.json"))===signature&&patch.protocol===p.protocol&&
+    digestFile(path("protocol.json"))===p.protocol&&patch.original===protocol.sources["run.ts"]&&
+    sha(git("show",p.commit+":scripts/audit/p35/run.ts")+"\n")===patch.original&&
+    same(hashes(),{...protocol.sources,"run.ts":patch.replacement})&&
+    digestFile(key(0)+".0.request")===patch.firstRequest&&digestFile(key(0)+".0.result")===patch.firstResult,
+    "changed split, first ticket or protocol");
 }
 
 async function run(){

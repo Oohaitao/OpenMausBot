@@ -1,0 +1,12 @@
+{
+  "registered": "2026-12-31T14:31:54.825Z",
+  "base": "bfed999d2034e6d0cdaf0e6f840d69ef1030fbeb",
+  "protocol": "9224e7ae147067c0317cade7f3dd875d0f27cff454bbe9eee3a9c883841c4d38",
+  "original": "01872ad0b4811fe6b0afaa6d7f50664ac0316ad47311328137bfa18a2ea7a2f6",
+  "replacement": "068da7dd6fb012f77b633ee90d2a468d5facf1b3a263bb0d465f466957bc30a7",
+  "firstRequest": "1070e52498665f9a4db890ebabab7ffd6c3fcf81d364c49634270286480752f9",
+  "firstResult": "06eb6df48bd1b01739e0719fc4881551b093fb8d91f6b7cb2bf0bafb13c20cc8",
+  "reason": "First returned request had two provider turns and a cache read. The original collector stopped on metadata before parsing the choice. No later data or choice was examined.",
+  "rejection": "Reject any nonzero reported cache read or multiple turns before parsing. Retain all costs and errors. Treat these returned, unusable attempts like an invalid form for the original maximum of two identical-input retries per slot. No recovery of unanswered tickets.",
+  "unchanged": "All dates, inputs, arms, original response eligibility, limits, timing rules, route and evaluation are unchanged. Stop for tool access, unexpected identity or model, repeated session, disclosure or business mutation. No commitment or choice carried from a rejected attempt."
+}
