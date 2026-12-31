@@ -4,7 +4,7 @@ import { ChartCandlestick, Settings2 } from "lucide-react";
 import type { Desk, Mandate, MarketContext, Product, Summary } from "../../../shared/agency";
 import { api } from "../../state/api";
 import type { SessionState } from "../../lib/session";
-import { boundedRead, get, Sheet, useDeadline } from "./common";
+import { boundedRead, get, linkedDecision, Sheet, useDeadline } from "./common";
 import { Defaults, Edit } from "./Edit";
 import { productName } from "./Universe";
 import { Details } from "./Details";
@@ -76,6 +76,7 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
   const [sheet,open]=useState<"create"|"edit"|"once"|"settings">();
   const [refresh,update]=useState(0);
   const [key,view]=route.split("?")[0].split("/");
+  const params=new URLSearchParams(route.split("?")[1]);
   useEffect(()=>{document.querySelector(".om-desk")?.scrollTo(0,0);},[key,view]);
   const settings=key==="settings",lab=key==="lab",journal=key==="records",collection=key==="collection",macro=key==="macro",signals=key==="signals";
   const mandate=/^[a-f0-9-]{36}$/.test(key);
@@ -286,7 +287,7 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
       summary && !full?<MandateOverview summary={summary} settingsError={desk.settingsError} busy={busy} change={action=>void act({action})}/>:
       record?<>{summary && (summary.updated>record.updated || summary.history?.results!==snapshot?.results) && <p role="status" className="tx-request">委托已有更新，当前显示打开时的原件。
         <button type="button" onClick={reload}>重新读取原件</button> <a href={"#"+record.id}>查看最新概况</a></p>}
-        <Details key={JSON.stringify([epoch,record.id,view,new URLSearchParams(route.split("?")[1]).get("work")])} m={record} desk={desk} route={route} viewId={view} busy={busy} edit={once=>{prepare(undefined);selectSheet(once?"once":"edit");}} act={act}/></>:
+        <Details key={JSON.stringify([epoch,record.id,view,params.get("work"),params.get("topic")])} m={record} desk={desk} route={route} viewId={view} busy={busy} edit={once=>{prepare(undefined);selectSheet(once?"once":"edit");}} act={act}/></>:
       mandate && !errorBox?<p role="status">正在读取委托…</p>:null)}
   </main>
   {sheet && !expiredOnce && desk && <Sheet title={{settings:"交易配置",create:"交代投资目标",edit:"修订投资目标与约束",once:draft?.evidenceProducts?"补充关联证据":"单次提问"}[sheet]} close={()=>{selectSheet(undefined);prepare(undefined);fail("");}}>
@@ -300,10 +301,14 @@ export function PersonalDesk({embedded=false,onOpenChat,unreadCount=0,alertCount
         } else if(sheet==="once") {
           const target=draft?.existing??record;
           if(!target)return;
+          const linked=!draft?.existing && record?linkedDecision(record,params):undefined;
+          if(linked && !linked.report){
+            fail("这项工作没有可查看的对应判断。请从原判断或委托概况提问。");return;
+          }
           const result=await send<{work:string}>("mandates/"+target.id+"/action",{action:"ask",once:true,text:data.text,
             assessmentScope:data.profile.assessmentScope,
             context:draft?.evidenceProducts?undefined:data.profile.market,evidenceProducts:draft?.evidenceProducts,
-            view:draft?.existing?.latest?.id??view,override:data.override});
+            view:draft?.existing?.latest?.id??linked?.report?.id??view,override:data.override});
           if(result)location.hash=target.id+"?tab=work&work="+result.work;
         } else await act({action:"revise",text:data.text,profile:data.profile,override:data.override,version:data.version,useAccount:data.useAccount});
       }}/>}

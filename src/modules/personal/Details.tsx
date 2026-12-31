@@ -3,7 +3,7 @@ import { useState,useEffect,useRef } from "react";
 import { ArrowLeft, Paperclip, Send, SlidersHorizontal } from "lucide-react";
 import { currentDecision, decisionNumber, investmentDestination } from "../../../shared/agency";
 import type { Desk, Mandate, Product, Report } from "../../../shared/agency";
-import { detailHref, domains, PageList, Raw, reportForWork, stamp, state, subject, verdicts } from "./common";
+import { detailHref, domains, linkedDecision, PageList, Raw, stamp, state, subject, verdicts } from "./common";
 import { DecisionNotes, DecisionPath, evidenceName, MarketEvidence, OutcomeDetails, Receipts, Research, useName, useProvided } from "./Evidence";
 
 import { ExecutionHistory, executionLabels } from "./LiveControls";
@@ -14,12 +14,14 @@ type Change = (data:Record<string,unknown>,signal?:AbortSignal)=>Promise<unknown
 export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:Desk;m:Mandate;viewId?:string;busy:boolean;edit:(once:boolean)=>void;act:Change}) {
   const params=new URLSearchParams(route.split("?")[1]);
   const selected=params.get("work");
-  const topic=m.topics?.find(t=>t.id===params.get("topic"));
+  const linked=linkedDecision(m,params);
+  const topic=linked?.topic;
   const back=params.get("from");
   const listUrl=back?.startsWith("records?")?"#"+back:"#records";
   const select=(tab:string)=>{
     const query=new URLSearchParams({tab});
     if(selected)query.set("work",selected);
+    if(topic)query.set("topic",topic.id);
     if(back)query.set("from",back);
     location.hash=route.split("?")[0]+"?"+query;
   };
@@ -30,7 +32,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const revision=m.revisions.at(-1)!,p=revision.profile;
   const expired=p.until!=null && p.until<=Date.now();
   const live=currentDecision(m);
-  const v=selected!==null?reportForWork(m,selected):viewId?m.views.find(x=>x.id===viewId && !x.withdrawn):live;
+  const v=linked?linked.report:viewId?m.views.find(x=>x.id===viewId && !x.withdrawn):live;
   const onceCompleted=m.status==="paused" && v===live && m.work.some(w=>w.id===live?.work && w.once && w.state==="done");
   const source=m.work.find(w=>w.id===v?.work);
   const review=source?.riskReview;
@@ -95,7 +97,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
       <button key={k} aria-pressed={tab===k} onClick={()=>select(k)}>{t}</button>)}</div>
     {!selected && !viewId && m.views.at(-1)?.scenario && <p className="om-mini">已保存独立的现金情景。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看最近一次测算</a></p>}
     {!selected && !viewId && m.work.find(w=>w.id===m.views.at(-1)?.work)?.revisit && <p className="om-mini">已按原始行情重新核实。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看核实结果</a></p>}
-    {selected!==null && !v?<p role="status">这项工作没有可查看的对应判断。</p>:
+    {linked && !v?<p role="status">这项工作没有可查看的对应判断。</p>:
       viewId && !v && <p role="alert">未找到这版判断。请在历史版本中重新选择。</p>}
     {v && history && <p className="om-alert">{paper?"模拟结果，仅供复盘":source?.once?"单次观察结果":"正在查看历史判断"} · {stamp(v.at)} <a href={"#"+m.id}>查看最新版</a></p>}
     {params.has("topic") && !topic && <p role="alert">该课题已不可用。请在 AI 课题中重新选择。</p>}
@@ -131,7 +133,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
       </section>:<div className="om-paper"><h3>尚未收到负责人结论</h3><p>可以先查看已取得的工具结果和进度。</p>
         <button onClick={()=>select("log")}>查看回执</button></div>}</div>
       <aside>
-        {!paper && !expired && m.status==="active" && (!params.has("topic") || topic) && (!viewId && selected===null || v) && <form className="om-paper" onSubmit={e=>{e.preventDefault();void submit();}}>
+        {!paper && !expired && m.status==="active" && (!viewId && !linked || v) && <form className="om-paper" onSubmit={e=>{e.preventDefault();void submit();}}>
           {desk.settingsError && <p role="alert">{desk.settingsError}</p>}
           {topic && <div className="om-mini"><strong>纠正课题 · {topic.question}</strong><p>{topic.reason}</p>
             <a href={"#"+m.id+"?tab=topics"}>取消纠正</a></div>}

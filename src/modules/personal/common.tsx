@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, ChevronDown, FileText, X } from "lucide-react";
-import { riskLabels } from "../../../shared/agency";
+import { reportForWork, riskLabels } from "../../../shared/agency";
 import { api } from "../../state/api";
 import type { Domain, Mandate, Source, Report } from "../../../shared/agency";
 
@@ -61,15 +61,12 @@ export function detailHref(mandate:string,view?:string,tab?:string,work?:string)
   if(from?.startsWith("records?"))query.set("from",from);
   return "#"+mandate+(view?"/"+view:"")+(query.size?"?"+query:"");
 }
-export function reportForWork(m:Mandate,id:string) {
-  const seen=new Set<string>();
-  let current:string|undefined=id;
-  while(current && !seen.has(current)){
-    seen.add(current);
-    const report=m.views.find(v=>v.work===current);
-    if(report)return report.withdrawn?undefined:report;
-    current=m.work.find(w=>w.id===current)?.parent;
-  }
+export { reportForWork };
+export function linkedDecision(m:Mandate,params:URLSearchParams){
+  if(!params.has("topic") && !params.has("work"))return;
+  const topic=m.topics?.find(t=>t.id===params.get("topic"));
+  const work=params.has("topic")?topic?.work:params.get("work");
+  return {topic,report:work?reportForWork(m,work):undefined};
 }
 export function subject(goal:string) {
   const first=goal.split(/[。！？!?\n]/,1)[0].trim()||goal;

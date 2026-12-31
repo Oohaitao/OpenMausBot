@@ -559,6 +559,20 @@ export function currentDecision(m:Mandate) {
     return !v.withdrawn && !v.scenario && work?.trigger!=="paper" && !work?.revisit && !isOneOffQuestion(work) && !isReserveReview(work);
   });
 }
+// A question's view is the decision that prompted it. Follow the work's own
+// result (or its parent for a subtask), never a later, unrelated decision.
+export function reportForWork(m:Pick<Mandate,"work"|"views">,id:string) {
+  const seen=new Set<string>();
+  let current:string|undefined=id;
+  while(current && !seen.has(current)){
+    seen.add(current);
+    const work=m.work.find(w=>w.id===current);
+    if(!work)return;
+    const report=m.views.find(v=>v.work===current);
+    if(report)return !report.withdrawn && report.revision===work.revision?report:undefined;
+    current=work.parent;
+  }
+}
 export type Delivery = { view: string; state: string; id: string; at: number; channel: Topic; message?: number };
 export type DrillReceipt = {
   id:string; at:number; endedAt?:number; kind:"model"|"read"|"plan"|"report"|"correction"|"context";

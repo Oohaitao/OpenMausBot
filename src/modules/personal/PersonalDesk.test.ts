@@ -82,6 +82,34 @@ it("resolves the alert's original work, including an archived parent, after a ne
   expect(host.textContent).not.toContain("执行核验未通过");
 });
 
+it.each(["?tab=work&work=original","/B?tab=work&work=child","?topic=earlier","/B?work=missing"])("keeps the opened work's decision in a one-off follow-up from %s",async route=>{
+  const market={pool:"pool",products:[],interval:60,include:[],required:[],lookback:60};
+  const current={...change,profile:{...change.profile,market}};
+  let submitted:unknown;
+  api.mockImplementation(async (path,options)=>{
+    if(path===base+"trading")return {...desk,mandates:[{...summary,current}],agents:[{id:"lead",name:"投资负责人",model:{model:"test",instanceId:"local"}}]};
+    if(path===full+"/brief")return {...summary,current};
+    if(path===full)return {...record,revisions:[record.revisions[0],current],
+      topics:[{id:"earlier",work:"original",question:"原问题",status:"waiting",reason:"等待复核",refs:[]}]};
+    if(path===base+"catalog")return {products:[],pools:[{id:"pool",bound:false,accounts:[],markets:[]}]};
+    if(path===full+"/action"){submitted=JSON.parse(options.body);return;}
+    return data(path);
+  });
+  await open(id+route);
+  if(route.includes("topic="))expect.soft(host.querySelector("h2")?.textContent).toBe(first.claim);
+  await act(async()=>button("单次提问").click());
+  const field=host.querySelector<HTMLTextAreaElement>("dialog textarea")!;
+  await act(async()=>{
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(field,"核实下一步");
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  await act(async()=>{field.form!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));});
+  if(route.includes("missing")){
+    expect(submitted).toBeUndefined();
+    expect(host.querySelector("dialog")?.textContent).toContain("没有可查看的对应判断");
+  } else expect(submitted).toMatchObject({action:"ask",once:true,view:first.id,text:"核实下一步"});
+});
+
 it("unmounts owner data on hide and ignores the old response while revalidating the same id",async()=>{
   const pending=Promise.withResolvers<Mandate>();
   let signal:AbortSignal|undefined;

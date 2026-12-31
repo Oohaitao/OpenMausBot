@@ -8,9 +8,10 @@ import {soulSystemPrompt} from "../bot-folder.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { decisionNumber, numberedDecision, investmentMode, nextLabels, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, isReserveReview, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
+import { decisionNumber, numberedDecision, reportForWork, investmentMode, nextLabels, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, isReserveReview, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
 import { assetKey, listedAssets, listedProduct, researchScope } from "../../shared/investment-scope.ts";
-import type { LivePool, Observation, Catalog, Domain, Mandate, Profile, Report, Topic } from "../../shared/agency.ts";
+import { conditionDetail } from "../../shared/agency-condition.ts";
+import type { LivePool, Observation, Catalog, Domain, Mandate, Profile, Report, Topic, Work } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
@@ -50,20 +51,51 @@ const command=z.object({scopeProof:z.string().optional(),event:z.string().min(1)
   file:z.object({name:z.string().min(1),body:z.string().min(1)}).optional()});
 const sameTopic=(a:Topic|undefined,b:Topic)=>a?.account===b.account && a.chat===b.chat && a.topic===b.topic;
 
-// 一项委托可跨群接续。每一版以当次收件人或该版已送达的回执为准，不能套用今天的投递设置。
+// Resolve access at the original revision, not from today's delivery settings.
+function recipientOf(m:Mandate,work:Work){
+  return work.replyTo ?? (isOneOffQuestion(work) || isReserveReview(work)?undefined:
+    m.revisions.find(r=>r.version===work.revision)?.profile.delivery);
+}
 function visibleDecision(m: Mandate, v: Report, channel: Topic) {
   if(v.withdrawn)return false;
   const work=m.work.find(w => w.id === v.work);
   if(!work || work.revision!==v.revision)return false;
-  const recipient = work?.replyTo ?? (isOneOffQuestion(work) || isReserveReview(work)?undefined:
-    m.revisions.find(r => r.version === v.revision)?.profile.delivery);
-  return investmentHistory(recipient, channel) || m.receipts.some(r => r.kind === "message" &&
+  return investmentHistory(recipientOf(m,work), channel) || m.receipts.some(r => r.kind === "message" &&
     r.ref === v.id && r.status === "sent" && investmentHistory(r.channel, channel));
+}
+
+function visibleWork(m:Mandate,work:Work,channel:Topic) {
+  const report=reportForWork(m,work.id);
+  if(report)return visibleDecision(m,report,channel);
+  // An acknowledgement can arrive before the work has a report.
+  return !work.parent && !m.views.some(v=>v.work===work.id) && investmentHistory(recipientOf(m,work),channel);
+}
+
+// The report is immutable. A question may since have been merged or closed.
+function openReplyQuestion(m:Mandate,id?:string,channel?:Topic){
+  const seen=new Set<string>();
+  while(id && !seen.has(id)){
+    seen.add(id);
+    const q=m.questions.find(item=>item.id===id);
+    if(!q)return;
+    const author=m.work.find(w=>w.event===q.event);
+    if(author && (isOneOffQuestion(author) || isReserveReview(author)))return;
+    if(channel && !(author?visibleWork(m,author,channel):
+      m.views.some(v=>v.id===q.view && visibleDecision(m,v,channel))))return;
+    if(q.state!=="merged")return q.disposition || q.state==="answered" || q.state==="abandoned"?undefined:q.id;
+    id=q.mergedInto;
+  }
 }
 
 const decisionClock = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Singapore", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
+
+function decisionCheck(m:Mandate,v:Report){
+  const scope=m.work.find(w=>w.id===v.work)?.context??m.revisions.find(r=>r.version===v.revision)?.profile.market;
+  const detail=conditionDetail(v.next,scope?.interval,t=>decisionClock.format(t)+" UTC+8");
+  return detail && "当时约定 · "+detail;
+}
 
 // 私聊只展示结构化结论。模型原文、目标金额及订单标识留在本人登录后的 Web。
 function decisionBrief(m: Mandate, v: Report, symbol: string) {
@@ -83,6 +115,7 @@ function decisionBrief(m: Mandate, v: Report, symbol: string) {
     [decisionClock.format(v.at),products?.slice(0,100)||"品种未记录",venues,context && context.interval/60+" 分钟"].filter(Boolean).join(" · "),
     [mode,"委托第 "+v.revision+" 版",work?.tradeListRevision!=null && "名单第 "+work.tradeListRevision+" 版"].filter(Boolean).join(" · "),
     action+" · "+(work?.once?"单次观察，未自动订阅":next)+" · 风控 "+risk,
+    decisionCheck(m,v),
     v.risk?.modeState?modeText(v.risk.modeState):"",
     references.length?"依据 · "+references.join("、"):"",
     "/case "+code,
@@ -268,7 +301,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const id=latest({...safe,views})?.id;
       return id?m.views.find(v=>v.id===id):undefined;
     }
-    const view=cmd.view!==undefined?m.views.find(v=>v.id===cmd.view):defaultView();
+    const view=cmd.view!==undefined?m.views.find(v=>v.id===cmd.view):
+      cmd.action==="ask" && cmd.work?undefined:defaultView();
     if(cmd.view!==undefined && !view)throw new Error("原观点已失效，请从历史重新选择");
     const checkReference=()=>{
       checkOwner();
@@ -433,18 +467,25 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(cmd.evidenceProducts?.length && (!profile.market || cmd.revisit || cmd.action!=="ask"))
       throw new Error("补查资料需关联本次投资问题");
     const options=picks(cmd.profile??profile,cmd.override);
+    let anchor:string|undefined;
+    if(m.domain==="investment" && cmd.action==="ask" && !single && !cmd.revisit && !cmd.scenario){
+      const safe=ledger.presentation(m).visible;
+      const id=cmd.topic?safe.topics?.find(t=>t.id===cmd.topic)?.questionId:
+        cmd.replyQuestion ?? (cmd.view?safe.work.find(w=>w.id===view?.work)?.question:undefined);
+      anchor=openReplyQuestion(safe,id,replyTo);
+    }
     if(cmd.action==="revise") {
       if(!cmd.profile)throw new Error("请填写修订内容");
       validate(cmd.profile,m.domain,m);
       const now=Date.now();
       reviewReserve=runtime.watchReserve(m,cmd.event,cmd.profile.sharedWith,now);
       revise(m,cmd.profile,cmd.text||"本人修订",now,cmd.useAccount);
-    } else if(!cmd.once && !cmd.scenario && !cmd.revisit) {
+    } else if(view && !cmd.once && !cmd.scenario && !cmd.revisit) {
       for(const w of m.work) if(w.state==="waiting" && w.wake?.kind==="input" && w.original===view?.id)w.state="cancelled";
     }
     const w=enqueue(m,cmd.event,cmd.text || cmd.file?.name || "根据当前委托继续核查",
       {...options,once:cmd.action==="ask"?cmd.once:undefined,assessmentScope:single?cmd.assessmentScope:undefined,
-        context:cmd.context,original:view?.id,scenario:cmd.scenario,replyTo,topic:cmd.topic,anchors:cmd.replyQuestion?[cmd.replyQuestion]:undefined,
+        context:cmd.context,original:view?.id,scenario:cmd.scenario,replyTo,topic:cmd.topic,anchors:anchor?[anchor]:undefined,
         evidenceProducts:cmd.evidenceProducts,trigger:cmd.revisit?"revisit":cmd.action,
         ownerAuthored:!!cmd.text.trim() && (cmd.action==="ask" || cmd.action==="revise"),
         ...(cmd.revisit && view?{revisit:true,snapshot:view.snapshot,
@@ -558,14 +599,16 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
           "\n可补查名单外证据，存量持仓和挂单仍需核对。":"名单留空，由投资负责人自主选题。")+"\n查看课题可发 /trade 课题"};
     }
     if((key || reference || quoted) && !m)return {text:"本会话找不到原记录，请重新选择。\n"+listText()};
-    const workId=key?null:params.get("work");
-    const original=workId && m?.work.find(w=>w.id===workId);
-    if(workId && !original)return {text:"原工作已失效。请在 /cases 中重新选择。"};
-    const question=original?m?.questions.find(q=>q.id===original.question):undefined;
-    const selected=key?undefined:view || receipt?.ref || question?.answer || question?.view;
+    const topicId=key?null:params.get("topic");
+    const topic=topicId!==null?m?.topics?.find(t=>t.id===topicId):undefined;
+    if(topicId!==null && !topic)return {text:"对应课题已变化，请发送 /trade 课题 重新查看。"};
+    const workId=key?null:topic?.work??params.get("work");
+    const original=workId!==null && m?m.work.find(w=>w.id===workId && visibleWork(m,w,channel)):undefined;
+    if(workId!==null && !original)return {text:"本会话找不到原工作，请在 Web 查看。"};
+    const selected=key?undefined:original && m?reportForWork(m,original.id)?.id:view || receipt?.ref;
     const number=lookup?.[2];
     const v=number?m && numberedDecision(m,Number(number)):selected?m?.views.find(x=>x.id===selected):
-      original?m?.views.find(x=>x.work===original.id):
+      original?undefined:
       m?.views.findLast(x=>{
         const work=m.work.find(w=>w.id===x.work);
         return !x.scenario && work?.trigger!=="paper" && !work?.revisit && !isOneOffQuestion(work) && !isReserveReview(work) && visibleDecision(m,x,channel);
@@ -574,10 +617,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       return {text:"本会话没有这一版判断，请用 /records 选择原版本。"};
     const link=m && (v?m.id+"/"+v.id:original?reference:m.id);
     const workLink=(entry:Mandate,id:string)=>entry.id+"?tab=work&work="+encodeURIComponent(id);
-    const topicId=key?null:params.get("topic");
-    const topic=topicId?m?.topics?.find(t=>t.id===topicId):undefined;
-    if(topicId && !topic)return {text:"对应课题已变化，请发送 /trade 课题 重新查看。"};
-    if(m && !file && !topic) {
+    if(m && !file) {
       const evidence=historicalEvidence(simple,m,v,ledger.read,decisionClock);
       if(evidence)return {text:[v && decisionBrief(m,v,""),evidence].filter(Boolean).join("\n").slice(0,3700),
         reference:link,chart:v?link+"?tab=evidence":undefined};
@@ -587,8 +627,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const term=(topics[1]??topics[2]??"").trim().toUpperCase();
       const rows=(m?[m]:refs).flatMap(entry=>(entry.topics??[]).filter(t=>{
         const w=entry.work.find(row=>row.id===t.work);
-        const origin=w?.replyTo??entry.revisions.find(c=>c.version===w?.revision)?.profile.delivery;
-        return (investmentHistory(origin,channel) || entry.views.some(x=>x.work===t.work && visibleDecision(entry,x,channel))) &&
+        return w && visibleWork(entry,w,channel) &&
           (term?[t.asset,t.question,t.id].join(" ").toUpperCase().includes(term):t.status!=="closed" && entry.status!=="closed");
       }).map(t=>({entry,t}))).sort((a,b)=>b.t.updated-a.t.updated);
       if(!rows.length)return {text:"本会话没有匹配的课题。"+(listProblem?"交易名单暂不可读。":ids.length?"当前范围 · "+ids.join("、"):"当前由负责人自主选题。")};
@@ -606,7 +645,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const row=searchInvestments([m],{kind:"decisions",row:v.id}).items[0];
       return {text:decisionBrief(m,v,row?.symbol??""),reference:link};
     }
-    if(!file && /^(?:进度|状态|查看|\/status)$/.test(simple) && !number && !selected){
+    if(!file && /^(?:进度|状态|查看|\/status)$/.test(simple) && !number && !selected && !original){
       const entries=m?[m]:refs.filter(item=>item.status!=="closed");
       if(!entries.length)return {text:"本会话暂无进行中的投资委托。"};
       const live=await tool<{items:LivePool[]}>("live",{action:"list"}).catch(()=>undefined);
@@ -634,13 +673,12 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       return {text:lines.join("\n\n").slice(0,3700),reference:only?.id};
     }
     if(m && !file && (!line || /^(进度|状态|查看|\/status)$/.test(simple))){
-      if(v && (!original || question?.answer===v.id))return {text:digest(m,v,channel.chat<0),reference:link};
-      if(!sameTopic(current(m).profile.delivery,channel))return {text:historical};
-      const here=(w:Mandate["work"][number])=>sameTopic(w.replyTo??(isOneOffQuestion(w) || isReserveReview(w)?undefined:
-        m.revisions.find(r=>r.version===w.revision)?.profile.delivery),channel);
-      if(original && !here(original))return {text:"本会话找不到原工作，请在 Web 查看。"};
-      const w=original || m.work.findLast(item=>!item.parent && here(item));
-      return {text:w?[w.task.slice(0,140),w.problem||w.wake?.reason||w.state].join("\n"):"暂无工作回执。",reference:link};
+      if(v)return {text:[digest(m,v,false),decisionCheck(m,v)].filter(Boolean).join("\n"),reference:link};
+      if(!investmentHistory(current(m).profile.delivery,channel))return {text:historical};
+      const w=original ?? m.work.findLast(item=>!item.parent && sameTopic(recipientOf(m,item),channel));
+      const progress=w && {ready:"已接手，待处理",running:"正在处理",waiting:"等待条件",blocked:"需要处理",
+        unknown:"回执待核实",cancelled:"已取消",done:"已完成"}[w.state];
+      return {text:w?[w.task.slice(0,140),w.problem||progress].join("\n"):"暂无工作回执。",reference:link};
     }
     const apply=!single && !file && simple.match(/^按账户边界执行\s*第(\d+)版$/);
     if(apply && !m)return {text:"请用 /cases 选择原委托，再发送 /case 委托编号 状态 核对版本。"};
@@ -679,7 +717,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const scope=action==="ask" && line?resolveInvestmentScope(line,await tool<Catalog>("catalog"),refs,channel,m,ids):undefined;
       const active=activeFor(m);
       await change(active,{event,action,once:!!single,text:line,view:v?.id,version:current(m).version,profile,file,topic:topic?.id,
-        replyQuestion:question?.id,context:scope?.context,evidenceProducts:scope?.evidenceProducts},{original:file?.original,replyTo:channel});
+        work:original?.id,replyQuestion:original?.question,context:scope?.context,evidenceProducts:scope?.evidenceProducts},{original:file?.original,replyTo:channel});
       const work=active.work.find(w=>w.event===event);
       return {text:(action==="pause"?"已暂停":action==="close"?"已结束":action==="revise"?"已保存第 "+current(active).version+" 版，保留原有约束。"+(channel.chat>0?liveReadOnlyConflicts(current(active).profile).join(""):""):
         scope?.evidenceProducts?"已提交关联补查，保留原目标和名单":"已收到补充")+" · "+m.id.slice(0,8),
