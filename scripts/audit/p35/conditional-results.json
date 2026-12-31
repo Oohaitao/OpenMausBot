@@ -1,0 +1,463 @@
+{
+  "basis": {
+    "commitment": "881fdd3949bea9d9ae6ebb6d3342d6512203d9b103660b5e61bf229b6a7e626f",
+    "alternatives": "ab4e35c3f6968fcd5bc4a7f32bdaf220a0ccde18c99cff54472a67d7e35cd7aa"
+  },
+  "realObservation": {
+    "prior": 8,
+    "hit": 1798464600,
+    "visible": 1798464606,
+    "values": [
+      48518.1,
+      3.8316427730508447,
+      0.6462439696348271
+    ],
+    "trace": "f19f192cd31d6844724958dcd30a5eb133f57eb2485a5865c8454ed78a4d27bf",
+    "output": "600a1beaccab4b2f2d003d27cdbb8b9c77c9adbf33847af12596fdc01494830b",
+    "events": 10,
+    "effects": {
+      "none": 10
+    }
+  },
+  "priceSourceTests": {
+    "mark": {
+      "at": 1798136046,
+      "price": 49187.7,
+      "trace": "c4cc6bb4043f284ca456a3d5517fe34acf4e5706e4b8140ec19327827b8a3289",
+      "output": "c8b0e9c9bcc6fd682e21b3e8bd1f7cda39f1330847161491b40e51c75464efa4",
+      "events": 4,
+      "effects": {
+        "none": 4
+      }
+    },
+    "last": {
+      "at": 1798136104,
+      "price": 49196.9,
+      "trace": "190dce07593ba684bc8cb589b618ef6f29c43a5eb62eeaaf46fe92850f172924",
+      "output": "806f115c4bf342508fd363cc7fc47230b286aaf9d06cf2b535d52b3a9af90a61",
+      "events": 4,
+      "effects": {
+        "none": 4
+      }
+    },
+    "bid": {
+      "at": 1798136105,
+      "price": 49185.4,
+      "trace": "67f87f16e1b8e2acfa0a71fd1d1d7513a8980e9418ace75b624d25da10d6421a",
+      "output": "6774b7db9553146c4617e0bab2a6e8994c771c495e40db4f55074da1c0a579cd",
+      "events": 4,
+      "effects": {
+        "none": 4
+      }
+    },
+    "ask": {
+      "at": 1798136105,
+      "price": 49185.5,
+      "trace": "10c272a4005d4050ffa00d99b471b2b6de9aee39259dda0cc20d3cd97f7bc1eb",
+      "output": "9e532ea7672d5268c588a1d0e958a8581d77b744fbd06d70772aafaa9a2b1ee5",
+      "events": 4,
+      "effects": {
+        "none": 4
+      }
+    }
+  },
+  "plans": [
+    {
+      "window": "W02",
+      "versions": [
+        1
+      ],
+      "closes": [
+        {
+          "close": 1798092900,
+          "price": 47780.1,
+          "visible": 1798092905,
+          "version": 1,
+          "digest": "98af95a7614b4639faa9ff588037f175129a46902e6161f75de401adcc8a1260",
+          "outcome": "not_met"
+        }
+      ],
+      "observation": {
+        "trace": "387d2ff7bee82a20770566f5c8a4278af524f9b9211d229300480c7a642ced3c",
+        "output": "51be8d52240ccfd3047ad65b2f8c2c15710270bbbe39f73d984f59904b393501",
+        "events": 3,
+        "effects": {
+          "none": 3
+        }
+      },
+      "hypothetical": {
+        "trace": "839c2b4f6811b3bdba73d41bf258cd790b89d5a48b31cf6e3351c763d2d37140",
+        "output": "d8181b09de99b0cff1f5b397a6bf09fff6f8f33393e6c668022cb0110b9dbc40",
+        "events": 3,
+        "effects": {
+          "none": 3
+        }
+      }
+    },
+    {
+      "window": "W03",
+      "versions": [
+        1,
+        2
+      ],
+      "closes": [
+        {
+          "close": 1798136100,
+          "price": 49196.9,
+          "visible": 1798136104,
+          "version": 1,
+          "digest": "ecc4740d1b233ae49164ffa7c6e8742efbd3e2d34010a406959fa934ed150e3c",
+          "outcome": "triggered",
+          "limit": 49500.0,
+          "quote": "none_after_trigger_before_revision",
+          "until": 1798136160
+        },
+        {
+          "close": 1798137000,
+          "price": 48897.3,
+          "visible": 1798137005,
+          "version": 2,
+          "digest": "00366b3ae46b817b395f53fb5334da1dd574db2bc7f203d3ad378ef8409d3761",
+          "outcome": "triggered",
+          "earliestQuoteSec": 1798137006,
+          "bid": 48879.5,
+          "ask": 48879.6,
+          "limit": 48900.0,
+          "observation": "unapproved",
+          "assumedGrant": "price_outside",
+          "executionExpired": 1798137095
+        }
+      ],
+      "observation": {
+        "trace": "f8400821d493fb5ba32cbacc6069e855b4a0c03988227bc2dce017aa5c095b8d",
+        "output": "93450ab1cc9a8b06a7c1f88b288d72c6130b190e4073e80b447e96008c37985e",
+        "events": 8,
+        "effects": {
+          "none": 7,
+          "wake_lead": 1
+        }
+      },
+      "hypothetical": {
+        "trace": "f9d2a987a077ee21d41b7ab2d926aa66a5bd66ccbb0ba2d56ee551a25e202c4a",
+        "output": "a554919c30336b10f382032f823469ed302b8a2566adc0c56ee5878cd9ae3243",
+        "events": 8,
+        "effects": {
+          "none": 8
+        }
+      }
+    },
+    {
+      "window": "W07",
+      "versions": [
+        1
+      ],
+      "closes": [
+        {
+          "close": 1798324200,
+          "price": 49119.3,
+          "visible": 1798324206,
+          "version": 1,
+          "digest": "23302788fa911a4a581982217e0ea37ec97bbc169d7b872e12476cdcc486906b",
+          "outcome": "triggered",
+          "earliestQuoteSec": 1798324265,
+          "bid": 49052.8,
+          "ask": 49052.9,
+          "limit": 49170.0,
+          "observation": "unapproved",
+          "assumedGrant": "price_outside",
+          "executionExpired": 1798324296
+        },
+        {
+          "close": 1798325100,
+          "price": 49154.1,
+          "visible": 1798325102,
+          "version": 1,
+          "digest": "37d614604e6a8c7912a1c300083ef9a33e9b24c723b2c634ec454b945eb6018f",
+          "outcome": "inactive",
+          "withdrawal": "inactive"
+        }
+      ],
+      "observation": {
+        "trace": "21def8a43c9e066610553059d68fed3e41baa372ead77304a07279cfe9fd08aa",
+        "output": "7d3b2ea9d906f4335fa3d130f4834243c8ea1b7bcdb8a5b22fcec6701b850622",
+        "events": 7,
+        "effects": {
+          "none": 6,
+          "wake_lead": 1
+        }
+      },
+      "hypothetical": {
+        "trace": "e30dcab10b1651b181fcd4a8f66af8041f6933d380a0bbb5a2b559e0fc094526",
+        "output": "85639673664ef691c50fd6f913ef89bf0a783f14e13dba92329441c5ee3002f8",
+        "events": 7,
+        "effects": {
+          "none": 7
+        }
+      }
+    },
+    {
+      "window": "W08",
+      "versions": [
+        1
+      ],
+      "closes": [
+        {
+          "close": 1798379100,
+          "price": 49428.4,
+          "visible": 1798379105,
+          "version": 1,
+          "digest": "4ac99257fbd88485ebe38fa2ce19e393d0a1577661ccd26e3a890ffa1052d888",
+          "outcome": "triggered",
+          "earliestQuoteSec": 1798379106,
+          "bid": 49446.6,
+          "ask": 49446.7,
+          "limit": 49620.0,
+          "observation": "unapproved",
+          "assumedGrant": "price_outside",
+          "executionExpired": 1798379195
+        },
+        {
+          "close": 1798380000,
+          "price": 49567.3,
+          "visible": 1798380003,
+          "version": 1,
+          "digest": "eee45e52aa563dd7af045f443bdbb628dfe2faede02be4dfaf971b7ed5adfb59",
+          "outcome": "inactive"
+        }
+      ],
+      "observation": {
+        "trace": "f33fbe68286eb9d8d824a5d699415cd20c88a07268e8038297b022573686cde1",
+        "output": "8f1fce79f577d36ccdfef4b7929c432754718eb342136ba268b1652e4910cfe9",
+        "events": 6,
+        "effects": {
+          "none": 5,
+          "wake_lead": 1
+        }
+      },
+      "hypothetical": {
+        "trace": "6a113a5e8b03675085975d2865882d14d99469673f5c2746c743299577e44ab7",
+        "output": "1714942f8df62bd7d338d5f614db844bd777661859ba77552c81bd100c2aae05",
+        "events": 6,
+        "effects": {
+          "none": 6
+        }
+      }
+    },
+    {
+      "window": "W09",
+      "versions": [
+        1
+      ],
+      "closes": [
+        {
+          "close": 1798420500,
+          "price": 49148.9,
+          "visible": 1798420506,
+          "version": 1,
+          "digest": "360dcf656d27af865dc2f933e5a99f810bf4750096c5c4a9057d1e185f9884dc",
+          "outcome": "not_met"
+        }
+      ],
+      "observation": {
+        "trace": "8b88f30f4ec83c64dc08538656eeb99eed30d7b1192cbbe86256545b03d4852f",
+        "output": "9f33db7cdc8083217a3e82458b97403ead12d0ea6afd69ebfe31af6e38c1b751",
+        "events": 3,
+        "effects": {
+          "none": 3
+        }
+      },
+      "hypothetical": {
+        "trace": "880bc2d404269b1909311bdaacc0de91516ecadeb4be11167fbb59457eb1cdb9",
+        "output": "2a80f5678e3566b88f8aa65242b60fe676d138ef9090db4ee78ca64e08daaa47",
+        "events": 3,
+        "effects": {
+          "none": 3
+        }
+      }
+    },
+    {
+      "window": "W10",
+      "versions": [
+        1
+      ],
+      "closes": [
+        {
+          "close": 1798463700,
+          "price": 48326.1,
+          "visible": 1798463703,
+          "version": 1,
+          "digest": "1d5cab0f8f55072cc784e3a0a6de2a54e083e93bf293532e056ab4018bcc1d2d",
+          "outcome": "not_met"
+        },
+        {
+          "close": 1798464600,
+          "price": 48518.1,
+          "visible": 1798464606,
+          "version": 1,
+          "digest": "52cb37ba9db4a692f49b5ffe14325e6beccd936c3f8323361f195141eae8a359",
+          "outcome": "not_met",
+          "withdrawal": "invalidate"
+        }
+      ],
+      "observation": {
+        "trace": "199e326107cb3e13ac5cee385aa419ab2ef5a4b74287ad2ea7a93b64c0e5a537",
+        "output": "39f368adebbed99b11556bc1f2167161851b58ece243c69baa6e1c482fcb414d",
+        "events": 5,
+        "effects": {
+          "none": 5
+        }
+      },
+      "hypothetical": {
+        "trace": "f5013f3906b7aa23c3399a53652cb2509b14d58ed5b2678468d986407b51414d",
+        "output": "6978a39f9595a2a9d1e75aaaec325aee0b8c2314a6d545d0c6a7973220e71c30",
+        "events": 5,
+        "effects": {
+          "none": 5
+        }
+      }
+    },
+    {
+      "window": "W11",
+      "versions": [
+        1
+      ],
+      "closes": [
+        {
+          "close": 1798668900,
+          "price": 49755.6,
+          "visible": 1798668902,
+          "version": 1,
+          "digest": "b8e7555b807f462e3000e91018ecd7b0c3a93f30cbb2b7f5117b0ad36eab4b2b",
+          "outcome": "not_met"
+        },
+        {
+          "close": 1798669800,
+          "price": 49562.1,
+          "visible": 1798669802,
+          "version": 1,
+          "digest": "7b2a89fb515af901680102d35a326bab6407f6ac832a8a94c19bb2a3aba921a3",
+          "outcome": "not_met",
+          "withdrawal": "plan_expired"
+        }
+      ],
+      "observation": {
+        "trace": "4633ec70ed1d19c286efcce1a2735c9324f9bcfe38d49de27e9793de150ef49a",
+        "output": "db2a64c0b648a3ddbfd1ecb3efa587a5dd6a7344534f0a622b9621ffdf90f123",
+        "events": 5,
+        "effects": {
+          "none": 5
+        }
+      },
+      "hypothetical": {
+        "trace": "e83637bc0288070c7cfc55172e5736b88c125d56328d52043618b842a8a74d4d",
+        "output": "6f69c1b9d4ff0be669c88018f7d86203e1b40f63dc10494a7dffa1b6457a1fc2",
+        "events": 5,
+        "effects": {
+          "none": 5
+        }
+      }
+    },
+    {
+      "window": "W12",
+      "versions": [
+        1
+      ],
+      "closes": [
+        {
+          "close": 1798707600,
+          "price": 50985.0,
+          "visible": 1798707605,
+          "version": 1,
+          "digest": "87207c9a4f74a352ee6985be3402da38797515f539367f6fc30ebe4719c751b3",
+          "outcome": "not_met"
+        },
+        {
+          "close": 1798708500,
+          "price": 51086.5,
+          "visible": 1798708502,
+          "version": 1,
+          "digest": "dc808d80fc430bcb22e59b0fc58f845dabb89b6b1367c710de47693c19603d41",
+          "outcome": "not_met",
+          "withdrawal": "plan_expired"
+        }
+      ],
+      "observation": {
+        "trace": "5727bc92c5eb6a8d8f8c48ef9a3fd7a21f1c2f973dcb3de67913e52ba30fc2bc",
+        "output": "31c9843320ea39d8926508de2912acbe6ad7600f9eb5ba7bcc6b0b48fd3245cc",
+        "events": 5,
+        "effects": {
+          "none": 5
+        }
+      },
+      "hypothetical": {
+        "trace": "84b49cdbec268ca2d45c70ac86e4d8cc7bcd45c585c5ccd7e11a7097f6e9efad",
+        "output": "8b09b5566212f07dda517dbfd666074a14ca19c337490dd031c9cc2a7e703e04",
+        "events": 5,
+        "effects": {
+          "none": 5
+        }
+      }
+    }
+  ],
+  "noPlan": [
+    "W05",
+    "W06"
+  ],
+  "injectedBranches": {
+    "alerts_and_replace": {
+      "trace": "734705e43475a02107795b5343a4e578441c915c571a0e66dac651f41f45fc57",
+      "output": "425fb781b1c57c1d01986a74f6d72a02237339908d2c2ef768eadc20edd7feb4",
+      "events": 23,
+      "effects": {
+        "none": 18,
+        "wake_lead": 2,
+        "submit": 2,
+        "cancel": 1
+      },
+      "terminal": "filled",
+      "exposure": "0.20",
+      "protected": "0.20"
+    },
+    "unknown_and_expiry": {
+      "trace": "f4f5fce4c8c9c3b0a563e2f615bf69c34d56ee43b6db26e7314aad5d107188e2",
+      "output": "a29576084a7f6fc1113ba8116a5060a1091ddd11d22a3c876088372c5fed8af5",
+      "events": 9,
+      "effects": {
+        "none": 4,
+        "submit": 1,
+        "reconcile": 3,
+        "cancel": 1
+      },
+      "terminal": "terminated",
+      "exposure": "0",
+      "protected": "0"
+    },
+    "filled_during_cancel": {
+      "trace": "82273980260f6816be95444b23dd2b75f5f57dec3551b269fe7120149fa10523",
+      "output": "ea5c3012fbc18502c458ec2ce072a9e8d9adbf81bb0661b2aea6fc4d3fa2d287",
+      "events": 11,
+      "effects": {
+        "none": 9,
+        "submit": 1,
+        "cancel": 1
+      },
+      "terminal": "filled",
+      "exposure": "0.20",
+      "protected": "0.20"
+    },
+    "reverse": {
+      "trace": "72f602486be646615c83285903dcf61c4e1e6cd471e512a1fa72bdd0b0e331e0",
+      "output": "4f09fcf10cc662b7a4bd5e4780873a7aaa8cd5767ce9a9934bbea785a9a16619",
+      "events": 7,
+      "effects": {
+        "none": 4,
+        "submit": 2,
+        "wake_lead": 1
+      },
+      "terminal": "terminated",
+      "exposure": "0.0",
+      "protected": "0"
+    }
+  },
+  "limits": "Development only. No historical advance authorization. Normalized exposure, 90s TTL for alternatives. Separate W10 branch inputs and receipt sequences with a 150s TTL are not historical orders. No dispatch, fill assertion or profit. Single-sample quotes are not guaranteed execution."
+}

@@ -14,6 +14,7 @@ from .risk import INTENT_PROTOCOL, POSITION_DECIMAL, assess, intent_error
 from .memory import PoolMemory, pool_memory
 from .authorization import Control, grant_status, controls, current_risk, notice_page, acknowledge_page
 from .execution import execute, reconcile
+from .conditional import Trace, project
 
 router = APIRouter(prefix="/investment")
 Owner = Annotated[int, Header(gt=0)]
@@ -279,6 +280,12 @@ def control(x_quant_user_id: Owner, request: Control):
         return controls(x_quant_user_id, request)
     except (TypeError, ValueError, KeyError):
         return dict(error="交易账户未绑定可用连接，或所选账户与当前授权不匹配")
+
+
+@router.post("/conditional-review")
+def conditional_review(x_quant_user_id: Owner, request: Trace):
+    """Review an ordered event stream, without reserving, dispatching or acknowledging anything."""
+    return project(request)
 
 
 @router.post("/execute")
