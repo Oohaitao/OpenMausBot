@@ -1,0 +1,2500 @@
+{
+  "start": {
+    "at": 1798744885751,
+    "commit": "89bbe26dcc51207d591d68aa5cab0b4075360b26",
+    "digest": "bbcd3704844452713f72a44d1b1b56b75bae57bfa90059a95dd75d7b426d5ed9"
+  },
+  "completed": {
+    "root": "ab39eef7c3f6ad5dc82b2be91bd8fd6d6fe23c4cbb326708d65e93d109fe6f2d",
+    "sessions": 44,
+    "at": 1798748923217
+  },
+  "registration": "bbcd3704844452713f72a44d1b1b56b75bae57bfa90059a95dd75d7b426d5ed9",
+  "rows": [
+    {
+      "id": "W03",
+      "j": 0,
+      "at": 1798135260,
+      "clock": {
+        "setupMs": 683,
+        "feedMs": 256
+      },
+      "identity": "df1643a40cde10c5e1c59f40aee960eab10a1450a39e135630b90c3451ac512f",
+      "frame": "31a65d2676ef986c6a48f62c4dd85d7cf194e17e34efd276c7ee27e61bd1bb03",
+      "input": "563a5cc3c3e88b235839183a941a5c8ff28f416e2a3e292d7b055a08717d9e81",
+      "attempts": [
+        {
+          "sent": "840af4ef2b31806387c14ae77b63e17a31c2b9514d8376239ae14b73741b029b",
+          "file": "f7c7f17954fb57ddaeccdcacb34fc5f245488c54bcf33b376cb935745c340612",
+          "error": "cached_input",
+          "wait": 96,
+          "start": 1798744887269,
+          "end": 1798744959203,
+          "elapsedMs": 71934,
+          "usage": {
+            "input": 37747,
+            "output": 21813,
+            "cachedInput": 18076
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "98badb2985a85196d6285cd0f8cb572ab01509df9ce687dba465e393fdffc0fc",
+          "response": "8d8d22582c5eb2174ba82a25153d3e5faf004f1b9b45a235bd50f1bccad63ca1",
+          "session": "cca9a64c3b1ab6a04b93de134c2af9729ab55ee506247fd22dee98f75a6ca177"
+        },
+        {
+          "sent": "a517c9dd47bf92f70baaac6e7457b14abc57998ff6bf1d62c6e74b709754f82b",
+          "file": "e151f094f7c15e5c0da80355c6465fb5ff0ffe31b2d086503705f98c78cb0574",
+          "error": "cached_input",
+          "wait": 96,
+          "start": 1798744974777,
+          "end": 1798745067440,
+          "elapsedMs": 92663,
+          "usage": {
+            "input": 43497,
+            "output": 28393,
+            "cachedInput": 18085
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "1de06890ebc08e532ec23a5d067b4270183c9d2a6b17d6b09668a9701e117408",
+          "response": "4591ab4fe06000a87d8a47b09cec24a96bd6a55f872c44aa102d143eb69a17c5",
+          "session": "1b61f0089750bdb9d6d4240cc72e6ad96d318509d30b22733930ab21295da681"
+        },
+        {
+          "sent": "daae71d909a356552a7dbea3004ddd4c43909f79174fdbec0d53f5783767c23c",
+          "file": "66f245b6cb4025e6886ff31355c7ef27041131a6004c4a4a973ddc6c68235b6d",
+          "error": null,
+          "wait": 135,
+          "start": 1798745098068,
+          "end": 1798745175860,
+          "elapsedMs": 77792,
+          "usage": {
+            "input": 18075,
+            "output": 22133,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "ec5ea385119435a79244f2c0b67b2d1c9312705a3d4d2e59b00d12ffce91bdf8",
+          "response": "dc6032f0702e89ed75b2d433f8a819aa4c825e36f8d21adb3344b435ce21815f",
+          "session": "a690ebeab15e02760f040c7471f99ddd3c0d84458bb6c13fb083522d857ef60e"
+        }
+      ],
+      "answer": "d23765fcd5d3044af193c9e906045451a09c66c5b2911284bdf3850ab4083e69",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "197a207327182dac36d3244898d4c97153d03de90482a930b63c78fa25f81e92",
+      "issues": [],
+      "debts": [],
+      "seal": "aec0b502b983ed3539822e59c34d6feb15558311267e434a60155ead7cb215ae",
+      "sealedAt": 1798745175868,
+      "outlook": "uncertain",
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "e488056751d03095531ba271",
+          "version": 1,
+          "decision": "wait",
+          "state": "waiting",
+          "gate": "new",
+          "pricing": {
+            "atClose": {
+              "price": 49577.2,
+              "costBps": 18,
+              "netRewardBps": 86.32214808419941,
+              "lossBps": 60.11613402935279,
+              "ratio": 1.4359231423971983,
+              "riskOnEquityBps": 12.023226805870559,
+              "breakEvenProbability": 0.41052198347107843
+            },
+            "atEntry": {
+              "price": 49500,
+              "costBps": 18,
+              "netRewardBps": 70.88888888888889,
+              "lossBps": 75.77777777777777,
+              "ratio": 0.935483870967742,
+              "riskOnEquityBps": 15.155555555555555,
+              "breakEvenProbability": 0.5166666666666666
+            },
+            "stress": {
+              "price": 49500,
+              "costBps": 44,
+              "netRewardBps": 44.888888888888886,
+              "lossBps": 101.77777777777777,
+              "ratio": 0.4410480349344978,
+              "riskOnEquityBps": 20.355555555555554,
+              "breakEvenProbability": 0.693939393939394
+            },
+            "delayCostBps": -15.433259195310526,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 49500,
+            "stop": 49786,
+            "target": 49060,
+            "weight": 0.2,
+            "until": 1798137060,
+            "holdBars": 2,
+            "condition": {
+              "direction": "below",
+              "price": 49562.2,
+              "volumeOver": 0.9,
+              "buyerBelow": 0.48
+            }
+          },
+          "explanation": "402456d6aaec171352b90476b86b555e46eccfe0295ea1aa19f3e74ec3fb5e36"
+        }
+      ]
+    },
+    {
+      "id": "W03",
+      "j": 1,
+      "at": 1798136160,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 261
+      },
+      "identity": "df1643a40cde10c5e1c59f40aee960eab10a1450a39e135630b90c3451ac512f",
+      "frame": "440f265905ce92c69ce8633c43088be9032dc91250fb296ca25f71d80b23c0e1",
+      "input": "8402b1564cc1751589792658be1594c354fa1c249cc4e121b546359505c18b67",
+      "attempts": [
+        {
+          "sent": "f793569cd6a357e57054d1bf3769f0a43e57013976a767e4771f9e679a5d5f03",
+          "file": "25295ade64b62713a9cca7854e4fc6b2d0b87e27d76833f61696290fdf736d63",
+          "error": "multiple_turns_and_cache",
+          "wait": 83,
+          "start": 1798745176697,
+          "end": 1798745265705,
+          "elapsedMs": 89008,
+          "usage": {
+            "input": 44233,
+            "output": 27055,
+            "cachedInput": 60797
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "e0e1bff9b0f38b333d7b3e308b9053eb5a776a725c1f5625850330764d2a1d6e",
+          "response": "6eacbd682824a506fd78248526cf5e01c77774d75996d6ba31207923658e069b",
+          "session": "1354726e33353d0616adea97ede4d58dfa402e99765f8102849fd08e8689d8b4"
+        },
+        {
+          "sent": "f720fe3db3b351486b4d9c2ee4e387c0d84e526a83db0385d4275403d0e5c881",
+          "file": "6b04f4165c7877a25e0f280635f27ac84e235bf092ebfc53cbbf7afd3f0418cd",
+          "error": null,
+          "wait": 134,
+          "start": 1798745281337,
+          "end": 1798745354533,
+          "elapsedMs": 73196,
+          "usage": {
+            "input": 19361,
+            "output": 21157,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "414034c5d95242c3a68bec67b2fd520d3087e9d8305e4a446f3cbadefa72d351",
+          "response": "52706a2721e4f1fabf87ee8bbe9d5ddb21be545eaff12aee85adb9ab06a75124",
+          "session": "702052712132eb4d7b3499c63f3769c17e62921ab149b87366bffe30f83c73b4"
+        }
+      ],
+      "answer": "ec36b0d2f8c0ee758aa7c852568703dbd611885d431646df8fecd5dea8b8ed0c",
+      "prior": "197a207327182dac36d3244898d4c97153d03de90482a930b63c78fa25f81e92",
+      "choices": "cff627be4f3d83ffde76b003cfe3b90b0f8d66e5385ce8c6acaa1dec36ebeaf1",
+      "issues": [],
+      "debts": [],
+      "seal": "18118b1f1bdcb5fa359e8af946136cb93269581bfd92889c02da534f8b73e2ce",
+      "sealedAt": 1798745354538,
+      "outlook": "down",
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "e488056751d03095531ba271",
+          "version": 2,
+          "previousVersion": 1,
+          "decision": "update",
+          "state": "waiting",
+          "gate": "met",
+          "previousHit": {
+            "close": 49196.9,
+            "closeAt": 1798136100,
+            "volume": 1.1690132779698983,
+            "buyer": 0.38886058676850005,
+            "visibleAt": 1798136104
+          },
+          "pricing": {
+            "atClose": {
+              "price": 49196.9,
+              "costBps": 18,
+              "netRewardBps": 131.7858604912101,
+              "lossBps": 18.630121003558873,
+              "ratio": 7.073805933200075,
+              "riskOnEquityBps": 3.726024200711775,
+              "breakEvenProbability": 0.12385732432432238
+            },
+            "atEntry": {
+              "price": 48900,
+              "costBps": 18,
+              "netRewardBps": 71.97955010224949,
+              "lossBps": 79.34969325153375,
+              "ratio": 0.9071181897840317,
+              "riskOnEquityBps": 15.86993865030675,
+              "breakEvenProbability": 0.5243513513513515
+            },
+            "stress": {
+              "price": 48900,
+              "costBps": 44,
+              "netRewardBps": 45.97955010224949,
+              "lossBps": 105.34969325153375,
+              "ratio": 0.43644692910940286,
+              "riskOnEquityBps": 21.069938650306753,
+              "breakEvenProbability": 0.6961621621621622
+            },
+            "delayCostBps": -59.8063103889606,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "previousPricing": {
+            "atClose": {
+              "price": 49196.9,
+              "costBps": 18,
+              "netRewardBps": 9.826956576532556,
+              "lossBps": 137.74331716022726,
+              "ratio": 0.07134252883645555,
+              "riskOnEquityBps": 27.548663432045455,
+              "breakEvenProbability": 0.9334082920110173
+            },
+            "atEntry": {
+              "price": 49500,
+              "costBps": 18,
+              "netRewardBps": 70.88888888888889,
+              "lossBps": 75.77777777777777,
+              "ratio": 0.935483870967742,
+              "riskOnEquityBps": 15.155555555555555,
+              "breakEvenProbability": 0.5166666666666666
+            },
+            "stress": {
+              "price": 49500,
+              "costBps": 44,
+              "netRewardBps": 44.888888888888886,
+              "lossBps": 101.77777777777777,
+              "ratio": 0.4410480349344978,
+              "riskOnEquityBps": 20.355555555555554,
+              "breakEvenProbability": 0.693939393939394
+            },
+            "delayCostBps": 61.06193231235633,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 48900,
+            "stop": 49200,
+            "target": 48460,
+            "weight": 0.2,
+            "until": 1798137960,
+            "holdBars": 2,
+            "condition": {
+              "direction": "below",
+              "price": 49000.1,
+              "volumeOver": 1,
+              "buyerBelow": 0.48
+            }
+          },
+          "explanation": "5deee75173b67b9342c971c2c9b4f6356c74d9a3fe18f765f228751b97466a41"
+        }
+      ]
+    },
+    {
+      "id": "W03",
+      "j": 2,
+      "at": 1798137060,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 270
+      },
+      "identity": "df1643a40cde10c5e1c59f40aee960eab10a1450a39e135630b90c3451ac512f",
+      "frame": "061643732c4e5c5f2cd74b08ce139d16cfb5aeecd80818dfe4fa68fe4eafb5f4",
+      "input": "743062cacaf9922f314c01ac77541849421f47ed721c63287f6b1eeda9cfe41d",
+      "attempts": [
+        {
+          "sent": "6bacc238bbdfa6d1e8483f464930096d7945c7a828721c6887dfd3e5b6fb7878",
+          "file": "fdcede87b0f10a47925e42ef97113428f1a8c9bf5407de0bccf68cc40613ac99",
+          "error": "professional_native_timeout",
+          "wait": 83,
+          "start": 1798745355361,
+          "end": 1798745480378,
+          "elapsedMs": 125017,
+          "usage": null,
+          "usd": null,
+          "turns": null,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "19f726d6942aeefdf3895f2d1b9f4cf6b4c7472bc332b857eb7b3ed170eb4ba3",
+          "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "session": "b5522f216859aa0d2c56180e4a32a85b31cee08328dff5ac1ad91fd08786f9da"
+        },
+        {
+          "sent": "d4d4405b199c99746a020fdf867cb552f07d69be526383f34a923ca7c86405de",
+          "file": "afb15df57636ea5fbf994434b4bbc372ee79a6abfa0c14f401ab31a8f8bc3879",
+          "error": "cached_input",
+          "wait": 139,
+          "start": 1798745496051,
+          "end": 1798745599614,
+          "elapsedMs": 103563,
+          "usage": {
+            "input": 51216,
+            "output": 33347,
+            "cachedInput": 20633
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "a7a1700ecdd0997dc522d2663368bff5197db95b09159e12d4126d782c1be2d9",
+          "response": "4c354c72b74c8b446c4b2f694874de8c77527b01fb3cbe0e1f051a907b67e859",
+          "session": "fc9162057ef4243ab1e2df4ee5be0df4b8aaaa0c31988ce78062f1368bcc66ac"
+        },
+        {
+          "sent": "a5ceedea61244f098e828cf3ede543dce707f72c8397066c3db258e6beaadd90",
+          "file": "935a440411becfdb2231373d3d191861ba4e2a4b88318ed979df8cedd5b42905",
+          "error": "multiple_turns_and_cache",
+          "wait": 130,
+          "start": 1798745630227,
+          "end": 1798745733406,
+          "elapsedMs": 103179,
+          "usage": {
+            "input": 49227,
+            "output": 31100,
+            "cachedInput": 66066
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "9a78b733d89eb6df736c18e4d5703ab197a8b2eb53246ac35a350878fc875cce",
+          "response": "19673cf4fa30ac5fbede050f87097b8525bc0de51c08063c869f3b612b34b5b7",
+          "session": "cb9d035acb74a6b2f60547d509a825928547b6a446a95f2f1fae5e992bf8a856"
+        }
+      ],
+      "answer": null,
+      "prior": "cff627be4f3d83ffde76b003cfe3b90b0f8d66e5385ce8c6acaa1dec36ebeaf1",
+      "choices": "437dfa9e9dd93a3bf79a342f51dc92aae4022bf3bdc94bb6da66bff26a2dce66",
+      "issues": [
+        "missing_list",
+        "missing_disposition"
+      ],
+      "debts": [],
+      "seal": "5c7587ca8a23ebe5eb5469eea6adbef9170c754d3ddf53f973c1e2220b2f4536",
+      "sealedAt": 1798745733411,
+      "outlook": null,
+      "choice": null,
+      "result": [
+        {
+          "id": "e488056751d03095531ba271",
+          "version": 2,
+          "previousVersion": 1,
+          "decision": "unresolved",
+          "state": "waiting",
+          "gate": "met",
+          "firstHit": {
+            "close": 48897.3,
+            "closeAt": 1798137000,
+            "volume": 1.4822708070669492,
+            "buyer": 0.42321155674319183,
+            "visibleAt": 1798137005
+          },
+          "previousHit": {
+            "close": 49196.9,
+            "closeAt": 1798136100,
+            "volume": 1.1690132779698983,
+            "buyer": 0.38886058676850005,
+            "visibleAt": 1798136104
+          },
+          "pricing": {
+            "atClose": {
+              "price": 48897.3,
+              "costBps": 18,
+              "netRewardBps": 71.43234084499612,
+              "lossBps": 79.90525857255862,
+              "ratio": 0.893962952139519,
+              "riskOnEquityBps": 15.981051714511725,
+              "breakEvenProbability": 0.5279934324324285
+            },
+            "atEntry": {
+              "price": 48900,
+              "costBps": 18,
+              "netRewardBps": 71.97955010224949,
+              "lossBps": 79.34969325153375,
+              "ratio": 0.9071181897840317,
+              "riskOnEquityBps": 15.86993865030675,
+              "breakEvenProbability": 0.5243513513513515
+            },
+            "stress": {
+              "price": 48900,
+              "costBps": 44,
+              "netRewardBps": 45.97955010224949,
+              "lossBps": 105.34969325153375,
+              "ratio": 0.43644692910940286,
+              "riskOnEquityBps": 21.069938650306753,
+              "breakEvenProbability": 0.6961621621621622
+            },
+            "delayCostBps": 0.5472092572533711,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "previousPricing": {
+            "atClose": {
+              "price": 49196.9,
+              "costBps": 18,
+              "netRewardBps": 9.826956576532556,
+              "lossBps": 137.74331716022726,
+              "ratio": 0.07134252883645555,
+              "riskOnEquityBps": 27.548663432045455,
+              "breakEvenProbability": 0.9334082920110173
+            },
+            "atEntry": {
+              "price": 49500,
+              "costBps": 18,
+              "netRewardBps": 70.88888888888889,
+              "lossBps": 75.77777777777777,
+              "ratio": 0.935483870967742,
+              "riskOnEquityBps": 15.155555555555555,
+              "breakEvenProbability": 0.5166666666666666
+            },
+            "stress": {
+              "price": 49500,
+              "costBps": 44,
+              "netRewardBps": 44.888888888888886,
+              "lossBps": 101.77777777777777,
+              "ratio": 0.4410480349344978,
+              "riskOnEquityBps": 20.355555555555554,
+              "breakEvenProbability": 0.693939393939394
+            },
+            "delayCostBps": 61.06193231235633,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "issue": "missing_disposition",
+          "terms": {
+            "side": "short",
+            "entry": 48900,
+            "stop": 49200,
+            "target": 48460,
+            "weight": 0.2,
+            "until": 1798137960,
+            "holdBars": 2,
+            "condition": {
+              "direction": "below",
+              "price": 49000.1,
+              "volumeOver": 1,
+              "buyerBelow": 0.48
+            }
+          },
+          "explanation": "5deee75173b67b9342c971c2c9b4f6356c74d9a3fe18f765f228751b97466a41"
+        }
+      ]
+    },
+    {
+      "id": "W07",
+      "j": 0,
+      "at": 1798323360,
+      "clock": {
+        "setupMs": 919,
+        "feedMs": 255
+      },
+      "identity": "099f3713bbeff675ef5206460054587ad6ec4ff218c4d39a1e8b8a0d4022fd39",
+      "frame": "9c35ad308c063821d1182dde7ab8edfe48f237dba46b9265c04a2bed1058f7c5",
+      "input": "9aaa06db47304c6f686963c7a4cd7635bb317c93b700da59f53bab3db4889925",
+      "attempts": [
+        {
+          "sent": "474c890492382f82330392898ad6f9da889efa2daa23282e644756eccd7e8539",
+          "file": "8ef96ecce6fcde0659d53c3979db3966ed836daa98cc9ab39f242471ef582add",
+          "error": null,
+          "wait": 93,
+          "start": 1798745735134,
+          "end": 1798745823857,
+          "elapsedMs": 88723,
+          "usage": {
+            "input": 18079,
+            "output": 25869,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "3f54d60b44ef875c5fff832f14161c186286e8fedfde22ef58d3270ce8d7f0c0",
+          "response": "05b97e81c15ee52b6d1f3423b621898e1f896334840ebdde65ce1199c3349313",
+          "session": "c4c70fbeac092d24e9f3f3730985c147a78aa5d3604100cb93dedc3d95cbd5a4"
+        }
+      ],
+      "answer": "890a072dd8e45cded89dc08001c5bb55ef2d41501a2544617921b88e3d3146ef",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "7d6f882854a7f57423645222579cc1b422272f228cecdd8db062573f62a10049",
+      "issues": [],
+      "debts": [],
+      "seal": "9af08fb8e584d983289c37f63b85fbfd40ea7b5fcc4f672498f8140355df12d2",
+      "sealedAt": 1798745823944,
+      "outlook": "uncertain",
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "dd320736413d2dae13a9cc2c",
+          "version": 1,
+          "decision": "wait",
+          "state": "waiting",
+          "gate": "new",
+          "pricing": {
+            "atClose": {
+              "price": 49260,
+              "costBps": 18,
+              "netRewardBps": 55.0816077953715,
+              "lossBps": 50.48071457572067,
+              "ratio": 1.0911416024578955,
+              "riskOnEquityBps": 10.096142915144135,
+              "breakEvenProbability": 0.47820769230769233
+            },
+            "atEntry": {
+              "price": 49170,
+              "costBps": 18,
+              "netRewardBps": 36.91153142159854,
+              "lossBps": 68.8440105755542,
+              "ratio": 0.5361618405582177,
+              "riskOnEquityBps": 13.768802115110839,
+              "breakEvenProbability": 0.6509730769230769
+            },
+            "stress": {
+              "price": 49170,
+              "costBps": 44,
+              "netRewardBps": 10.91153142159854,
+              "lossBps": 94.8440105755542,
+              "ratio": 0.11504713218454893,
+              "riskOnEquityBps": 18.96880211511084,
+              "breakEvenProbability": 0.8968230769230768
+            },
+            "delayCostBps": -18.170076373772957,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 49170,
+            "stop": 49420,
+            "target": 48900,
+            "weight": 0.2,
+            "until": 1798325160,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 49182.5,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "0b29deebde632b6a32ee36fa5f74ff9e19693e73086afe68bc613c60e98fdd9d"
+        }
+      ]
+    },
+    {
+      "id": "W07",
+      "j": 1,
+      "at": 1798324260,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 257
+      },
+      "identity": "099f3713bbeff675ef5206460054587ad6ec4ff218c4d39a1e8b8a0d4022fd39",
+      "frame": "3e2574fafc793f69949ccd67e780f3724da506ac60b78824ed4b5df9b75b9db2",
+      "input": "a15a3c01a92a41cca710dd05a2ba03a5023bf02846ed75940b0e2b394b296d31",
+      "attempts": [
+        {
+          "sent": "243b274f0f52adfe5f1dd168b188d5caf18309e518cc16b6ad7bc7b1a430bf48",
+          "file": "09c6555192d2eb12d75dc1f3c77314c7e819fcfb0fcfd1e9473b317e24c1fba3",
+          "error": "multiple_turns_and_cache",
+          "wait": 86,
+          "start": 1798745824774,
+          "end": 1798745911788,
+          "elapsedMs": 87014,
+          "usage": {
+            "input": 42391,
+            "output": 25215,
+            "cachedInput": 58816
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "4be39db226f51656088e1849cedc4bcb9a223e1171b82c2fcf8f69467ed47ad0",
+          "response": "49d9b50c25cba9c055e2606c19b45c4a7e2e5b827c298573d982f1569457f35b",
+          "session": "50dc1906cd8146fc928a6b7714caa6705d94b4aa14d06931d3331118b83a869e"
+        },
+        {
+          "sent": "f8aa8a467113b424286f9e7f6e189c94b6d205a6cd353b9a74d523f997946dcd",
+          "file": "21b862d36df360e26a904e811e4babb514030779cd2eac87ef3865711853c8ba",
+          "error": "multiple_turns_and_cache",
+          "wait": 87,
+          "start": 1798745927354,
+          "end": 1798746000900,
+          "elapsedMs": 73546,
+          "usage": {
+            "input": 38093,
+            "output": 20399,
+            "cachedInput": 55024
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "f92ab987659b93fce27c32fa4a7edf6465249b3d688c8dd0417dbca85c02195a",
+          "response": "3045e27252f855e2bee58edbdbe9af6ff77c426945d784bfbec7c9ffb5a8521b",
+          "session": "16afc9129045ae1b4ced22d03d0a6e78ba56eb38dc599f9ee350e95e91a5c82a"
+        },
+        {
+          "sent": "4f50022a0bba1d4d811091f18bdf49d66beecd4c58f864a00cc770fc1afb09c1",
+          "file": "8ab704a59aeb7120881239d18d9454b44dbcdd85d9ced3258a611476cc7d5229",
+          "error": "multiple_turns_and_cache",
+          "wait": 132,
+          "start": 1798746031515,
+          "end": 1798746124151,
+          "elapsedMs": 92636,
+          "usage": {
+            "input": 44592,
+            "output": 26772,
+            "cachedInput": 61697
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "198fd583d5e6be62f11e25af0c4883239da552c0f5d2ec1a0a7d98cf8d70cc69",
+          "response": "ca0b14ecbd5016dbcf44040926c8022bd692f8147fdee510702e5fb2f01b15e8",
+          "session": "7d950ebdee6abb8b5361c119e3919d22319499a28dd678dacbb032435daa4d63"
+        }
+      ],
+      "answer": null,
+      "prior": "7d6f882854a7f57423645222579cc1b422272f228cecdd8db062573f62a10049",
+      "choices": "441b89350d6f989162d320b65452897be71417551bd09c4fc4c068892280d247",
+      "issues": [
+        "missing_list",
+        "missing_disposition"
+      ],
+      "debts": [],
+      "seal": "8a779e5e2d3a08541eec231c9095e474b8be81485fb37613ce8a776aaac949c4",
+      "sealedAt": 1798746124154,
+      "outlook": null,
+      "choice": null,
+      "result": [
+        {
+          "id": "dd320736413d2dae13a9cc2c",
+          "version": 1,
+          "decision": "unresolved",
+          "state": "waiting",
+          "gate": "met",
+          "firstHit": {
+            "close": 49119.3,
+            "closeAt": 1798324200,
+            "volume": 1.9807446009208514,
+            "buyer": 0.4046186393922097,
+            "visibleAt": 1798324206
+          },
+          "pricing": {
+            "atClose": {
+              "price": 49119.3,
+              "costBps": 18,
+              "netRewardBps": 26.646401719894804,
+              "lossBps": 79.21829912071163,
+              "ratio": 0.3363667487898399,
+              "riskOnEquityBps": 15.843659824142328,
+              "breakEvenProbability": 0.7482975769230713
+            },
+            "atEntry": {
+              "price": 49170,
+              "costBps": 18,
+              "netRewardBps": 36.91153142159854,
+              "lossBps": 68.8440105755542,
+              "ratio": 0.5361618405582177,
+              "riskOnEquityBps": 13.768802115110839,
+              "breakEvenProbability": 0.6509730769230769
+            },
+            "stress": {
+              "price": 49170,
+              "costBps": 44,
+              "netRewardBps": 10.91153142159854,
+              "lossBps": 94.8440105755542,
+              "ratio": 0.11504713218454893,
+              "riskOnEquityBps": 18.96880211511084,
+              "breakEvenProbability": 0.8968230769230768
+            },
+            "delayCostBps": 10.265129701703735,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "issue": "missing_disposition",
+          "terms": {
+            "side": "short",
+            "entry": 49170,
+            "stop": 49420,
+            "target": 48900,
+            "weight": 0.2,
+            "until": 1798325160,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 49182.5,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "0b29deebde632b6a32ee36fa5f74ff9e19693e73086afe68bc613c60e98fdd9d"
+        }
+      ]
+    },
+    {
+      "id": "W07",
+      "j": 2,
+      "at": 1798325160,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 262
+      },
+      "identity": "099f3713bbeff675ef5206460054587ad6ec4ff218c4d39a1e8b8a0d4022fd39",
+      "frame": "d2d4094db5757955abce8da1a1b203d1d62c4b697e686b8eca0c730c38d56e02",
+      "input": "0e325110162b89a41985d163a79721fbf24a3869eb8c3709f75daf98dff49095",
+      "attempts": [
+        {
+          "sent": "ed2ff471f724abfb925a9cf1dcf88ecafe96802473d3bd2b0b9d91ec366e0c28",
+          "file": "389f82c30afc898207d303ca6a49f2e4f57406960c600a00ef556427d08d74fb",
+          "error": "multiple_turns_and_cache",
+          "wait": 87,
+          "start": 1798746124984,
+          "end": 1798746205463,
+          "elapsedMs": 80479,
+          "usage": {
+            "input": 41377,
+            "output": 24228,
+            "cachedInput": 57865
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "e9f74b1f3230457457346f32fa56022accfeaee38f8ac617a1efcdc84c05bf79",
+          "response": "4238b4e1996864aec5b18bc6538a1a7168b3e99192ebe23f14562b62feb4a759",
+          "session": "0dd7df8f2669ce8f40afb6f441352715e31c829f3b8ff80ad2d16b9edc5f3281"
+        },
+        {
+          "sent": "01574628118e4135faef46c0bd81e50b76c617c34b8994578d638786d890424b",
+          "file": "d640dcce5b0139727252731fe92178fda14c897e3478a3132e7a6f66ad73141a",
+          "error": "multiple_turns_and_cache",
+          "wait": 95,
+          "start": 1798746221042,
+          "end": 1798746308556,
+          "elapsedMs": 87514,
+          "usage": {
+            "input": 43615,
+            "output": 25806,
+            "cachedInput": 60411
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "09539d6ca57914c2995ea577533946e9d1ea0f6984d3ece45767146a05278ae8",
+          "response": "28fc4e09b4fd49c12a647a10ad47cbfd718e52517f7a0392589cb02bc4e0e8a9",
+          "session": "5ad0137edce45ccd51602e60cfb735d781b1dac571ed3af7a2530b9a9804c543"
+        },
+        {
+          "sent": "4184b4e07a14ed057b684034b8156534d842bc0d8a1c7364cf3657ff88848296",
+          "file": "a7df49be05d64cd013c676baf90e63ff3f9b39983e56509de557f568d7631125",
+          "error": "cached_input",
+          "wait": 136,
+          "start": 1798746339173,
+          "end": 1798746417377,
+          "elapsedMs": 78204,
+          "usage": {
+            "input": 39922,
+            "output": 22982,
+            "cachedInput": 19409
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "57b830681a4b3445108a3dffffc4d27d347b21bc2542debaff6f3bc5ae8ed866",
+          "response": "ffba37ead612568cda1dbcabe85f690b8d02e2497bf30f29c7c6fe699ac1151a",
+          "session": "1959aa2437527faf3bf0a7e194b190992dc0b26354e7deb8dd98e35b18aad7fc"
+        }
+      ],
+      "answer": null,
+      "prior": "441b89350d6f989162d320b65452897be71417551bd09c4fc4c068892280d247",
+      "choices": "fb5c098f277347eac5b7d3027876e18b776c6da2347c9ad3be90fe47b8543461",
+      "issues": [
+        "missing_list"
+      ],
+      "debts": [],
+      "seal": "f6d3c64d8f31ccca54ee0c71fca760bbf075ff3a4b06f199c81d9c74081274a2",
+      "sealedAt": 1798746417380,
+      "outlook": null,
+      "choice": null,
+      "result": [
+        {
+          "id": "dd320736413d2dae13a9cc2c",
+          "version": 1,
+          "decision": "invalidate",
+          "state": "closed",
+          "gate": "expired",
+          "firstHit": {
+            "close": 49119.3,
+            "closeAt": 1798324200,
+            "volume": 1.9807446009208514,
+            "buyer": 0.4046186393922097,
+            "visibleAt": 1798324206
+          },
+          "pricing": {
+            "atClose": {
+              "price": 49154.1,
+              "costBps": 18,
+              "netRewardBps": 33.69456871349462,
+              "lossBps": 72.09518229405104,
+              "ratio": 0.4673622791612656,
+              "riskOnEquityBps": 14.41903645881021,
+              "breakEvenProbability": 0.6814949615384642
+            },
+            "atEntry": {
+              "price": 49170,
+              "costBps": 18,
+              "netRewardBps": 36.91153142159854,
+              "lossBps": 68.8440105755542,
+              "ratio": 0.5361618405582177,
+              "riskOnEquityBps": 13.768802115110839,
+              "breakEvenProbability": 0.6509730769230769
+            },
+            "stress": {
+              "price": 49170,
+              "costBps": 44,
+              "netRewardBps": 10.91153142159854,
+              "lossBps": 94.8440105755542,
+              "ratio": 0.11504713218454893,
+              "riskOnEquityBps": 18.96880211511084,
+              "breakEvenProbability": 0.8968230769230768
+            },
+            "delayCostBps": 3.216962708103921,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 49170,
+            "stop": 49420,
+            "target": 48900,
+            "weight": 0.2,
+            "until": 1798325160,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 49182.5,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "75cdaf437ee17883ec66f64dfd84fd34eeae7c7a9c2337e6923279d94f4b85b4"
+        }
+      ]
+    },
+    {
+      "id": "W08",
+      "j": 0,
+      "at": 1798378260,
+      "clock": {
+        "setupMs": 1022,
+        "feedMs": 249
+      },
+      "identity": "778d9f47ae90ce888d633cd6b6ae231df0d2d41522a8cb23e84f0b69898854f0",
+      "frame": "ae20f4e475392eb2a702687ddd88b5d121c070cc3f3a5188eb913bcbfd59c486",
+      "input": "536a58597d0f932a9209a132886c97c3c9301e81ef0f6ca85e37c3ab4ddaab07",
+      "attempts": [
+        {
+          "sent": "415d2d66633d143f4cd6b664b0090b9a1e6ccae64cd3ca95d3a3ebdb7ee9ff82",
+          "file": "795257fca6914942071b56589076826b2f657fd4f6d570f8120f667cd3111c2a",
+          "error": "cached_input",
+          "wait": 83,
+          "start": 1798746419188,
+          "end": 1798746501942,
+          "elapsedMs": 82754,
+          "usage": {
+            "input": 41844,
+            "output": 26232,
+            "cachedInput": 18078
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "e610e5bc8e94d7ca5647761a072d460bd3dd3a9548cd2737666afbcb412a75e2",
+          "response": "e04efc7bc6d4711cabb7fd4ea784b9a9f231aba7c96112f1e6d3abf7cbf5cd2c",
+          "session": "1d0245763d906bdef412ae51ad54bcf3c240e3e234ec499a45d1d280b5ef4c73"
+        },
+        {
+          "sent": "f793fcbdcaab3a7f534f8b9c3a2f1a48c9c193f92e9d3aa3fcb64da8dabbc5e5",
+          "file": "b92730e4e1f4beaec32eaadbd88e044a40d625c00f5becb8832a3d4df3541b92",
+          "error": null,
+          "wait": 89,
+          "start": 1798746517513,
+          "end": 1798746582635,
+          "elapsedMs": 65122,
+          "usage": {
+            "input": 18087,
+            "output": 20828,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "63fbf79e3c1517e3a7c422b90e8c18a6c35bab285f2b80570b8353b4f1efb01a",
+          "response": "f6ac1c9fb66effbeabae2a2484d4cb479be6517135af14376084b6ff0f414bf6",
+          "session": "0fcffcf52dc14463e5dbab8edd2ac7f46b7fb80baad215c3abb7aa597bf24b20"
+        }
+      ],
+      "answer": "180b0fbef2767b8d011d2d09951f5cf184de5bf41547ee603d9e3fb6fad399c9",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "6fb267d30153288f89435c0013c8e1e89b8dcd3aa8415b1ab329dfc8f8bee4d9",
+      "issues": [],
+      "debts": [],
+      "seal": "d9ecdb16b2d292f3574ef219430ecf25167d70c34a5fe4163ef3ec4b5c30304c",
+      "sealedAt": 1798746582640,
+      "outlook": "neutral",
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "05b8db7403210d512ce2dd3b",
+          "version": 1,
+          "decision": "wait",
+          "state": "waiting",
+          "gate": "new",
+          "pricing": {
+            "atClose": {
+              "price": 49802.9,
+              "costBps": 18,
+              "netRewardBps": 78.96222509131023,
+              "lossBps": 33.481026205301006,
+              "ratio": 2.3584171108473444,
+              "riskOnEquityBps": 6.696205241060202,
+              "breakEvenProbability": 0.29775932142856887
+            },
+            "atEntry": {
+              "price": 49620,
+              "costBps": 18,
+              "netRewardBps": 42.45949214026602,
+              "lossBps": 70.39822652156388,
+              "ratio": 0.6031329798806812,
+              "riskOnEquityBps": 14.079645304312777,
+              "breakEvenProbability": 0.6237785714285714
+            },
+            "stress": {
+              "price": 49620,
+              "costBps": 44,
+              "netRewardBps": 16.459492140266022,
+              "lossBps": 96.39822652156388,
+              "ratio": 0.1707447609171949,
+              "riskOnEquityBps": 19.27964530431278,
+              "breakEvenProbability": 0.8541571428571428
+            },
+            "delayCostBps": -36.50273295104421,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 49620,
+            "stop": 49880,
+            "target": 49320,
+            "weight": 0.2,
+            "until": 1798380960,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 49635.2,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "23758289ca60acaafae819a037d54c1bc8500395291782c322e71ec4d82c7646"
+        }
+      ]
+    },
+    {
+      "id": "W08",
+      "j": 1,
+      "at": 1798379160,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 266
+      },
+      "identity": "778d9f47ae90ce888d633cd6b6ae231df0d2d41522a8cb23e84f0b69898854f0",
+      "frame": "ced96918f5bd9bbe837814180e58bea6f8efce81c07b7909c5fc140ce0ea6b0c",
+      "input": "48218311862fe9a4c270a9c7b214e900735619e6a2aeb011ae8c2805a6c7e00a",
+      "attempts": [
+        {
+          "sent": "7481f242d8e5071db7229fe44df30373c686fb9ae8cc21340cf5adb996133445",
+          "file": "5f6d1aa88c52559b8937c036caeee6a181d2cadab4124c1ac120350778946e9a",
+          "error": "multiple_turns",
+          "wait": 85,
+          "start": 1798746583461,
+          "end": 1798746669188,
+          "elapsedMs": 85727,
+          "usage": {
+            "input": 61219,
+            "output": 24777,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "017e6c3cf25de25b2454a8791b804bca0df7d32a143fceceeed7d56cd1b40732",
+          "response": "74f1ae3dedc47fd7d6f4fa75046c83526d35e80175cf5805cee35cb1c5c49083",
+          "session": "e8f133a3b4a6a1f30d2702c406b96adbb8d9634d59f97750d6c29b2709df174a"
+        },
+        {
+          "sent": "097b5bd52b3d92a0f924a9648f907e89326023c79a7671fef226d444948362c4",
+          "file": "9b7c4c13c15a969e6b06a2ee607007ba8f1def013284ddc88e799e8cfdd59786",
+          "error": "multiple_turns_and_cache",
+          "wait": 98,
+          "start": 1798746684765,
+          "end": 1798746775594,
+          "elapsedMs": 90829,
+          "usage": {
+            "input": 42875,
+            "output": 25616,
+            "cachedInput": 19521
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "26e7cdafc7ee416e88a8329fd9c05b2469f3dbda5b969acf3a6abfb9c9da80cb",
+          "response": "4612cf5b76460062bc4212c64274bbfd816c16f0fda53d6a6efc7d556136569c",
+          "session": "6522bfae2ac3f23dd0988128475b8d5b8d6d126b321e04e28b724a34ee9fbe7b"
+        },
+        {
+          "sent": "9849694df93308d4eaf21e164b7548506bf73c0f7778aeb2fed328cf7b6c1d49",
+          "file": "206fd4bff24ced691789d9c4c48f536ffa55a118127327edb88099b28dae6b50",
+          "error": "multiple_turns_and_cache",
+          "wait": 141,
+          "start": 1798746806228,
+          "end": 1798746899323,
+          "elapsedMs": 93095,
+          "usage": {
+            "input": 43074,
+            "output": 25123,
+            "cachedInput": 60020
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "11f40c67e662dd137f6208b1260c629ee77dc01f6a5e367611d09bd93be0b210",
+          "response": "230c5e87f2b77e3e40a9551dd96656207ce80884e55343f427ba6233bcf54b48",
+          "session": "c09b37ea6f01b8c790c80b77508e29302ec92d05a22c4ddb644fb2f03f5cdb78"
+        }
+      ],
+      "answer": null,
+      "prior": "6fb267d30153288f89435c0013c8e1e89b8dcd3aa8415b1ab329dfc8f8bee4d9",
+      "choices": "b82578d3234172ee8bb86ea7d65c5a3b63feb1ac0f8d94e531544bf9acf73a76",
+      "issues": [
+        "missing_list",
+        "missing_disposition"
+      ],
+      "debts": [],
+      "seal": "bd1b7eb6a6e132d0f46d3ebb2fae6d1ce469d8617bbab495909b558b79cc1ae3",
+      "sealedAt": 1798746899327,
+      "outlook": null,
+      "choice": null,
+      "result": [
+        {
+          "id": "05b8db7403210d512ce2dd3b",
+          "version": 1,
+          "decision": "unresolved",
+          "state": "waiting",
+          "gate": "met",
+          "firstHit": {
+            "close": 49428.4,
+            "closeAt": 1798379100,
+            "volume": 4.718565066164244,
+            "buyer": 0.4280975586234462,
+            "visibleAt": 1798379105
+          },
+          "pricing": {
+            "atClose": {
+              "price": 49428.4,
+              "costBps": 18,
+              "netRewardBps": 3.9307118984230627,
+              "lossBps": 109.36447872073515,
+              "ratio": 0.03594139472342049,
+              "riskOnEquityBps": 21.87289574414703,
+              "breakEvenProbability": 0.9653055714285689
+            },
+            "atEntry": {
+              "price": 49620,
+              "costBps": 18,
+              "netRewardBps": 42.45949214026602,
+              "lossBps": 70.39822652156388,
+              "ratio": 0.6031329798806812,
+              "riskOnEquityBps": 14.079645304312777,
+              "breakEvenProbability": 0.6237785714285714
+            },
+            "stress": {
+              "price": 49620,
+              "costBps": 44,
+              "netRewardBps": 16.459492140266022,
+              "lossBps": 96.39822652156388,
+              "ratio": 0.1707447609171949,
+              "riskOnEquityBps": 19.27964530431278,
+              "breakEvenProbability": 0.8541571428571428
+            },
+            "delayCostBps": 38.52878024184296,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "issue": "missing_disposition",
+          "terms": {
+            "side": "short",
+            "entry": 49620,
+            "stop": 49880,
+            "target": 49320,
+            "weight": 0.2,
+            "until": 1798380960,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 49635.2,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "23758289ca60acaafae819a037d54c1bc8500395291782c322e71ec4d82c7646"
+        }
+      ]
+    },
+    {
+      "id": "W08",
+      "j": 2,
+      "at": 1798380060,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 278
+      },
+      "identity": "778d9f47ae90ce888d633cd6b6ae231df0d2d41522a8cb23e84f0b69898854f0",
+      "frame": "e964ca99f97d3e5ed38dcd33907b6154c7de4bde1f6fa56b87d1eb5dd1c41e17",
+      "input": "a570ac7568bf9690d9eac81e484794f0101ad6235bd0be6f83fd72e1207f3d6d",
+      "attempts": [
+        {
+          "sent": "c8b10da952c87651befcba9b33bd8d48defc62f7ac31c46b9eb469f2326dae8d",
+          "file": "0ebd577aa8e071774b94e5a46423316429ce2aa575827942c0f1f2dfc39e154f",
+          "error": "multiple_turns_and_cache",
+          "wait": 86,
+          "start": 1798746900171,
+          "end": 1798747007612,
+          "elapsedMs": 107441,
+          "usage": {
+            "input": 45130,
+            "output": 27945,
+            "cachedInput": 61863
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "2b5d42822ead010438a36c3efedd62cb56047f397b3e4e274cfe80f02865534c",
+          "response": "7f8d314d8db79b60231c59b64fffe900558aa20820771afb51e7d71376057a53",
+          "session": "f59d570a6cb5be3b0716ead4722c49d7f931ddbc6247b705c57c4dfebf59c6ec"
+        },
+        {
+          "sent": "75bf133fcd2d8df16a36e37c1e59e14aebc05a6cf53d4fbd80730d81113a9fb7",
+          "file": "46d6521721a10d0788249c4d2c710f8ea7210d8c6dd635ab474a131e981e8980",
+          "error": "multiple_turns_and_cache",
+          "wait": 135,
+          "start": 1798747023240,
+          "end": 1798747092494,
+          "elapsedMs": 69254,
+          "usage": {
+            "input": 42280,
+            "output": 25428,
+            "cachedInput": 58868
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "538a4dce4ac063b1e5edb76c93cc628f4fecbd945a8039d7425cc943fc01f6af",
+          "response": "8d06273683cec1d6b82612c7c93a58e25c0e0e9a63630f8de391ecf7cf677de3",
+          "session": "1376d5436908cd5df9e600948a7f99fc44c6c6624d68e4d4078080392afc26c5"
+        },
+        {
+          "sent": "cf471a99425a4c641c295213074f8e4a11b61a81e0371f9395fefe91346e8ba8",
+          "file": "42a657eaa2f3f154fd31d3f5273764bf214e8a65dcd7d55f6f00090dec3daaa1",
+          "error": "cached_input",
+          "wait": 95,
+          "start": 1798747123067,
+          "end": 1798747192646,
+          "elapsedMs": 69579,
+          "usage": {
+            "input": 39311,
+            "output": 19406,
+            "cachedInput": 52732
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "eb6cf030398c12e098444d97bc9046d5a509d714ac34bcb9c5170be2ab664ccc",
+          "response": "348d46c41736f50588b6ba5f2b3c1ca102a94bb9c26dff16390a51703a41b2d0",
+          "session": "1c35016dc05a4bd604125c513d5c0bb065729a266322feb28770f13c801f0134"
+        }
+      ],
+      "answer": null,
+      "prior": "b82578d3234172ee8bb86ea7d65c5a3b63feb1ac0f8d94e531544bf9acf73a76",
+      "choices": "3e855917bd0ff2d300bf551e0b9cb694841aea91f351c1d23b42f5ff8df280ce",
+      "issues": [
+        "missing_list",
+        "missing_disposition"
+      ],
+      "debts": [],
+      "seal": "e129bd06895d13e65ef6720edbf555626587082e8a10096e19e5f3e5f49d6635",
+      "sealedAt": 1798747192650,
+      "outlook": null,
+      "choice": null,
+      "result": [
+        {
+          "id": "05b8db7403210d512ce2dd3b",
+          "version": 1,
+          "decision": "unresolved",
+          "state": "waiting",
+          "gate": "met",
+          "firstHit": {
+            "close": 49428.4,
+            "closeAt": 1798379100,
+            "volume": 4.718565066164244,
+            "buyer": 0.4280975586234462,
+            "visibleAt": 1798379105
+          },
+          "pricing": {
+            "atClose": {
+              "price": 49567.3,
+              "costBps": 18,
+              "netRewardBps": 31.891763319769865,
+              "lossBps": 81.08594577473397,
+              "ratio": 0.393308149952013,
+              "riskOnEquityBps": 16.217189154946794,
+              "breakEvenProbability": 0.7177163214285662
+            },
+            "atEntry": {
+              "price": 49620,
+              "costBps": 18,
+              "netRewardBps": 42.45949214026602,
+              "lossBps": 70.39822652156388,
+              "ratio": 0.6031329798806812,
+              "riskOnEquityBps": 14.079645304312777,
+              "breakEvenProbability": 0.6237785714285714
+            },
+            "stress": {
+              "price": 49620,
+              "costBps": 44,
+              "netRewardBps": 16.459492140266022,
+              "lossBps": 96.39822652156388,
+              "ratio": 0.1707447609171949,
+              "riskOnEquityBps": 19.27964530431278,
+              "breakEvenProbability": 0.8541571428571428
+            },
+            "delayCostBps": 10.567728820496157,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "issue": "missing_disposition",
+          "terms": {
+            "side": "short",
+            "entry": 49620,
+            "stop": 49880,
+            "target": 49320,
+            "weight": 0.2,
+            "until": 1798380960,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 49635.2,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "23758289ca60acaafae819a037d54c1bc8500395291782c322e71ec4d82c7646"
+        }
+      ]
+    },
+    {
+      "id": "W10",
+      "j": 0,
+      "at": 1798462860,
+      "clock": {
+        "setupMs": 770,
+        "feedMs": 252
+      },
+      "identity": "305a00feb2225092082bdf618b9ededbdac6dda6abe412795b28874e5a0f4f5d",
+      "frame": "5879b636591afac84d99de93d28177b5e015f90eb6c3a1e505831c75bbc548a9",
+      "input": "46b6d656ee2e9b3ffeb0b62208bee06dfef93094a15699cd8645176cb95f5c8b",
+      "attempts": [
+        {
+          "sent": "6c0623fcf274956479ac0e30b6042702a4d3c32b752559839215429aa9a6ba20",
+          "file": "7379beb463035aa7ce1b204596dea5232aee6d848cbc1ac8c4700d7c3f23e664",
+          "error": "cached_input",
+          "wait": 88,
+          "start": 1798747194229,
+          "end": 1798747259773,
+          "elapsedMs": 65544,
+          "usage": {
+            "input": 35954,
+            "output": 19505,
+            "cachedInput": 18202
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "e5ecff4bbcccb6b8dd07ba81a6fe671cddb9e21ea19c2d051e2d5338e3d4e3e0",
+          "response": "5dc0c692284f98e54f2a1352fec19bcd57cefad384084b14e3ccc06b376218b7",
+          "session": "5f95e5eff11db43bdc91d7b4f3a0e646de27468fa6cec8cc622f93ee560133d4"
+        },
+        {
+          "sent": "e59beba072c4f0d5027118db43afccbf87fbf3ca24c6206ce585d305a749609f",
+          "file": "e3e504463d1a56f2bd33a7ae03d6129f2568eb87b4cb11c3c972b804883768c5",
+          "error": null,
+          "wait": 90,
+          "start": 1798747275347,
+          "end": 1798747342290,
+          "elapsedMs": 66943,
+          "usage": {
+            "input": 18209,
+            "output": 19321,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "41d6ba1d22cd82ef7df1b84b59e3f378e3c1e30442c4a18929b5759c9c03dc4f",
+          "response": "feadfd535f41b82fdff018da23ed8a45af2d8dc18d73fbab70d824de9896015b",
+          "session": "d68132caaff7f05fc70cec075aad719045ba9bcb832cd1fcbfa92968b53bdd1e"
+        }
+      ],
+      "answer": "65db47334f763cc5274c483b67d8665bf52cb6c2a3da8b91483bd52353273858",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "e20f8de4b84be898eee3174e0b7fe12e53c87a7052bde16879bc2b607b4c5bcd",
+      "issues": [],
+      "debts": [],
+      "seal": "20d13c497715936c35db357d0137106cb2fccd3e15adbdf560eedad2240cdcc7",
+      "sealedAt": 1798747342296,
+      "outlook": "neutral",
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "a4414fbfc6b291df8cec3455",
+          "version": 1,
+          "decision": "wait",
+          "state": "waiting",
+          "gate": "new",
+          "pricing": {
+            "atClose": {
+              "price": 48304.3,
+              "costBps": 18,
+              "netRewardBps": 103.99742051949886,
+              "lossBps": 10.899182888479306,
+              "ratio": null,
+              "riskOnEquityBps": 2.1798365776958613,
+              "breakEvenProbability": null
+            },
+            "atEntry": {
+              "price": 48050,
+              "costBps": 18,
+              "netRewardBps": 51.719042663891784,
+              "lossBps": 63.78563995837669,
+              "ratio": 0.8108258018206141,
+              "riskOnEquityBps": 12.75712799167534,
+              "breakEvenProbability": 0.5522342342342342
+            },
+            "stress": {
+              "price": 48050,
+              "costBps": 44,
+              "netRewardBps": 25.719042663891784,
+              "lossBps": 89.78563995837669,
+              "ratio": 0.2864493996569469,
+              "riskOnEquityBps": 17.95712799167534,
+              "breakEvenProbability": 0.7773333333333333
+            },
+            "delayCostBps": -52.278377855607076,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 48050,
+            "stop": 48270,
+            "target": 47715,
+            "weight": 0.2,
+            "until": 1798465560,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 48059.1,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "11f26e3b92f0d256225b9d46358f22f8fe7a92b2155d816a079bfed6b810f36c"
+        }
+      ]
+    },
+    {
+      "id": "W10",
+      "j": 1,
+      "at": 1798463760,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 262
+      },
+      "identity": "305a00feb2225092082bdf618b9ededbdac6dda6abe412795b28874e5a0f4f5d",
+      "frame": "132afb44ffe82d8a29a6f5f6f49badc41d1393544a46c6de571c89969ca0cf40",
+      "input": "16eabd07b2a29b788f0d8a66b6a8070bcf90dd8bb66804f8ecf0f58abdbcf317",
+      "attempts": [
+        {
+          "sent": "125a82979f286b379d1e73bdfdbcb5d0a6d2d2cd235fb96862e8dd0e74fdb6a7",
+          "file": "98573d7adef1dd5b0026fe844f48212f679518a1669a6e674118797d5da65010",
+          "error": "cached_input",
+          "wait": 85,
+          "start": 1798747343109,
+          "end": 1798747403710,
+          "elapsedMs": 60601,
+          "usage": {
+            "input": 34681,
+            "output": 17732,
+            "cachedInput": 19433
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "a085c301acbd6229cbc17c8a39c184cfb3ff7b1445fec234d9de02bcd18de370",
+          "response": "3d6e1362e8a85123cefe6f7e77fad0eab0b658df5bbaca076b997d14f155a819",
+          "session": "a05c9325eb40d7e5b2b0f2ebe64636519a25812f36a289de091a66393ea325ba"
+        },
+        {
+          "sent": "7bea9c30690ef759605d30462e7798a84ebb6bc6152f99544281489f413d687a",
+          "file": "5651832ec00ac48f8b3dd63b8813c76a3206ff4a361529937bb98bb4ba23668c",
+          "error": "multiple_turns_and_cache",
+          "wait": 94,
+          "start": 1798747419288,
+          "end": 1798747473602,
+          "elapsedMs": 54314,
+          "usage": {
+            "input": 33316,
+            "output": 15507,
+            "cachedInput": 19437
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "d74a397e4d4de3a1ed5578f217bcad6a8d4bf37b97990ff24ed177af2f1a807a",
+          "response": "f9dfcc3a06176b5952406731755046fa512c1ad335fca3d9259fde6170991cfe",
+          "session": "cfe905627576f2e9b00c6551f169a284464f856eafd07ac828c49c2914710b12"
+        },
+        {
+          "sent": "4df78d090d13d0d7c03cc2a5107665c27720db1dbca909acb16be2f7fb536705",
+          "file": "ad666d20016b30b5d1dc2ffdd26c7de34d320b787a919fac72e9de7f6d13dc1d",
+          "error": null,
+          "wait": 89,
+          "start": 1798747504173,
+          "end": 1798747558684,
+          "elapsedMs": 54511,
+          "usage": {
+            "input": 19428,
+            "output": 15986,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "8747da439b6242bc42bd2eb403aaad120450b9abb3e8ca84007977df213141c9",
+          "response": "6b216eee66477fb25f7e3fad5c3c58e84635c6ce00c12e47b6411bad296a2550",
+          "session": "7f3dc3dfa9e5105a6a9fff84884b4a9de154fd2201e99be1d1dbd4169cf9a136"
+        }
+      ],
+      "answer": "0a87ab1e3b42aef38db626be0309dc2ec361b015dd1f9c1c2189c6723a1f2812",
+      "prior": "e20f8de4b84be898eee3174e0b7fe12e53c87a7052bde16879bc2b607b4c5bcd",
+      "choices": "752c93a4c5bb161895b63fc52f3ffc3a71a2ba645aa1eb43d800a54fea001b96",
+      "issues": [],
+      "debts": [],
+      "seal": "3e584ba84fca87a8b225ad247906b822f74354004f8cfebaf02467495d1acac0",
+      "sealedAt": 1798747558688,
+      "outlook": "neutral",
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "a4414fbfc6b291df8cec3455",
+          "version": 1,
+          "previousVersion": 1,
+          "decision": "wait",
+          "state": "waiting",
+          "gate": "missed",
+          "pricing": {
+            "atClose": {
+              "price": 48326.1,
+              "costBps": 18,
+              "netRewardBps": 108.453407165072,
+              "lossBps": 6.391366156176778,
+              "ratio": null,
+              "riskOnEquityBps": 1.2782732312353557,
+              "breakEvenProbability": null
+            },
+            "atEntry": {
+              "price": 48050,
+              "costBps": 18,
+              "netRewardBps": 51.719042663891784,
+              "lossBps": 63.78563995837669,
+              "ratio": 0.8108258018206141,
+              "riskOnEquityBps": 12.75712799167534,
+              "breakEvenProbability": 0.5522342342342342
+            },
+            "stress": {
+              "price": 48050,
+              "costBps": 44,
+              "netRewardBps": 25.719042663891784,
+              "lossBps": 89.78563995837669,
+              "ratio": 0.2864493996569469,
+              "riskOnEquityBps": 17.95712799167534,
+              "breakEvenProbability": 0.7773333333333333
+            },
+            "delayCostBps": -56.73436450118021,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 48050,
+            "stop": 48270,
+            "target": 47715,
+            "weight": 0.2,
+            "until": 1798465560,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 48059.1,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "62917749a35c33c627cbb2b7c43c67bd426269d00187314cbdd5b494d4e3600c"
+        }
+      ]
+    },
+    {
+      "id": "W10",
+      "j": 2,
+      "at": 1798464660,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 270
+      },
+      "identity": "305a00feb2225092082bdf618b9ededbdac6dda6abe412795b28874e5a0f4f5d",
+      "frame": "1fd6c8500a5be9b7409cf175261e284696414f3c96ce2d476ea4369bbe87fc42",
+      "input": "39f9fc251928c38b4e819e4c793e2097a7565bff93d252a1f079f195eadb83d1",
+      "attempts": [
+        {
+          "sent": "70ef66016d2cc7aa45cf02eb4f2c55b58662c655fff577007ed935a0d8751f01",
+          "file": "70c1d833f228e41d0d2c86f4f16ab85ad4d3b0a8fe803b15fea4aabaab4503e0",
+          "error": "cached_input",
+          "wait": 84,
+          "start": 1798747559516,
+          "end": 1798747629576,
+          "elapsedMs": 70060,
+          "usage": {
+            "input": 39206,
+            "output": 21520,
+            "cachedInput": 19634
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "5c57ec3509a306e55d9a5b1ceac2e7daff642b727d1195c7c71f02340e6725e2",
+          "response": "6dc02d19fb51aafb345722f0319236a23632770c239089468ec9986996310d89",
+          "session": "0cae6c263abdb671ab3008acd7a64b89473dd67e95f87676ddc4c95ccdaf5335"
+        },
+        {
+          "sent": "0ced04fa9f28dc586706899763d73a9cfe5879d8ae41aa9b5f9fa8b1889d764c",
+          "file": "1d340603fcf9920bd8a0e08ab92d28c9ab60ed3b3ac09118b4b956910771e122",
+          "error": "multiple_turns_and_cache",
+          "wait": 90,
+          "start": 1798747645137,
+          "end": 1798747718536,
+          "elapsedMs": 73399,
+          "usage": {
+            "input": 38939,
+            "output": 21373,
+            "cachedInput": 55802
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "25a172590bcb33a78851b438f53d402a139e39617c5045f76ca85553d5f5d220",
+          "response": "eb69da7d61bd130520af6070e909073e9e816e33f976dbe1b7ef70822d185580",
+          "session": "b165917600d2f64d22525e12a90f9ed2cf24a51148d7ad69e948e412c92358a3"
+        },
+        {
+          "sent": "6559c5a5f3d2ce81b56052d734ba59cabad5993595c17b80f3e4f8f4c98f6ca6",
+          "file": "35187604c465591e0f1d5f4953cbbe9fe561b4c0f3dc31d9768688471188d781",
+          "error": null,
+          "wait": 136,
+          "start": 1798747749183,
+          "end": 1798747801675,
+          "elapsedMs": 52492,
+          "usage": {
+            "input": 19616,
+            "output": 15826,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "6b61052be013e59d78885f4aadd68a71338d5ea05e06a96543d234ce04009068",
+          "response": "816b01ac13cea216bddd496c1ef910f817a6e1f27c01fa2bcc3f298214ea62c0",
+          "session": "3bf3e1730e62f7ca49bf55369ccbeac784f74215102fad822c433f8a765327d0"
+        }
+      ],
+      "answer": "c048eec9e53031b375f589e203aa9acfb75bea1e40a47c8859659c31dfe57c1c",
+      "prior": "752c93a4c5bb161895b63fc52f3ffc3a71a2ba645aa1eb43d800a54fea001b96",
+      "choices": "4462f3081ca1dc2c30e84bf1486ea76af834c38d197aa67e1d29385d1602336c",
+      "issues": [],
+      "debts": [],
+      "seal": "1bf6fa433d6dce49a098446fd3a788fa69ca1875de5ea83bd5a4012ec8c218c4",
+      "sealedAt": 1798747801677,
+      "outlook": "uncertain",
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "a4414fbfc6b291df8cec3455",
+          "version": 1,
+          "previousVersion": 1,
+          "decision": "invalidate",
+          "state": "closed",
+          "gate": "missed",
+          "pricing": {
+            "atClose": {
+              "price": 48518.1,
+              "costBps": 18,
+              "netRewardBps": 147.5258552993622,
+              "lossBps": -33.13555559677699,
+              "ratio": null,
+              "riskOnEquityBps": 0,
+              "breakEvenProbability": null
+            },
+            "atEntry": {
+              "price": 48050,
+              "costBps": 18,
+              "netRewardBps": 51.719042663891784,
+              "lossBps": 63.78563995837669,
+              "ratio": 0.8108258018206141,
+              "riskOnEquityBps": 12.75712799167534,
+              "breakEvenProbability": 0.5522342342342342
+            },
+            "stress": {
+              "price": 48050,
+              "costBps": 44,
+              "netRewardBps": 25.719042663891784,
+              "lossBps": 89.78563995837669,
+              "ratio": 0.2864493996569469,
+              "riskOnEquityBps": 17.95712799167534,
+              "breakEvenProbability": 0.7773333333333333
+            },
+            "delayCostBps": -95.80681263547042,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 48050,
+            "stop": 48270,
+            "target": 47715,
+            "weight": 0.2,
+            "until": 1798465560,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 48059.1,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "4a4408f642faae1783d3abd6c88c7744a1b65e0724a8fb6551cb5aea03ac6a46"
+        }
+      ]
+    },
+    {
+      "id": "W11",
+      "j": 0,
+      "at": 1798668060,
+      "clock": {
+        "setupMs": 955,
+        "feedMs": 246
+      },
+      "identity": "1cf653f06e7a9b7bdec75c199c19cb174a8fdcad8ee4d5eda3b465318ec1a53f",
+      "frame": "92c9189ea8e14d1ca7fa8118275e369fbe2a402880d3f4ff471fdb989069b10f",
+      "input": "505e1631b1c089b27ef734234944f7003ca18ab90b7bfffe66e4c8a61f0683c1",
+      "attempts": [
+        {
+          "sent": "c6758e4f6a43a7a7e9e55a782f7594c982b542c3c77d788edfe5f865a795689e",
+          "file": "713429126816abc01ccb5ec129dec8a5e0a8179be0a965ca99afc5d4407f5923",
+          "error": "cached_input",
+          "wait": 99,
+          "start": 1798747803446,
+          "end": 1798747867195,
+          "elapsedMs": 63749,
+          "usage": {
+            "input": 40203,
+            "output": 24403,
+            "cachedInput": 18190
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "8833b630e831e640b677cbc2c203df5076c55a75685c9d890f3209e7325bc025",
+          "response": "27345e6b8289e312dfacaa2b60627916a8b91f5dde423d28fab5dff15b02120e",
+          "session": "362580113dd0da24301e5f7e2142484656a7103ac3dbd1307040d7d6413db235"
+        },
+        {
+          "sent": "2eab06debec0aeadd157eddefcea926b2e3b2a109186e5065a7a471ee3230826",
+          "file": "76be21f79d48e69548dfa043b19add232bd2d530d8ba5b1cc1473616b036f170",
+          "error": null,
+          "wait": 96,
+          "start": 1798747882766,
+          "end": 1798747950708,
+          "elapsedMs": 67942,
+          "usage": {
+            "input": 18177,
+            "output": 19294,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "c22777ca7d3e1e4da716e1d43b06d87c20e3694489340948a04950f8bae3ef16",
+          "response": "1c5166155cd60cfd912d61efdcfe4ae90fd4e52116ee93951fb4a9ff2a64416f",
+          "session": "8bbe1d0aa6ecd901fac7cbc6587001585c7891afe8c304cda057a691154f797e"
+        }
+      ],
+      "answer": "316f04dab3b2ea68b0de92ce5fead563a14bd4d61ddce5f4b22d2917b8d2119c",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "bab64c6d7b7f078555e757a489551885229c9becdbbb2af6336f96eb8a38e634",
+      "issues": [],
+      "debts": [],
+      "seal": "3e6c366259d03f443ea693c74f1ee968bc26ac1290444efe0cf4c91f13e57246",
+      "sealedAt": 1798747950712,
+      "outlook": "neutral",
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "181012d85ef1df513e0c1f7e",
+          "version": 1,
+          "decision": "wait",
+          "state": "waiting",
+          "gate": "new",
+          "pricing": {
+            "atClose": {
+              "price": 48849.9,
+              "costBps": 18,
+              "netRewardBps": 112.9931033635691,
+              "lossBps": 20.067557968388584,
+              "ratio": 5.630635453579427,
+              "riskOnEquityBps": 4.013511593677717,
+              "breakEvenProbability": 0.15081510769230544
+            },
+            "atEntry": {
+              "price": 48620,
+              "costBps": 18,
+              "netRewardBps": 66.32743726861375,
+              "lossBps": 67.36240230357878,
+              "ratio": 0.9846358651180401,
+              "riskOnEquityBps": 13.472480460715756,
+              "breakEvenProbability": 0.5038707692307692
+            },
+            "stress": {
+              "price": 48620,
+              "costBps": 44,
+              "netRewardBps": 40.32743726861375,
+              "lossBps": 93.36240230357878,
+              "ratio": 0.43194515429759794,
+              "riskOnEquityBps": 18.672480460715757,
+              "breakEvenProbability": 0.6983507692307692
+            },
+            "delayCostBps": -46.665666094955355,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 48620,
+            "stop": 48860,
+            "target": 48210,
+            "weight": 0.2,
+            "until": 1798669860,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 48665,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "e136d254f7ccae35872ed8dcc6432a260cfadf25cb326bfc1b67b81c4a83a017"
+        }
+      ]
+    },
+    {
+      "id": "W11",
+      "j": 1,
+      "at": 1798668960,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 278
+      },
+      "identity": "1cf653f06e7a9b7bdec75c199c19cb174a8fdcad8ee4d5eda3b465318ec1a53f",
+      "frame": "9ba3b76f3afebd48d990e52a77d9586a34765bfc533ebca7a2751136cb71bd90",
+      "input": "fc0b99d38bdac6e3c469af2b5c7f88f661178e57fca71d86ccf5e17ceceac367",
+      "attempts": [
+        {
+          "sent": "d4e8a203ce98931802d97c5bc0a9ac6bd9910577915dbcf804fcc23d1fbeab2b",
+          "file": "e3da932889773dcd1a5a920a75eebed67696281209019b19088cd2f4c062936d",
+          "error": "multiple_turns_and_cache",
+          "wait": 88,
+          "start": 1798747951558,
+          "end": 1798748028360,
+          "elapsedMs": 76802,
+          "usage": {
+            "input": 38055,
+            "output": 20988,
+            "cachedInput": 19323
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "8d8d48d1d4858ca83b47e2b5d7050f20bad3279d26fad19b9d32541c5694fa30",
+          "response": "e5895f5888795372a3c83d7e9f7e87f47ed464c0876842a6eafa524e0d0daada",
+          "session": "2a4a711717d424a091ba8adea9d07fde5582b4239728ef650d28b5b40a05dfb3"
+        },
+        {
+          "sent": "878dc0d0dfb546eec8fc8c0a63c542dabea565743b8788a86e7ef40b2c28b6a5",
+          "file": "e498874ce8c84ecc21a8b42d5af0641b2eacc660b0a14fc1359c88bf614bf7c9",
+          "error": "cached_input",
+          "wait": 101,
+          "start": 1798748043933,
+          "end": 1798748100257,
+          "elapsedMs": 56324,
+          "usage": {
+            "input": 36744,
+            "output": 19778,
+            "cachedInput": 19342
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "f9f75446f549e2a4aa5774136b5ea1b3b463a5bce3527c73599e1adaac392083",
+          "response": "d78f6eaa694b7313fe0b7c2176bcabc497b05846e2fb958dcc15a693fd17e277",
+          "session": "c3424d7a36de4871b7ded0f116f11a6ab66e76249745b5165eb0a35be337c7b8"
+        },
+        {
+          "sent": "2bf0da533157b7d64158130ed133c59dad9ef911f25266554ca0c355826750ab",
+          "file": "5da91d2a7ae39ff6aae34a9901a0345b4fc53c35470f6733193ae0952b09b91f",
+          "error": "multiple_turns_and_cache",
+          "wait": 96,
+          "start": 1798748130820,
+          "end": 1798748214619,
+          "elapsedMs": 83799,
+          "usage": {
+            "input": 40122,
+            "output": 22847,
+            "cachedInput": 19348
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "ad68c5da61c27ef8b7d892035a8a8bd8b532c25cfe78ebd00cf827da5a1d9214",
+          "response": "00be3da60bb13b5870ab42b5b31c68e416e89da6e8719138fd20bd647d11ef77",
+          "session": "68fa5f224ddd8f00a33e1863d10d0f91760ef24518ba91f9a111710afbf6c771"
+        }
+      ],
+      "answer": null,
+      "prior": "bab64c6d7b7f078555e757a489551885229c9becdbbb2af6336f96eb8a38e634",
+      "choices": "4df669a0ce272fa44b4e4901edcac07205089ea52229c23bac9c3e985702f68c",
+      "issues": [
+        "missing_list",
+        "missing_disposition"
+      ],
+      "debts": [],
+      "seal": "4975bbbf62b6fd6310ae35da5447c8f3edfd4bcf01f7ba9f9cba24c4e1291ad6",
+      "sealedAt": 1798748214621,
+      "outlook": null,
+      "choice": null,
+      "result": [
+        {
+          "id": "181012d85ef1df513e0c1f7e",
+          "version": 1,
+          "decision": "unresolved",
+          "state": "waiting",
+          "gate": "missed",
+          "pricing": {
+            "atClose": {
+              "price": 49755.6,
+              "costBps": 18,
+              "netRewardBps": 292.6384005016518,
+              "lossBps": -161.99983921407812,
+              "ratio": null,
+              "riskOnEquityBps": 0,
+              "breakEvenProbability": null
+            },
+            "atEntry": {
+              "price": 48620,
+              "costBps": 18,
+              "netRewardBps": 66.32743726861375,
+              "lossBps": 67.36240230357878,
+              "ratio": 0.9846358651180401,
+              "riskOnEquityBps": 13.472480460715756,
+              "breakEvenProbability": 0.5038707692307692
+            },
+            "stress": {
+              "price": 48620,
+              "costBps": 44,
+              "netRewardBps": 40.32743726861375,
+              "lossBps": 93.36240230357878,
+              "ratio": 0.43194515429759794,
+              "riskOnEquityBps": 18.672480460715757,
+              "breakEvenProbability": 0.6983507692307692
+            },
+            "delayCostBps": -226.31096323303805,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "issue": "missing_disposition",
+          "terms": {
+            "side": "short",
+            "entry": 48620,
+            "stop": 48860,
+            "target": 48210,
+            "weight": 0.2,
+            "until": 1798669860,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 48665,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "e136d254f7ccae35872ed8dcc6432a260cfadf25cb326bfc1b67b81c4a83a017"
+        }
+      ]
+    },
+    {
+      "id": "W11",
+      "j": 2,
+      "at": 1798669860,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 271
+      },
+      "identity": "1cf653f06e7a9b7bdec75c199c19cb174a8fdcad8ee4d5eda3b465318ec1a53f",
+      "frame": "c3bcfa1c3482114df7d01c0083e2cb7f328bea0129e4655ad39b82dbf4d50420",
+      "input": "e71448169901342615cc5c9bb60b2e8457ec518caa02d48538b984e17ac47b3d",
+      "attempts": [
+        {
+          "sent": "0bba2d082364e9c720dc18d75cf4927283a2c149326ac839a87242165579ce84",
+          "file": "e5440911207c0f9ccf3b027bff5047146175ebaa9045efe472c6692ceda3ee41",
+          "error": null,
+          "wait": 85,
+          "start": 1798748215444,
+          "end": 1798748279949,
+          "elapsedMs": 64505,
+          "usage": {
+            "input": 19332,
+            "output": 18436,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "f15b8c03897dde69e04ca54827a3b8e7168e8d971753c66c1761f94e479b0729",
+          "response": "4290dbbb5e21da84b6baeaebe855d5242d9a672506beeab4e25e93c19771ca98",
+          "session": "8f72f4700d958954b1907a650aa76390b6b38a8b97794c930d21dd5c3969276a"
+        }
+      ],
+      "answer": "b4ebcf53d44b1029347a2e9d8c797936220253aca9707e1202b901bd6c3a25d8",
+      "prior": "4df669a0ce272fa44b4e4901edcac07205089ea52229c23bac9c3e985702f68c",
+      "choices": "67cdd8dd2814a365d11da6a7f494031a09a3c02ba9a07c3440d48af502fdeddd",
+      "issues": [],
+      "debts": [],
+      "seal": "8b554440208abe6de93aea30e07818c9da5d0e6304f371b9cfe28297897b843f",
+      "sealedAt": 1798748279953,
+      "outlook": "uncertain",
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "181012d85ef1df513e0c1f7e",
+          "version": 1,
+          "decision": "invalidate",
+          "state": "closed",
+          "gate": "expired",
+          "pricing": {
+            "atClose": {
+              "price": 49562.1,
+              "costBps": 18,
+              "netRewardBps": 254.8092635299954,
+              "lossBps": -123.66066409615382,
+              "ratio": null,
+              "riskOnEquityBps": 0,
+              "breakEvenProbability": null
+            },
+            "atEntry": {
+              "price": 48620,
+              "costBps": 18,
+              "netRewardBps": 66.32743726861375,
+              "lossBps": 67.36240230357878,
+              "ratio": 0.9846358651180401,
+              "riskOnEquityBps": 13.472480460715756,
+              "breakEvenProbability": 0.5038707692307692
+            },
+            "stress": {
+              "price": 48620,
+              "costBps": 44,
+              "netRewardBps": 40.32743726861375,
+              "lossBps": 93.36240230357878,
+              "ratio": 0.43194515429759794,
+              "riskOnEquityBps": 18.672480460715757,
+              "breakEvenProbability": 0.6983507692307692
+            },
+            "delayCostBps": -188.48182626138166,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 48620,
+            "stop": 48860,
+            "target": 48210,
+            "weight": 0.2,
+            "until": 1798669860,
+            "holdBars": 3,
+            "condition": {
+              "direction": "below",
+              "price": 48665,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "1857b133f9c06a6a2a6698b89be641c49845e34551d52888917867e1896965ad"
+        }
+      ]
+    },
+    {
+      "id": "W12",
+      "j": 0,
+      "at": 1798706760,
+      "clock": {
+        "setupMs": 972,
+        "feedMs": 259
+      },
+      "identity": "f3450f8ec634e1a92e8cb4c08ffd20395e31bf4371bc768019419ace4fe454ad",
+      "frame": "601eb7b59004015f6032174baeb3bec8d80db32ccb75632c266acdff339d5ab3",
+      "input": "88444f535bcf1290f83c71a01309edfaf53f813f61d8e284f1093cf1d9028ca5",
+      "attempts": [
+        {
+          "sent": "56abf7d8087886187d6f059a86c7cf0c4a0601f98f10ac739efc02da46cb9c0d",
+          "file": "f62e651534ade56fec105f8f46e6e0a80d4fbfbe72bb2c45dfb9035bf1e51a60",
+          "error": null,
+          "wait": 90,
+          "start": 1798748281742,
+          "end": 1798748354814,
+          "elapsedMs": 73072,
+          "usage": {
+            "input": 18155,
+            "output": 21399,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "d73dc9d83a7dc38711dd6f3563ce1fabd9cda231e84d93770079692e0dc0ee90",
+          "response": "0891d5ac901ecc916d0e4f1b9d662f145411c7a9bfff8b9a8ae0183248da2f84",
+          "session": "d96f1911e656d96312b37b02a76eb0f91e924f830e253089f66bbbeb11f69510"
+        }
+      ],
+      "answer": "baee97b5e7f03bd939daa00f56941101ae3d60250dfc1ce1523448c32a7df235",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "c6f220cb9fb6a902e7b99f2bed5ccdf732475da934b6cf43d43b7813cf5fab6a",
+      "issues": [],
+      "debts": [],
+      "seal": "b0aa4bfd7e97e057a98534a552b663a25357c1bfe8f9bd67464fac3357755705",
+      "sealedAt": 1798748354819,
+      "outlook": "neutral",
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "eb5958991399cea73967e08a",
+          "version": 1,
+          "decision": "wait",
+          "state": "waiting",
+          "gate": "new",
+          "pricing": {
+            "atClose": {
+              "price": 51058.8,
+              "costBps": 18,
+              "netRewardBps": 59.12676365288705,
+              "lossBps": 52.5092324927333,
+              "ratio": 1.1260260500107204,
+              "riskOnEquityBps": 10.50184649854666,
+              "breakEvenProbability": 0.4703611228070124
+            },
+            "atEntry": {
+              "price": 50980,
+              "costBps": 18,
+              "netRewardBps": 43.788936837975676,
+              "lossBps": 68.01961553550413,
+              "ratio": 0.6437692494030521,
+              "riskOnEquityBps": 13.603923107100826,
+              "breakEvenProbability": 0.6083578947368421
+            },
+            "stress": {
+              "price": 50980,
+              "costBps": 44,
+              "netRewardBps": 17.788936837975676,
+              "lossBps": 94.01961553550413,
+              "ratio": 0.18920452648796607,
+              "riskOnEquityBps": 18.803923107100825,
+              "breakEvenProbability": 0.840898245614035
+            },
+            "delayCostBps": -15.337826814911374,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 50980,
+            "stop": 51235,
+            "target": 50665,
+            "weight": 0.2,
+            "until": 1798708560,
+            "holdBars": 2,
+            "condition": {
+              "direction": "below",
+              "price": 51016.2,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "958375b44b0648c8ee83709128d70352a95d96c26c24e27b63ecd976726db231"
+        }
+      ]
+    },
+    {
+      "id": "W12",
+      "j": 1,
+      "at": 1798707660,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 264
+      },
+      "identity": "f3450f8ec634e1a92e8cb4c08ffd20395e31bf4371bc768019419ace4fe454ad",
+      "frame": "6f58d7e760cc68eea24108f02dd5234ebae0a2bc3935170a06007e189316d445",
+      "input": "f9dc19da099f5cb9e918b7a6d1f6c68dc9f2e650a38c66804abbc86cd970752b",
+      "attempts": [
+        {
+          "sent": "50bc706269bbed9e801265bdd7b7ac0333a40541040a5d49c4b3d19575dfe287",
+          "file": "98f988f224d6fc39fa41318b94ae2be8bf91080b8eb539a187db5071c086a8fe",
+          "error": "cached_input",
+          "wait": 85,
+          "start": 1798748355636,
+          "end": 1798748424227,
+          "elapsedMs": 68591,
+          "usage": {
+            "input": 37135,
+            "output": 19446,
+            "cachedInput": 19605
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "2cd98b530544dae1127df8cadea6ac6984f2671266a5429436589fef286725b5",
+          "response": "55553ba296d33531b932102b76e4076af051cfe04968203a9bc6e4178220ae09",
+          "session": "f7ef909d98eb65f35b4833b175b92988b4efe62d38a2012ca87eac32f4faef5b"
+        },
+        {
+          "sent": "3e6e6be9b65c9ea768f30ef4586b1f3e0366dfc0749a8564565810232e95a0a0",
+          "file": "a566e497e2508162a5d81d3ae73af5d54aa17ea656482763b5d888aa05d174c9",
+          "error": "cached_input",
+          "wait": 99,
+          "start": 1798748439806,
+          "end": 1798748507431,
+          "elapsedMs": 67625,
+          "usage": {
+            "input": 35410,
+            "output": 18639,
+            "cachedInput": 19618
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "a17dcc2a4b1da7330eddbe6d488594f63e89be54174cc8a2389fd01dc0ddee3d",
+          "response": "00f23691893bfde02056890b1ddc177b74118911afd69bfc8873a1152e46a767",
+          "session": "de500f6dbcd1f1831ccaa4600cb2de07b2a0bc771d94d1e8cf3e93cca514d150"
+        },
+        {
+          "sent": "b9c42c0d85c3037729645a2772138f2373bbc694481281227640a2d52a39a715",
+          "file": "2c92933bc77462f1f1e5da5e421068ba13e4da1ee922dfdb49c66e2de20dadf0",
+          "error": "multiple_turns_and_cache",
+          "wait": 91,
+          "start": 1798748538005,
+          "end": 1798748624747,
+          "elapsedMs": 86742,
+          "usage": {
+            "input": 43296,
+            "output": 25749,
+            "cachedInput": 60257
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "9eb7276fc367e7ef5b40c0a5d66724630279e3f64faa51167bb32788486f39ba",
+          "response": "909f1e2a8aab4d1d7e0a50463e26c95b2f5e2dbe36e9d8c0f4e3e04ec31d9b89",
+          "session": "458e64f56b8a96c12c89ef11a16f2bbfec12afff69296f3575d7d7c19746c074"
+        }
+      ],
+      "answer": null,
+      "prior": "c6f220cb9fb6a902e7b99f2bed5ccdf732475da934b6cf43d43b7813cf5fab6a",
+      "choices": "13fcfccaf3360228d3beb012cbcbe4a50233bb36fecb7de6f4ded065e783f142",
+      "issues": [
+        "missing_list",
+        "missing_disposition"
+      ],
+      "debts": [],
+      "seal": "0f6ed16cbec271a2720efd2110dd5cae3b80f9c892ad08bf22a8e1ad76b4cc16",
+      "sealedAt": 1798748624750,
+      "outlook": null,
+      "choice": null,
+      "result": [
+        {
+          "id": "eb5958991399cea73967e08a",
+          "version": 1,
+          "decision": "unresolved",
+          "state": "waiting",
+          "gate": "missed",
+          "pricing": {
+            "atClose": {
+              "price": 50985,
+              "costBps": 18,
+              "netRewardBps": 44.76355790918898,
+              "lossBps": 67.03402961655388,
+              "ratio": 0.6677736392283768,
+              "riskOnEquityBps": 13.406805923310777,
+              "breakEvenProbability": 0.5996017543859649
+            },
+            "atEntry": {
+              "price": 50980,
+              "costBps": 18,
+              "netRewardBps": 43.788936837975676,
+              "lossBps": 68.01961553550413,
+              "ratio": 0.6437692494030521,
+              "riskOnEquityBps": 13.603923107100826,
+              "breakEvenProbability": 0.6083578947368421
+            },
+            "stress": {
+              "price": 50980,
+              "costBps": 44,
+              "netRewardBps": 17.788936837975676,
+              "lossBps": 94.01961553550413,
+              "ratio": 0.18920452648796607,
+              "riskOnEquityBps": 18.803923107100825,
+              "breakEvenProbability": 0.840898245614035
+            },
+            "delayCostBps": -0.9746210712133063,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "issue": "missing_disposition",
+          "terms": {
+            "side": "short",
+            "entry": 50980,
+            "stop": 51235,
+            "target": 50665,
+            "weight": 0.2,
+            "until": 1798708560,
+            "holdBars": 2,
+            "condition": {
+              "direction": "below",
+              "price": 51016.2,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "958375b44b0648c8ee83709128d70352a95d96c26c24e27b63ecd976726db231"
+        }
+      ]
+    },
+    {
+      "id": "W12",
+      "j": 2,
+      "at": 1798708560,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 258
+      },
+      "identity": "f3450f8ec634e1a92e8cb4c08ffd20395e31bf4371bc768019419ace4fe454ad",
+      "frame": "d6dba110787b7ccbf0629dc26ad491b139689fede7be31606fce8df21d9a2974",
+      "input": "37ab094890bd15c6f9f1f702bcb46edfabf6929c490958a9464e64148a069f39",
+      "attempts": [
+        {
+          "sent": "b1f1b13df05f23feba2f4a5cd835cac3dda8d1a3700e71203691c1643861c43a",
+          "file": "3e4fcbea32855f8d564c7b702c4017dd58070cfa9eb0fb08935d912914ced6b2",
+          "error": "multiple_turns_and_cache",
+          "wait": 84,
+          "start": 1798748625559,
+          "end": 1798748698776,
+          "elapsedMs": 73217,
+          "usage": {
+            "input": 43307,
+            "output": 25424,
+            "cachedInput": 59844
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "c9b3a3248178101505dbf93b925243046ebb28c3674f096b268b3b221530ab4e",
+          "response": "b3bdc845c67c965c3e895c8a4040177dc4e2892bb5101937c5dc7a45ee70a09c",
+          "session": "27957ff67b27d70c28b58866bf385a1a5aff5761ac9a3e7e6977dacd76cc2013"
+        },
+        {
+          "sent": "dd1e05adcf836340cf11fabbbcdb256690a6a616787607e8b07c5882f7c5458a",
+          "file": "82569b1cd51c03b840457048a36c5fe22b89c53d6067f64d3dd42fd2e749b57f",
+          "error": "cached_input",
+          "wait": 95,
+          "start": 1798748714345,
+          "end": 1798748807991,
+          "elapsedMs": 93646,
+          "usage": {
+            "input": 42850,
+            "output": 26307,
+            "cachedInput": 19624
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "d54c14e22695957fe8bcf5cc5b39e9d465d4bf3daca31804c1564fd2a66c624e",
+          "response": "3e4507386ece8357521019093b793d304593f388e4a6fd580611a12139a27c78",
+          "session": "b78e66c0505198595cd585961cd34e30352fe47c1cf469de9b36a9fb6cb4effe"
+        },
+        {
+          "sent": "ef57e3c415819b2b53132ce0fdb6b2c7471b73d8644d9f5224d11e8a058eb8bb",
+          "file": "6312138655fbd3629d6db6ba3263ed4adcc2ffab7c069946720b7e20bbd59632",
+          "error": "multiple_turns_and_cache",
+          "wait": 135,
+          "start": 1798748838617,
+          "end": 1798748923212,
+          "elapsedMs": 84595,
+          "usage": {
+            "input": 42917,
+            "output": 25626,
+            "cachedInput": 59539
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "e004912bf901230a248fe9ca96a30d0663221d016d7c273d991c10aaa8526614",
+          "response": "d1ea330813bf00712f5248a30fd9778f4ed06e30b7acdfa2df6e3091ec6cad4a",
+          "session": "a7bd6c571713b8d6e6e473762d3cdaf092ed9351fb27c6e89e9ac57e1898b97e"
+        }
+      ],
+      "answer": null,
+      "prior": "13fcfccaf3360228d3beb012cbcbe4a50233bb36fecb7de6f4ded065e783f142",
+      "choices": "bc36a86c28f2f97d7cc60f8ff4c307d4a390eabe96d29c6497b19ccc2f52b4eb",
+      "issues": [
+        "missing_list"
+      ],
+      "debts": [],
+      "seal": "e344733e7e1099bc1bef23a05d93d3e0595643f2454a34ded02082f1d48580e7",
+      "sealedAt": 1798748923215,
+      "outlook": null,
+      "choice": null,
+      "result": [
+        {
+          "id": "eb5958991399cea73967e08a",
+          "version": 1,
+          "decision": "invalidate",
+          "state": "closed",
+          "gate": "expired",
+          "pricing": {
+            "atClose": {
+              "price": 51086.5,
+              "costBps": 18,
+              "netRewardBps": 64.50712027639396,
+              "lossBps": 47.06834486606051,
+              "ratio": 1.3704990149952778,
+              "riskOnEquityBps": 9.413668973212102,
+              "breakEvenProbability": 0.42185210526315786
+            },
+            "atEntry": {
+              "price": 50980,
+              "costBps": 18,
+              "netRewardBps": 43.788936837975676,
+              "lossBps": 68.01961553550413,
+              "ratio": 0.6437692494030521,
+              "riskOnEquityBps": 13.603923107100826,
+              "breakEvenProbability": 0.6083578947368421
+            },
+            "stress": {
+              "price": 50980,
+              "costBps": 44,
+              "netRewardBps": 17.788936837975676,
+              "lossBps": 94.01961553550413,
+              "ratio": 0.18920452648796607,
+              "riskOnEquityBps": 18.803923107100825,
+              "breakEvenProbability": 0.840898245614035
+            },
+            "delayCostBps": -20.718183438418286,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "terms": {
+            "side": "short",
+            "entry": 50980,
+            "stop": 51235,
+            "target": 50665,
+            "weight": 0.2,
+            "until": 1798708560,
+            "holdBars": 2,
+            "condition": {
+              "direction": "below",
+              "price": 51016.2,
+              "volumeOver": 1,
+              "buyerBelow": 0.45
+            }
+          },
+          "explanation": "193436624f2b9ddeeeedbebbc83390ca58da2dee548c9448dbb95abb29b95c22"
+        }
+      ]
+    }
+  ]
+}
