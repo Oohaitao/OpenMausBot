@@ -649,6 +649,86 @@ it("links a topic review only to its own confirmed close without changing either
   expect(m.receipts).toContainEqual(expect.objectContaining({work:"timer",ref:"bar",status:"reused"}));
 });
 
+function pairedReviewTimers(){
+  const m=active(),w=m.work[0],obs=observed(),now=Date.now(),due=now+60000;
+  w.topic="trend";w.observationOnly=true;
+  m.topics=[{id:w.topic,asset:"CRYPTO/BTC",question:"Does the breakout hold?",status:"active",
+    reason:"Follow volume",refs:[],updated:now,work:w.id,version:1}];
+  const at=new Date(due).toISOString();
+  const report=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"等待定时复核",
+    topics:[{...m.topics[0],reviewAt:at,condition:"Recheck volume and direction"}],
+    next:{kind:"time",at,reason:"Review the latest complete close"}}));
+  if(report.kind!=="report")throw Error("Expected a report");
+  const apply=preparePlan(m,w,report,new Set(),obs);
+  const schedule=prepareMonitors(m,w,report,obs,[],apply);
+  m.views.push({id:"decision",revision:w.revision,work:w.id,at:now,next:schedule.next,
+    claim:report.claim,action:"wait",counter:"",change:"",invalidation:"",uses:[]});
+  apply("decision");schedule("decision",now);
+  w.state="done";
+  return {m,review:m.work[1],follow:m.work[2],due,obs};
+}
+
+it("resumes a matching topic review and explicit time commitment once, preserving both reasons",async()=>{
+  const {m,review,follow,due,obs}=pairedReviewTimers();
+  const save=vi.fn(),tool=vi.fn(),wake=marketWakes({save} as never,{tool} as never);
+  await wake(m,due-1);
+  expect([review.state,follow.state]).toEqual(["waiting","waiting"]);
+  await wake(m,due);
+  expect(m.work.filter(w=>w.state==="ready").map(w=>w.id)).toEqual([follow.id]);
+  expect(review).toMatchObject({state:"done",finished:due,observationOnly:true,wakeCause:"time"});
+  expect(follow).toMatchObject({observationOnly:true,wakeCause:"time",original:"decision",question:review.question});
+  const context=workContext(m,follow,{...obs,as_of:Math.floor(due/1000)});
+  expect(context.triggeredBy?.condition.reason).toBe("Review the latest complete close");
+  expect(context.alsoTriggered).toMatchObject([{work:review.id,question:review.question,
+    reason:"Recheck volume and direction",condition:{kind:"time",at:new Date(due).toISOString()}}]);
+  expect(m.receipts.filter(r=>r.work===review.id && r.status==="reused").map(r=>r.ref)).toEqual([follow.id]);
+  expect(m.receipts.filter(r=>r.status==="triggered").map(r=>[r.work,r.ref])).toEqual([
+    [follow.id,"decision"],[follow.id,review.id]]);
+  const count=m.receipts.length;
+  await marketWakes({save} as never,{tool} as never)(m,due+10000);
+  expect(m.receipts).toHaveLength(count);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(tool).not.toHaveBeenCalled();
+});
+
+it("keeps separate timer duties, qualifications and cutoffs independent even on a late tick",async()=>{
+  for(const conflict of ["origin","question","version","time","deadline","authority","scope","trade list",
+    "request","changed step","linked","risk","anchor","withdrawn"]){
+    const {m,review,follow,due}=pairedReviewTimers();
+    if(conflict==="origin")review.original="other";
+    if(conflict==="question")review.question="other";
+    if(conflict==="version")review.topicVersion=2;
+    if(conflict==="time")review.wake!.at=due+1;
+    if(conflict==="deadline")review.wake={kind:"time",at:due+5000,deadline:due,reason:"Expired"};
+    if(conflict==="authority")follow.observationOnly=false;
+    if(conflict==="scope")follow.wakeScope={...scope,interval:180};
+    if(conflict==="trade list")review.tradeListRevision=7;
+    if(conflict==="request")review.requestScope={...scope,pool:"another"};
+    if(conflict==="changed step")follow.wake={...follow.wake!,reason:"Different commitment"};
+    if(conflict==="linked")review.linkedViews=["another"];
+    if(conflict==="risk")follow.riskReview={product:"BTC"} as Work["riskReview"];
+    if(conflict==="anchor")review.anchors=["unrelated"];
+    if(conflict==="withdrawn")m.views[0].withdrawn=due-1000;
+    await marketWakes({save:vi.fn()} as never,{} as never)(m,due+1000);
+    expect([review.state,follow.state],conflict).toEqual(["ready","ready"]);
+    expect(follow.alsoTriggered,conflict).toBeUndefined();
+  }
+});
+
+it("restores both due timers on an interrupted save and then admits only one decision",async()=>{
+  const {m,due,follow,review}=pairedReviewTimers();
+  const count=m.receipts.length;
+  const save=vi.fn().mockImplementationOnce(()=>{throw Error("interrupted");});
+  const wake=marketWakes({save} as never,{} as never);
+  await expect(wake(m,due)).rejects.toThrow("interrupted");
+  expect(m.receipts).toHaveLength(count);
+  expect([review,follow].every(w=>w.state==="waiting" && !w.wakeCause && !w.finished && !w.alsoTriggered)).toBe(true);
+  await wake(m,due+1000);
+  expect([review.state,follow.state]).toEqual(["done","ready"]);
+  expect(follow.alsoTriggered?.map(t=>t.work)).toEqual([review.id]);
+  expect(m.receipts.filter(r=>r.status==="reused")).toHaveLength(1);
+});
+
 it("batches compatible triggers, preserves unrelated questions and never releases a repair dependency",async()=>{
   const m=active(),ledger={artifact:vi.fn(()=>"e"),save:vi.fn()};
   m.work=["A","A","B","C"].map((topic,i)=>({...m.work[0],id:String(i),topic,state:"waiting",wakeAfter:1800000,

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual as equal } from "node:util";
 import { assetKey } from "../../shared/investment-scope.ts";
 import type { Condition, Mandate, MarketHit, Observation, Work } from "../../shared/agency.ts";
 import type { Host } from "./host.ts";
@@ -55,21 +56,27 @@ function sameMarketReview(m:Mandate,a:Work,w:Work){
   return false;
 }
 
-// A topic timer adds no authority. Only a separately triggered close from the
-// same decision can carry its review. A missing close must not stall the timer.
-function reviewAtClose(m:Mandate,review:Work,due:Work[]){
-  if(review.trigger!=="review" || review.wakeCause!=="time" || !review.observationOnly ||
-      !review.original || !review.topic || !review.question || !review.topicVersion ||
-      review.anchors?.length || review.snapshot || review.once || review.revisit || review.scenario)return;
+// A topic reminder can accompany the same decision's independently due next
+// step. Check the original commitment, not the latest topic or the poll time.
+export function sameScheduledReview(m:Mandate,review:Work,step:Work){
+  if(review.trigger!=="review" || review.wakeCause!=="time" || review.wake?.kind!=="time" || !review.observationOnly ||
+    !review.original || !review.topic || !review.question || !review.topicVersion ||
+    step.original!==review.original || step.topic!==review.topic || step.topicVersion!==review.topicVersion ||
+    step.question!==review.question || step.revision!==review.revision || step.tradeListRevision!==review.tradeListRevision ||
+    [review,step].some(w=>w.riskReview || w.trigger==="risk" || w.anchors?.length || w.once || w.revisit || w.scenario))return false;
   const source=m.views.find(v=>v.id===review.original && v.revision===review.revision && !v.withdrawn && !v.scenario);
-  if(source?.next.kind!=="bar")return;
-  return due.find(bar=>bar.state==="ready" && !bar.riskReview && bar.trigger!=="risk" && !bar.anchors?.length &&
-    bar.wakeCause==="market" && bar.wake?.kind==="bar" &&
-    bar.hit && !bar.probeGap && bar.hit.close_at*1000===review.wake?.at &&
-    bar.revision===review.revision && bar.tradeListRevision===review.tradeListRevision &&
-    bar.original===review.original && bar.topic===review.topic && bar.topicVersion===review.topicVersion &&
-    bar.question===review.question && !bar.snapshot && !bar.once && !bar.revisit && !bar.scenario &&
-    JSON.stringify(bar.wake)===JSON.stringify(source.next));
+  if(!source || !step.wake || !equal(step.wake,source.next))return false;
+  if(step.wake.kind==="bar")return step.wakeCause==="market" && !!step.hit && !step.probeGap &&
+    step.hit.close_at*1000===review.wake.at;
+  // A reviewAt timer has no explicit market scope. Match its originating
+  // context to the next.time watch and preserve both reasons on the step.
+  if(step.wake.kind!=="time" || step.wakeCause!=="time" || step.trigger || !step.observationOnly ||
+    step.wake.at!==review.wake.at || step.wake.deadline!==review.wake.deadline ||
+    [review,step].some(w=>w.parent || w.manualRetry || w.savedReport || w.linkedViews?.length || w.alsoTriggered?.length) ||
+    step.assessmentScope!==review.assessmentScope || !equal(step.replyTo,review.replyTo) ||
+    !equal(step.requestScope,review.requestScope))return false;
+  const scope=review.wakeScope??m.work.find(w=>w.id===source.work)?.context;
+  return equal(step.wakeScope,scope);
 }
 
 export function marketWakes(ledger:Ledger,host:Host){
@@ -168,8 +175,9 @@ export function marketWakes(ledger:Ledger,host:Host){
           if(ref && m.questions.some(q=>q.id===ref && !q.disposition && !["answered","abandoned","merged"].includes(q.state??"")))w.question=ref;
         }
         const hit=w.hit;
-        const same=!hit ? reviewAtClose(m,w,due) : m.work.find(a=>a!==w && a.state==="ready" &&
-          !!(originals.get(a)??a).observationOnly===!!(originals.get(w)??w).observationOnly && sameMarketReview(m,a,w));
+        const same=hit ? m.work.find(a=>a!==w && a.state==="ready" &&
+          !!(originals.get(a)??a).observationOnly===!!(originals.get(w)??w).observationOnly && sameMarketReview(m,a,w)) :
+          w.trigger==="review" && !w.snapshot && due.find(a=>a.state==="ready" && !a.snapshot && sameScheduledReview(m,w,a));
         if(same){
           remember(same);
           const decisions=[...w.original?[w.original]:[],...w.linkedViews??[]].filter(id=>id!==same.original);
