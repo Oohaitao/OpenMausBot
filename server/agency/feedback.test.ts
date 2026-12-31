@@ -118,3 +118,38 @@ it.runIf(db)("anchors a review to the original decision and discloses only settl
   expect(checkDrillAssessment(early,{...assessment,action:"unresolved",uses:[assessment.uses[0]],
     assessments:[{...decision,result:"inconclusive",refs:["prior"],gap:"immature"}]})).toBeUndefined();
 });
+
+it.runIf(db)("shows a verified refutation changing the next applicable judgment",()=>{
+  const source=auditSource(db!),m=source.mandate;
+  const row=feedbackAudit(source,until).find(r=>r.prior==="9785f357-b400-42f1-8798-3e12e67e9643" &&
+    r.result==="refuted" && r.verified && r.followup?.state==="revised" && r.observedUse);
+  expect(row).toBeDefined();
+  const prior=m.views.find(v=>v.id===row!.prior)!;
+  const assessment=m.views.find(v=>v.id===row!.assessment)!;
+  const assessed=assessment.assessments?.find(a=>a.result==="refuted" && a.ref===`outcome:${prior.id}`)!;
+  const followWork=m.work.find(w=>w.id===row!.followup!.work)!;
+  const follow=m.views.find(v=>v.work===followWork.id && v.at===row!.followup!.at)!;
+  const topic=follow.subjects?.[0] && m.topicHistory?.findLast(t=>t.id===follow.subjects![0].id &&
+    t.work===followWork.id && t.version===follow.subjects![0].version);
+  const feedbackRef=`work/${assessment.work}/view/${assessment.id}/v${assessment.revision}/${assessed.ref}`;
+  const rows=m.receipts.filter(r=>r.work===followWork.id);
+  const modelRows=rows.filter(r=>r.kind==="model");
+
+  expect(assessed.reason.includes("47,587.5") && prior.invalidation.includes("47,588") &&
+    row!.assessedAt!>prior.at && followWork.at>assessment.at &&
+    followWork.feedbackRef===feedbackRef && follow.uses.some(u=>u.ref===feedbackRef && u.use==="adopt") &&
+    follow.change?.includes("48,141") && follow.invalidation.includes("连续至少两根达到60%") &&
+    follow.next.kind==="condition" && follow.next.rule?.metric==="close" &&
+    follow.next.rule.operator==="gt" && follow.next.rule.threshold===48141 &&
+    follow.next.and?.some(c=>c.metric==="volume_ratio" && c.operator==="gte" && c.threshold===1.5) &&
+    topic?.version===9 && topic.hypothesis?.includes("主动买盘") &&
+    topic.counter?.includes("不是充分条件") && topic.condition?.includes("48,141")).toBe(true);
+
+  // The correction was executed as a real follow-up, with failures and retries
+  // preserved. No manual request or duplicate final delivery was introduced.
+  expect(modelRows.length===11 && modelRows.filter(r=>r.status!=="received").length===8 &&
+    modelRows.filter(r=>r.status==="received").length===3 &&
+    rows.filter(r=>r.kind==="input" || r.action?.includes("本人要求")).length===0 &&
+    rows.filter(r=>r.kind==="message" && r.status==="sent").length===1 &&
+    m.views.filter(v=>v.work===followWork.id).length===1).toBe(true);
+});
