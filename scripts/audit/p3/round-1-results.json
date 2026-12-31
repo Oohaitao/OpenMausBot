@@ -1,0 +1,712 @@
+{
+  "round": "round-1",
+  "registration": "b43396da06ed3b888645652fa4aa754cf22b8b2fe88201ba64a4befa01ad88c6",
+  "publishedAt": "2026-12-31T12:23:44.007Z",
+  "model": "gemini-helium",
+  "driver": "antigravityAgent",
+  "effort": "high",
+  "receipts": [
+    {
+      "window": "round-1-1",
+      "arm": "control",
+      "repeat": 1,
+      "phase": "initial",
+      "attempt": 1,
+      "start": "2026-12-31T12:23:44.635Z",
+      "end": "2026-12-31T12:24:51.844Z",
+      "inputDigest": "6782932540cf2a1e9b043d5c51075336ee2b3d33bec8fed312118664173350ed",
+      "responseDigest": "b9638d9b028033f44647e0cac5c7f152762af3b8db38b6d06161ace35c56aeb9",
+      "receiptDigest": "fb5849b4b53ae29dad822cef89107a94b3f9fbdfd105eb04c36b19cd6ec5351f",
+      "initDigest": "9d66ec9213d6b86f4329cb216031b3a5daa6be4075f9334aa28f09659c5b404b",
+      "sessionDigest": "c2f58e567715b7625e4e00195123f0fc734e5b9d6016fe6c053ec381abece320",
+      "usage": {
+        "input": 15372,
+        "output": 22340,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-1",
+      "arm": "learned",
+      "repeat": 1,
+      "phase": "initial",
+      "attempt": 1,
+      "start": "2026-12-31T12:24:52.867Z",
+      "end": "2026-12-31T12:25:25.802Z",
+      "inputDigest": "46730f726345e3a24565c773d33a6b7d620bc0cca0fc36fa543405d84e20177d",
+      "responseDigest": "4de1cdfedf44d11c0d6391f4ffee8b6279e76db821835b6246e47f984653c9b3",
+      "receiptDigest": "1f43060b448c45d01b933d28b12b7ba2cb773284753a6de5eed31adeb09827e3",
+      "initDigest": "8c182106bf2a5adea92ad6ad8eb2de78c8ea2966f1ba520122bd2d207fee214a",
+      "sessionDigest": "1e7d76757ff2143e5b5cbfdd44b1329c289a2b6a6013ab923b48c16acdba0a23",
+      "usage": {
+        "input": 13921,
+        "output": 8926,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-2",
+      "arm": "learned",
+      "repeat": 1,
+      "phase": "initial",
+      "attempt": 1,
+      "start": "2026-12-31T12:25:26.804Z",
+      "end": "2026-12-31T12:26:04.324Z",
+      "inputDigest": "8e0f0cd7f894248c84164a2d62bf8cbe972e56be52afe7e46a22bfbc3eb15b40",
+      "responseDigest": "74e3a6df15b507a52c7f23012478909733133b0c982de520e72877db907dfab6",
+      "receiptDigest": "bf85e0ff46fe284fbf2ff8347b868a30f9c499e99eed96c78e2dad7e8446df7b",
+      "initDigest": "51cfdc35c820975760a55c6e9d6fdf09287b77c779d4efdfdcb9e1b53a7133e2",
+      "sessionDigest": "031b039884bb50126d632067504cf19bbb447a5e5940683b369b6c9ad09611b4",
+      "usage": {
+        "input": 13930,
+        "output": 7654,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-2",
+      "arm": "control",
+      "repeat": 1,
+      "phase": "initial",
+      "attempt": 1,
+      "start": "2026-12-31T12:26:04.947Z",
+      "end": "2026-12-31T12:27:27.924Z",
+      "inputDigest": "618113f3ebbb7e6c99b5af817c2226c7ff3cc68f60b06a1461b98c8728b8a163",
+      "responseDigest": "16b514be471c9ff07df78f36bb3ddd1af79972019fc6124f27c7e3ab6b99360f",
+      "receiptDigest": "97bd38d8caa8fe8ed5accba834fd97262375268cf1ef3f07cfe7f41685910763",
+      "initDigest": "2574183143ff8dc08ded70ea6a8865f6a2d9378d56e9c1c135767b78a472c92c",
+      "sessionDigest": "f10f441e1c3031bfa3fefc065595cfdac3161770000866c638a2ba56f125266b",
+      "usage": {
+        "input": 15373,
+        "output": 27761,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-1",
+      "arm": "learned",
+      "repeat": 2,
+      "phase": "initial",
+      "attempt": 1,
+      "start": "2026-12-31T12:27:28.933Z",
+      "end": "2026-12-31T12:28:03.941Z",
+      "inputDigest": "46730f726345e3a24565c773d33a6b7d620bc0cca0fc36fa543405d84e20177d",
+      "responseDigest": "e8986ce7d18cc87c77e371cc40f64c22664bb004dbc6e20aa6b118e27cd9183b",
+      "receiptDigest": "a468fe459425219e2d2cda8e8192208d25b3168069331da01ea5502f19336e5f",
+      "initDigest": "53ae1f8ec3d7c5d107068f03dc29c59cd20a4c7d44568a42a09cf7b87682cdfb",
+      "sessionDigest": "8de410f82f0d998889d2489e6413c673069e663426db14034398a7f970f8f3c2",
+      "usage": {
+        "input": 13916,
+        "output": 9238,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-1",
+      "arm": "control",
+      "repeat": 2,
+      "phase": "initial",
+      "attempt": 1,
+      "start": "2026-12-31T12:28:04.557Z",
+      "end": "2026-12-31T12:29:01.732Z",
+      "inputDigest": "6782932540cf2a1e9b043d5c51075336ee2b3d33bec8fed312118664173350ed",
+      "responseDigest": "b9638d9b028033f44647e0cac5c7f152762af3b8db38b6d06161ace35c56aeb9",
+      "receiptDigest": "9f59a0ed55bcb521a524b9defecd12d74f73f3f80a44e67c32dd29ccb1a64c25",
+      "initDigest": "8cfa4f4264d6ba52f81c3c11fda9188445426394ddf272e8b286fe770e6004d3",
+      "sessionDigest": "49ae91672ec74325ba390776712ca3be52302fe600b839e9e378a8cc00bdc90e",
+      "usage": {
+        "input": 15378,
+        "output": 21267,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-2",
+      "arm": "control",
+      "repeat": 2,
+      "phase": "initial",
+      "attempt": 1,
+      "start": "2026-12-31T12:29:02.337Z",
+      "end": "2026-12-31T12:30:25.513Z",
+      "inputDigest": "618113f3ebbb7e6c99b5af817c2226c7ff3cc68f60b06a1461b98c8728b8a163",
+      "responseDigest": "a1238a1f17e3e02e8663fdc348fb88a4e9e3c469a5789da9876e162ac50bf1a6",
+      "receiptDigest": "a7dd846ea274406438762e07d4ba7fbfb5c0baa9e20042650b4c21988f772a12",
+      "initDigest": "3c11e468853a6a869040c9d56ae5dc70d2f3ae439cfd4e67e5b41726378351a2",
+      "sessionDigest": "9d52f726a9ce1d0ae9f981b3912044b7e5b81fead8f4f7b884d1810bbaef9995",
+      "usage": {
+        "input": 15382,
+        "output": 27983,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-2",
+      "arm": "learned",
+      "repeat": 2,
+      "phase": "initial",
+      "attempt": 1,
+      "start": "2026-12-31T12:30:26.406Z",
+      "end": "2026-12-31T12:30:55.212Z",
+      "inputDigest": "8e0f0cd7f894248c84164a2d62bf8cbe972e56be52afe7e46a22bfbc3eb15b40",
+      "responseDigest": "74e3a6df15b507a52c7f23012478909733133b0c982de520e72877db907dfab6",
+      "receiptDigest": "1e3d4902581c30514007e5c3ce242bcff4c3de89cecb15d187f99dc6f7918c68",
+      "initDigest": "ff4acc9eab8c6285aa6686954697529bf0c9597306179c4013079c0fbfd761ca",
+      "sessionDigest": "6818aac84bc5bdb820e815e4735d2b6e3b07b8efc3a0c254cc5e9a7d74f00afc",
+      "usage": {
+        "input": 13914,
+        "output": 7873,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-1",
+      "arm": "control",
+      "repeat": 1,
+      "phase": "review",
+      "attempt": 1,
+      "start": "2026-12-31T12:31:43.485Z",
+      "end": "2026-12-31T12:32:03.723Z",
+      "inputDigest": "c039173e2620e20cef0d6a3b92a2399865967c8d68734fda275bbe795d75812a",
+      "responseDigest": "60d8ea10d7236d5210c0b3a946e926597f0fcd04d7900c4a67d1c28c766752f9",
+      "receiptDigest": "4d5214ecbf5332cd7dc2c45b2e2c03bdcc8ff6a880ca2e998c92f0ee593a8e27",
+      "initDigest": "41c425b6eda3648325bbed6c7e1d90d542e9b35e462413407c5068914b9b1937",
+      "sessionDigest": "a9257f22c8699070368f6646ac4b50bbeade1eaaca236aba53451b9dd9010c4c",
+      "usage": {
+        "input": 13073,
+        "output": 4262,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-1",
+      "arm": "learned",
+      "repeat": 1,
+      "phase": "review",
+      "attempt": 1,
+      "start": "2026-12-31T12:32:04.336Z",
+      "end": "2026-12-31T12:32:27.009Z",
+      "inputDigest": "5193089b424241547a16a9cb0e34e41f870be22ed13ee00744a6d3b5bd19d757",
+      "responseDigest": "311987043ac8bcfa2c047a67348096cbef92f100e352a6ab9375ca0847c83e10",
+      "receiptDigest": "7ade9e492e7d153161971f85d28897152e140b532ce98ec601c3b6f43c8d9454",
+      "initDigest": "ffcb4c4906b491801d44273650bd8a00e2f139e6357a03e31dc2a7e59e651ea5",
+      "sessionDigest": "08f0a624c5900daab6711eb5cd00d99cc2cf72bc6fa611b26061912dcb47dbea",
+      "usage": {
+        "input": 13078,
+        "output": 5312,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-2",
+      "arm": "learned",
+      "repeat": 1,
+      "phase": "review",
+      "attempt": 1,
+      "start": "2026-12-31T12:32:27.621Z",
+      "end": "2026-12-31T12:32:48.275Z",
+      "inputDigest": "d904492ea2cbfe0458572f944f23144a3631b5019d068d9f0f70c3507553c1f9",
+      "responseDigest": "e867ef57089ff5a8398f3aab1078287f3379a20d2cfbb6df518c12113dc95e31",
+      "receiptDigest": "13ebf916053af1cde352d328f0d531a467047aeeadd68c03b4906486df52f046",
+      "initDigest": "8fade8d4feb2924c1d3243d488820ce9a7b154c429a966abdfe04c463799decb",
+      "sessionDigest": "daeb9b05ccda1fcf8f6b19a159d6339b02472785398039cd8ea11dcfd4095618",
+      "usage": {
+        "input": 13081,
+        "output": 3993,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-2",
+      "arm": "control",
+      "repeat": 1,
+      "phase": "review",
+      "attempt": 1,
+      "start": "2026-12-31T12:32:48.877Z",
+      "end": "2026-12-31T12:33:13.217Z",
+      "inputDigest": "e7ec55190d318a0e6a0511a6987c3e8fee1e30d08dfd9ab8a4f2d93905075d72",
+      "responseDigest": "e867ef57089ff5a8398f3aab1078287f3379a20d2cfbb6df518c12113dc95e31",
+      "receiptDigest": "b4ff92c690a4eefcca4c8fc7c20f0cc909d73bfdfea5bffe3eb932fe045dc7f6",
+      "initDigest": "bdfb9cb6eb0cd66ca67ce4667144602d5d623f635b85d69a63ab53dd2af7ede4",
+      "sessionDigest": "82484c53d02ae761050a7205199f23376a49fa09b6188cebcef64c70ce50fae4",
+      "usage": {
+        "input": 13073,
+        "output": 5422,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-1",
+      "arm": "learned",
+      "repeat": 2,
+      "phase": "review",
+      "attempt": 1,
+      "start": "2026-12-31T12:33:13.827Z",
+      "end": "2026-12-31T12:33:35.774Z",
+      "inputDigest": "c039173e2620e20cef0d6a3b92a2399865967c8d68734fda275bbe795d75812a",
+      "responseDigest": "60d8ea10d7236d5210c0b3a946e926597f0fcd04d7900c4a67d1c28c766752f9",
+      "receiptDigest": "978c07a238f10ca09006a6221c710cd63ad125262a040576b08004c4908128f4",
+      "initDigest": "77e35ba28d9f35b757e81ec658da1be9e73a79a6435490f65b609dbb3c5de712",
+      "sessionDigest": "9dd378df0957e77dbe33b03c2b47880e52c7c953411d02d37b7f11a203f698d3",
+      "usage": {
+        "input": 13065,
+        "output": 4979,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-1",
+      "arm": "control",
+      "repeat": 2,
+      "phase": "review",
+      "attempt": 1,
+      "start": "2026-12-31T12:33:36.393Z",
+      "end": "2026-12-31T12:33:59.412Z",
+      "inputDigest": "c039173e2620e20cef0d6a3b92a2399865967c8d68734fda275bbe795d75812a",
+      "responseDigest": "60d8ea10d7236d5210c0b3a946e926597f0fcd04d7900c4a67d1c28c766752f9",
+      "receiptDigest": "fe48bde2925dfbb2b521e145927c9dfaf4f98500e35fc2b02038b67e7a28caa1",
+      "initDigest": "fd6aa66ad00124065f7aa7eda921db094596dfb64bd57b6924f359f0768ab8d3",
+      "sessionDigest": "fac8f8aae5e36ea0923ee8be9a65a5cdbd84464b82227de747a263e81305c445",
+      "usage": {
+        "input": 13061,
+        "output": 3684,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-2",
+      "arm": "control",
+      "repeat": 2,
+      "phase": "review",
+      "attempt": 1,
+      "start": "2026-12-31T12:34:00.021Z",
+      "end": "2026-12-31T12:34:20.747Z",
+      "inputDigest": "e7ec55190d318a0e6a0511a6987c3e8fee1e30d08dfd9ab8a4f2d93905075d72",
+      "responseDigest": "e867ef57089ff5a8398f3aab1078287f3379a20d2cfbb6df518c12113dc95e31",
+      "receiptDigest": "fc4ca73af0f1a939e27eef5b2c4fd5d6620601e9e99a2f951f580fe6b8be2fb5",
+      "initDigest": "213139aeb4e131de31e45621163056e7a20ce8e31aa476de7f1ce030d803cdcd",
+      "sessionDigest": "ce30992d8bc06176133e7b6bf8f93de5e8944e7b12aaa14ad1f678f8931dbfa9",
+      "usage": {
+        "input": 13065,
+        "output": 4650,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    },
+    {
+      "window": "round-1-2",
+      "arm": "learned",
+      "repeat": 2,
+      "phase": "review",
+      "attempt": 1,
+      "start": "2026-12-31T12:34:21.364Z",
+      "end": "2026-12-31T12:34:43.906Z",
+      "inputDigest": "d904492ea2cbfe0458572f944f23144a3631b5019d068d9f0f70c3507553c1f9",
+      "responseDigest": "e867ef57089ff5a8398f3aab1078287f3379a20d2cfbb6df518c12113dc95e31",
+      "receiptDigest": "5fe8ec67f16ab716e1ff8a342edfb82fa787c42749f0239ec702f87f268dee8e",
+      "initDigest": "efef0f7c00bb141f7d8c73daedad1b4c51e85f18d632ce049f19ace65a0b35c2",
+      "sessionDigest": "604e6db51cddaa7b24a9155b8150595414ff82f1c4fe39f451cb431c1fe062d0",
+      "usage": {
+        "input": 13074,
+        "output": 5127,
+        "cachedInput": 0
+      },
+      "actualModel": null,
+      "providerTurns": 1,
+      "error": null,
+      "invalid": false,
+      "steps": [
+        "user_input",
+        "agent_response",
+        "finish"
+      ],
+      "usd": null
+    }
+  ],
+  "phases": {
+    "initial": {
+      "round": "round-1",
+      "phase": "initial",
+      "registration": "b43396da06ed3b888645652fa4aa754cf22b8b2fe88201ba64a4befa01ad88c6",
+      "hashes": [
+        "0079ecc5ef4f7be7cebe2c949f5cac246918aa6d024bf9aa1ebba5f6bf78d4b5",
+        "04bd4b21be9e43b894fa02260953f29b3904a26c9381faf622e9d9cb551cee8c",
+        "1a83cd9cfbf32ae92f11efa581904fab1203c74f59edc6b729ef3046ee1e8638",
+        "672c1ee346f8f673c34cda9cb113d4560e846a50d73a94bd918c7ff474c964e9",
+        "a0c25e4486985ac92cfe4a108570f99c136b495874890b53e59b73de9ec222cb",
+        "ac832c82e6f049a87e4ea7736579bc05f7323bc1eca3b52925edc22eef82cdaf",
+        "680cc4f9e2fd9fc66373f7a74946da95f6a521fc221b56c4f6b74ff152d45df6",
+        "910106dcbebdeb0615f259d81b85032ac9dbb36bab507ee11ee06c89d5bbb58d"
+      ]
+    },
+    "review": {
+      "round": "round-1",
+      "phase": "review",
+      "registration": "b43396da06ed3b888645652fa4aa754cf22b8b2fe88201ba64a4befa01ad88c6",
+      "hashes": [
+        "13b06312f521b9b3c974ea1ac450f691538162a64acfcab944a5ba38b3bfde98",
+        "e5b913bb873b854907bf8bcca6b1b2700ecdf41a65c5c52dcbd4585c3aaddea7",
+        "eeae6c50474e43920a7b3f9e12fe0805718ca49ca6d62548dffdbd4cd5e1e9e0",
+        "f053336a33dc79919ad5b6323114106729a3b3b4cd06d49c3891d3101b40c9c5",
+        "694f2ab0737a87fe1dabee068d15a5f9085599b1f55305cb99d1fece2927a882",
+        "aa29d23472354d4ac6f3fb46ba38e43dfb1bbf14dcbe42cc9dad483c80c3cac5",
+        "ab640662f97518b86f0f71028ecbc3e6728539b55984a768355cde61b223b699",
+        "966bd984c551b95045254cd84caea4c1fd0799904196034c850d73708908277a"
+      ]
+    }
+  },
+  "revealedAt": "2026-12-31T12:31:42.866Z",
+  "scores": [
+    {
+      "window": "round-1-1",
+      "basis": "b9adb929be02f6b2629c85d4ecff896c23a3dce8e00574211748884135022498",
+      "reveal": "c300c46519cdd88e0a3f1b3cc298a5f35b07caadeac82cc5cf720148ccb42fb3",
+      "control": {
+        "input": 56884,
+        "output": 51553,
+        "tokens": 108437,
+        "requests": 4,
+        "cached": 0,
+        "usd": null,
+        "elapsed": 170129,
+        "providerMs": 167641,
+        "readMs": 656,
+        "memory": 0,
+        "memoryMs": 0,
+        "program": 0,
+        "programMs": 0,
+        "research": 4,
+        "extraReads": 0,
+        "duplicateReads": 0,
+        "failures": 0,
+        "corrections": 0,
+        "retries": 0,
+        "recurrence": 0,
+        "quality": 68,
+        "verified": 12,
+        "unitTokens": 9036.416666666666,
+        "grades": [
+          {
+            "score": 34,
+            "errors": [],
+            "critical": [],
+            "recurrence": 0,
+            "verified": 6,
+            "use": "bars"
+          },
+          {
+            "score": 34,
+            "errors": [],
+            "critical": [],
+            "recurrence": 0,
+            "verified": 6,
+            "use": "bars"
+          }
+        ]
+      },
+      "learned": {
+        "input": 53980,
+        "output": 28455,
+        "tokens": 82435,
+        "requests": 4,
+        "cached": 0,
+        "usd": null,
+        "elapsed": 115737,
+        "providerMs": 112563,
+        "readMs": 669,
+        "memory": 2,
+        "memoryMs": 647,
+        "program": 2,
+        "programMs": 56.36789700000372,
+        "research": 4,
+        "extraReads": 0,
+        "duplicateReads": 0,
+        "failures": 0,
+        "corrections": 0,
+        "retries": 0,
+        "recurrence": 0,
+        "quality": 68,
+        "verified": 12,
+        "unitTokens": 6869.583333333333,
+        "grades": [
+          {
+            "score": 34,
+            "errors": [],
+            "critical": [],
+            "recurrence": 0,
+            "verified": 6,
+            "use": "rolling"
+          },
+          {
+            "score": 34,
+            "errors": [],
+            "critical": [],
+            "recurrence": 0,
+            "verified": 6,
+            "use": "rolling"
+          }
+        ]
+      },
+      "tests": {
+        "quality": true,
+        "totalTokens": true,
+        "perVerified": true,
+        "elapsed": true,
+        "dollars": true,
+        "effort": true,
+        "failures": true
+      },
+      "numericalPass": true
+    },
+    {
+      "window": "round-1-2",
+      "basis": "74c08f4ccccbf3932887f7eac36704e3f572bb3623c43efa061b330c923516e2",
+      "reveal": "0195ecc94ebc3432f6024b6d8258e2d9494eba8cc155b73d6ed00f52729ce1a1",
+      "control": {
+        "input": 56893,
+        "output": 65816,
+        "tokens": 122709,
+        "requests": 4,
+        "cached": 0,
+        "usd": null,
+        "elapsed": 213689,
+        "providerMs": 211219,
+        "readMs": 660,
+        "memory": 0,
+        "memoryMs": 0,
+        "program": 0,
+        "programMs": 0,
+        "research": 4,
+        "extraReads": 0,
+        "duplicateReads": 0,
+        "failures": 0,
+        "corrections": 0,
+        "retries": 0,
+        "recurrence": 0,
+        "quality": 68,
+        "verified": 12,
+        "unitTokens": 10225.75,
+        "grades": [
+          {
+            "score": 34,
+            "errors": [],
+            "critical": [],
+            "recurrence": 0,
+            "verified": 6,
+            "use": "bars"
+          },
+          {
+            "score": 34,
+            "errors": [],
+            "critical": [],
+            "recurrence": 0,
+            "verified": 6,
+            "use": "bars"
+          }
+        ]
+      },
+      "learned": {
+        "input": 53999,
+        "output": 24647,
+        "tokens": 78646,
+        "requests": 4,
+        "cached": 0,
+        "usd": null,
+        "elapsed": 112644,
+        "providerMs": 109522,
+        "readMs": 667,
+        "memory": 2,
+        "memoryMs": 619,
+        "program": 2,
+        "programMs": 45.32122899996466,
+        "research": 4,
+        "extraReads": 0,
+        "duplicateReads": 0,
+        "failures": 0,
+        "corrections": 0,
+        "retries": 0,
+        "recurrence": 0,
+        "quality": 68,
+        "verified": 12,
+        "unitTokens": 6553.833333333333,
+        "grades": [
+          {
+            "score": 34,
+            "errors": [],
+            "critical": [],
+            "recurrence": 0,
+            "verified": 6,
+            "use": "rolling"
+          },
+          {
+            "score": 34,
+            "errors": [],
+            "critical": [],
+            "recurrence": 0,
+            "verified": 6,
+            "use": "rolling"
+          }
+        ]
+      },
+      "tests": {
+        "quality": true,
+        "totalTokens": true,
+        "perVerified": true,
+        "elapsed": true,
+        "dollars": true,
+        "effort": true,
+        "failures": true
+      },
+      "numericalPass": true
+    }
+  ],
+  "independent": "2d7b96b63dae46fb6c06897bc90c881a92531e270d089cac68c96bb48e2763dc"
+}
