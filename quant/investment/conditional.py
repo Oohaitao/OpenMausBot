@@ -77,7 +77,7 @@ class Plan(Fixed):
     ttl: int = Field(strict=True, gt=0)
     grant: int = Field(strict=True, gt=0)
     approved: Stamp | None = None
-    trigger: Trigger
+    trigger: Trigger | None  # Explicit null means an immediate research decision, never live authority.
     intent: Literal["open", "increase", "reduce", "close", "reverse"]
     target: Amount
     limit: Positive
@@ -354,6 +354,10 @@ class ConditionalBook:
         self.withdraw = None
         self.require_after = self.market_at = self.at
         self.requested = self.filled = D(0)
+        if p.trigger is None:
+            self.triggered, self.deadline = p.start, min(p.until,p.start+p.ttl)
+            if self.at >= self.deadline:
+                return self._cancel("execution_expired")
         return self.output("prepared")
 
     def _expiry(self):
@@ -376,6 +380,8 @@ class ConditionalBook:
 
     def _market(self, e):
         p, trig = self.plan, self.plan.trigger
+        if trig is None:
+            return self.output("already_triggered")
         if (e.source, e.venue, e.product) != (trig.source, self.scope.venue, self.scope.product):
             return self.output("source_mismatch")
         if not self.market_at < e.observed <= e.visible <= self.at:

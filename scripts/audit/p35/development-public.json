@@ -1,0 +1,35 @@
+{
+  "funding": {
+    "url": "https://fapi.binance.com/fapi/v1/fundingRate?symbol=BTCUSDT&startTime=1798272000000&endTime=1798272001000&limit=1",
+    "sha256": "6d6024439367cbb809e8f94b06c11d0e6938e8381c7ce72b4c40c4fdef3ed17b",
+    "rows": [
+      {
+        "symbol": "BTCUSDT",
+        "fundingTime": 1798272000001,
+        "fundingRate": "0.00008923",
+        "markPrice": "49204.44661594",
+        "rateType": "Regular"
+      }
+    ]
+  },
+  "comparison": {
+    "url": "https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1m&startTime=1798136040000&endTime=1798136100000&limit=1",
+    "sha256": "5400501da45308d31a11f90ab6970a8d4e7b8163bf23b6b2436c29bc0bf811bd",
+    "rows": [
+      [
+        1798136040000,
+        "49160.90",
+        "49224.80",
+        "49160.90",
+        "49202.80",
+        "214.368",
+        1798136099999,
+        "10547327.94040",
+        5180,
+        "127.942",
+        "6294983.78900",
+        "0"
+      ]
+    ]
+  }
+}

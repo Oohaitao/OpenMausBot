@@ -25,7 +25,7 @@ class LocalOnly(HTTPRedirectHandler):
 
 
 def deployed(owner, endpoint, data):
-    verify(endpoint in ("conditional-review",), "read-only API required")
+    verify(endpoint in ("conditional-review","scenario-review"), "read-only API required")
     token = dotenv_values("/etc/openmausbot/quant.env")["QUANT_ENGINE_TOKEN"]
     headers = {"X-Quant-User-Id":str(owner), "Authorization":"Bearer "+token, "Content-Type":"application/json"}
     req = Request("http://127.0.0.1:8165/investment/"+endpoint, data=data, headers=headers)

@@ -15,6 +15,7 @@ from .memory import PoolMemory, pool_memory
 from .authorization import Control, grant_status, controls, current_risk, notice_page, acknowledge_page
 from .execution import execute, reconcile
 from .conditional import Trace, project
+from .scenario import TradeStudy, compare
 
 router = APIRouter(prefix="/investment")
 Owner = Annotated[int, Header(gt=0)]
@@ -286,6 +287,12 @@ def control(x_quant_user_id: Owner, request: Control):
 def conditional_review(x_quant_user_id: Owner, request: Trace):
     """Review an ordered event stream, without reserving, dispatching or acknowledging anything."""
     return project(request)
+
+
+@router.post("/scenario-review")
+def scenario_review(x_quant_user_id: Owner, request: TradeStudy):
+    """Evaluate three cost and liquidity scenarios without access to a venue or account."""
+    return compare(request)
 
 
 @router.post("/execute")

@@ -1,0 +1,2555 @@
+{
+  "official": {
+    "exitPairs": 2,
+    "feeMatches": 4,
+    "observedTakerBps": 5,
+    "includingProtection": true,
+    "coverage": "Historical amount and commission only. No rate schedule or conditional execution inferred."
+  },
+  "nautilus": {
+    "version": "2.0.0rc12",
+    "maker": "0.0002",
+    "taker": "0.0005",
+    "streamingEqualsBatch": true,
+    "orders": 45,
+    "matched": 45,
+    "residualsCancelled": 6,
+    "activeStreams": 18
+  },
+  "development": {
+    "W03-target": {
+      "inputs": "f6fbcb9053dfe05ef5a2245c36cef5251cf15af390cf4191be9cf68753f114ec",
+      "events": 63,
+      "paths": {
+        "missingQuoteMinutes": [],
+        "completedMinuteCrossingsWhileHeld": {
+          "conservative": [
+            [
+              1798136220,
+              "take"
+            ],
+            [
+              1798136280,
+              "take"
+            ]
+          ],
+          "base": [
+            [
+              1798136220,
+              "take"
+            ],
+            [
+              1798136280,
+              "take"
+            ]
+          ],
+          "optimistic": [
+            [
+              1798136220,
+              "take"
+            ],
+            [
+              1798136280,
+              "take"
+            ]
+          ]
+        },
+        "note": "No within-minute ordering, queue or executable depth proof. Crossings are not fills."
+      },
+      "scenarios": {
+        "conservative": {
+          "net_bps": "5.029765",
+          "drawdown_bps": "3.3229325",
+          "spread": "0.0025",
+          "slippage": "5.385",
+          "fees": "1.230235",
+          "funding": "0",
+          "gross": "6.26",
+          "pnl": "5.029765",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "3197a091ad5c20b623ee034e2e75ced23f83e8ac807dc3adb38d9be8b199c150",
+          "orderStages": [
+            [
+              1798135260,
+              "prepared"
+            ],
+            [
+              1798135266,
+              "triggered"
+            ],
+            [
+              1798135325,
+              "approved"
+            ],
+            [
+              1798135325,
+              "sent"
+            ],
+            [
+              1798135325,
+              "accepted"
+            ],
+            [
+              1798135325,
+              "settled"
+            ],
+            [
+              1798135325,
+              "protection_confirmed"
+            ],
+            [
+              1798136286,
+              "prepared"
+            ],
+            [
+              1798136286,
+              "approved"
+            ],
+            [
+              1798136286,
+              "sent"
+            ],
+            [
+              1798136286,
+              "accepted"
+            ],
+            [
+              1798136286,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798135323721,
+              "volatile_deep",
+              1250
+            ],
+            [
+              1798136285203,
+              "volatile_deep",
+              1250
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798135325,
+              "effect": "open",
+              "price": "49334.6",
+              "amount": "-0.025",
+              "spread": "0.00125",
+              "slippage": "2.705",
+              "fee": "0.6166825",
+              "position": "-0.025",
+              "partial": false,
+              "protected": "-0.025",
+              "stop": "49786"
+            },
+            {
+              "at": 1798136286,
+              "effect": "take",
+              "price": "49084.2",
+              "amount": "0.025",
+              "spread": "0.00125",
+              "slippage": "2.68",
+              "fee": "0.6135525",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "base": {
+          "net_bps": "9.04725625",
+          "drawdown_bps": "2.806023033291041939490277898",
+          "spread": "0.0025",
+          "slippage": "1.3675",
+          "fees": "1.23024375",
+          "funding": "0",
+          "gross": "10.2775",
+          "pnl": "9.04725625",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "81a51448cced13c14ca32c96a035fb68d157107686f28e368a7bc45f52449baa",
+          "orderStages": [
+            [
+              1798135260,
+              "prepared"
+            ],
+            [
+              1798135266,
+              "triggered"
+            ],
+            [
+              1798135325,
+              "approved"
+            ],
+            [
+              1798135325,
+              "sent"
+            ],
+            [
+              1798135325,
+              "accepted"
+            ],
+            [
+              1798135325,
+              "settled"
+            ],
+            [
+              1798135325,
+              "protection_confirmed"
+            ],
+            [
+              1798136286,
+              "prepared"
+            ],
+            [
+              1798136286,
+              "approved"
+            ],
+            [
+              1798136286,
+              "sent"
+            ],
+            [
+              1798136286,
+              "accepted"
+            ],
+            [
+              1798136286,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798135323721,
+              "volatile_deep",
+              459
+            ],
+            [
+              1798136285203,
+              "volatile_deep",
+              459
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798135325,
+              "effect": "open",
+              "price": "49415.3",
+              "amount": "-0.025",
+              "spread": "0.00125",
+              "slippage": "0.6875",
+              "fee": "0.61769125",
+              "position": "-0.025",
+              "partial": false,
+              "protected": "-0.025",
+              "stop": "49786"
+            },
+            {
+              "at": 1798136286,
+              "effect": "take",
+              "price": "49004.2",
+              "amount": "0.025",
+              "spread": "0.00125",
+              "slippage": "0.68",
+              "fee": "0.6125525",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "optimistic": {
+          "net_bps": "10.4147525",
+          "drawdown_bps": "2.805830330336581115170923566",
+          "spread": "0.0025",
+          "slippage": "0",
+          "fees": "1.2302475",
+          "funding": "0",
+          "gross": "11.645",
+          "pnl": "10.4147525",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "ec13ca9b6f77e918f8563d0fdc1a020b3444ead9feb9cd2dfdad969914b4fe66",
+          "orderStages": [
+            [
+              1798135260,
+              "prepared"
+            ],
+            [
+              1798135266,
+              "triggered"
+            ],
+            [
+              1798135325,
+              "approved"
+            ],
+            [
+              1798135325,
+              "sent"
+            ],
+            [
+              1798135325,
+              "accepted"
+            ],
+            [
+              1798135325,
+              "settled"
+            ],
+            [
+              1798135325,
+              "protection_confirmed"
+            ],
+            [
+              1798136286,
+              "prepared"
+            ],
+            [
+              1798136286,
+              "approved"
+            ],
+            [
+              1798136286,
+              "sent"
+            ],
+            [
+              1798136286,
+              "accepted"
+            ],
+            [
+              1798136286,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798135323721,
+              "volatile_deep",
+              0
+            ],
+            [
+              1798136285203,
+              "volatile_deep",
+              0
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798135325,
+              "effect": "open",
+              "price": "49442.8",
+              "amount": "-0.025",
+              "spread": "0.00125",
+              "slippage": "0",
+              "fee": "0.618035",
+              "position": "-0.025",
+              "partial": false,
+              "protected": "-0.025",
+              "stop": "49786"
+            },
+            {
+              "at": 1798136286,
+              "effect": "take",
+              "price": "48977",
+              "amount": "0.025",
+              "spread": "0.00125",
+              "slippage": "0",
+              "fee": "0.6122125",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        }
+      }
+    },
+    "W06-management": {
+      "inputs": "6e982396b0bf47bfc14afd2ddfb17aacc8a1b7f6554caf34b5f9c5cc44af4f27",
+      "events": 66,
+      "paths": {
+        "missingQuoteMinutes": [],
+        "completedMinuteCrossingsWhileHeld": {
+          "conservative": [],
+          "base": [],
+          "optimistic": []
+        },
+        "note": "No within-minute ordering, queue or executable depth proof. Crossings are not fills."
+      },
+      "scenarios": {
+        "conservative": {
+          "net_bps": "1.6243789402245482568",
+          "drawdown_bps": "4.5486936",
+          "spread": "0.0036",
+          "slippage": "3.8232",
+          "fees": "1.7683626",
+          "funding": "0.1580584597754517432",
+          "gross": "3.5508",
+          "pnl": "1.6243789402245482568",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "b2ed4409652c9d89192f330278983ee64fc3482ec80158da3223bb60186793f9",
+          "orderStages": [
+            [
+              1798270260,
+              "prepared"
+            ],
+            [
+              1798270263,
+              "approved"
+            ],
+            [
+              1798270263,
+              "sent"
+            ],
+            [
+              1798270263,
+              "accepted"
+            ],
+            [
+              1798270263,
+              "settled"
+            ],
+            [
+              1798270263,
+              "protection_confirmed"
+            ],
+            [
+              1798270500,
+              "prepared"
+            ],
+            [
+              1798270503,
+              "approved"
+            ],
+            [
+              1798270503,
+              "sent"
+            ],
+            [
+              1798270503,
+              "accepted"
+            ],
+            [
+              1798270503,
+              "settled"
+            ],
+            [
+              1798270503,
+              "protection_confirmed"
+            ],
+            [
+              1798270860,
+              "stop_widening"
+            ],
+            [
+              1798272786,
+              "prepared"
+            ],
+            [
+              1798272786,
+              "approved"
+            ],
+            [
+              1798272786,
+              "sent"
+            ],
+            [
+              1798272786,
+              "accepted"
+            ],
+            [
+              1798272786,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798270262481,
+              "quiet_deep",
+              1010
+            ],
+            [
+              1798270501831,
+              "quiet_deep",
+              1010
+            ],
+            [
+              1798272784315,
+              "quiet_deep",
+              1010
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798270263,
+              "effect": "open",
+              "price": "49074.2",
+              "amount": "0.016",
+              "spread": "0.0008",
+              "slippage": "0.848",
+              "fee": "0.3925936",
+              "position": "0.016",
+              "partial": false,
+              "protected": "0.016",
+              "stop": "48800"
+            },
+            {
+              "at": 1798270503,
+              "effect": "increase",
+              "price": "49070",
+              "amount": "0.02",
+              "spread": "0.001",
+              "slippage": "1.06",
+              "fee": "0.4907",
+              "position": "0.036",
+              "partial": false,
+              "protected": "0.036",
+              "stop": "48850"
+            },
+            {
+              "at": 1798272786,
+              "effect": "time",
+              "price": "49170.5",
+              "amount": "-0.036",
+              "spread": "0.0018",
+              "slippage": "1.9152",
+              "fee": "0.885069",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "base": {
+          "net_bps": "4.4791771402245482568",
+          "drawdown_bps": "3.1223808",
+          "spread": "0.0036",
+          "slippage": "0.9684",
+          "fees": "1.7683644",
+          "funding": "0.1580584597754517432",
+          "gross": "6.4056",
+          "pnl": "4.4791771402245482568",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "87d8400bda97073d3b571863ded222f6dfa141dffd5c9ccc33139da3fd075958",
+          "orderStages": [
+            [
+              1798270260,
+              "prepared"
+            ],
+            [
+              1798270263,
+              "approved"
+            ],
+            [
+              1798270263,
+              "sent"
+            ],
+            [
+              1798270263,
+              "accepted"
+            ],
+            [
+              1798270263,
+              "settled"
+            ],
+            [
+              1798270263,
+              "protection_confirmed"
+            ],
+            [
+              1798270500,
+              "prepared"
+            ],
+            [
+              1798270503,
+              "approved"
+            ],
+            [
+              1798270503,
+              "sent"
+            ],
+            [
+              1798270503,
+              "accepted"
+            ],
+            [
+              1798270503,
+              "settled"
+            ],
+            [
+              1798270503,
+              "protection_confirmed"
+            ],
+            [
+              1798270860,
+              "stop_widening"
+            ],
+            [
+              1798272786,
+              "prepared"
+            ],
+            [
+              1798272786,
+              "approved"
+            ],
+            [
+              1798272786,
+              "sent"
+            ],
+            [
+              1798272786,
+              "accepted"
+            ],
+            [
+              1798272786,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798270262481,
+              "quiet_deep",
+              449
+            ],
+            [
+              1798270501831,
+              "quiet_deep",
+              449
+            ],
+            [
+              1798272784315,
+              "quiet_deep",
+              449
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798270263,
+              "effect": "open",
+              "price": "49034.6",
+              "amount": "0.016",
+              "spread": "0.0008",
+              "slippage": "0.2144",
+              "fee": "0.3922768",
+              "position": "0.016",
+              "partial": false,
+              "protected": "0.016",
+              "stop": "48800"
+            },
+            {
+              "at": 1798270503,
+              "effect": "increase",
+              "price": "49030.4",
+              "amount": "0.02",
+              "spread": "0.001",
+              "slippage": "0.268",
+              "fee": "0.490304",
+              "position": "0.036",
+              "partial": false,
+              "protected": "0.036",
+              "stop": "48850"
+            },
+            {
+              "at": 1798272786,
+              "effect": "time",
+              "price": "49210.2",
+              "amount": "-0.036",
+              "spread": "0.0018",
+              "slippage": "0.486",
+              "fee": "0.8857836",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "optimistic": {
+          "net_bps": "5.4475753402245482568",
+          "drawdown_bps": "2.986027608743963855289268226",
+          "spread": "0.0036",
+          "slippage": "0",
+          "fees": "1.7683662",
+          "funding": "0.1580584597754517432",
+          "gross": "7.374",
+          "pnl": "5.4475753402245482568",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "81da1ef5c26e88ec997e09e310d965370cc4fec64c355477c61f468bb8b97cb8",
+          "orderStages": [
+            [
+              1798270260,
+              "prepared"
+            ],
+            [
+              1798270263,
+              "approved"
+            ],
+            [
+              1798270263,
+              "sent"
+            ],
+            [
+              1798270263,
+              "accepted"
+            ],
+            [
+              1798270263,
+              "settled"
+            ],
+            [
+              1798270263,
+              "protection_confirmed"
+            ],
+            [
+              1798270500,
+              "prepared"
+            ],
+            [
+              1798270503,
+              "approved"
+            ],
+            [
+              1798270503,
+              "sent"
+            ],
+            [
+              1798270503,
+              "accepted"
+            ],
+            [
+              1798270503,
+              "settled"
+            ],
+            [
+              1798270503,
+              "protection_confirmed"
+            ],
+            [
+              1798270860,
+              "stop_widening"
+            ],
+            [
+              1798272786,
+              "prepared"
+            ],
+            [
+              1798272786,
+              "approved"
+            ],
+            [
+              1798272786,
+              "sent"
+            ],
+            [
+              1798272786,
+              "accepted"
+            ],
+            [
+              1798272786,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798270262481,
+              "quiet_deep",
+              0
+            ],
+            [
+              1798270501831,
+              "quiet_deep",
+              0
+            ],
+            [
+              1798272784315,
+              "quiet_deep",
+              0
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798270263,
+              "effect": "open",
+              "price": "49021.2",
+              "amount": "0.016",
+              "spread": "0.0008",
+              "slippage": "0",
+              "fee": "0.3921696",
+              "position": "0.016",
+              "partial": false,
+              "protected": "0.016",
+              "stop": "48800"
+            },
+            {
+              "at": 1798270503,
+              "effect": "increase",
+              "price": "49017",
+              "amount": "0.02",
+              "spread": "0.001",
+              "slippage": "0",
+              "fee": "0.49017",
+              "position": "0.036",
+              "partial": false,
+              "protected": "0.036",
+              "stop": "48850"
+            },
+            {
+              "at": 1798272786,
+              "effect": "time",
+              "price": "49223.7",
+              "amount": "-0.036",
+              "spread": "0.0018",
+              "slippage": "0",
+              "fee": "0.8860266",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        }
+      }
+    },
+    "W06-tighten": {
+      "inputs": "687b3bed0e81d305fe8b63ce169842dc8531f08ce0e7e2cd1d95ced499b3b298",
+      "events": 66,
+      "paths": {
+        "missingQuoteMinutes": [],
+        "completedMinuteCrossingsWhileHeld": {
+          "conservative": [],
+          "base": [],
+          "optimistic": []
+        },
+        "note": "No within-minute ordering, queue or executable depth proof. Crossings are not fills."
+      },
+      "scenarios": {
+        "conservative": {
+          "net_bps": "1.2383574657676289092",
+          "drawdown_bps": "4.5486936",
+          "spread": "0.0036",
+          "slippage": "3.8242",
+          "fees": "1.7681651",
+          "funding": "0.1492774342323710908",
+          "gross": "3.1558",
+          "pnl": "1.2383574657676289092",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "6e65c91b57490ba7ac2936b60e7394defb7c2e8aad84539f20b8fce6bb347f19",
+          "orderStages": [
+            [
+              1798270260,
+              "prepared"
+            ],
+            [
+              1798270263,
+              "approved"
+            ],
+            [
+              1798270263,
+              "sent"
+            ],
+            [
+              1798270263,
+              "accepted"
+            ],
+            [
+              1798270263,
+              "settled"
+            ],
+            [
+              1798270263,
+              "protection_confirmed"
+            ],
+            [
+              1798270500,
+              "prepared"
+            ],
+            [
+              1798270503,
+              "approved"
+            ],
+            [
+              1798270503,
+              "sent"
+            ],
+            [
+              1798270503,
+              "accepted"
+            ],
+            [
+              1798270503,
+              "settled"
+            ],
+            [
+              1798270503,
+              "protection_confirmed"
+            ],
+            [
+              1798270860,
+              "prepared"
+            ],
+            [
+              1798270863,
+              "approved"
+            ],
+            [
+              1798270863,
+              "sent"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "settled"
+            ],
+            [
+              1798270863,
+              "protection_confirmed"
+            ],
+            [
+              1798272786,
+              "prepared"
+            ],
+            [
+              1798272786,
+              "approved"
+            ],
+            [
+              1798272786,
+              "sent"
+            ],
+            [
+              1798272786,
+              "accepted"
+            ],
+            [
+              1798272786,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798270262481,
+              "quiet_deep",
+              1010
+            ],
+            [
+              1798270501831,
+              "quiet_deep",
+              1010
+            ],
+            [
+              1798270861925,
+              "quiet_thin",
+              979
+            ],
+            [
+              1798272784315,
+              "quiet_deep",
+              1010
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798270263,
+              "effect": "open",
+              "price": "49074.2",
+              "amount": "0.016",
+              "spread": "0.0008",
+              "slippage": "0.848",
+              "fee": "0.3925936",
+              "position": "0.016",
+              "partial": false,
+              "protected": "0.016",
+              "stop": "48800"
+            },
+            {
+              "at": 1798270503,
+              "effect": "increase",
+              "price": "49070",
+              "amount": "0.02",
+              "spread": "0.001",
+              "slippage": "1.06",
+              "fee": "0.4907",
+              "position": "0.036",
+              "partial": false,
+              "protected": "0.036",
+              "stop": "48850"
+            },
+            {
+              "at": 1798270863,
+              "effect": "reduce",
+              "price": "48973",
+              "amount": "-0.002",
+              "spread": "0.0001",
+              "slippage": "0.1074",
+              "fee": "0.048973",
+              "position": "0.034",
+              "partial": true,
+              "protected": "0.034",
+              "stop": "48880"
+            },
+            {
+              "at": 1798272786,
+              "effect": "time",
+              "price": "49170.5",
+              "amount": "-0.034",
+              "spread": "0.0017",
+              "slippage": "1.8088",
+              "fee": "0.8358985",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "base": {
+          "net_bps": "3.5136237040822498878",
+          "drawdown_bps": "3.1223808",
+          "spread": "0.0036",
+          "slippage": "0.9714",
+          "fees": "1.7678704",
+          "funding": "0.1361058959177501122",
+          "gross": "5.4176",
+          "pnl": "3.5136237040822498878",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "ce401cd88b944e431ee7f7996bf9940f087a5c0471656fd79d9ff6fe4307ba14",
+          "orderStages": [
+            [
+              1798270260,
+              "prepared"
+            ],
+            [
+              1798270263,
+              "approved"
+            ],
+            [
+              1798270263,
+              "sent"
+            ],
+            [
+              1798270263,
+              "accepted"
+            ],
+            [
+              1798270263,
+              "settled"
+            ],
+            [
+              1798270263,
+              "protection_confirmed"
+            ],
+            [
+              1798270500,
+              "prepared"
+            ],
+            [
+              1798270503,
+              "approved"
+            ],
+            [
+              1798270503,
+              "sent"
+            ],
+            [
+              1798270503,
+              "accepted"
+            ],
+            [
+              1798270503,
+              "settled"
+            ],
+            [
+              1798270503,
+              "protection_confirmed"
+            ],
+            [
+              1798270860,
+              "prepared"
+            ],
+            [
+              1798270863,
+              "approved"
+            ],
+            [
+              1798270863,
+              "sent"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "settled"
+            ],
+            [
+              1798270863,
+              "protection_confirmed"
+            ],
+            [
+              1798272786,
+              "prepared"
+            ],
+            [
+              1798272786,
+              "approved"
+            ],
+            [
+              1798272786,
+              "sent"
+            ],
+            [
+              1798272786,
+              "accepted"
+            ],
+            [
+              1798272786,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798270262481,
+              "quiet_deep",
+              449
+            ],
+            [
+              1798270501831,
+              "quiet_deep",
+              449
+            ],
+            [
+              1798270861925,
+              "quiet_thin",
+              443
+            ],
+            [
+              1798272784315,
+              "quiet_deep",
+              449
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798270263,
+              "effect": "open",
+              "price": "49034.6",
+              "amount": "0.016",
+              "spread": "0.0008",
+              "slippage": "0.2144",
+              "fee": "0.3922768",
+              "position": "0.016",
+              "partial": false,
+              "protected": "0.016",
+              "stop": "48800"
+            },
+            {
+              "at": 1798270503,
+              "effect": "increase",
+              "price": "49030.4",
+              "amount": "0.02",
+              "spread": "0.001",
+              "slippage": "0.268",
+              "fee": "0.490304",
+              "position": "0.036",
+              "partial": false,
+              "protected": "0.036",
+              "stop": "48850"
+            },
+            {
+              "at": 1798270863,
+              "effect": "reduce",
+              "price": "49012.6",
+              "amount": "-0.005",
+              "spread": "0.00025",
+              "slippage": "0.0705",
+              "fee": "0.1225315",
+              "position": "0.031",
+              "partial": true,
+              "protected": "0.031",
+              "stop": "48880"
+            },
+            {
+              "at": 1798272786,
+              "effect": "time",
+              "price": "49210.2",
+              "amount": "-0.031",
+              "spread": "0.00155",
+              "slippage": "0.4185",
+              "fee": "0.7627581",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "optimistic": {
+          "net_bps": "2.7524215190261128236",
+          "drawdown_bps": "2.6397396",
+          "spread": "0.0036",
+          "slippage": "0",
+          "fees": "1.7669872",
+          "funding": "0.0965912809738871764",
+          "gross": "4.616",
+          "pnl": "2.7524215190261128236",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "2f2acad6f148b98b03f6345f3ea4ff043aa1ee8d89ed971f921a5a009abe75a1",
+          "orderStages": [
+            [
+              1798270260,
+              "prepared"
+            ],
+            [
+              1798270263,
+              "approved"
+            ],
+            [
+              1798270263,
+              "sent"
+            ],
+            [
+              1798270263,
+              "accepted"
+            ],
+            [
+              1798270263,
+              "settled"
+            ],
+            [
+              1798270263,
+              "protection_confirmed"
+            ],
+            [
+              1798270500,
+              "prepared"
+            ],
+            [
+              1798270503,
+              "approved"
+            ],
+            [
+              1798270503,
+              "sent"
+            ],
+            [
+              1798270503,
+              "accepted"
+            ],
+            [
+              1798270503,
+              "settled"
+            ],
+            [
+              1798270503,
+              "protection_confirmed"
+            ],
+            [
+              1798270860,
+              "prepared"
+            ],
+            [
+              1798270863,
+              "approved"
+            ],
+            [
+              1798270863,
+              "sent"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "settled"
+            ],
+            [
+              1798270863,
+              "protection_confirmed"
+            ],
+            [
+              1798272786,
+              "prepared"
+            ],
+            [
+              1798272786,
+              "approved"
+            ],
+            [
+              1798272786,
+              "sent"
+            ],
+            [
+              1798272786,
+              "accepted"
+            ],
+            [
+              1798272786,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798270262481,
+              "quiet_deep",
+              0
+            ],
+            [
+              1798270501831,
+              "quiet_deep",
+              0
+            ],
+            [
+              1798270861925,
+              "quiet_thin",
+              0
+            ],
+            [
+              1798272784315,
+              "quiet_deep",
+              0
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798270263,
+              "effect": "open",
+              "price": "49021.2",
+              "amount": "0.016",
+              "spread": "0.0008",
+              "slippage": "0",
+              "fee": "0.3921696",
+              "position": "0.016",
+              "partial": false,
+              "protected": "0.016",
+              "stop": "48800"
+            },
+            {
+              "at": 1798270503,
+              "effect": "increase",
+              "price": "49017",
+              "amount": "0.02",
+              "spread": "0.001",
+              "slippage": "0",
+              "fee": "0.49017",
+              "position": "0.036",
+              "partial": false,
+              "protected": "0.036",
+              "stop": "48850"
+            },
+            {
+              "at": 1798270863,
+              "effect": "reduce",
+              "price": "49026.7",
+              "amount": "-0.014",
+              "spread": "0.0007",
+              "slippage": "0",
+              "fee": "0.3431869",
+              "position": "0.022",
+              "partial": true,
+              "protected": "0.022",
+              "stop": "48880"
+            },
+            {
+              "at": 1798272786,
+              "effect": "time",
+              "price": "49223.7",
+              "amount": "-0.022",
+              "spread": "0.0011",
+              "slippage": "0",
+              "fee": "0.5414607",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        }
+      }
+    },
+    "W06-partial": {
+      "inputs": "26a5737d7b7c4c159b2088c90f1306bff5b507639ca0161916e939dcb4457406",
+      "events": 64,
+      "paths": {
+        "missingQuoteMinutes": [],
+        "completedMinuteCrossingsWhileHeld": {
+          "conservative": [
+            [
+              1798271460,
+              "stop"
+            ],
+            [
+              1798272120,
+              "stop"
+            ],
+            [
+              1798272540,
+              "stop"
+            ],
+            [
+              1798272600,
+              "stop"
+            ]
+          ],
+          "base": [
+            [
+              1798271460,
+              "stop"
+            ],
+            [
+              1798272120,
+              "stop"
+            ],
+            [
+              1798272540,
+              "stop"
+            ],
+            [
+              1798272600,
+              "stop"
+            ]
+          ],
+          "optimistic": [
+            [
+              1798271460,
+              "stop"
+            ],
+            [
+              1798272120,
+              "stop"
+            ],
+            [
+              1798272540,
+              "stop"
+            ],
+            [
+              1798272600,
+              "stop"
+            ]
+          ]
+        },
+        "note": "No within-minute ordering, queue or executable depth proof. Crossings are not fills."
+      },
+      "scenarios": {
+        "conservative": {
+          "net_bps": "-0.7500952744569193476",
+          "drawdown_bps": "0.7500952744569193476",
+          "spread": "0.0002",
+          "slippage": "0.2138",
+          "fees": "0.0982763",
+          "funding": "-0.0087810255430806524",
+          "gross": "-0.6606",
+          "pnl": "-0.7500952744569193476",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "b9b4a8a5df9c4d139ceeeee914a3553157a0a12e6f9f5ead813a5c204d712b85",
+          "orderStages": [
+            [
+              1798270860,
+              "prepared"
+            ],
+            [
+              1798270863,
+              "approved"
+            ],
+            [
+              1798270863,
+              "sent"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "settled"
+            ],
+            [
+              1798270863,
+              "protection_confirmed"
+            ],
+            [
+              1798272604,
+              "prepared"
+            ],
+            [
+              1798272604,
+              "approved"
+            ],
+            [
+              1798272604,
+              "sent"
+            ],
+            [
+              1798272604,
+              "accepted"
+            ],
+            [
+              1798272604,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798270861925,
+              "quiet_thin",
+              979
+            ],
+            [
+              1798272602613,
+              "quiet_deep",
+              1010
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798270863,
+              "effect": "open",
+              "price": "48973",
+              "amount": "-0.002",
+              "spread": "0.0001",
+              "slippage": "0.1074",
+              "fee": "0.048973",
+              "position": "-0.002",
+              "partial": true,
+              "protected": "-0.002",
+              "stop": "49250"
+            },
+            {
+              "at": 1798272604,
+              "effect": "stop",
+              "price": "49303.3",
+              "amount": "0.002",
+              "spread": "0.0001",
+              "slippage": "0.1064",
+              "fee": "0.0493033",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "base": {
+          "net_bps": "-1.478737936142298369",
+          "drawdown_bps": "1.478737936142298369",
+          "spread": "0.0005",
+          "slippage": "0.138",
+          "fees": "0.2456905",
+          "funding": "-0.021952563857701631",
+          "gross": "-1.255",
+          "pnl": "-1.478737936142298369",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "e5ce42dc9c21afbcacf103106908d276c69d88817e5579ac4633be51749d73f6",
+          "orderStages": [
+            [
+              1798270860,
+              "prepared"
+            ],
+            [
+              1798270863,
+              "approved"
+            ],
+            [
+              1798270863,
+              "sent"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "settled"
+            ],
+            [
+              1798270863,
+              "protection_confirmed"
+            ],
+            [
+              1798272604,
+              "prepared"
+            ],
+            [
+              1798272604,
+              "approved"
+            ],
+            [
+              1798272604,
+              "sent"
+            ],
+            [
+              1798272604,
+              "accepted"
+            ],
+            [
+              1798272604,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798270861925,
+              "quiet_thin",
+              443
+            ],
+            [
+              1798272602613,
+              "quiet_deep",
+              449
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798270863,
+              "effect": "open",
+              "price": "49012.6",
+              "amount": "-0.005",
+              "spread": "0.00025",
+              "slippage": "0.0705",
+              "fee": "0.1225315",
+              "position": "-0.005",
+              "partial": true,
+              "protected": "-0.005",
+              "stop": "49250"
+            },
+            {
+              "at": 1798272604,
+              "effect": "stop",
+              "price": "49263.6",
+              "amount": "0.005",
+              "spread": "0.00025",
+              "slippage": "0.0675",
+              "fee": "0.123159",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "optimistic": {
+          "net_bps": "-3.7540704211984354332",
+          "drawdown_bps": "3.7540704211984354332",
+          "spread": "0.0014",
+          "slippage": "0",
+          "fees": "0.6879376",
+          "funding": "-0.0614671788015645668",
+          "gross": "-3.1276",
+          "pnl": "-3.7540704211984354332",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "74104ac55d97236f2c40ab126675c6e790fdacfb56386cb440687a5da11d86bc",
+          "orderStages": [
+            [
+              1798270860,
+              "prepared"
+            ],
+            [
+              1798270863,
+              "approved"
+            ],
+            [
+              1798270863,
+              "sent"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "accepted"
+            ],
+            [
+              1798270863,
+              "settled"
+            ],
+            [
+              1798270863,
+              "protection_confirmed"
+            ],
+            [
+              1798272604,
+              "prepared"
+            ],
+            [
+              1798272604,
+              "approved"
+            ],
+            [
+              1798272604,
+              "sent"
+            ],
+            [
+              1798272604,
+              "accepted"
+            ],
+            [
+              1798272604,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798270861925,
+              "quiet_thin",
+              0
+            ],
+            [
+              1798272602613,
+              "quiet_deep",
+              0
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798270863,
+              "effect": "open",
+              "price": "49026.7",
+              "amount": "-0.014",
+              "spread": "0.0007",
+              "slippage": "0",
+              "fee": "0.3431869",
+              "position": "-0.014",
+              "partial": true,
+              "protected": "-0.014",
+              "stop": "49250"
+            },
+            {
+              "at": 1798272604,
+              "effect": "stop",
+              "price": "49250.1",
+              "amount": "0.014",
+              "spread": "0.0007",
+              "slippage": "0",
+              "fee": "0.3447507",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        }
+      }
+    },
+    "W07-limit": {
+      "inputs": "5cd6e5a2e3e5f96cae9b838eebeffbc4fa488663dc910637b2a11c4b58e3be05",
+      "events": 64,
+      "paths": {
+        "missingQuoteMinutes": [],
+        "completedMinuteCrossingsWhileHeld": {
+          "conservative": [],
+          "base": [],
+          "optimistic": []
+        },
+        "note": "No within-minute ordering, queue or executable depth proof. Crossings are not fills."
+      },
+      "scenarios": {
+        "conservative": {
+          "net_bps": "0",
+          "drawdown_bps": "0",
+          "spread": "0",
+          "slippage": "0",
+          "fees": "0",
+          "funding": "0",
+          "gross": "0",
+          "pnl": "0",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "b9e7b38b8c4b4785bc05f05f0e85c52d6561d86e1fde7ba8a621a9fecf1b1b1d",
+          "orderStages": [
+            [
+              1798323360,
+              "prepared"
+            ],
+            [
+              1798324206,
+              "triggered"
+            ],
+            [
+              1798324265,
+              "price_outside"
+            ],
+            [
+              1798324324,
+              "execution_expired"
+            ]
+          ],
+          "samples": [],
+          "estimatedFills": []
+        },
+        "base": {
+          "net_bps": "0",
+          "drawdown_bps": "0",
+          "spread": "0",
+          "slippage": "0",
+          "fees": "0",
+          "funding": "0",
+          "gross": "0",
+          "pnl": "0",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "be35d007f5428eb8dd8c682d1d0ca21ecb2c56f93eb6687a563499a74dab7d88",
+          "orderStages": [
+            [
+              1798323360,
+              "prepared"
+            ],
+            [
+              1798324206,
+              "triggered"
+            ],
+            [
+              1798324265,
+              "price_outside"
+            ],
+            [
+              1798324324,
+              "execution_expired"
+            ]
+          ],
+          "samples": [],
+          "estimatedFills": []
+        },
+        "optimistic": {
+          "net_bps": "0",
+          "drawdown_bps": "0",
+          "spread": "0",
+          "slippage": "0",
+          "fees": "0",
+          "funding": "0",
+          "gross": "0",
+          "pnl": "0",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "387e706c6d0f95c7b624ab73c8373ce1033994375140fc2f096d80a9ad3fae06",
+          "orderStages": [
+            [
+              1798323360,
+              "prepared"
+            ],
+            [
+              1798324206,
+              "triggered"
+            ],
+            [
+              1798324265,
+              "price_outside"
+            ],
+            [
+              1798324324,
+              "execution_expired"
+            ]
+          ],
+          "samples": [],
+          "estimatedFills": []
+        }
+      }
+    },
+    "W10-close-trigger": {
+      "inputs": "a428b13d479a245315ad6dc0920ac596f6c76f882ea4d1dda38aca03a8df99ce",
+      "events": 61,
+      "paths": {
+        "missingQuoteMinutes": [
+          4,
+          5,
+          6
+        ],
+        "completedMinuteCrossingsWhileHeld": {
+          "conservative": [],
+          "base": [],
+          "optimistic": []
+        },
+        "note": "No within-minute ordering, queue or executable depth proof. Crossings are not fills."
+      },
+      "scenarios": {
+        "conservative": {
+          "net_bps": "2.4543968",
+          "drawdown_bps": "4.749581585807911751954630339",
+          "spread": "0.0032",
+          "slippage": "7.0208",
+          "fees": "1.5584032",
+          "funding": "0",
+          "gross": "4.0128",
+          "pnl": "2.4543968",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "b586c2bf7a1abaf0b99419f47d92405cb9566a19dfabb5b879939e34d71b7fdc",
+          "orderStages": [
+            [
+              1798462860,
+              "prepared"
+            ],
+            [
+              1798464606,
+              "triggered"
+            ],
+            [
+              1798464666,
+              "approved"
+            ],
+            [
+              1798464666,
+              "sent"
+            ],
+            [
+              1798464666,
+              "accepted"
+            ],
+            [
+              1798464666,
+              "settled"
+            ],
+            [
+              1798464666,
+              "protection_confirmed"
+            ],
+            [
+              1798465384,
+              "prepared"
+            ],
+            [
+              1798465384,
+              "approved"
+            ],
+            [
+              1798465384,
+              "sent"
+            ],
+            [
+              1798465384,
+              "accepted"
+            ],
+            [
+              1798465384,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798464664643,
+              "volatile_thin",
+              1133
+            ],
+            [
+              1798465383125,
+              "volatile_thin",
+              1133
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798464666,
+              "effect": "open",
+              "price": "48637.4",
+              "amount": "0.032",
+              "spread": "0.0016",
+              "slippage": "3.4976",
+              "fee": "0.7781984",
+              "position": "0.032",
+              "partial": false,
+              "protected": "0.032",
+              "stop": "48300"
+            },
+            {
+              "at": 1798465384,
+              "effect": "time",
+              "price": "48762.8",
+              "amount": "-0.032",
+              "spread": "0.0016",
+              "slippage": "3.5232",
+              "fee": "0.7802048",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "base": {
+          "net_bps": "7.8495872",
+          "drawdown_bps": "2.755672780753204096267436327",
+          "spread": "0.0032",
+          "slippage": "1.6256",
+          "fees": "1.5584128",
+          "funding": "0",
+          "gross": "9.408",
+          "pnl": "7.8495872",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "b4a2eaa7c1048a68f0fb145f3803aefdc2bb770d0fdc73e0863891f08953b290",
+          "orderStages": [
+            [
+              1798462860,
+              "prepared"
+            ],
+            [
+              1798464606,
+              "triggered"
+            ],
+            [
+              1798464666,
+              "approved"
+            ],
+            [
+              1798464666,
+              "sent"
+            ],
+            [
+              1798464666,
+              "accepted"
+            ],
+            [
+              1798464666,
+              "settled"
+            ],
+            [
+              1798464666,
+              "protection_confirmed"
+            ],
+            [
+              1798465384,
+              "prepared"
+            ],
+            [
+              1798465384,
+              "approved"
+            ],
+            [
+              1798465384,
+              "sent"
+            ],
+            [
+              1798465384,
+              "accepted"
+            ],
+            [
+              1798465384,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798464664643,
+              "volatile_thin",
+              454
+            ],
+            [
+              1798465383125,
+              "volatile_thin",
+              454
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798464666,
+              "effect": "open",
+              "price": "48553.4",
+              "amount": "0.032",
+              "spread": "0.0016",
+              "slippage": "0.8096",
+              "fee": "0.7768544",
+              "position": "0.032",
+              "partial": false,
+              "protected": "0.032",
+              "stop": "48300"
+            },
+            {
+              "at": 1798465384,
+              "effect": "time",
+              "price": "48847.4",
+              "amount": "-0.032",
+              "spread": "0.0016",
+              "slippage": "0.816",
+              "fee": "0.7815584",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "optimistic": {
+          "net_bps": "9.475184",
+          "drawdown_bps": "2.755449808665888657315193509",
+          "spread": "0.0032",
+          "slippage": "0",
+          "fees": "1.558416",
+          "funding": "0",
+          "gross": "11.0336",
+          "pnl": "9.475184",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "c1ebc2789ed90d0382c318326263c90768efc56ec459af7e840388fe84fdb849",
+          "orderStages": [
+            [
+              1798462860,
+              "prepared"
+            ],
+            [
+              1798464606,
+              "triggered"
+            ],
+            [
+              1798464666,
+              "approved"
+            ],
+            [
+              1798464666,
+              "sent"
+            ],
+            [
+              1798464666,
+              "accepted"
+            ],
+            [
+              1798464666,
+              "settled"
+            ],
+            [
+              1798464666,
+              "protection_confirmed"
+            ],
+            [
+              1798465384,
+              "prepared"
+            ],
+            [
+              1798465384,
+              "approved"
+            ],
+            [
+              1798465384,
+              "sent"
+            ],
+            [
+              1798465384,
+              "accepted"
+            ],
+            [
+              1798465384,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798464664643,
+              "volatile_thin",
+              0
+            ],
+            [
+              1798465383125,
+              "volatile_thin",
+              0
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798464666,
+              "effect": "open",
+              "price": "48528.1",
+              "amount": "0.032",
+              "spread": "0.0016",
+              "slippage": "0",
+              "fee": "0.7764496",
+              "position": "0.032",
+              "partial": false,
+              "protected": "0.032",
+              "stop": "48300"
+            },
+            {
+              "at": 1798465384,
+              "effect": "time",
+              "price": "48872.9",
+              "amount": "-0.032",
+              "spread": "0.0016",
+              "slippage": "0",
+              "fee": "0.7819664",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        }
+      }
+    },
+    "W11-stop-gap": {
+      "inputs": "7665f02464783f377c4cec40a590b034a796e4dbd7d6845a0d5278a41712c699",
+      "events": 63,
+      "paths": {
+        "missingQuoteMinutes": [],
+        "completedMinuteCrossingsWhileHeld": {
+          "conservative": [
+            [
+              1798668600,
+              "stop"
+            ],
+            [
+              1798668660,
+              "stop"
+            ]
+          ],
+          "base": [
+            [
+              1798668600,
+              "stop"
+            ],
+            [
+              1798668660,
+              "stop"
+            ]
+          ],
+          "optimistic": [
+            [
+              1798668600,
+              "stop"
+            ],
+            [
+              1798668660,
+              "stop"
+            ]
+          ]
+        },
+        "note": "No within-minute ordering, queue or executable depth proof. Crossings are not fills."
+      },
+      "scenarios": {
+        "conservative": {
+          "net_bps": "-17.21832725",
+          "drawdown_bps": "17.21832725",
+          "spread": "0.0019",
+          "slippage": "4.2047",
+          "fees": "0.93342725",
+          "funding": "0",
+          "gross": "-16.2849",
+          "pnl": "-17.21832725",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "af9501f72dd548d838f242a1a19621acb8f0daf86499ff831a310192e2275152",
+          "orderStages": [
+            [
+              1798668060,
+              "prepared"
+            ],
+            [
+              1798668066,
+              "approved"
+            ],
+            [
+              1798668066,
+              "sent"
+            ],
+            [
+              1798668066,
+              "accepted"
+            ],
+            [
+              1798668066,
+              "settled"
+            ],
+            [
+              1798668066,
+              "protection_confirmed"
+            ],
+            [
+              1798668665,
+              "prepared"
+            ],
+            [
+              1798668665,
+              "approved"
+            ],
+            [
+              1798668665,
+              "sent"
+            ],
+            [
+              1798668665,
+              "accepted"
+            ],
+            [
+              1798668665,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798668065043,
+              "volatile_thin",
+              1133
+            ],
+            [
+              1798668663643,
+              "volatile_thin",
+              1133
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798668066,
+              "effect": "open",
+              "price": "48699.2",
+              "amount": "-0.019",
+              "spread": "0.00095",
+              "slippage": "2.0881",
+              "fee": "0.4626424",
+              "position": "-0.019",
+              "partial": false,
+              "protected": "-0.019",
+              "stop": "49200"
+            },
+            {
+              "at": 1798668665,
+              "effect": "stop",
+              "price": "49556.3",
+              "amount": "0.019",
+              "spread": "0.00095",
+              "slippage": "2.1166",
+              "fee": "0.47078485",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "base": {
+          "net_bps": "-13.9864168",
+          "drawdown_bps": "13.9864168",
+          "spread": "0.0019",
+          "slippage": "0.9728",
+          "fees": "0.9334168",
+          "funding": "0",
+          "gross": "-13.053",
+          "pnl": "-13.9864168",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "ee715dd299661b26ba94f5809f555a33b5455f990dbcd5dcdf6cf33101961490",
+          "orderStages": [
+            [
+              1798668060,
+              "prepared"
+            ],
+            [
+              1798668066,
+              "approved"
+            ],
+            [
+              1798668066,
+              "sent"
+            ],
+            [
+              1798668066,
+              "accepted"
+            ],
+            [
+              1798668066,
+              "settled"
+            ],
+            [
+              1798668066,
+              "protection_confirmed"
+            ],
+            [
+              1798668665,
+              "prepared"
+            ],
+            [
+              1798668665,
+              "approved"
+            ],
+            [
+              1798668665,
+              "sent"
+            ],
+            [
+              1798668665,
+              "accepted"
+            ],
+            [
+              1798668665,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798668065043,
+              "volatile_thin",
+              454
+            ],
+            [
+              1798668663643,
+              "volatile_thin",
+              454
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798668066,
+              "effect": "open",
+              "price": "48783.7",
+              "amount": "-0.019",
+              "spread": "0.00095",
+              "slippage": "0.4826",
+              "fee": "0.46344515",
+              "position": "-0.019",
+              "partial": false,
+              "protected": "-0.019",
+              "stop": "49200"
+            },
+            {
+              "at": 1798668665,
+              "effect": "stop",
+              "price": "49470.7",
+              "amount": "0.019",
+              "spread": "0.00095",
+              "slippage": "0.4902",
+              "fee": "0.46997165",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        },
+        "optimistic": {
+          "net_bps": "-13.013613",
+          "drawdown_bps": "13.013613",
+          "spread": "0.0019",
+          "slippage": "0",
+          "fees": "0.933413",
+          "funding": "0",
+          "gross": "-12.0802",
+          "pnl": "-13.013613",
+          "unresolved": [],
+          "exposure": "0",
+          "signature": "d388705737b76fa6baf6bc882d6080e95f6f1887f51e7d4947bbb6cc0aa2d3a9",
+          "orderStages": [
+            [
+              1798668060,
+              "prepared"
+            ],
+            [
+              1798668066,
+              "approved"
+            ],
+            [
+              1798668066,
+              "sent"
+            ],
+            [
+              1798668066,
+              "accepted"
+            ],
+            [
+              1798668066,
+              "settled"
+            ],
+            [
+              1798668066,
+              "protection_confirmed"
+            ],
+            [
+              1798668665,
+              "prepared"
+            ],
+            [
+              1798668665,
+              "approved"
+            ],
+            [
+              1798668665,
+              "sent"
+            ],
+            [
+              1798668665,
+              "accepted"
+            ],
+            [
+              1798668665,
+              "settled"
+            ]
+          ],
+          "samples": [
+            [
+              1798668065043,
+              "volatile_thin",
+              0
+            ],
+            [
+              1798668663643,
+              "volatile_thin",
+              0
+            ]
+          ],
+          "estimatedFills": [
+            {
+              "at": 1798668066,
+              "effect": "open",
+              "price": "48809.1",
+              "amount": "-0.019",
+              "spread": "0.00095",
+              "slippage": "0",
+              "fee": "0.46368645",
+              "position": "-0.019",
+              "partial": false,
+              "protected": "-0.019",
+              "stop": "49200"
+            },
+            {
+              "at": 1798668665,
+              "effect": "stop",
+              "price": "49444.9",
+              "amount": "0.019",
+              "spread": "0.00095",
+              "slippage": "0",
+              "fee": "0.46972655",
+              "position": "0",
+              "partial": false,
+              "protected": "0",
+              "stop": null
+            }
+          ]
+        }
+      }
+    }
+  },
+  "basis": "Estimates, not live executions. Real point-in-time BTCUSDT samples with test instructions. L5 capacity and price impact are hypotheses. B settlement enters the evaluator only. A and later public W03 minute differ; A retained."
+}
