@@ -1,0 +1,753 @@
+{
+  "scope": "Secondary sensitivity only. FirstAttempt requires no missing or retried prior choices in these arms. Same-slot cache size differences compare lengths, not content. No rejected answer is read.",
+  "efficiency": {
+    "slots": 108,
+    "firstCaches": 48,
+    "accepted": 90,
+    "missing": 18,
+    "retries": 76,
+    "retriedSlots": 51,
+    "calls": 184,
+    "reportedCacheReads": 91,
+    "cacheWithMultipleTurns": 90,
+    "noExplicitCacheCount": 0,
+    "differenceToAcceptedInputInSameSlot": {
+      "min": 0,
+      "median": 8,
+      "mean": 9,
+      "max": 27
+    },
+    "acceptedInputTokens": {
+      "min": 17578,
+      "median": 18686,
+      "mean": 18641,
+      "max": 20105
+    },
+    "acceptedTimeMs": {
+      "min": 39248,
+      "median": 57708.5,
+      "mean": 59750,
+      "max": 86834
+    },
+    "amortizedModelMs": 122237,
+    "byStep": [
+      {
+        "slots": 36,
+        "firstCaches": 11,
+        "accepted": 35,
+        "missing": 1,
+        "retries": 17,
+        "retriedSlots": 12
+      },
+      {
+        "slots": 36,
+        "firstCaches": 18,
+        "accepted": 28,
+        "missing": 8,
+        "retries": 29,
+        "retriedSlots": 19
+      },
+      {
+        "slots": 36,
+        "firstCaches": 19,
+        "accepted": 27,
+        "missing": 9,
+        "retries": 30,
+        "retriedSlots": 20
+      }
+    ],
+    "byPresentationOrder": [
+      {
+        "slots": 36,
+        "firstCaches": 18,
+        "accepted": 28,
+        "missing": 8,
+        "retries": 28,
+        "retriedSlots": 19
+      },
+      {
+        "slots": 36,
+        "firstCaches": 13,
+        "accepted": 31,
+        "missing": 5,
+        "retries": 20,
+        "retriedSlots": 14
+      },
+      {
+        "slots": 36,
+        "firstCaches": 17,
+        "accepted": 31,
+        "missing": 5,
+        "retries": 28,
+        "retriedSlots": 18
+      }
+    ]
+  },
+  "byArm": {
+    "D0": {
+      "slots": 36,
+      "firstCaches": 25,
+      "accepted": 25,
+      "missing": 11,
+      "retries": 40,
+      "retriedSlots": 25,
+      "calls": 76,
+      "reportedCacheReads": 51,
+      "cacheWithMultipleTurns": 50,
+      "noExplicitCacheCount": 0,
+      "differenceToAcceptedInputInSameSlot": {
+        "min": 0,
+        "median": 6.5,
+        "mean": 8,
+        "max": 27
+      },
+      "acceptedInputTokens": {
+        "min": 17594,
+        "median": 18577,
+        "mean": 18287,
+        "max": 19378
+      },
+      "acceptedTimeMs": {
+        "min": 41896,
+        "median": 57653,
+        "mean": 59284,
+        "max": 76847
+      },
+      "amortizedModelMs": 178941,
+      "byStep": [
+        {
+          "slots": 12,
+          "firstCaches": 7,
+          "accepted": 11,
+          "missing": 1,
+          "retries": 10,
+          "retriedSlots": 7
+        },
+        {
+          "slots": 12,
+          "firstCaches": 9,
+          "accepted": 7,
+          "missing": 5,
+          "retries": 15,
+          "retriedSlots": 9
+        },
+        {
+          "slots": 12,
+          "firstCaches": 9,
+          "accepted": 7,
+          "missing": 5,
+          "retries": 15,
+          "retriedSlots": 9
+        }
+      ],
+      "byPresentationOrder": [
+        {
+          "slots": 12,
+          "firstCaches": 9,
+          "accepted": 7,
+          "missing": 5,
+          "retries": 15,
+          "retriedSlots": 9
+        },
+        {
+          "slots": 12,
+          "firstCaches": 7,
+          "accepted": 9,
+          "missing": 3,
+          "retries": 10,
+          "retriedSlots": 7
+        },
+        {
+          "slots": 12,
+          "firstCaches": 9,
+          "accepted": 9,
+          "missing": 3,
+          "retries": 15,
+          "retriedSlots": 9
+        }
+      ]
+    },
+    "D1": {
+      "slots": 36,
+      "firstCaches": 18,
+      "accepted": 30,
+      "missing": 6,
+      "retries": 28,
+      "retriedSlots": 20,
+      "calls": 64,
+      "reportedCacheReads": 32,
+      "cacheWithMultipleTurns": 32,
+      "noExplicitCacheCount": 0,
+      "differenceToAcceptedInputInSameSlot": {
+        "min": 1,
+        "median": 10,
+        "mean": 10,
+        "max": 22
+      },
+      "acceptedInputTokens": {
+        "min": 17578,
+        "median": 18614.5,
+        "mean": 18402,
+        "max": 19458
+      },
+      "acceptedTimeMs": {
+        "min": 39248,
+        "median": 56437.5,
+        "mean": 58627,
+        "max": 82367
+      },
+      "amortizedModelMs": 126827,
+      "byStep": [
+        {
+          "slots": 12,
+          "firstCaches": 3,
+          "accepted": 12,
+          "missing": 0,
+          "retries": 5,
+          "retriedSlots": 4
+        },
+        {
+          "slots": 12,
+          "firstCaches": 8,
+          "accepted": 9,
+          "missing": 3,
+          "retries": 13,
+          "retriedSlots": 9
+        },
+        {
+          "slots": 12,
+          "firstCaches": 7,
+          "accepted": 9,
+          "missing": 3,
+          "retries": 10,
+          "retriedSlots": 7
+        }
+      ],
+      "byPresentationOrder": [
+        {
+          "slots": 12,
+          "firstCaches": 6,
+          "accepted": 10,
+          "missing": 2,
+          "retries": 9,
+          "retriedSlots": 7
+        },
+        {
+          "slots": 12,
+          "firstCaches": 4,
+          "accepted": 10,
+          "missing": 2,
+          "retries": 7,
+          "retriedSlots": 5
+        },
+        {
+          "slots": 12,
+          "firstCaches": 8,
+          "accepted": 10,
+          "missing": 2,
+          "retries": 12,
+          "retriedSlots": 8
+        }
+      ]
+    },
+    "D2": {
+      "slots": 36,
+      "firstCaches": 5,
+      "accepted": 35,
+      "missing": 1,
+      "retries": 8,
+      "retriedSlots": 6,
+      "calls": 44,
+      "reportedCacheReads": 8,
+      "cacheWithMultipleTurns": 8,
+      "noExplicitCacheCount": 0,
+      "differenceToAcceptedInputInSameSlot": {
+        "min": 8,
+        "median": 11,
+        "mean": 13,
+        "max": 19
+      },
+      "acceptedInputTokens": {
+        "min": 18077,
+        "median": 19330,
+        "mean": 19098,
+        "max": 20105
+      },
+      "acceptedTimeMs": {
+        "min": 42009,
+        "median": 58594,
+        "mean": 61045,
+        "max": 86834
+      },
+      "amortizedModelMs": 77799,
+      "byStep": [
+        {
+          "slots": 12,
+          "firstCaches": 1,
+          "accepted": 12,
+          "missing": 0,
+          "retries": 2,
+          "retriedSlots": 1
+        },
+        {
+          "slots": 12,
+          "firstCaches": 1,
+          "accepted": 12,
+          "missing": 0,
+          "retries": 1,
+          "retriedSlots": 1
+        },
+        {
+          "slots": 12,
+          "firstCaches": 3,
+          "accepted": 11,
+          "missing": 1,
+          "retries": 5,
+          "retriedSlots": 4
+        }
+      ],
+      "byPresentationOrder": [
+        {
+          "slots": 12,
+          "firstCaches": 3,
+          "accepted": 11,
+          "missing": 1,
+          "retries": 4,
+          "retriedSlots": 3
+        },
+        {
+          "slots": 12,
+          "firstCaches": 2,
+          "accepted": 12,
+          "missing": 0,
+          "retries": 3,
+          "retriedSlots": 2
+        },
+        {
+          "slots": 12,
+          "firstCaches": 0,
+          "accepted": 12,
+          "missing": 0,
+          "retries": 1,
+          "retriedSlots": 1
+        }
+      ]
+    }
+  },
+  "permission": {
+    "blocked": 30,
+    "observed": 0,
+    "maxAdditional": 5
+  },
+  "contrasts": {
+    "permission": {
+      "paired": {
+        "pairs": 21,
+        "blocked": 18,
+        "permissionSupport": 0,
+        "choices": {
+          "D0": {
+            "actions": {
+              "wait": 21
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 1,
+              "none": 20
+            },
+            "plans": 0
+          },
+          "D1": {
+            "actions": {
+              "wait": 21
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 6,
+              "none": 11,
+              "short": 4
+            },
+            "plans": 0
+          }
+        }
+      },
+      "unbroken": {
+        "pairs": 18,
+        "blocked": 16,
+        "permissionSupport": 0,
+        "choices": {
+          "D0": {
+            "actions": {
+              "wait": 18
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "none": 18
+            },
+            "plans": 0
+          },
+          "D1": {
+            "actions": {
+              "wait": 18
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 4,
+              "none": 11,
+              "short": 3
+            },
+            "plans": 0
+          }
+        }
+      },
+      "initial": {
+        "pairs": 11,
+        "blocked": 9,
+        "permissionSupport": 0,
+        "choices": {
+          "D0": {
+            "actions": {
+              "wait": 11
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "none": 11
+            },
+            "plans": 0
+          },
+          "D1": {
+            "actions": {
+              "wait": 11
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 2,
+              "none": 8,
+              "short": 1
+            },
+            "plans": 0
+          }
+        }
+      },
+      "firstAttempt": {
+        "pairs": 4,
+        "blocked": 3,
+        "permissionSupport": 0,
+        "choices": {
+          "D0": {
+            "actions": {
+              "wait": 4
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "none": 4
+            },
+            "plans": 0
+          },
+          "D1": {
+            "actions": {
+              "wait": 4
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "none": 3,
+              "short": 1
+            },
+            "plans": 0
+          }
+        }
+      }
+    },
+    "planning": {
+      "paired": {
+        "pairs": 30,
+        "blocked": 25,
+        "permissionSupport": null,
+        "choices": {
+          "D1": {
+            "actions": {
+              "wait": 30
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 7,
+              "none": 17,
+              "short": 6
+            },
+            "plans": 0
+          },
+          "D2": {
+            "actions": {
+              "wait": 30
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 7,
+              "none": 11,
+              "short": 12
+            },
+            "plans": 0
+          }
+        }
+      },
+      "unbroken": {
+        "pairs": 29,
+        "blocked": 25,
+        "permissionSupport": null,
+        "choices": {
+          "D1": {
+            "actions": {
+              "wait": 29
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 7,
+              "none": 16,
+              "short": 6
+            },
+            "plans": 0
+          },
+          "D2": {
+            "actions": {
+              "wait": 29
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 7,
+              "none": 10,
+              "short": 12
+            },
+            "plans": 0
+          }
+        }
+      },
+      "initial": {
+        "pairs": 12,
+        "blocked": 10,
+        "permissionSupport": null,
+        "choices": {
+          "D1": {
+            "actions": {
+              "wait": 12
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 2,
+              "none": 9,
+              "short": 1
+            },
+            "plans": 0
+          },
+          "D2": {
+            "actions": {
+              "wait": 12
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 2,
+              "none": 5,
+              "short": 5
+            },
+            "plans": 0
+          }
+        }
+      },
+      "firstAttempt": {
+        "pairs": 9,
+        "blocked": 7,
+        "permissionSupport": null,
+        "choices": {
+          "D1": {
+            "actions": {
+              "wait": 9
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 2,
+              "none": 6,
+              "short": 1
+            },
+            "plans": 0
+          },
+          "D2": {
+            "actions": {
+              "wait": 9
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 2,
+              "none": 5,
+              "short": 2
+            },
+            "plans": 0
+          }
+        }
+      }
+    },
+    "all": {
+      "paired": {
+        "pairs": 21,
+        "blocked": 18,
+        "permissionSupport": 0,
+        "choices": {
+          "D0": {
+            "actions": {
+              "wait": 21
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 1,
+              "none": 20
+            },
+            "plans": 0
+          },
+          "D1": {
+            "actions": {
+              "wait": 21
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 6,
+              "none": 11,
+              "short": 4
+            },
+            "plans": 0
+          },
+          "D2": {
+            "actions": {
+              "wait": 21
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 5,
+              "none": 6,
+              "short": 10
+            },
+            "plans": 0
+          }
+        }
+      },
+      "unbroken": {
+        "pairs": 18,
+        "blocked": 16,
+        "permissionSupport": 0,
+        "choices": {
+          "D0": {
+            "actions": {
+              "wait": 18
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "none": 18
+            },
+            "plans": 0
+          },
+          "D1": {
+            "actions": {
+              "wait": 18
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 4,
+              "none": 11,
+              "short": 3
+            },
+            "plans": 0
+          },
+          "D2": {
+            "actions": {
+              "wait": 18
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 3,
+              "none": 6,
+              "short": 9
+            },
+            "plans": 0
+          }
+        }
+      },
+      "initial": {
+        "pairs": 11,
+        "blocked": 9,
+        "permissionSupport": 0,
+        "choices": {
+          "D0": {
+            "actions": {
+              "wait": 11
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "none": 11
+            },
+            "plans": 0
+          },
+          "D1": {
+            "actions": {
+              "wait": 11
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 2,
+              "none": 8,
+              "short": 1
+            },
+            "plans": 0
+          },
+          "D2": {
+            "actions": {
+              "wait": 11
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "long": 2,
+              "none": 4,
+              "short": 5
+            },
+            "plans": 0
+          }
+        }
+      },
+      "firstAttempt": {
+        "pairs": 3,
+        "blocked": 2,
+        "permissionSupport": 0,
+        "choices": {
+          "D0": {
+            "actions": {
+              "wait": 3
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "none": 3
+            },
+            "plans": 0
+          },
+          "D1": {
+            "actions": {
+              "wait": 3
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "none": 2,
+              "short": 1
+            },
+            "plans": 0
+          },
+          "D2": {
+            "actions": {
+              "wait": 3
+            },
+            "validImmediate": 0,
+            "ideas": {
+              "none": 2,
+              "short": 1
+            },
+            "plans": 0
+          }
+        }
+      }
+    }
+  }
+}

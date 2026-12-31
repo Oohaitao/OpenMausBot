@@ -1,0 +1,100 @@
+{
+  "beforeUTC": "2026-12-31T14:00:00.000Z",
+  "population": {
+    "views": 454,
+    "from": 1797750459808,
+    "to": 1798711776775,
+    "matchingAnswers": 431,
+    "choices": {
+      "hold": 29,
+      "propose": 7,
+      "unresolved": 25,
+      "wait": 393
+    },
+    "byMode": {
+      "disabled/hold": 15,
+      "disabled/unresolved": 1,
+      "disabled/wait": 19,
+      "eligible/hold": 4,
+      "eligible/wait": 28,
+      "oneOff/hold": 1,
+      "oneOff/unresolved": 1,
+      "oneOff/wait": 4,
+      "research/hold": 2,
+      "research/unresolved": 1,
+      "research/wait": 11,
+      "restricted/hold": 1,
+      "restricted/wait": 6,
+      "unrecorded/hold": 5,
+      "unrecorded/unresolved": 21,
+      "unrecorded/wait": 311,
+      "unverified/hold": 1,
+      "unverified/propose": 7,
+      "unverified/unresolved": 1,
+      "unverified/wait": 14
+    },
+    "signature": "ea91b75203ff56370b0b5780006314a88df77b213abbc1308faeb80cd2eaf5e8"
+  },
+  "dec30And31BeforeCut": {
+    "views": 22,
+    "from": 1798663569943,
+    "to": 1798711776775,
+    "matchingAnswers": 22,
+    "choices": {
+      "wait": 22
+    },
+    "byMode": {
+      "disabled/wait": 16,
+      "research/wait": 6
+    },
+    "signature": "4a190498412ebee9fbc127da4b12263b8e3756de399d6c42d7e0d52034892442"
+  },
+  "afterInventoryToBatchEnd": {
+    "views": 8,
+    "from": 1798726419514,
+    "to": 1798741311121,
+    "matchingAnswers": 8,
+    "choices": {
+      "wait": 8
+    },
+    "byMode": {
+      "disabled/wait": 7,
+      "research/wait": 1
+    },
+    "signature": "3d2314d55a33ea11dacae28174011656b38112dd139be03e72ecf56a40fa392f"
+  },
+  "last": {
+    "seq": 462,
+    "at": 1798741311121,
+    "choice": "wait",
+    "scope": "disabled",
+    "matched": true
+  },
+  "since": 1798727292336,
+  "until": 1798743454470,
+  "technical": {
+    "sameRoute": true,
+    "testRequests": 184,
+    "collisionCount": 0,
+    "receipts": 141,
+    "kinds": {
+      "event": 80,
+      "memory": 9,
+      "message": 10,
+      "model": 17,
+      "tool": 25
+    },
+    "models": {
+      "received": 17
+    },
+    "ownerInputs": 0,
+    "requestedResumes": 0,
+    "manualWork": 0,
+    "corrections": 0,
+    "revisions": 0,
+    "work": 7,
+    "officialDrills": 0,
+    "liveDispatch": 0,
+    "sent": 3
+  }
+}

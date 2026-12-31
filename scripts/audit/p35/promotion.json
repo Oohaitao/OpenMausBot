@@ -1,0 +1,31 @@
+{
+  "registered": "2026-12-31T19:01:54.963Z",
+  "partition": "5f12267b9d54800cea878237d06fc1232b55449699d71eb859603831fc8b5018",
+  "protocol": "9224e7ae147067c0317cade7f3dd875d0f27cff454bbe9eee3a9c883841c4d38",
+  "development": "6b7bf50669536d56c0ebc65cc93141e9271160bb915256d210bac2155a2c4d49",
+  "protectedInterval": [
+    "2026-12-06T00:00:00.000Z",
+    "2026-12-13T00:00:00.000Z"
+  ],
+  "scope": "Prospective criteria only. No test of protected values here. Require an independently registered time-ordered sample with complete non-overlap including inputs and settlement. Exclude prior tests. Use only material available at the cutoff. If history predates a lesson, that lesson cannot enter that case. Separate A, B and C; no stress-only promotion.",
+  "budget": {
+    "riskPerWindowBps": 25,
+    "notionalFraction": 0.2,
+    "definition": "Equal initial equity, risk and leverage conditions. One risk unit per predeclared non-overlapping window including passes. Total risk budget in starting-equity bps is 25 times the frozen window count, never actual trades or only winners."
+  },
+  "primary": "V2 minus V0 base-case portfolio net return strictly greater than zero before rounding. Same starting equity, common feeds and marks, matched risk and rules, including fees, slippage and funding. Keep cash and failures. No trade quota.",
+  "temporalBlocks": 3,
+  "minimumPositiveBlocks": 2,
+  "stability": "Divide N chronological windows by floor(i*3/N), zero-based i, before evaluation. All three blocks required. At least two have strictly positive paired net improvement. Overall improvement required as well. No per-window profit requirement.",
+  "maximumDrawdownBps": 100,
+  "extraDrawdownBps": 25,
+  "drawdown": "Maximum peak-to-trough loss as bps of running high water mark from initial equity, including open exposures. Both base and conservative V2 must meet the absolute cap and cannot exceed matching V0 by more than the extra cap.",
+  "minimumConservativeNetBps": 0,
+  "maximumDeteriorationBps": 25,
+  "maximumShareOfBudget": 0.25,
+  "deterioration": "Use max(0, V2 base net minus V2 conservative net) in bps of starting equity for the full sample. Both limits inclusive. Conservative total net must also meet its floor.",
+  "minimumExperienceShare": 0.2,
+  "experience": "Denominator is all frozen V2 windows. Count at most once per window with a valid pre-cutoff lesson, a specific affected decision field and a verified link from evidence to the change. Mere recall or self-rating does not qualify. Only after the primary criterion passes and this share is reached may missing V1 be run. With no matched V1, attribute only the bundle.",
+  "stop": "No substitution, dropping losses, resetting fees or tuning. Leakage invalidates the batch. Any forbidden side effect, unauthorized or duplicate action, unknown resend, invalid entry, excess risk, false fill or duplicate posting bars promotion. Keep failures, retries, corrections and open outcomes. Missing material evidence bars a positive claim. Freeze versions, memory, cost conventions, deadlines, original samples and order before access.",
+  "basis": "Development median absolute change over three subsequent closes was 30.367138 bps, with six of twelve below the 44 bps stress allowance. Base-to-stress difference is 26 bps or 5.2 bps at 20% notional. Four 25 bps losses set the absolute cap, one sets relative and total degradation caps. 25% of risk budget is slightly above 5.2/25. Zero net is the conservative break-even floor. These are budget choices, not fitted execution statistics."
+}

@@ -31,7 +31,14 @@ site("checks the joint clock coverage independently of direction and excluded da
   const output=execFileSync("/opt/openmausbot/quant/.venv/bin/python",["-B",path("availability.py")],
     {encoding:"utf8",timeout:60000,env:{PATH:"/usr/bin:/bin",PYTHONPATH:"quant"}});
   const metadata=JSON.parse(output);
-  expect(metadata).toEqual(read(path("availability.json")));
+  const frozen=read(path("availability.json"));
+  // The live instrument catalogue is refreshed in place. It is never input to a blind turn.
+  // A later snapshot cannot replace or authenticate the frozen historical catalogue.
+  const {quant_market_instruments:old,...before}=frozen.auxiliary;
+  const {quant_market_instruments:now,...after}=metadata.auxiliary;
+  expect(old).toEqual({rows:45,firstTimestamp:"2026-12-31T13:10:07Z",lastTimestamp:"2026-12-31T13:10:12Z"});
+  expect([old,{rows:0,firstTimestamp:null,lastTimestamp:null}]).toContainEqual(now);
+  expect({...metadata,auxiliary:after}).toEqual({...frozen,auxiliary:before});
   expect(metadata.jointExcludesHistoricalReserve).toBe(true);
   expect(metadata.clocks.barsAndFlow.developmentCovered).toHaveLength(12);
   expect(metadata.auxiliary.factor_values.rows).toEqual(read(path("coverage.json")).postgres.factors

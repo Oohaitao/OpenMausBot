@@ -97,7 +97,8 @@ def auxiliary(db):
                 ("factor_values", "extract(epoch from created_at)", f"AND timestamp < {HORIZON}")]:
             n, a, b = conn.exec_driver_sql(f"""SELECT count(*), min({time}), max({time}) FROM {table}
                     WHERE {time} < {HORIZON} {sql}""").one()
-            result[table] = dict(rows=n, firstTimestamp=iso(float(a)), lastTimestamp=iso(float(b)))
+            result[table] = dict(rows=n, firstTimestamp=iso(float(a)) if n else None,
+                                 lastTimestamp=iso(float(b)) if n else None)
     return result
 
 
