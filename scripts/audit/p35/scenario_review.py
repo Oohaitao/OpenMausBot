@@ -161,6 +161,10 @@ def independent(tape,result):
                abs(amount)<=abs(D(o["amount"])),"unauthorized fill")
         position+=amount
         verify(position==D(f["position"])==D(f["protected"]),"size or protection mismatch")
+        if not o["reduce"]:
+            raw_exit=q.bid if amount>0 else q.ask
+            verify((raw_exit-D(f["stop"]))*position>0 and
+                   max(q.ask,px)*abs(position)<=tape.equity/5,"raw price admission")
         spread+=abs(amount)*(q.ask-q.bid)/2
         impact+=amount*(px-(q.ask if amount>0 else q.bid))
         fees+=abs(px*amount)*D("0.0005")

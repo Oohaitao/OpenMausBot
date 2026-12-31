@@ -316,13 +316,18 @@ class Replay:
             self.missing.add("depth_below_lot")
             return
         increasing=abs(p.target)>abs(pos)
-        # Notional is checked at the current executable quote. Never resize the proposal silently.
-        bound=floor(self.cap/price) if increasing else max(abs(pos),LOT)
+        # A worse simulated fill must never make an ineligible observation admissible.
+        # Check the raw liquidation side, the unadjusted notional and the stressed price.
+        bound=floor(self.cap/max(price,e.ask)) if increasing else max(abs(pos),LOT)
+        closing_side=e.bid if buy else e.ask
+        opening_side=e.ask if buy else e.bid
+        intact=not increasing or ((closing_side-p.stop)*p.target>0 and
+                                  (not p.take or (p.take-opening_side)*p.target>0))
         # Cover entry, stop gap proxy and fees; reserve losses already taken in this episode.
         worst=max(price,p.limit) if buy else min(price,p.limit)
         accrued=max(D(0),-(self.cash+pos*price-self.fees-self.funding))
         cost=(abs(worst-p.stop)+worst*D(".001")+worst*D(GROUPS[group][1])/BP) if increasing else 0
-        risk_ok=not increasing or (bound>=LOT and cost*abs(p.target)+accrued<=self.max_loss)
+        risk_ok=not increasing or (intact and bound>=LOT and cost*abs(p.target)+accrued<=self.max_loss)
         result=self.emit("check",at,program=self.book.program,grant=p.grant,authorized=p.approved is not None,
                          risk=risk_ok,valid_until=at+1,checked=at,position=pos,bound=max(LOT,bound),
                          bid=bid,ask=ask,clear=True,protection_ok=True,other_entry=False)
@@ -345,7 +350,7 @@ class Replay:
         report("partial" if partial else "filled",units,final)
         if partial:
             report("cancelled",units,final)
-        if self.book.position!=final or self.book.client or increasing and abs(final)*price>self.cap:
+        if self.book.position!=final or self.book.client or increasing and abs(final)*max(price,e.ask)>self.cap:
             raise ValueError("EXCESS_OR_UNSETTLED_FILL")
         if final:
             if not standing:

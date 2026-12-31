@@ -165,3 +165,22 @@ class TestReplay(unittest.TestCase):
         with self.assertRaises(ValidationError):
             TradeStudy(scope=Scope(environment="observation",account="normalized",venue="binance",product="BTC"),
                        start=50,end=105,events=[sample(101)])
+
+    def test_adverse_fill_cannot_hide_a_stop_already_hit_or_create_capacity(self):
+        for bid,stop,limit in [("48298","48270","48050"),("48278","48270","48050"),
+                               ("48269.9","48270","48050"),("48809.1","48860","48620")]:
+            with self.subTest(bid=bid):
+                decision=terms(target="-.041",limit=limit,stop=stop,take="47715")
+                tape=TradeStudy(scope=SCOPE,start=95,end=500,events=[decision,sample(105,bid)])
+                for name,r in compare(tape)["scenarios"].items():
+                    self.assertFalse(r["orders"],name)
+                    self.assertTrue(any(t["reason"] in ("precheck_failed","size_outside","price_outside")
+                                        for t in r["transitions"]))
+
+    def test_long_stop_and_target_on_raw_book_are_binding(self):
+        for bid,stop,take,limit in [("48999.9","49000","50000","49200"),
+                                    ("49999.9","49700","50000","49990")]:
+            with self.subTest(bid=bid):
+                p=terms(target=".01",limit=limit,stop=stop,take=take)
+                for result in compare(study([p,sample(105,bid)]))["scenarios"].values():
+                    self.assertFalse(result["orders"])
