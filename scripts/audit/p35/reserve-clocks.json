@@ -1,0 +1,163 @@
+{
+  "utc": "2026-12-31T21:39:11Z",
+  "prior": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+  "source": "Binance BTCUSDT perpetual",
+  "clockSignature": "590d03b44b5faf3a5e4533045ae7f6d614910218c6ec5c08f115c8a707ca8d7b",
+  "calendar": [
+    {
+      "start": "2026-12-06T00:00:00Z",
+      "missing": 266,
+      "firstGapMinute": 0,
+      "include": false
+    },
+    {
+      "start": "2026-12-06T08:00:00Z",
+      "missing": 3,
+      "firstGapMinute": 65,
+      "include": false
+    },
+    {
+      "start": "2026-12-06T16:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-07T00:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-07T08:00:00Z",
+      "missing": 6,
+      "firstGapMinute": 215,
+      "include": false
+    },
+    {
+      "start": "2026-12-07T16:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-08T00:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-08T08:00:00Z",
+      "missing": 2,
+      "firstGapMinute": 238,
+      "include": false
+    },
+    {
+      "start": "2026-12-08T16:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-09T00:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-09T08:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-09T16:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-10T00:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-10T08:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-10T16:00:00Z",
+      "missing": 1,
+      "firstGapMinute": 244,
+      "include": false
+    },
+    {
+      "start": "2026-12-11T00:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-11T08:00:00Z",
+      "missing": 1,
+      "firstGapMinute": 298,
+      "include": false
+    },
+    {
+      "start": "2026-12-11T16:00:00Z",
+      "missing": 159,
+      "firstGapMinute": 38,
+      "include": false
+    },
+    {
+      "start": "2026-12-12T00:00:00Z",
+      "missing": 0,
+      "firstGapMinute": null,
+      "include": true
+    },
+    {
+      "start": "2026-12-12T08:00:00Z",
+      "missing": 2,
+      "firstGapMinute": 215,
+      "include": false
+    },
+    {
+      "start": "2026-12-12T16:00:00Z",
+      "missing": 2,
+      "firstGapMinute": 350,
+      "include": false
+    }
+  ],
+  "starts": [
+    1796572800,
+    1796601600,
+    1796659200,
+    1796688000,
+    1796745600,
+    1796774400,
+    1796803200,
+    1796832000,
+    1796860800,
+    1796889600,
+    1796947200,
+    1797033600
+  ],
+  "blocks": [
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    2
+  ],
+  "rule": "Every UTC 8h slot wholly within the reserve. Require 430 consecutive timely single-sample book clocks, 180 input minutes, 240 outcome minutes and ten exit/receipt minutes. Check no price, size, direction, label, signal, return or answer here. No replacement or padding after selection."
+}
