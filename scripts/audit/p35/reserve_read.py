@@ -36,7 +36,7 @@ def permitted(index,run=NAME):
            and stamp(reg["registered"])*1000<receipt["at"], "missing registration")
     if index:
         for arm in (["V1"] if run.endswith("-v1") else ["V0","V2"]):
-            verify((private/f"{run}-{index:02}-{arm}.seal").exists(),"gap in ordered seals")
+            verify((private/f"{run}-{index-1:02}-{arm}.seal").exists(),"gap in ordered seals")
     return starts[index]
 
 

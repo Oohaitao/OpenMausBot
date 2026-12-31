@@ -28,7 +28,18 @@ def fixed(name):
            stamp(r["registered"])*1000<d["start"]["at"] and r["inherited"]==PROMOTION and
            d["route"]==r["route"] and original(reg)==reg.read_bytes() and original(dec)==dec.read_bytes(),
            "unpublished or incomplete choices")
-    for file,expected in r["files"].items():
+    sources=dict(r["files"])
+    if name==NAME:
+        patch=root/"reserve-ordering.json"
+        info=load(patch)
+        receipt=load(private/"reserve-ordering-start.json")
+        verify(info["original"]==digest(reg) and receipt["digest"]==digest(patch)
+               and original(patch)==patch.read_bytes() and
+               set(info["changes"])=={"reserve-judge.ts","reserve_read.py","reserve_score.py"}
+               and d["rows"][1]["sealed"]<stamp(info["registered"])*1000<receipt["at"]
+               <=d["rows"][2]["attempts"][0]["start"], "unregistered ordering repair")
+        sources.update(info["changes"])
+    for file,expected in sources.items():
         verify(digest(root/file)==expected,"changed control: "+file)
     if name!=NAME:
         verify(r["v1"]==digest(root/(NAME+"-score.json")) and

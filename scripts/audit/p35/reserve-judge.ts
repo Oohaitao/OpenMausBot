@@ -7,6 +7,7 @@ import {proofHash} from "../../../server/agency/independence.ts";
 import {requireProof as check} from "../p3/native.ts";
 import {git} from "../p3/register.ts";
 import {cold,freeze,openRound,sourceDigests} from "./blind-attempt.ts";
+import {verifyArchive} from "./archive-source.ts";
 import {original,fixedGuide} from "./context.ts";
 import {form,loadPrefix,normalize,rank,roster,summary,task,turns} from "./contest.ts";
 import {archive,path,privateRoot,read,iso} from "./partition.ts";
@@ -19,6 +20,36 @@ const files=["reserve-judge.ts","contest.ts","reserve_read.py","advance.py","res
   "conditional_review.py","verify.py","../../../server/agency/opportunities.ts",
   "../../../quant/investment/scenario.py","../../../quant/investment/conditional.py","../../../quant/investment/risk.py"];
 const primary="f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509";
+// Only the predecessor lookup failed. Keep the original registration, receipts and code,
+// and require a second published digest set for this narrowly scoped continuation.
+function continuation(){
+  verifyRecovery();
+  const fixed=read(path(round+".json")),start=read(archive(round+"-start.json"));
+  const patch=read(path("reserve-ordering.json")),end=archive(round+"-completed.json");
+  check(start.digest===patch.original&&start.commit===patch.commit&&start.digest===digestFile(path(round+".json"))&&
+    start.at>Date.parse(fixed.registered)&&fixed.name===round&&fixed.row==="P3.5-06"&&
+    same(Object.keys(patch.changes).sort(),["reserve-judge.ts","reserve_read.py","reserve_score.py"])&&
+    same({...fixed.files,...patch.changes},sourceDigests(files)),"ordering supplement changed");
+  verifyArchive(start.commit,{...fixed.files,[round+".json"]:start.digest});
+  for(const [label,hash] of Object.entries(patch.boundary)){
+    check(/^(?:reserve-1-00-V[02]\.(?:0\.(?:request|result)|clock|seal)|reserve-1-index-failure\.log)$/.test(label)&&
+      digestFile(archive(label))===hash,"first pair changed");
+  }
+  return {fixed,start,end};
+}
+function resume(){
+  const state=continuation(),head=git("rev-parse","HEAD"),key=archive("reserve-ordering-start.json");
+  check(!existsSync(state.end)&&!git("status","--porcelain")&&
+    git("ls-remote","origin","refs/heads/main").split(/\s/)[0]===head&&
+    git("show",head+":docs/NORTH_STAR_EXECUTION_PLAN_V3.md").split("\n").find(v=>v.startsWith("| ☐ |"))?.startsWith("| ☐ | P3.5-06 |"),
+    "unpublished, frozen or wrong row");
+  const digest=digestFile(path("reserve-ordering.json"));
+  if(!existsSync(key))append(key,{at:Date.now(),commit:head,digest});
+  const mark=read(key);
+  check(mark.digest===digest&&mark.at>Date.parse(read(path("reserve-ordering.json")).registered),"invalid supplement receipt");
+  verifyArchive(mark.commit,{"reserve-ordering.json":digest,...read(path("reserve-ordering.json")).changes});
+  return state;
+}
 function prerequisites(name:string){
   check(name===round||name===third,"unknown protocol");
   const clocks=read(path("reserve-clocks.json")),ledger=read(path("partition.json"));
@@ -26,8 +57,9 @@ function prerequisites(name:string){
     roster.every((t,i)=>t%28800===0&&(!i||t>roster[i-1]+430*60)&&rank(roster.length,i)===clocks.blocks[i]&&
       iso(t)>=ledger.historicalReserve[0]&&iso(t+430*60)<ledger.historicalReserve[1]),"dates or thresholds");
   if(name===third){
-    const file=path(round+"-score.json"),score=read(file),fixed=read(path(round+".json"));
-    check(same(fixed.files,sourceDigests(files))&&score.decisions===digestFile(path(round+"-results.json"))&&
+    continuation();
+    const file=path(round+"-score.json"),score=read(file);
+    check(score.decisions===digestFile(path(round+"-results.json"))&&
       score.gate.pass&&score.gate.needV1&&score.gate.verifiedAffected>=Math.ceil(.2*roster.length)&&
       read(archive(round+"-completed.json")).root===score.root,"experience or net gate");
     return digestFile(file);
@@ -68,7 +100,7 @@ function clean(a:Attempt){
 export async function collect(name:string,send:boolean,checkpoint=false){
   const v1=prerequisites(name);
   check(!send||!concurrent(),"unanswered ticket");
-  const {start,end,fixed}=openRound(name,"P3.5-06",files,send);
+  const {start,end,fixed}=send&&name===round?resume():openRound(name,"P3.5-06",files,send);
   check(same(fixed.starts,roster)&&fixed.system===fixedGuide&&fixed.v1===v1,"roster or guide drift");
   const sessions=new Set<string>(),rows=[];
   let after=start.at;

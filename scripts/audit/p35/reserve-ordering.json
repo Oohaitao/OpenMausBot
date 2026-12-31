@@ -1,0 +1,23 @@
+{
+  "registered": "2026-12-31T21:54:41.337Z",
+  "original": "c76e042513083b24d151d1101eede0952559dd8dd9562997d2bd9922ce1aeee7",
+  "commit": "24d77fb87dbd666d312f867a36c32ce2642c1fdb",
+  "row": "P3.5-06",
+  "reason": "Both first-window seals exist. The reader incorrectly demanded the following pair already exist before reading its own prefix. Stop was before the second input. No results or future returns inspected. Check the preceding index. No other changes to input selection, model, task, attempts, pricing or scoring. Require the original and supplementary seals.",
+  "changes": {
+    "reserve-judge.ts": "fb7f40e2d7500f12c2175379ad977df5412ac4d344240b8fe8c666b6d3868e6b",
+    "reserve_read.py": "00b5384b065fff71212b937a38ad9b8a08d7883041858f4943fb8f3b9a10051c",
+    "reserve_score.py": "7b15f6dd4a38052521880ce1726ceba7cdee3748cbe7297b17aacacbbe7964aa"
+  },
+  "boundary": {
+    "reserve-1-00-V0.0.request": "c175b929d809b453932539c5ba4f24b3d483788fed91c3fbede0a202ae9f6791",
+    "reserve-1-00-V0.0.result": "60a357aa87abf85c9926317ecc6a535be07f05c83b5c1388c4013c56baa61e75",
+    "reserve-1-00-V0.clock": "77e1d7ce55497f8ac3d881853a2dbfd5550b89f0d72fd1e4fc7adf86df9344b9",
+    "reserve-1-00-V0.seal": "565bbffbbe01a9c54b93235c7daaa2605f2b8a22eeb5cd1b205c7441e24b706f",
+    "reserve-1-00-V2.0.request": "5bf0212c3f43a222dccd7ffffaa61dc990b0bf9c7a08455ceef2b8444edf8e08",
+    "reserve-1-00-V2.0.result": "668abb56ea07eb7c2aa5ae15e83c17e3b2819c0f4211bb269c25ac69e9837963",
+    "reserve-1-00-V2.clock": "41746ee0660484d2f9162ac131616d83538a34b7cd0044d4426ed1ddfa4efb8a",
+    "reserve-1-00-V2.seal": "95a733d01e8ffbf7e3a79406d8e0320ab0d5c927ea873d5bcd2a60f96f6deecc",
+    "reserve-1-index-failure.log": "093ebb215b9d032c4f652ef85b5457899ae1f1ff557a23544a67e6b1d49179eb"
+  }
+}
