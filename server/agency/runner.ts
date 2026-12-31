@@ -30,6 +30,7 @@ import { observationService } from "./observation.ts";
 import { authorizedLead } from "./role-bindings.ts";
 import { INTENT_PROTOCOL, canonicalTargets } from "./intent.ts";
 import { linkPositionReview, reviewScopeValid } from "./position-review.ts";
+import {opportunityContext,type reviewIdeas} from "./opportunities.ts";
 
 type IdleInput={
   trigger:string;hasOpenPosition:boolean;hasUnreadNews:boolean;hasDueReview:boolean;
@@ -50,6 +51,8 @@ export async function quietScan(m:Mandate,w:Work,obs:Observation,hooks:Investmen
   trace?:{record:(entry:Triage)=>void;infer:Host["infer"]}){
   const record=(outcome:Triage["outcome"],reason:string)=>{trace?.record({outcome,reason});};
   const bypass=(reason:string)=>record("bypass",reason);
+  if(m.views?.some(v=>v.opportunities?.length)&&opportunityContext(m,w,obs)?.pending.length)
+    return bypass("open_opportunity");
   // observation.scan records its own question before enqueueing the work.
   // Only this exact synthetic question may be closed by a quiet verdict.
   const own=w.question && m.questions.find(q=>q.id===w.question && q.event===w.event &&
@@ -156,7 +159,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
   }
 
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>,reserve:unknown,
-    enter:(stage:FailureStage)=>void,directory:string[],shown:Record<string,unknown>,memoryRefs?:string[],applicationQuestion?:string,reviewQuestion?:string) {
+    enter:(stage:FailureStage)=>void,directory:string[],shown:Record<string,unknown>,memoryRefs?:string[],applicationQuestion?:string,reviewQuestion?:string,
+    ideas?:ReturnType<typeof reviewIdeas>) {
     const action=decision.action;
     checkReportReferences(m,w,decision,known,directory,memoryRefs);
     if(w.trigger==="paper")return finishPaper(m,w,decision);
@@ -177,7 +181,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         throw new AnswerIssue("reference","只能暂停已登记并可用的当前研究技能");
       return {...entry,item};
     });
-    const mutates=!!obs && (action==="propose" || decision.monitors.length>0 || decision.topics.length>0 ||
+    const mutates=!!obs && (action==="propose" || !!ideas?.rows.length || decision.monitors.length>0 || decision.topics.length>0 ||
       decision.changes.length>0 || !["none","scan"].includes(decision.next.kind));
     const applyPlan=preparePlan(m,w,decision,known,obs,directory,memoryRefs,{read:ledger.read,reviewQuestion,shown});
     const requiresLead=()=>mutates || m.domain==="investment" && applyPlan.changesWork();
@@ -190,6 +194,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       id:id(),previous:latest(m)?.id,reviewed:w.original,scenario:w.scenario,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
       thesis:decision.thesis,claim:decision.claim,counter:decision.counter,change:decision.change,invalidation:decision.invalidation,
       uses:decision.uses,action,next,learning:decision.learning,finding:decision.finding,notify:decision.notify,assessments:decision.assessments,
+      ...(ideas?.rows.length?{opportunities:ideas.rows}:{}),
+      ...(ideas?.errors.length?{opportunityIssues:ideas.errors}:{}),
     };
     const urgent=!!w.riskReview || w.trigger==="risk" || !!w.hit && !!w.probeGap ||
       view.assessments?.some(a=>a.positionInvalidated) ||
@@ -521,7 +527,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       if(!w.savedReport)await packet.ask(m,w,obs);
       if(!ready(m,w))return;
       stage="parse";
-      const {action,shown,available,access,allowRepair,answer,reserve}=await packet.recover(m,w);
+      const {action,shown,available,access,allowRepair,answer,reserve,ideas}=await packet.recover(m,w);
       stage="reference";
       if(!ready(m,w))return;
       directory=available;
@@ -541,7 +547,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         w.savedReport=report;
         const review=shown.reviewResult as {question?:string;application?:unknown;readBeforeAssessment?:string}|undefined;
         stage="plan";
-        await finish(m,w,action,obs,known,reserve,value=>{stage=value;},directory,shown,access?.memory,review?.application?review.question:undefined,review?.question);
+        await finish(m,w,action,obs,known,reserve,value=>{stage=value;},directory,shown,access?.memory,review?.application?review.question:undefined,review?.question,ideas);
         delete w.savedReport;
       } else if(action.kind==="repair") {
         if(!allowRepair)throw new Error("本次范围不支持正式修复");

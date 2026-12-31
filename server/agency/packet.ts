@@ -25,6 +25,7 @@ import { assertModelAllowed, assertModelRoute } from "./model-policy.ts";
 import { toolJob, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, scheduleCondition, scheduleTime, workContext } from "./reasoning.ts";
 import { MAX_CONDITION_MONITORS_PER_PRODUCT, MIN_COMPARABLE_PRICE_DISTANCE, MONITOR_COOLDOWN_MS } from "./monitor-policy.ts";
 import { evidenceDomainForWork } from "./evidence-domain.ts";
+import { opportunityContext, promptForIdeas, readIdeas, reviewIdeas } from "./opportunities.ts";
 
 import type {ReachBot} from "../../shared/department-reach.ts";
 import type {DepartmentReach} from "../../shared/departments.ts";
@@ -747,7 +748,10 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const nextRefs=permissions?.nextRefs.filter(visible),editIds=permissions?.editIds.filter(visible);
     const lastLiveResult=obs && executionFeedback(m,w,obs);
     if(lastLiveResult)shown.lastLiveResult=lastLiveResult;
+    const ideas=obs&&evidenceDomain==="live"&&(!destination||destination.chat>0)
+      ?opportunityContext(m,w,obs):undefined;
     const packet={...context,evidenceDomain,monitors,access,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
+      opportunityReview:ideas&&promptForIdeas(ideas),
       monitorPolicy:{nextRefs,editIds,maxConditionPerProduct:MAX_CONDITION_MONITORS_PER_PRODUCT,
         minComparablePriceDistance:MIN_COMPARABLE_PRICE_DISTANCE,
         cooldownSeconds:MONITOR_COOLDOWN_MS/1000,
@@ -873,7 +877,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       obs?.scope,obs?.accountGrant,obs?.portfolio?.accounts?.map(a=>a.id),context?.assessmentScope,
       w.tradeList,w.targetMarkets,w.requestScope,w.observationOnly,w.revisit,w.scenario,
       w.experienceRefs?.map(ref=>memories[ref]),context?.privateCorrection,context?.shown.lastLiveResult,
-      context?.liveMode,context?.evidenceDomain,paper?.packet.capabilities.simulation,context?.capabilities?.experiment,
+      context?.liveMode,context?.evidenceDomain,context?.opportunityReview,paper?.packet.capabilities.simulation,context?.capabilities?.experiment,
       context?.goal,context?.limits,context?.tradeListRevision,context?.reserve,
       w.correctionVersion,w.experienceRefs,w.feedbackRef,w.replyTo??p.delivery,p.memory,
       w.recall?.items.filter(i=>i.invalid).map(i=>i.ref),w.recall?.referenceSkill?.revision,w.recallVersion,
@@ -1030,7 +1034,13 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       const obs=w.snapshot && ledger.read<Observation>(w.snapshot);
       if(!obs || !priorCounterexample(m,w,obs))delete shown[w.feedbackRef];
     }
-    const action=modelAction(ledger.read<ProfessionalInferenceResult>(row.result),m.domain);
+    const result=ledger.read<ProfessionalInferenceResult>(row.result);
+    const action=modelAction(result,m.domain);
+    const ctx=packet.opportunityReview&&action.kind==="report"&&w.snapshot&&packet.evidenceDomain==="live"
+      ?opportunityContext(m,w,ledger.read<Observation>(w.snapshot)):undefined;
+    const ideas=ctx&&sameValue(promptForIdeas(ctx),packet.opportunityReview)
+      ?reviewIdeas(ctx,readIdeas(result.text)):
+      packet.opportunityReview&&action.kind==="report"?{rows:[],errors:["context_changed"]}:undefined;
     if(action.kind==="report" || action.kind==="plan"){
       // A shortened cue may be displayed but may never replace a topic's wording.
       const topics=packet.topics?.map(t=>{
@@ -1045,7 +1055,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       if(last?.ref===hash)throw new AnswerIssue("repeat","计划没有新增信息，请处理未决问题或给出判断");
     }
     return {action,shown,available,access:packet.access,allowRepair:packet.capabilities?.repair,answer:row.result,
-      reserve:packet.reserve};
+      reserve:packet.reserve,ideas};
   }
   return {ask,recover,reusable};
 }

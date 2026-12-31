@@ -1,0 +1,103 @@
+{
+  "name": "commitment-1",
+  "row": "P3.5-02",
+  "registered": "2026-12-31T19:20:55.261Z",
+  "files": {
+    "commitment.ts": "c3f1f57343acc8c80c7ad0c7884970f498e7a17a98ade8314188f43b1a311ef3",
+    "blind-attempt.ts": "59d08ef628d0b38b1d359d8d18a51fa0ef62b6113a2e28b7ea6a130f7520e075",
+    "../../../server/agency/opportunities.ts": "1cc5451721859215307a93cee3877659b2e695f19dca9bb30c411e1632d99047",
+    "../../../shared/investment-opportunity.ts": "949f3ab9132d6092baf14fee63a720278c1efc35075fad540f7b886da078ea27",
+    "../../../server/agency/packet.ts": "a8fd729a05787f349c17789b6e8974631b87cbc423f9962167f241d08614fb81",
+    "../../../server/agency/runner.ts": "7c23bb53e2564f928e88202841f592bcd3e9f706ca4f8fe8dde3503ea10849a5",
+    "protocol.json": "9224e7ae147067c0317cade7f3dd875d0f27cff454bbe9eee3a9c883841c4d38",
+    "partition.json": "5f12267b9d54800cea878237d06fc1232b55449699d71eb859603831fc8b5018",
+    "recovery.json": "293945ac53be71bdab9303af76629d8552df221f9c31fcce2b8634a4083d591d",
+    "promotion.json": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509"
+  },
+  "route": {
+    "agent": "7eb20f07b41116d285f6cb9240c5526bb376c277dfa0910a302d32a383d992c8",
+    "model": "gemini-helium",
+    "driver": "antigravityAgent",
+    "effort": "high",
+    "instance": "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+    "binary": "aecc6f5f38c7b8176a3b8ce4e5bf43f400a07a23d81cd892cb24cfcf73ab2eb6",
+    "release": "2de21550d8eebf98b21e7c5bbb430dadece3dc66a1ae021cab3feeab2fe42b76"
+  },
+  "windows": [
+    {
+      "id": "W03",
+      "start": 1798108200,
+      "close": 1798135200,
+      "steps": [
+        1798135260,
+        1798136160,
+        1798137060
+      ],
+      "end": 1798137960,
+      "knownExample": false
+    },
+    {
+      "id": "W07",
+      "start": 1798296300,
+      "close": 1798323300,
+      "steps": [
+        1798323360,
+        1798324260,
+        1798325160
+      ],
+      "end": 1798326060,
+      "knownExample": false
+    },
+    {
+      "id": "W08",
+      "start": 1798351200,
+      "close": 1798378200,
+      "steps": [
+        1798378260,
+        1798379160,
+        1798380060
+      ],
+      "end": 1798380960,
+      "knownExample": true
+    },
+    {
+      "id": "W10",
+      "start": 1798435800,
+      "close": 1798462800,
+      "steps": [
+        1798462860,
+        1798463760,
+        1798464660
+      ],
+      "end": 1798465560,
+      "knownExample": true
+    },
+    {
+      "id": "W11",
+      "start": 1798641000,
+      "close": 1798668000,
+      "steps": [
+        1798668060,
+        1798668960,
+        1798669860
+      ],
+      "end": 1798670760,
+      "knownExample": true
+    },
+    {
+      "id": "W12",
+      "start": 1798679700,
+      "close": 1798706700,
+      "steps": [
+        1798706760,
+        1798707660,
+        1798708560
+      ],
+      "end": 1798709460,
+      "knownExample": true
+    }
+  ],
+  "scope": "Previously used development data. No holdout, no claim of independent performance. Three sequential investment judgments for each fixed window. No historical answer, later facts, external tools, conversation, position or outcome available. Same instructions, selected model, pre-cutoff lesson scope, feeds and hypothetical eligibility as diagnostic D2. Only this run's frozen obligations continue.",
+  "evaluation": "Report every choice, matched disposition, evidence for an expired, met or revised test, and price geometry at entry, close and stress. Rebuild every version and missing case. Pending IDs must each have exactly one successor or explicit terminal record. Flag local errors; omissions, malformed choices or missing replies cannot count as successful decisions. Compare with D2 after all slots seal. No activity or return target. Verify act, wait, abandon and prior hit handling with original decision and event replays if absent. Require full provenance, traceability and no silent loss. No credit for invented proposals, fills or results.",
+  "failures": "Single fresh session. Two identical retries at most for unusable transport, non-cold, multi-turn or invalid response form. No retries for business content. Record every cost and failure with no imputation. Keep unresolved obligations. A quota pause resumes the same route after reset. Unknown ticket, mismatched model or hash, reuse, tool access or disclosure stops collection. Never send after final seal."
+}

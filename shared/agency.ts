@@ -242,6 +242,8 @@ export type SignalReview = {
 };
 export type Report = {
   id: string;
+  opportunities?: import("./investment-opportunity.ts").Opportunity[];
+  opportunityIssues?: string[];
   previous?: string;
   reviewed?: string;
   scenario?: { reserve: number };
