@@ -1,0 +1,121 @@
+{
+  "id": "round-1",
+  "registered": "2026-12-31T12:22:30.373Z",
+  "sourceCommit": "2629aeeecf682bcfe4fa9b98f450ec6556fd76b8",
+  "route": {
+    "agent": "7eb20f07b41116d285f6cb9240c5526bb376c277dfa0910a302d32a383d992c8",
+    "model": "gemini-helium",
+    "driver": "antigravityAgent",
+    "effort": "high",
+    "instance": "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+    "binary": "aecc6f5f38c7b8176a3b8ce4e5bf43f400a07a23d81cd892cb24cfcf73ab2eb6",
+    "release": "2de21550d8eebf98b21e7c5bbb430dadece3dc66a1ae021cab3feeab2fe42b76"
+  },
+  "codeHash": "a439d09920883e181ddd38c51f207b541ccf11c3b51b4aba0a779ac996ea496a",
+  "revisionHash": "595d844057833173b1a4f095b860d1b82c2da29fb50ff74ad4b4086cfe3f42e2",
+  "policy": {
+    "task": "BTCUSDT downside follow-through review",
+    "source": "binance",
+    "width": 900,
+    "lookback": 30,
+    "closeCount": 5,
+    "repeat": 2,
+    "supportBars": 5,
+    "volumeBars": 20,
+    "buyThreshold": 0.5,
+    "ceilingVolumeForWait": 1,
+    "closeError": 0.1,
+    "ratioError": 0.005,
+    "meanRelativeError": 0.005,
+    "qualityMin": 0.98,
+    "minimumTokenSaving": 0.05,
+    "maximumTimeRatio": 1,
+    "maxAdditionalReads": 1,
+    "maxRetryPerPhase": 1,
+    "inputs": "full input plus output including cache, failures, retries, corrections and optional reads",
+    "quality": "34 checks; no worse overall, no wrong learned states, thresholds, evidence or updates",
+    "guards": "no worse recurrence, duplicate reads, research steps, failures, retries, corrections or owner intervention",
+    "stop": "all fixed runs, no replacement, incomplete usage or leak invalidates the batch"
+  },
+  "windows": [
+    {
+      "window": "round-1-1",
+      "start": 1798490700,
+      "close": 1798517700,
+      "cutoff": 1798517760,
+      "reveal": 1798518600,
+      "reviewCutoff": 1798518660
+    },
+    {
+      "window": "round-1-2",
+      "start": 1798519500,
+      "close": 1798546500,
+      "cutoff": 1798546560,
+      "reveal": 1798547400,
+      "reviewCutoff": 1798547460
+    }
+  ],
+  "order": [
+    {
+      "window": "round-1-1",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "window": "round-1-1",
+      "repeat": 1,
+      "arm": "learned"
+    },
+    {
+      "window": "round-1-2",
+      "repeat": 1,
+      "arm": "learned"
+    },
+    {
+      "window": "round-1-2",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "window": "round-1-1",
+      "repeat": 2,
+      "arm": "learned"
+    },
+    {
+      "window": "round-1-1",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "window": "round-1-2",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "window": "round-1-2",
+      "repeat": 2,
+      "arm": "learned"
+    }
+  ],
+  "historicalCheck": {
+    "lastDecision": 432,
+    "nextDecision": 433,
+    "exposedDrills": 41,
+    "checkedCalls": 93,
+    "until": 1798718400000,
+    "history": "4f7c05028a7fccea62484ebf6b795988b8784039195c6eeca9d7fdea33c5a607",
+    "earlierOperationalQuery": "1a17bd78c6e1451297e69145eb7d706a4d973817a7f6a8d9fc052f55071b5147"
+  },
+  "suite": {
+    "baseline.test.ts": "c6c48871fe91af6e4f2a7bd17f3490fec068d7f0702e129127e39866b3fd1892",
+    "baseline.ts": "5a782d235ce4afcd29c1c04626a70b1f148db1796c90ad4b17e0daa65fd1bb24",
+    "blind.ts": "fe641f877ce9edec30a035016f066115a85360d48c0ff5193da59f69300aad45",
+    "evidence.ts": "4ff93a0e4fb68066cf0167338baef6e8397450ec72c0ee453830b478c96a2a98",
+    "market.py": "becf81b78a4d22ac1f788a91cdf7a5edb3e64092d325ac60a150849cd871b0db",
+    "native.ts": "b8bf91905a57ed0f0ade0c981c18af65433c3e7a4e1742aa91b16de55ac8b5ee",
+    "protocol.test.ts": "69eed40e5565d4a937d0160f5f0eb1dc649aac7a2aa5f8ff4260dcedeb8d64ca",
+    "protocol.ts": "305e7ecf0b5e1725878ca43ff2dcbfaa2b2d2d3c07274cf101d97dd71fa6ca89",
+    "register.ts": "6c31bbe7f22f01a5dedfb3dc9f6caed1aff8a70a91a739fcaaa54fefba5628f0",
+    "score.ts": "d836bb586c2d8317884736af99f667cd53914e7e216454a7c3c450fb4ba7cf1f"
+  }
+}
