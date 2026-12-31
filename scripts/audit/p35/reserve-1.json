@@ -1,0 +1,227 @@
+{
+  "name": "reserve-1",
+  "row": "P3.5-06",
+  "registered": "2026-12-31T21:50:57.158Z",
+  "base": "e4db0e25503e0c3ecbb314654ec2056536397c6d",
+  "route": {
+    "agent": "7eb20f07b41116d285f6cb9240c5526bb376c277dfa0910a302d32a383d992c8",
+    "model": "gemini-helium",
+    "driver": "antigravityAgent",
+    "effort": "high",
+    "instance": "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+    "binary": "aecc6f5f38c7b8176a3b8ce4e5bf43f400a07a23d81cd892cb24cfcf73ab2eb6",
+    "release": "2de21550d8eebf98b21e7c5bbb430dadece3dc66a1ae021cab3feeab2fe42b76"
+  },
+  "system": "900e6669bb7e6eba4643bc4d113a2fe204676ddfdd3e4eb696a39b0ef36c0218",
+  "files": {
+    "reserve-judge.ts": "ad467d998fb37eccc36ff79904b7e02f509e7010c27c7fdb87eb6fec5e09f95b",
+    "contest.ts": "5a13b4c6de969716b972ef74e6402ce39821020d9ca5392789c56a1c255f11f6",
+    "reserve_read.py": "10e9030c89ae0c0e184146ab461855ed399323a49e7cf4e06b70478e96465d3e",
+    "advance.py": "530042fb7237dff5dfdcfa2134dda71038c4a2250122bd4bebd8523234e875bd",
+    "reserve_score.py": "f53a972f91ae67ec6e7ce6cc2c388f46239a01a1815f23267a869e886ffb61bf",
+    "reserve.py": "cb6ad69eed3f95b3d51d38a9d84f75fda7eacdaaccb6ed1dccba98a12a7d492e",
+    "reserve-clocks.json": "bc98444db401750eff6a927cf708f10b9d54b53e6249ef0530bb500bdfe10a78",
+    "past-market.json": "fd6a199121625ba696ded04982da1a9f244094a41ed82a91105c9a5d5a86e3d7",
+    "promotion.json": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+    "partition.json": "5f12267b9d54800cea878237d06fc1232b55449699d71eb859603831fc8b5018",
+    "protocol.json": "9224e7ae147067c0317cade7f3dd875d0f27cff454bbe9eee3a9c883841c4d38",
+    "recovery.json": "293945ac53be71bdab9303af76629d8552df221f9c31fcce2b8634a4083d591d",
+    "blind-attempt.ts": "f213e8bbbf61c972cb46e0e3b50e4ab623ad76d12ca4b1f5f39f2b2b9e1581fd",
+    "archive-source.ts": "32e67450171e13a4e892e892163374aaf33ea374be98425e0fcd94cc6e97f4b6",
+    "inventory.py": "aee52b74a20da0bb48ecfc788b1c45b666f421ce67b75995e73438448a3d0a93",
+    "scenario_review.py": "0fdf1fc1e8c0f9dd24c46d6bf714f7e635d9f823eabd55fabc4180941b072000",
+    "nautilus_check.py": "b4dae549b423ac0e521ba811f6b08b1daa6f7980296b40c5414840fb0ce5ab00",
+    "conditional_review.py": "533901a23aa7bb5681578ebca59ca727d61d93164681efd57fe3217939849162",
+    "verify.py": "e13198d4ff2dc70ae96f700e907aea1f5e84687616390ead64555b3ec6d9e871",
+    "../../../server/agency/opportunities.ts": "111c1577eabe957878fa7a32de3acbcb0074d12da8765634ca3cb1375983403b",
+    "../../../quant/investment/scenario.py": "c8dadf79955edc59ab11e8f62aede6490e9c29c5196a47e4bdd80c671900acd0",
+    "../../../quant/investment/conditional.py": "82b0286813a01762c4ddb720251c8d382477bbae0838d635d815d1d3295baad5",
+    "../../../quant/investment/risk.py": "9e0797cfac0a09eba59efcbcb003e95ab2d21946a3357f0b6f97ba55ffec903c"
+  },
+  "inherited": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+  "starts": [
+    1796572800,
+    1796601600,
+    1796659200,
+    1796688000,
+    1796745600,
+    1796774400,
+    1796803200,
+    1796832000,
+    1796860800,
+    1796889600,
+    1796947200,
+    1797033600
+  ],
+  "slots": [
+    {
+      "index": 0,
+      "start": "2026-12-06T16:00:00.000Z",
+      "cutoff": "2026-12-06T19:00:00.000Z",
+      "decision": "2026-12-06T19:02:00.000Z",
+      "timeExit": "2026-12-06T23:00:00.000Z",
+      "end": "2026-12-06T23:10:00.000Z",
+      "block": 0,
+      "order": [
+        "V0",
+        "V2"
+      ]
+    },
+    {
+      "index": 1,
+      "start": "2026-12-07T00:00:00.000Z",
+      "cutoff": "2026-12-07T03:00:00.000Z",
+      "decision": "2026-12-07T03:02:00.000Z",
+      "timeExit": "2026-12-07T07:00:00.000Z",
+      "end": "2026-12-07T07:10:00.000Z",
+      "block": 0,
+      "order": [
+        "V2",
+        "V0"
+      ]
+    },
+    {
+      "index": 2,
+      "start": "2026-12-07T16:00:00.000Z",
+      "cutoff": "2026-12-07T19:00:00.000Z",
+      "decision": "2026-12-07T19:02:00.000Z",
+      "timeExit": "2026-12-07T23:00:00.000Z",
+      "end": "2026-12-07T23:10:00.000Z",
+      "block": 0,
+      "order": [
+        "V0",
+        "V2"
+      ]
+    },
+    {
+      "index": 3,
+      "start": "2026-12-08T00:00:00.000Z",
+      "cutoff": "2026-12-08T03:00:00.000Z",
+      "decision": "2026-12-08T03:02:00.000Z",
+      "timeExit": "2026-12-08T07:00:00.000Z",
+      "end": "2026-12-08T07:10:00.000Z",
+      "block": 0,
+      "order": [
+        "V2",
+        "V0"
+      ]
+    },
+    {
+      "index": 4,
+      "start": "2026-12-08T16:00:00.000Z",
+      "cutoff": "2026-12-08T19:00:00.000Z",
+      "decision": "2026-12-08T19:02:00.000Z",
+      "timeExit": "2026-12-08T23:00:00.000Z",
+      "end": "2026-12-08T23:10:00.000Z",
+      "block": 1,
+      "order": [
+        "V0",
+        "V2"
+      ]
+    },
+    {
+      "index": 5,
+      "start": "2026-12-09T00:00:00.000Z",
+      "cutoff": "2026-12-09T03:00:00.000Z",
+      "decision": "2026-12-09T03:02:00.000Z",
+      "timeExit": "2026-12-09T07:00:00.000Z",
+      "end": "2026-12-09T07:10:00.000Z",
+      "block": 1,
+      "order": [
+        "V2",
+        "V0"
+      ]
+    },
+    {
+      "index": 6,
+      "start": "2026-12-09T08:00:00.000Z",
+      "cutoff": "2026-12-09T11:00:00.000Z",
+      "decision": "2026-12-09T11:02:00.000Z",
+      "timeExit": "2026-12-09T15:00:00.000Z",
+      "end": "2026-12-09T15:10:00.000Z",
+      "block": 1,
+      "order": [
+        "V0",
+        "V2"
+      ]
+    },
+    {
+      "index": 7,
+      "start": "2026-12-09T16:00:00.000Z",
+      "cutoff": "2026-12-09T19:00:00.000Z",
+      "decision": "2026-12-09T19:02:00.000Z",
+      "timeExit": "2026-12-09T23:00:00.000Z",
+      "end": "2026-12-09T23:10:00.000Z",
+      "block": 1,
+      "order": [
+        "V2",
+        "V0"
+      ]
+    },
+    {
+      "index": 8,
+      "start": "2026-12-10T00:00:00.000Z",
+      "cutoff": "2026-12-10T03:00:00.000Z",
+      "decision": "2026-12-10T03:02:00.000Z",
+      "timeExit": "2026-12-10T07:00:00.000Z",
+      "end": "2026-12-10T07:10:00.000Z",
+      "block": 2,
+      "order": [
+        "V0",
+        "V2"
+      ]
+    },
+    {
+      "index": 9,
+      "start": "2026-12-10T08:00:00.000Z",
+      "cutoff": "2026-12-10T11:00:00.000Z",
+      "decision": "2026-12-10T11:02:00.000Z",
+      "timeExit": "2026-12-10T15:00:00.000Z",
+      "end": "2026-12-10T15:10:00.000Z",
+      "block": 2,
+      "order": [
+        "V2",
+        "V0"
+      ]
+    },
+    {
+      "index": 10,
+      "start": "2026-12-11T00:00:00.000Z",
+      "cutoff": "2026-12-11T03:00:00.000Z",
+      "decision": "2026-12-11T03:02:00.000Z",
+      "timeExit": "2026-12-11T07:00:00.000Z",
+      "end": "2026-12-11T07:10:00.000Z",
+      "block": 2,
+      "order": [
+        "V0",
+        "V2"
+      ]
+    },
+    {
+      "index": 11,
+      "start": "2026-12-12T00:00:00.000Z",
+      "cutoff": "2026-12-12T03:00:00.000Z",
+      "decision": "2026-12-12T03:02:00.000Z",
+      "timeExit": "2026-12-12T07:00:00.000Z",
+      "end": "2026-12-12T07:10:00.000Z",
+      "block": 2,
+      "order": [
+        "V2",
+        "V0"
+      ]
+    }
+  ],
+  "purpose": "Fixed comparison of the historical investment lead with current deterministic pricing and optional prior market evidence. English offline form replaces live formatting. No prompts about trading frequency, sign of results or holdout outcomes.",
+  "sample": "All 12 independent complete quote sessions defined by reserve-clocks.json. No substitutions. Equal flat start, fixed 10000 initial equity notional unit, no compounding of ticket size, 20% gross entry ceiling and 25bp risk budget per window. Keep cumulative cash, all intra-trade marks, waits, passes, refusals, retries and unresolved outcomes. No official action or private user assistance.",
+  "chronology": "Single decision per 8h episode, interleaved arms in time order. First 180 one-minute mids from single Binance BTCUSDT perpetual quotes known at T, five-level depth and six contemporaneous derivative observations if available. No late candles, flow, news, production answers, later episodes or derived memories. No private experience then available. Same static original lead, model, input facts, eligibility and no position for all arms. No ongoing context across windows. Close all decisions before reading any future quote. The identical 120-second simulated preparation lag follows T, independent of audit wall time. Actual latency reported separately.",
+  "versions": {
+    "V0": "Original wait, pass, uncertainty or immediate protected proposal. Own price, quantity and terms. No contingent order.",
+    "V2": "Same actions, optional advance price plans, sizing and cost calculator plus pre-cutoff public experience. 2024-25 BTCUSDT archive only. No P3.5 development answer or post-cutoff lesson. Prior field credited once only for a chosen, accepted advance history ticket whose actual gate uses the pre-cutoff median adverse excursion and differs from the same-side volatility pullback. Independently recalculate. No credit for a comment, observation or rejected terms.",
+    "V1": "Same calculator and contingent tickets without the archive or history tickets. Only if the primary and safety gates pass and verified experience share reaches 20%. Never merge with the main pair. No V1 implies only a bundle result."
+  },
+  "execution": "Direct and gated plans use explicit worst entry, signed lots of 0.001 BTC, 0.1 tick, one version, TTL 180s inside plan life, a fresh executable quote, independent Quant checks, stop and goal, no position across sessions. Actual samples, scenario costs, capacity and partial cancellations per P3.5-04. Time liquidation at T+240m with up to ten minutes to settle. Windows start after and end before adjacent 8h funding settlements. Require all held minutes, final flat exposure, matching deployed API, independent cash and streamed/batch Nautilus. No imputed fill or missing price. Estimate under sample assumptions only.",
+  "grading": "Fixed promotion.json including all 12, no rounding. A session evidence and three cost estimates. B cross-month robustness separately on 2026-01 through 2026-10 archive: six regimes, terminal quartiles and excursion coverage. These later revisions are only for retrospective validation, never input. C stresses within the same calibrated rules, never a replacement for A. No generalization beyond these data.",
+  "costs": "Keep all identities by digest, request/response fingerprints and times, input/output including rejected calls, reported cache, waits, setup, computation, retries, corrections, missing costs and provider identity caveat. No money estimate from token count. Track observed operator input or mutation. Verify time, supply and permissions every turn.",
+  "failures": "One cold process per request, no outside tools or persistent context. Require exactly one reported turn with explicitly zero cached tokens. Up to two identical retries for transport, non-cold or unreadable form per original blind-attempt. No retry of substantive choices. No answer is failed cash, never a wait. Also test paired informed contributions with failures held out of both sides as cash but N and budget unchanged. A positive conclusion must survive missing counterpart decisions. Stop on leakage, unauthorized action, unknown request, invalid seal, source or route drift, unaccounted risk or unreconciled exposure. Optional metadata check after three sessions. Quota pauses preserve all attempts and resume on the same route only. No parameter tuning, outcome-based early selection or sample replacement.",
+  "v1": null
+}
