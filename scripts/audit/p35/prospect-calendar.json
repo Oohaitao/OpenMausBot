@@ -1,0 +1,94 @@
+{
+  "frozen": "2026-12-31T22:55:24.004Z",
+  "row": "P3.5-06",
+  "objective": "1afcfe8108f6504e32ae5415e6063d0ac02c5f21db9e95b989ff76a4e2c5349c",
+  "thresholds": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+  "exclusion": {
+    "btcInputs": 276,
+    "until": 1798725600,
+    "goalFrom": 1798436916066,
+    "hash": "c3d049ec06bf70a04cdfe8af75e09cadf59f09f53a1b5de66b97a7d7dca66821",
+    "ranges": [
+      {
+        "start": 1798465560,
+        "end": 1798490700,
+        "n": 27,
+        "first": 1798466400,
+        "last": 1798489800,
+        "gapSeconds": 900,
+        "spanning": 1
+      },
+      {
+        "start": 1798547460,
+        "end": 1798588800,
+        "n": 45,
+        "first": 1798548300,
+        "last": 1798587900,
+        "gapSeconds": 900,
+        "spanning": 1
+      }
+    ]
+  },
+  "grid": [
+    {
+      "i": 0,
+      "start": 1798761600,
+      "end": 1798775940,
+      "exit": 1798775400,
+      "cuts": [
+        1798766160,
+        1798768860,
+        1798771560
+      ]
+    },
+    {
+      "i": 1,
+      "start": 1798776000,
+      "end": 1798790340,
+      "exit": 1798789800,
+      "cuts": [
+        1798780560,
+        1798783260,
+        1798785960
+      ]
+    },
+    {
+      "i": 2,
+      "start": 1798790400,
+      "end": 1798808340,
+      "exit": 1798807800,
+      "cuts": [
+        1798794960,
+        1798797660,
+        1798800360
+      ]
+    }
+  ],
+  "utc": [
+    [
+      "2027-01-01T00:00:00.000Z",
+      "2027-01-01T01:16:00.000Z",
+      "2027-01-01T02:01:00.000Z",
+      "2027-01-01T02:46:00.000Z",
+      "2027-01-01T03:50:00.000Z",
+      "2027-01-01T03:59:00.000Z"
+    ],
+    [
+      "2027-01-01T04:00:00.000Z",
+      "2027-01-01T05:16:00.000Z",
+      "2027-01-01T06:01:00.000Z",
+      "2027-01-01T06:46:00.000Z",
+      "2027-01-01T07:50:00.000Z",
+      "2027-01-01T07:59:00.000Z"
+    ],
+    [
+      "2027-01-01T08:00:00.000Z",
+      "2027-01-01T09:16:00.000Z",
+      "2027-01-01T10:01:00.000Z",
+      "2027-01-01T10:46:00.000Z",
+      "2027-01-01T12:50:00.000Z",
+      "2027-01-01T12:59:00.000Z"
+    ]
+  ],
+  "use": "Unseen BTCUSDT perpetual UTC blocks after all previously disclosed observation dates. One contiguous sequence. Full original goal already established. Use only if the previous paired gate fails. Scheduled openings are not signals. Include every block, all lookbacks and outcomes; no replacement. Separate registration required before any experimental price, decision or outcome is read."
+}
