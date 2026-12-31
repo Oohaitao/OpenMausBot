@@ -1,0 +1,193 @@
+{
+  "decisions": "b31234d3c3f0e06775019b23311f882022fc2116d7241f45475c4944e87cc42d",
+  "source": {
+    "file": "BTCUSDT-1m-2026-11.zip",
+    "sha256": "601a5e0db52ffa41f6738fce8e43c55bf9f2f7dc27b23f2ecc30f49a106c2aba",
+    "modified": "2026-12-02T15:29:47Z",
+    "checksumModified": "2026-12-02T15:29:47Z",
+    "retrieved": "2026-12-31T23:05:35Z"
+  },
+  "reference": "c55aff335637ff2f531f6921bb4aaf2b1825279ee98ab9640ac4d24f4cef8766",
+  "missing": 0,
+  "report": {
+    "paths": 2304,
+    "episodes": 144,
+    "hits": 1119,
+    "eligible": 1042,
+    "wins": 283,
+    "predicted": -8.128,
+    "net": -8.854,
+    "pressure": -13.077,
+    "strata": {
+      "down_fast": {
+        "paths": 544,
+        "episodes": 49,
+        "hits": 278,
+        "eligible": 252,
+        "wins": 68,
+        "predicted": -7.69,
+        "net": -10.648,
+        "pressure": -13.64
+      },
+      "down_slow": {
+        "paths": 24,
+        "episodes": 3,
+        "hits": 17,
+        "eligible": 16,
+        "wins": 5,
+        "predicted": -9.249,
+        "net": -9.952,
+        "pressure": -8.703
+      },
+      "range_fast": {
+        "paths": 568,
+        "episodes": 59,
+        "hits": 268,
+        "eligible": 243,
+        "wins": 69,
+        "predicted": -8.014,
+        "net": -8.82,
+        "pressure": -13.194
+      },
+      "range_slow": {
+        "paths": 760,
+        "episodes": 58,
+        "hits": 374,
+        "eligible": 360,
+        "wins": 95,
+        "predicted": -8.847,
+        "net": -7.945,
+        "pressure": -12.835
+      },
+      "up_fast": {
+        "paths": 384,
+        "episodes": 36,
+        "hits": 170,
+        "eligible": 159,
+        "wins": 44,
+        "predicted": -7.386,
+        "net": -7.931,
+        "pressure": -12.742
+      },
+      "up_slow": {
+        "paths": 24,
+        "episodes": 3,
+        "hits": 12,
+        "eligible": 12,
+        "wins": 2,
+        "predicted": -8.695,
+        "net": -11.429,
+        "pressure": -14.99
+      }
+    },
+    "style": {
+      "break": {
+        "paths": 576,
+        "episodes": 144,
+        "hits": 196,
+        "eligible": 181,
+        "wins": 40,
+        "predicted": -6.019,
+        "net": -8.57,
+        "pressure": -9.507
+      },
+      "now": {
+        "paths": 576,
+        "episodes": 144,
+        "hits": 576,
+        "eligible": 537,
+        "wins": 132,
+        "predicted": -16.656,
+        "net": -19.011,
+        "pressure": -33.246
+      },
+      "pull": {
+        "paths": 576,
+        "episodes": 144,
+        "hits": 212,
+        "eligible": 201,
+        "wins": 67,
+        "predicted": -6.062,
+        "net": -4.88,
+        "pressure": -6.048
+      },
+      "tail": {
+        "paths": 576,
+        "episodes": 144,
+        "hits": 135,
+        "eligible": 123,
+        "wins": 44,
+        "predicted": -3.774,
+        "net": -2.953,
+        "pressure": -3.509
+      }
+    },
+    "stage": {
+      "0": {
+        "paths": 1152,
+        "episodes": 144,
+        "hits": 562,
+        "eligible": 526,
+        "wins": 145,
+        "predicted": -8.047,
+        "net": -8.789,
+        "pressure": -12.567
+      },
+      "1": {
+        "paths": 1152,
+        "episodes": 144,
+        "hits": 557,
+        "eligible": 516,
+        "wins": 138,
+        "predicted": -8.208,
+        "net": -8.919,
+        "pressure": -13.588
+      }
+    },
+    "predictedPositive": {
+      "False": {
+        "paths": 2243,
+        "episodes": 144,
+        "hits": 1107,
+        "eligible": 1030,
+        "wins": 280,
+        "predicted": -8.369,
+        "net": -8.869,
+        "pressure": -13.207
+      },
+      "True": {
+        "paths": 61,
+        "episodes": 46,
+        "hits": 12,
+        "eligible": 12,
+        "wins": 3,
+        "predicted": 0.746,
+        "net": -8.297,
+        "pressure": -8.327
+      }
+    },
+    "positiveInBoth": {
+      "False": {
+        "paths": 2293,
+        "episodes": 144,
+        "hits": 1118,
+        "eligible": 1041,
+        "wins": 282,
+        "predicted": -8.172,
+        "net": -8.905,
+        "pressure": -13.137
+      },
+      "True": {
+        "paths": 11,
+        "episodes": 11,
+        "hits": 1,
+        "eligible": 1,
+        "wins": 1,
+        "predicted": 1.098,
+        "net": 1.8,
+        "pressure": -0.564
+      }
+    },
+    "definition": "BTCUSDT 4h UTC sessions, Nov 1-24 2026. Eight overlapping plans at two overlapping cuts. Dependent. First price crossing, subsequent acceptable 1m close proxy and marks through minute 230. Predicted and realized proxy means in bp of notional including cash. No marketability, fills, model actions, live performance or separate promotion test."
+  }
+}

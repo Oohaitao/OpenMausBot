@@ -1,0 +1,1036 @@
+{
+  "study": "flow-1",
+  "publishedDecisions": "b31234d3c3f0e06775019b23311f882022fc2116d7241f45475c4944e87cc42d",
+  "method": "231df4e82f171d89c1dbebef1a944ad4d1260005455b34a5a190eb29c0d90065",
+  "diagnostic": "All eight menu branches at the first cut only, two lots each. Separately, every frozen wait alternative at its chosen size and cut. Not actual choices. Overlapping outcomes. Do not sum, optimize, select by profit or use as promotion. Net in normalized bps, conservative/base/optimistic.",
+  "counts": {
+    "negative": 8,
+    "flat": 29,
+    "mixed": 9,
+    "positive": 2
+  },
+  "prior": {
+    "nonpositive": 48
+  },
+  "menu": [
+    {
+      "i": 0,
+      "key": "long-now",
+      "estimate": "nonpositive",
+      "net": [
+        "-0.442761",
+        "-0.2873609",
+        "-0.2345609"
+      ],
+      "status": [
+        "estimated",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "negative",
+      "counts": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 0,
+      "key": "long-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 0,
+      "key": "long-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "-0.6238095",
+        "-0.3894489",
+        "-0.3084618"
+      ],
+      "status": [
+        "estimated",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "negative",
+      "counts": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 0,
+      "key": "long-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "-0.58312",
+        "-0.4281199",
+        "-0.3743192"
+      ],
+      "status": [
+        "estimated",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "negative",
+      "counts": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 0,
+      "key": "short-now",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0.6641767",
+        "0.7437901"
+      ],
+      "status": [
+        "no_eligible_quote",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "mixed",
+      "counts": [
+        0,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 0,
+      "key": "short-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0.5476413",
+        "0.7902848",
+        "0.8674958"
+      ],
+      "status": [
+        "estimated",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "positive",
+      "counts": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 0,
+      "key": "short-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 0,
+      "key": "short-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 1,
+      "key": "long-now",
+      "estimate": "nonpositive",
+      "net": [
+        "-0.3886054",
+        "-0.1462494",
+        "-0.0704613"
+      ],
+      "status": [
+        "estimated",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "negative",
+      "counts": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 1,
+      "key": "long-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "-0.457605",
+        "-0.358005"
+      ],
+      "status": [
+        "no_eligible_quote",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "mixed",
+      "counts": [
+        0,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 1,
+      "key": "long-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 1,
+      "key": "long-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 1,
+      "key": "short-now",
+      "estimate": "nonpositive",
+      "net": [
+        "-0.754875",
+        "-0.5118307",
+        "-0.4358187"
+      ],
+      "status": [
+        "estimated",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "negative",
+      "counts": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 1,
+      "key": "short-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 1,
+      "key": "short-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0.066795",
+        "0.166395"
+      ],
+      "status": [
+        "no_eligible_quote",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "mixed",
+      "counts": [
+        0,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 1,
+      "key": "short-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0.3310628",
+        "0.4308627"
+      ],
+      "status": [
+        "no_eligible_quote",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "mixed",
+      "counts": [
+        0,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 2,
+      "key": "long-now",
+      "estimate": "nonpositive",
+      "net": [
+        "-0.8847258",
+        "-0.5703302",
+        "-0.4695284"
+      ],
+      "status": [
+        "estimated",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "negative",
+      "counts": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 2,
+      "key": "long-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 2,
+      "key": "long-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 2,
+      "key": "long-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 2,
+      "key": "short-now",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "-0.2163253",
+        "-0.115327"
+      ],
+      "status": [
+        "no_eligible_quote",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "mixed",
+      "counts": [
+        0,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 2,
+      "key": "short-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 2,
+      "key": "short-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 2,
+      "key": "short-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 3,
+      "key": "long-now",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "-0.5890313",
+        "-0.4882329"
+      ],
+      "status": [
+        "no_eligible_quote",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "mixed",
+      "counts": [
+        0,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 3,
+      "key": "long-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "-0.4713248",
+        "-0.3967131"
+      ],
+      "status": [
+        "no_eligible_quote",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "mixed",
+      "counts": [
+        0,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 3,
+      "key": "long-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 3,
+      "key": "long-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 3,
+      "key": "short-now",
+      "estimate": "nonpositive",
+      "net": [
+        "-0.8570001",
+        "-0.5313999",
+        "-0.4335998"
+      ],
+      "status": [
+        "estimated",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "negative",
+      "counts": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 3,
+      "key": "short-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 3,
+      "key": "short-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "-0.6235849",
+        "-0.5253848"
+      ],
+      "status": [
+        "no_eligible_quote",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "mixed",
+      "counts": [
+        0,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 3,
+      "key": "short-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 4,
+      "key": "long-now",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_eligible_quote",
+        "no_eligible_quote",
+        "no_eligible_quote"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 4,
+      "key": "long-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 4,
+      "key": "long-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 4,
+      "key": "long-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 4,
+      "key": "short-now",
+      "estimate": "nonpositive",
+      "net": [
+        "-0.6682229",
+        "-0.3442227",
+        "-0.2466227"
+      ],
+      "status": [
+        "estimated",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "negative",
+      "counts": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 4,
+      "key": "short-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 4,
+      "key": "short-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 4,
+      "key": "short-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 5,
+      "key": "long-now",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "-1.7123529",
+        "-1.6163525"
+      ],
+      "status": [
+        "no_eligible_quote",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "mixed",
+      "counts": [
+        0,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 5,
+      "key": "long-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 5,
+      "key": "long-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 5,
+      "key": "long-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 5,
+      "key": "short-now",
+      "estimate": "nonpositive",
+      "net": [
+        "1.0166492",
+        "1.3356479",
+        "1.4316475"
+      ],
+      "status": [
+        "estimated",
+        "estimated",
+        "estimated"
+      ],
+      "sign": "positive",
+      "counts": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "i": 5,
+      "key": "short-break",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 5,
+      "key": "short-pull",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "i": 5,
+      "key": "short-tail",
+      "estimate": "nonpositive",
+      "net": [
+        "0",
+        "0",
+        "0"
+      ],
+      "status": [
+        "no_trigger",
+        "no_trigger",
+        "no_trigger"
+      ],
+      "sign": "flat",
+      "counts": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "alternatives": [],
+  "nautilus": {
+    "version": "2.0.0rc12",
+    "maker": "0.0002",
+    "taker": "0.0005",
+    "streamingEqualsBatch": true,
+    "orders": 96,
+    "matched": 96,
+    "residualsCancelled": 0,
+    "activeStreams": 48
+  }
+}

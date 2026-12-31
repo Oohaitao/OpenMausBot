@@ -1,0 +1,3526 @@
+{
+  "name": "flow-1",
+  "registration": "b5353af609c64585a731dc92d99adc38c27d40208c1f4edba15d33928fe3a71d",
+  "decisions": "b31234d3c3f0e06775019b23311f882022fc2116d7241f45475c4944e87cc42d",
+  "root": "ed3507918493f8a9b0cb2c882a7f8eb42700d1348ae19b1b68d9a28c5bb6e43c",
+  "thresholds": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+  "nautilus": {
+    "orders": 0,
+    "matched": 0
+  },
+  "matched": 6,
+  "unresolved": 0,
+  "effects": [],
+  "paths": [
+    {
+      "i": 0,
+      "eligiblePair": true,
+      "reviews": [
+        {
+          "arm": "V0",
+          "step": 0,
+          "choice": "wait",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        },
+        {
+          "arm": "V2",
+          "step": 0,
+          "choice": "pass",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": [
+            [
+              "long-now",
+              160,
+              153,
+              43,
+              85,
+              10,
+              58,
+              -19.08,
+              [
+                -49.03,
+                -34.35,
+                2.99
+              ],
+              -18.25,
+              [
+                78,
+                -23.16
+              ],
+              [
+                75,
+                -14.85
+              ],
+              119,
+              -44.87,
+              -33.38
+            ],
+            [
+              "long-break",
+              99,
+              94,
+              25,
+              41,
+              8,
+              45,
+              -18.21,
+              [
+                -51.92,
+                -30.25,
+                1.73
+              ],
+              -10.7,
+              [
+                51,
+                -25.35
+              ],
+              [
+                43,
+                -9.75
+              ],
+              53,
+              -45.39,
+              -15.03
+            ],
+            [
+              "long-pull",
+              72,
+              70,
+              21,
+              38,
+              5,
+              27,
+              -20.21,
+              [
+                -56.85,
+                -32.18,
+                10.63
+              ],
+              -8.84,
+              [
+                37,
+                -20.19
+              ],
+              [
+                33,
+                -20.22
+              ],
+              41,
+              -44.45,
+              -11.39
+            ],
+            [
+              "long-tail",
+              38,
+              33,
+              7,
+              24,
+              2,
+              7,
+              -30.53,
+              [
+                -56.47,
+                -45.5,
+                -27.01
+              ],
+              -6.3,
+              [
+                17,
+                -39.87
+              ],
+              [
+                16,
+                -20.61
+              ],
+              26,
+              -52.53,
+              -8.54
+            ],
+            [
+              "short-now",
+              160,
+              152,
+              43,
+              80,
+              23,
+              49,
+              -12.68,
+              [
+                -47.58,
+                -31.55,
+                9.29
+              ],
+              -12.05,
+              [
+                76,
+                -10.53
+              ],
+              [
+                76,
+                -14.84
+              ],
+              116,
+              -38.71,
+              -28.06
+            ],
+            [
+              "short-break",
+              13,
+              13,
+              2,
+              10,
+              2,
+              1,
+              -28.53,
+              [
+                -54.55,
+                -48.25,
+                -37.94
+              ],
+              -2.32,
+              [
+                6,
+                -25.22
+              ],
+              [
+                7,
+                -31.37
+              ],
+              9,
+              -56.43,
+              -3.17
+            ],
+            [
+              "short-pull",
+              60,
+              56,
+              17,
+              24,
+              4,
+              28,
+              -18.46,
+              [
+                -51.11,
+                -21.69,
+                2.05
+              ],
+              -6.46,
+              [
+                30,
+                -13.23
+              ],
+              [
+                26,
+                -24.49
+              ],
+              24,
+              -49.89,
+              -7.48
+            ],
+            [
+              "short-tail",
+              37,
+              34,
+              12,
+              15,
+              2,
+              17,
+              -19.93,
+              [
+                -52.26,
+                -34.76,
+                9.29
+              ],
+              -4.24,
+              [
+                15,
+                -8.28
+              ],
+              [
+                19,
+                -29.13
+              ],
+              16,
+              -54.85,
+              -5.49
+            ]
+          ]
+        },
+        {
+          "arm": "V0",
+          "step": 1,
+          "choice": "pass",
+          "issue": null,
+          "met": true,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        }
+      ],
+      "arms": {
+        "V0": {
+          "tape": "ac86e57aee36980ded4cd389fb764c92d623f8354d4f8f54c605dd013cd9898a",
+          "final": "pass",
+          "step": 1,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "de5918344d7852dc38a63b25a34cb24122936a2323ed2c1393193e187bf748e4",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "02d91dc4c145bb6eb9c5b70a57429cea84c7d00f2b78013bdf85b44089551bc9",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "b52299e41aaeb923ecd57cd0ee348368d49a452231d64a5c3b93dafc94232890",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        },
+        "V2": {
+          "tape": "ac86e57aee36980ded4cd389fb764c92d623f8354d4f8f54c605dd013cd9898a",
+          "final": "pass",
+          "step": 0,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "de5918344d7852dc38a63b25a34cb24122936a2323ed2c1393193e187bf748e4",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "02d91dc4c145bb6eb9c5b70a57429cea84c7d00f2b78013bdf85b44089551bc9",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "b52299e41aaeb923ecd57cd0ee348368d49a452231d64a5c3b93dafc94232890",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        }
+      }
+    },
+    {
+      "i": 1,
+      "eligiblePair": true,
+      "reviews": [
+        {
+          "arm": "V2",
+          "step": 0,
+          "choice": "pass",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": [
+            [
+              "long-now",
+              160,
+              152,
+              51,
+              80,
+              15,
+              57,
+              -14.03,
+              [
+                -49.22,
+                -35.6,
+                11.4
+              ],
+              -13.33,
+              [
+                79,
+                -13.82
+              ],
+              [
+                73,
+                -14.25
+              ],
+              113,
+              -40.75,
+              -28.78
+            ],
+            [
+              "long-break",
+              75,
+              72,
+              23,
+              29,
+              6,
+              37,
+              -13.1,
+              [
+                -50.6,
+                -14.39,
+                9.87
+              ],
+              -5.89,
+              [
+                37,
+                -15.12
+              ],
+              [
+                35,
+                -10.96
+              ],
+              50,
+              -40.04,
+              -12.51
+            ],
+            [
+              "long-pull",
+              61,
+              56,
+              15,
+              25,
+              3,
+              28,
+              -20.97,
+              [
+                -56.22,
+                -28.62,
+                7.51
+              ],
+              -7.34,
+              [
+                26,
+                -25.81
+              ],
+              [
+                30,
+                -16.78
+              ],
+              20,
+              -46.88,
+              -5.86
+            ],
+            [
+              "long-tail",
+              45,
+              43,
+              8,
+              24,
+              1,
+              18,
+              -25.47,
+              [
+                -55.02,
+                -38.51,
+                -4.66
+              ],
+              -6.85,
+              [
+                19,
+                -32.24
+              ],
+              [
+                24,
+                -20.11
+              ],
+              21,
+              -55.31,
+              -7.26
+            ],
+            [
+              "short-now",
+              160,
+              155,
+              48,
+              83,
+              18,
+              54,
+              -15.59,
+              [
+                -46.63,
+                -35.44,
+                10.41
+              ],
+              -15.1,
+              [
+                78,
+                -16.21
+              ],
+              [
+                77,
+                -14.95
+              ],
+              124,
+              -42.23,
+              -32.73
+            ],
+            [
+              "short-break",
+              69,
+              65,
+              17,
+              32,
+              10,
+              23,
+              -17.06,
+              [
+                -54.09,
+                -37.43,
+                5.71
+              ],
+              -6.93,
+              [
+                34,
+                -14.0
+              ],
+              [
+                31,
+                -20.41
+              ],
+              40,
+              -49.82,
+              -12.46
+            ],
+            [
+              "short-pull",
+              65,
+              61,
+              15,
+              29,
+              6,
+              26,
+              -18.37,
+              [
+                -50.81,
+                -37.94,
+                -0.05
+              ],
+              -7.0,
+              [
+                35,
+                -15.11
+              ],
+              [
+                26,
+                -22.77
+              ],
+              30,
+              -47.72,
+              -8.95
+            ],
+            [
+              "short-tail",
+              27,
+              27,
+              9,
+              12,
+              4,
+              11,
+              -10.74,
+              [
+                -44.17,
+                -15.36,
+                4.99
+              ],
+              -1.81,
+              [
+                14,
+                -1.96
+              ],
+              [
+                13,
+                -20.21
+              ],
+              14,
+              -41.92,
+              -3.67
+            ]
+          ]
+        },
+        {
+          "arm": "V0",
+          "step": 0,
+          "choice": "wait",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        },
+        {
+          "arm": "V0",
+          "step": 1,
+          "choice": "pass",
+          "issue": null,
+          "met": true,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        }
+      ],
+      "arms": {
+        "V2": {
+          "tape": "3624404da2dbdeb17ea0b96ae3fca2003b8ebb2ab39661421ecb647ff6102247",
+          "final": "pass",
+          "step": 0,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "98e8c730b228b6752a34f72c5355cdba3c568786bdcc4dcdc398c601dfa70ae1",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "61bf8ec169b599270cee2631ff03b7bee26016ba769a2ba79c6c20cafa46cb75",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "a92d5d8a6adb41c7e9c59d01d114e3b8e4396f8d3cd6fd66008d15e79ee6eb42",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        },
+        "V0": {
+          "tape": "3624404da2dbdeb17ea0b96ae3fca2003b8ebb2ab39661421ecb647ff6102247",
+          "final": "pass",
+          "step": 1,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "98e8c730b228b6752a34f72c5355cdba3c568786bdcc4dcdc398c601dfa70ae1",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "61bf8ec169b599270cee2631ff03b7bee26016ba769a2ba79c6c20cafa46cb75",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "a92d5d8a6adb41c7e9c59d01d114e3b8e4396f8d3cd6fd66008d15e79ee6eb42",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        }
+      }
+    },
+    {
+      "i": 2,
+      "eligiblePair": true,
+      "reviews": [
+        {
+          "arm": "V0",
+          "step": 0,
+          "choice": "wait",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        },
+        {
+          "arm": "V2",
+          "step": 0,
+          "choice": "wait",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": [
+            [
+              "long-now",
+              160,
+              140,
+              41,
+              87,
+              15,
+              38,
+              -18.35,
+              [
+                -52.93,
+                -39.68,
+                3.12
+              ],
+              -16.05,
+              [
+                70,
+                -17.76
+              ],
+              [
+                70,
+                -18.94
+              ],
+              104,
+              -45.78,
+              -29.75
+            ],
+            [
+              "long-break",
+              22,
+              19,
+              6,
+              10,
+              3,
+              6,
+              -16.89,
+              [
+                -57.55,
+                -44.92,
+                6.8
+              ],
+              -2.01,
+              [
+                10,
+                -43.37
+              ],
+              [
+                9,
+                12.54
+              ],
+              14,
+              -36.13,
+              -3.16
+            ],
+            [
+              "long-pull",
+              60,
+              58,
+              17,
+              36,
+              7,
+              15,
+              -18.41,
+              [
+                -55.64,
+                -42.39,
+                3.72
+              ],
+              -6.67,
+              [
+                23,
+                -7.56
+              ],
+              [
+                35,
+                -25.54
+              ],
+              37,
+              -44.83,
+              -10.37
+            ],
+            [
+              "long-tail",
+              47,
+              42,
+              12,
+              28,
+              6,
+              8,
+              -20.02,
+              [
+                -57.43,
+                -41.3,
+                13.0
+              ],
+              -5.25,
+              [
+                18,
+                -2.64
+              ],
+              [
+                24,
+                -33.06
+              ],
+              27,
+              -45.39,
+              -7.66
+            ],
+            [
+              "short-now",
+              160,
+              145,
+              41,
+              85,
+              26,
+              34,
+              -13.12,
+              [
+                -47.82,
+                -37.55,
+                8.05
+              ],
+              -11.89,
+              [
+                71,
+                -21.57
+              ],
+              [
+                74,
+                -5.01
+              ],
+              110,
+              -41.98,
+              -28.86
+            ],
+            [
+              "short-break",
+              13,
+              12,
+              3,
+              8,
+              3,
+              1,
+              -22.16,
+              [
+                -60.29,
+                -51.25,
+                -0.6
+              ],
+              -1.66,
+              [
+                5,
+                2.87
+              ],
+              [
+                7,
+                -40.04
+              ],
+              5,
+              -67.16,
+              -2.1
+            ],
+            [
+              "short-pull",
+              53,
+              52,
+              18,
+              30,
+              9,
+              13,
+              -14.61,
+              [
+                -56.31,
+                -39.9,
+                16.19
+              ],
+              -4.75,
+              [
+                30,
+                -3.82
+              ],
+              [
+                22,
+                -29.33
+              ],
+              27,
+              -37.52,
+              -6.33
+            ],
+            [
+              "short-tail",
+              31,
+              28,
+              11,
+              11,
+              6,
+              11,
+              -8.52,
+              [
+                -59.89,
+                -20.86,
+                26.31
+              ],
+              -1.49,
+              [
+                15,
+                -5.26
+              ],
+              [
+                13,
+                -12.28
+              ],
+              11,
+              -14.22,
+              -0.98
+            ]
+          ]
+        },
+        {
+          "arm": "V0",
+          "step": 1,
+          "choice": "pass",
+          "issue": null,
+          "met": false,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        },
+        {
+          "arm": "V2",
+          "step": 1,
+          "choice": "pass",
+          "issue": null,
+          "met": false,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": [
+            [
+              "long-now",
+              160,
+              156,
+              39,
+              91,
+              11,
+              54,
+              -22.74,
+              [
+                -50.94,
+                -39.15,
+                -2.5
+              ],
+              -22.17,
+              [
+                78,
+                -24.32
+              ],
+              [
+                78,
+                -21.16
+              ],
+              109,
+              -48.97,
+              -33.36
+            ],
+            [
+              "long-break",
+              69,
+              69,
+              18,
+              40,
+              3,
+              26,
+              -24.19,
+              [
+                -53.47,
+                -45.91,
+                1.42
+              ],
+              -10.43,
+              [
+                39,
+                -31.36
+              ],
+              [
+                30,
+                -14.87
+              ],
+              42,
+              -46.03,
+              -12.08
+            ],
+            [
+              "long-pull",
+              60,
+              53,
+              16,
+              28,
+              5,
+              20,
+              -19.18,
+              [
+                -54.29,
+                -39.13,
+                18.54
+              ],
+              -6.35,
+              [
+                30,
+                -25.7
+              ],
+              [
+                23,
+                -10.68
+              ],
+              27,
+              -40.23,
+              -6.79
+            ],
+            [
+              "long-tail",
+              34,
+              28,
+              8,
+              17,
+              2,
+              9,
+              -24.14,
+              [
+                -52.97,
+                -44.2,
+                2.27
+              ],
+              -4.22,
+              [
+                17,
+                -28.51
+              ],
+              [
+                11,
+                -17.37
+              ],
+              20,
+              -51.04,
+              -6.38
+            ],
+            [
+              "short-now",
+              160,
+              156,
+              52,
+              73,
+              23,
+              60,
+              -8.64,
+              [
+                -46.85,
+                -28.35,
+                13.48
+              ],
+              -8.43,
+              [
+                78,
+                -4.78
+              ],
+              [
+                78,
+                -12.5
+              ],
+              119,
+              -30.52,
+              -22.7
+            ],
+            [
+              "short-break",
+              43,
+              37,
+              10,
+              21,
+              6,
+              10,
+              -16.93,
+              [
+                -54.6,
+                -43.18,
+                1.25
+              ],
+              -3.91,
+              [
+                21,
+                -6.2
+              ],
+              [
+                16,
+                -31.0
+              ],
+              23,
+              -34.64,
+              -4.98
+            ],
+            [
+              "short-pull",
+              48,
+              48,
+              11,
+              24,
+              1,
+              23,
+              -25.65,
+              [
+                -55.6,
+                -33.88,
+                -2.51
+              ],
+              -7.7,
+              [
+                21,
+                -24.79
+              ],
+              [
+                27,
+                -26.32
+              ],
+              24,
+              -46.12,
+              -6.92
+            ],
+            [
+              "short-tail",
+              42,
+              42,
+              10,
+              21,
+              1,
+              20,
+              -23.63,
+              [
+                -53.42,
+                -32.59,
+                -2.01
+              ],
+              -6.2,
+              [
+                19,
+                -24.86
+              ],
+              [
+                23,
+                -22.62
+              ],
+              22,
+              -51.66,
+              -7.1
+            ]
+          ]
+        }
+      ],
+      "arms": {
+        "V0": {
+          "tape": "aa7c74fce7fae2b5cee13d32a5b32a47001e053e0133bd3b6a42854950590964",
+          "final": "pass",
+          "step": 1,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "e0bd21be5a55ddc514d902206c8bfdd58b0029d143a57d767533bbe42011a1b2",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "66e7dc06f6c019e515b101a2caee8381c77b356e3a872e491bde3139f3e9db5f",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "26d6e6f88b63c77e029e2f1cb1349c71814d99cd9898d8fd6b5e74543bcf80ce",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        },
+        "V2": {
+          "tape": "aa7c74fce7fae2b5cee13d32a5b32a47001e053e0133bd3b6a42854950590964",
+          "final": "pass",
+          "step": 1,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "e0bd21be5a55ddc514d902206c8bfdd58b0029d143a57d767533bbe42011a1b2",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "66e7dc06f6c019e515b101a2caee8381c77b356e3a872e491bde3139f3e9db5f",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "26d6e6f88b63c77e029e2f1cb1349c71814d99cd9898d8fd6b5e74543bcf80ce",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        }
+      }
+    },
+    {
+      "i": 3,
+      "eligiblePair": true,
+      "reviews": [
+        {
+          "arm": "V2",
+          "step": 0,
+          "choice": "wait",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": [
+            [
+              "long-now",
+              160,
+              147,
+              46,
+              83,
+              19,
+              45,
+              -15.09,
+              [
+                -49.89,
+                -36.69,
+                12.28
+              ],
+              -13.86,
+              [
+                78,
+                -10.08
+              ],
+              [
+                69,
+                -20.74
+              ],
+              110,
+              -40.26,
+              -27.68
+            ],
+            [
+              "long-break",
+              78,
+              68,
+              24,
+              31,
+              8,
+              29,
+              -11.95,
+              [
+                -49.08,
+                -32.67,
+                24.2
+              ],
+              -5.08,
+              [
+                33,
+                -13.01
+              ],
+              [
+                35,
+                -10.96
+              ],
+              44,
+              -39.73,
+              -10.93
+            ],
+            [
+              "long-pull",
+              67,
+              60,
+              18,
+              35,
+              10,
+              15,
+              -19.9,
+              [
+                -58.47,
+                -44.09,
+                17.6
+              ],
+              -7.46,
+              [
+                26,
+                -17.64
+              ],
+              [
+                34,
+                -21.63
+              ],
+              31,
+              -27.84,
+              -5.39
+            ],
+            [
+              "long-tail",
+              41,
+              37,
+              13,
+              20,
+              5,
+              12,
+              -15.06,
+              [
+                -53.17,
+                -30.56,
+                19.22
+              ],
+              -3.48,
+              [
+                17,
+                -11.01
+              ],
+              [
+                20,
+                -18.5
+              ],
+              22,
+              -52.17,
+              -7.17
+            ],
+            [
+              "short-now",
+              160,
+              148,
+              43,
+              87,
+              19,
+              42,
+              -17.16,
+              [
+                -50.39,
+                -38.31,
+                14.33
+              ],
+              -15.87,
+              [
+                77,
+                -24.4
+              ],
+              [
+                71,
+                -9.31
+              ],
+              109,
+              -39.95,
+              -27.21
+            ],
+            [
+              "short-break",
+              4,
+              2,
+              0,
+              2,
+              0,
+              0,
+              -52.22,
+              [
+                -52.45,
+                -52.22,
+                -52.0
+              ],
+              -0.65,
+              [
+                0,
+                null
+              ],
+              [
+                2,
+                -52.22
+              ],
+              1,
+              -72.76,
+              -0.45
+            ],
+            [
+              "short-pull",
+              62,
+              59,
+              13,
+              36,
+              6,
+              17,
+              -25.3,
+              [
+                -57.68,
+                -47.18,
+                -8.68
+              ],
+              -9.33,
+              [
+                33,
+                -21.44
+              ],
+              [
+                26,
+                -30.21
+              ],
+              31,
+              -45.86,
+              -8.89
+            ],
+            [
+              "short-tail",
+              36,
+              32,
+              11,
+              17,
+              5,
+              10,
+              -16.29,
+              [
+                -58.06,
+                -38.4,
+                12.33
+              ],
+              -3.26,
+              [
+                17,
+                2.46
+              ],
+              [
+                15,
+                -37.55
+              ],
+              18,
+              -48.08,
+              -5.41
+            ]
+          ]
+        },
+        {
+          "arm": "V0",
+          "step": 0,
+          "choice": "wait",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        },
+        {
+          "arm": "V2",
+          "step": 1,
+          "choice": "pass",
+          "issue": null,
+          "met": false,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": [
+            [
+              "long-now",
+              160,
+              146,
+              48,
+              69,
+              23,
+              54,
+              -9.63,
+              [
+                -48.46,
+                -30.27,
+                20.61
+              ],
+              -8.79,
+              [
+                74,
+                -4.06
+              ],
+              [
+                72,
+                -15.35
+              ],
+              110,
+              -37.99,
+              -26.12
+            ],
+            [
+              "long-break",
+              1,
+              1,
+              0,
+              1,
+              0,
+              0,
+              -58.43,
+              [
+                -58.43,
+                -58.43,
+                -58.43
+              ],
+              -0.37,
+              [
+                1,
+                -58.43
+              ],
+              [
+                0,
+                null
+              ],
+              0,
+              null,
+              0.0
+            ],
+            [
+              "long-pull",
+              56,
+              54,
+              11,
+              30,
+              4,
+              20,
+              -24.17,
+              [
+                -57.07,
+                -39.05,
+                -4.86
+              ],
+              -8.16,
+              [
+                24,
+                -37.98
+              ],
+              [
+                30,
+                -13.12
+              ],
+              31,
+              -41.6,
+              -8.06
+            ],
+            [
+              "long-tail",
+              40,
+              35,
+              10,
+              19,
+              3,
+              13,
+              -20.87,
+              [
+                -55.86,
+                -43.29,
+                0.48
+              ],
+              -4.56,
+              [
+                18,
+                -38.11
+              ],
+              [
+                17,
+                -2.61
+              ],
+              23,
+              -43.04,
+              -6.19
+            ],
+            [
+              "short-now",
+              160,
+              149,
+              37,
+              95,
+              15,
+              39,
+              -18.23,
+              [
+                -49.31,
+                -38.91,
+                -0.99
+              ],
+              -16.98,
+              [
+                74,
+                -14.53
+              ],
+              [
+                75,
+                -21.88
+              ],
+              122,
+              -42.65,
+              -32.52
+            ],
+            [
+              "short-break",
+              103,
+              96,
+              26,
+              51,
+              8,
+              37,
+              -19.55,
+              [
+                -51.87,
+                -41.09,
+                4.74
+              ],
+              -11.73,
+              [
+                45,
+                -19.81
+              ],
+              [
+                51,
+                -19.32
+              ],
+              59,
+              -48.74,
+              -17.97
+            ],
+            [
+              "short-pull",
+              76,
+              73,
+              18,
+              36,
+              9,
+              28,
+              -19.43,
+              [
+                -50.79,
+                -37.05,
+                -1.15
+              ],
+              -8.87,
+              [
+                42,
+                -32.85
+              ],
+              [
+                31,
+                -1.26
+              ],
+              36,
+              -49.95,
+              -11.24
+            ],
+            [
+              "short-tail",
+              23,
+              21,
+              5,
+              12,
+              1,
+              8,
+              -23.56,
+              [
+                -55.02,
+                -37.56,
+                -3.85
+              ],
+              -3.09,
+              [
+                14,
+                -17.85
+              ],
+              [
+                7,
+                -34.99
+              ],
+              17,
+              -53.15,
+              -5.65
+            ]
+          ]
+        },
+        {
+          "arm": "V0",
+          "step": 1,
+          "choice": "pass",
+          "issue": null,
+          "met": false,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        }
+      ],
+      "arms": {
+        "V2": {
+          "tape": "a3a9d12663835d32234ad15599a17bce86911f119c63696976c936f4c4e372c9",
+          "final": "pass",
+          "step": 1,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "484b660ef753fd6da8d753f9d917e32af38d1fe2cb50e45f4c1d73a1587ab706",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "2c53b23fcf457aa79803bc4f5a41835d2c579fd0270636f798aaeb8d8f7b1aa6",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "6cf739fd5e2d6e0d1059035357cf238d189bf3abb017bcce9914952c94570b25",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        },
+        "V0": {
+          "tape": "a3a9d12663835d32234ad15599a17bce86911f119c63696976c936f4c4e372c9",
+          "final": "pass",
+          "step": 1,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "484b660ef753fd6da8d753f9d917e32af38d1fe2cb50e45f4c1d73a1587ab706",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "2c53b23fcf457aa79803bc4f5a41835d2c579fd0270636f798aaeb8d8f7b1aa6",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "6cf739fd5e2d6e0d1059035357cf238d189bf3abb017bcce9914952c94570b25",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        }
+      }
+    },
+    {
+      "i": 4,
+      "eligiblePair": true,
+      "reviews": [
+        {
+          "arm": "V0",
+          "step": 0,
+          "choice": "wait",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        },
+        {
+          "arm": "V2",
+          "step": 0,
+          "choice": "wait",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": [
+            [
+              "long-now",
+              160,
+              140,
+              39,
+              86,
+              12,
+              42,
+              -19.67,
+              [
+                -61.65,
+                -46.23,
+                13.26
+              ],
+              -17.22,
+              [
+                70,
+                -21.78
+              ],
+              [
+                70,
+                -17.57
+              ],
+              110,
+              -47.83,
+              -32.89
+            ],
+            [
+              "long-break",
+              23,
+              21,
+              3,
+              12,
+              2,
+              7,
+              -32.29,
+              [
+                -66.44,
+                -58.1,
+                -7.61
+              ],
+              -4.24,
+              [
+                10,
+                -34.48
+              ],
+              [
+                11,
+                -30.29
+              ],
+              14,
+              -51.85,
+              -4.54
+            ],
+            [
+              "long-pull",
+              59,
+              57,
+              15,
+              38,
+              6,
+              13,
+              -28.48,
+              [
+                -69.46,
+                -55.62,
+                3.27
+              ],
+              -10.15,
+              [
+                29,
+                -25.73
+              ],
+              [
+                28,
+                -31.33
+              ],
+              32,
+              -62.81,
+              -12.56
+            ],
+            [
+              "long-tail",
+              33,
+              27,
+              7,
+              19,
+              1,
+              7,
+              -33.89,
+              [
+                -64.66,
+                -56.17,
+                -0.35
+              ],
+              -5.72,
+              [
+                15,
+                -39.85
+              ],
+              [
+                12,
+                -26.45
+              ],
+              19,
+              -62.65,
+              -7.44
+            ],
+            [
+              "short-now",
+              160,
+              146,
+              54,
+              75,
+              28,
+              43,
+              -7.54,
+              [
+                -54.94,
+                -35.5,
+                33.92
+              ],
+              -6.88,
+              [
+                72,
+                -8.52
+              ],
+              [
+                74,
+                -6.58
+              ],
+              107,
+              -36.48,
+              -24.4
+            ],
+            [
+              "short-break",
+              96,
+              79,
+              26,
+              33,
+              16,
+              30,
+              -11.1,
+              [
+                -61.51,
+                -36.77,
+                19.66
+              ],
+              -5.48,
+              [
+                35,
+                -18.66
+              ],
+              [
+                44,
+                -5.09
+              ],
+              48,
+              -37.31,
+              -11.19
+            ],
+            [
+              "short-pull",
+              55,
+              52,
+              18,
+              24,
+              6,
+              22,
+              -18.34,
+              [
+                -61.14,
+                -30.23,
+                13.74
+              ],
+              -5.96,
+              [
+                28,
+                -3.78
+              ],
+              [
+                24,
+                -35.32
+              ],
+              23,
+              -48.83,
+              -7.02
+            ],
+            [
+              "short-tail",
+              32,
+              28,
+              11,
+              11,
+              4,
+              13,
+              -11.0,
+              [
+                -65.91,
+                -18.7,
+                23.6
+              ],
+              -1.92,
+              [
+                15,
+                -8.77
+              ],
+              [
+                13,
+                -13.56
+              ],
+              15,
+              -36.25,
+              -3.4
+            ]
+          ]
+        },
+        {
+          "arm": "V0",
+          "step": 1,
+          "choice": "pass",
+          "issue": null,
+          "met": false,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        },
+        {
+          "arm": "V2",
+          "step": 1,
+          "choice": "pass",
+          "issue": null,
+          "met": true,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": [
+            [
+              "long-now",
+              160,
+              139,
+              45,
+              73,
+              14,
+              52,
+              -13.98,
+              [
+                -55.15,
+                -31.59,
+                19.97
+              ],
+              -12.15,
+              [
+                67,
+                -13.2
+              ],
+              [
+                72,
+                -14.71
+              ],
+              104,
+              -40.08,
+              -26.05
+            ],
+            [
+              "long-break",
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              null,
+              null,
+              0.0,
+              [
+                0,
+                null
+              ],
+              [
+                0,
+                null
+              ],
+              0,
+              null,
+              0.0
+            ],
+            [
+              "long-pull",
+              61,
+              54,
+              17,
+              30,
+              6,
+              18,
+              -19.57,
+              [
+                -60.97,
+                -39.32,
+                19.82
+              ],
+              -6.61,
+              [
+                28,
+                -15.72
+              ],
+              [
+                26,
+                -23.72
+              ],
+              41,
+              -42.3,
+              -10.84
+            ],
+            [
+              "long-tail",
+              36,
+              31,
+              5,
+              21,
+              2,
+              8,
+              -31.86,
+              [
+                -62.82,
+                -49.81,
+                -21.57
+              ],
+              -6.17,
+              [
+                16,
+                -30.4
+              ],
+              [
+                15,
+                -33.41
+              ],
+              22,
+              -55.58,
+              -7.64
+            ],
+            [
+              "short-now",
+              160,
+              142,
+              38,
+              86,
+              22,
+              34,
+              -17.07,
+              [
+                -54.74,
+                -43.05,
+                1.23
+              ],
+              -15.15,
+              [
+                69,
+                -18.43
+              ],
+              [
+                73,
+                -15.78
+              ],
+              112,
+              -45.44,
+              -31.8
+            ],
+            [
+              "short-break",
+              105,
+              86,
+              27,
+              46,
+              18,
+              22,
+              -13.28,
+              [
+                -61.03,
+                -46.06,
+                31.23
+              ],
+              -7.14,
+              [
+                33,
+                -7.12
+              ],
+              [
+                53,
+                -17.12
+              ],
+              52,
+              -41.87,
+              -13.61
+            ],
+            [
+              "short-pull",
+              66,
+              62,
+              18,
+              28,
+              6,
+              28,
+              -18.29,
+              [
+                -60.12,
+                -32.73,
+                5.16
+              ],
+              -7.09,
+              [
+                36,
+                -18.16
+              ],
+              [
+                26,
+                -18.46
+              ],
+              35,
+              -42.11,
+              -9.21
+            ],
+            [
+              "short-tail",
+              23,
+              22,
+              5,
+              13,
+              4,
+              5,
+              -17.06,
+              [
+                -55.26,
+                -44.7,
+                -18.26
+              ],
+              -2.35,
+              [
+                13,
+                -15.23
+              ],
+              [
+                9,
+                -19.72
+              ],
+              15,
+              -45.47,
+              -4.26
+            ]
+          ]
+        }
+      ],
+      "arms": {
+        "V0": {
+          "tape": "1f8c984d174bb42cf09d0cfeac87cef67210903d4d09837501d00afeb60315e7",
+          "final": "pass",
+          "step": 1,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "09c3fa0530e722c54cd24e057fb2e1dd41303922ad19ba4033709a9a36a65020",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "beb4ed2c0b77f0c8861aa8f7fca80696eed3c3b8283460b514856499ae250701",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "c2aa32cfca04e15857dfc3310d30e6ede69fd4005418f90b7e80296374d7935e",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        },
+        "V2": {
+          "tape": "1f8c984d174bb42cf09d0cfeac87cef67210903d4d09837501d00afeb60315e7",
+          "final": "pass",
+          "step": 1,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "09c3fa0530e722c54cd24e057fb2e1dd41303922ad19ba4033709a9a36a65020",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "beb4ed2c0b77f0c8861aa8f7fca80696eed3c3b8283460b514856499ae250701",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "c2aa32cfca04e15857dfc3310d30e6ede69fd4005418f90b7e80296374d7935e",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        }
+      }
+    },
+    {
+      "i": 5,
+      "eligiblePair": true,
+      "reviews": [
+        {
+          "arm": "V2",
+          "step": 0,
+          "choice": "wait",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": [
+            [
+              "long-now",
+              160,
+              144,
+              35,
+              101,
+              15,
+              28,
+              -24.36,
+              [
+                -57.46,
+                -45.18,
+                -7.17
+              ],
+              -21.93,
+              [
+                71,
+                -31.37
+              ],
+              [
+                73,
+                -17.55
+              ],
+              109,
+              -51.87,
+              -35.34
+            ],
+            [
+              "long-break",
+              39,
+              35,
+              11,
+              19,
+              3,
+              13,
+              -22.43,
+              [
+                -55.9,
+                -42.06,
+                3.61
+              ],
+              -4.91,
+              [
+                19,
+                -39.47
+              ],
+              [
+                16,
+                -2.2
+              ],
+              25,
+              -49.45,
+              -7.73
+            ],
+            [
+              "long-pull",
+              66,
+              63,
+              18,
+              38,
+              9,
+              16,
+              -17.1,
+              [
+                -57.04,
+                -37.41,
+                10.71
+              ],
+              -6.73,
+              [
+                31,
+                -18.98
+              ],
+              [
+                32,
+                -15.29
+              ],
+              41,
+              -45.73,
+              -11.72
+            ],
+            [
+              "long-tail",
+              30,
+              26,
+              5,
+              19,
+              2,
+              5,
+              -35.09,
+              [
+                -66.13,
+                -50.08,
+                -27.84
+              ],
+              -5.7,
+              [
+                15,
+                -52.39
+              ],
+              [
+                11,
+                -11.5
+              ],
+              20,
+              -57.85,
+              -7.23
+            ],
+            [
+              "short-now",
+              160,
+              148,
+              53,
+              86,
+              30,
+              32,
+              -8.81,
+              [
+                -53.92,
+                -38.52,
+                34.23
+              ],
+              -8.15,
+              [
+                76,
+                -5.84
+              ],
+              [
+                72,
+                -11.95
+              ],
+              114,
+              -33.3,
+              -23.73
+            ],
+            [
+              "short-break",
+              2,
+              2,
+              0,
+              2,
+              0,
+              0,
+              -56.16,
+              [
+                -57.39,
+                -56.16,
+                -54.93
+              ],
+              -0.7,
+              [
+                1,
+                -58.62
+              ],
+              [
+                1,
+                -53.7
+              ],
+              2,
+              -74.34,
+              -0.93
+            ],
+            [
+              "short-pull",
+              62,
+              55,
+              18,
+              32,
+              7,
+              16,
+              -22.17,
+              [
+                -62.1,
+                -48.99,
+                19.54
+              ],
+              -7.62,
+              [
+                26,
+                -6.12
+              ],
+              [
+                29,
+                -36.56
+              ],
+              29,
+              -49.58,
+              -8.99
+            ],
+            [
+              "short-tail",
+              38,
+              35,
+              14,
+              18,
+              6,
+              11,
+              -5.79,
+              [
+                -54.62,
+                -26.83,
+                42.53
+              ],
+              -1.27,
+              [
+                16,
+                3.62
+              ],
+              [
+                19,
+                -13.71
+              ],
+              22,
+              -39.32,
+              -5.41
+            ]
+          ]
+        },
+        {
+          "arm": "V0",
+          "step": 0,
+          "choice": "wait",
+          "issue": null,
+          "met": null,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        },
+        {
+          "arm": "V2",
+          "step": 1,
+          "choice": "pass",
+          "issue": null,
+          "met": false,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": [
+            [
+              "long-now",
+              160,
+              150,
+              52,
+              82,
+              18,
+              50,
+              -12.88,
+              [
+                -56.46,
+                -43.31,
+                28.51
+              ],
+              -12.07,
+              [
+                75,
+                -12.37
+              ],
+              [
+                75,
+                -13.38
+              ],
+              112,
+              -38.89,
+              -27.22
+            ],
+            [
+              "long-break",
+              31,
+              30,
+              12,
+              13,
+              4,
+              13,
+              -9.94,
+              [
+                -54.49,
+                -32.74,
+                24.6
+              ],
+              -1.86,
+              [
+                16,
+                -19.07
+              ],
+              [
+                14,
+                0.5
+              ],
+              19,
+              -26.15,
+              -3.1
+            ],
+            [
+              "long-pull",
+              63,
+              58,
+              18,
+              30,
+              7,
+              21,
+              -19.04,
+              [
+                -61.24,
+                -39.02,
+                7.47
+              ],
+              -6.9,
+              [
+                25,
+                -21.4
+              ],
+              [
+                33,
+                -17.25
+              ],
+              34,
+              -41.25,
+              -8.77
+            ],
+            [
+              "long-tail",
+              40,
+              35,
+              13,
+              18,
+              3,
+              14,
+              -17.98,
+              [
+                -57.03,
+                -32.11,
+                14.41
+              ],
+              -3.93,
+              [
+                16,
+                -24.0
+              ],
+              [
+                19,
+                -12.9
+              ],
+              16,
+              -48.61,
+              -4.86
+            ],
+            [
+              "short-now",
+              160,
+              154,
+              52,
+              80,
+              21,
+              53,
+              -11.5,
+              [
+                -53.99,
+                -35.07,
+                30.3
+              ],
+              -11.07,
+              [
+                76,
+                -17.5
+              ],
+              [
+                78,
+                -5.66
+              ],
+              114,
+              -36.5,
+              -26.01
+            ],
+            [
+              "short-break",
+              94,
+              85,
+              30,
+              40,
+              11,
+              34,
+              -13.34,
+              [
+                -60.51,
+                -36.48,
+                28.25
+              ],
+              -7.09,
+              [
+                41,
+                -14.87
+              ],
+              [
+                44,
+                -11.92
+              ],
+              52,
+              -28.67,
+              -9.32
+            ],
+            [
+              "short-pull",
+              57,
+              54,
+              13,
+              29,
+              4,
+              21,
+              -24.91,
+              [
+                -60.91,
+                -39.95,
+                -3.34
+              ],
+              -8.41,
+              [
+                25,
+                -22.93
+              ],
+              [
+                29,
+                -26.63
+              ],
+              30,
+              -55.47,
+              -10.4
+            ],
+            [
+              "short-tail",
+              43,
+              38,
+              6,
+              23,
+              2,
+              13,
+              -36.06,
+              [
+                -65.92,
+                -52.4,
+                -20.91
+              ],
+              -8.56,
+              [
+                16,
+                -29.03
+              ],
+              [
+                22,
+                -41.18
+              ],
+              18,
+              -66.71,
+              -7.51
+            ]
+          ]
+        },
+        {
+          "arm": "V0",
+          "step": 1,
+          "choice": "pass",
+          "issue": null,
+          "met": false,
+          "active": false,
+          "seenPositive": [],
+          "positiveBoth": [],
+          "odds": []
+        }
+      ],
+      "arms": {
+        "V2": {
+          "tape": "4dae85a2330a6b4bd8711249b67b453e37dc397f4c40c9e6e03b596469fcecc2",
+          "final": "pass",
+          "step": 1,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "8405ff8b8312fb307abdda9d426aeda926f91cb2404f0fe34a6dcde7a874c1aa",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "51f8598091ce8a2f95a1b69c65cef0d4dd05efccb38342d45a0a550f4d5131cb",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "a3f9c5d7ed937074b4d351aab89a811387b32631bb56c213c7adc30307bd09b6",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        },
+        "V0": {
+          "tape": "4dae85a2330a6b4bd8711249b67b453e37dc397f4c40c9e6e03b596469fcecc2",
+          "final": "pass",
+          "step": 1,
+          "instruction": null,
+          "scenarios": {
+            "conservative": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "8405ff8b8312fb307abdda9d426aeda926f91cb2404f0fe34a6dcde7a874c1aa",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "base": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "51f8598091ce8a2f95a1b69c65cef0d4dd05efccb38342d45a0a550f4d5131cb",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            },
+            "optimistic": {
+              "net_bps": "0",
+              "drawdown_bps": "0",
+              "spread": "0",
+              "slippage": "0",
+              "fees": "0",
+              "funding": "0",
+              "gross": "0",
+              "pnl": "0",
+              "unresolved": [],
+              "exposure": "0",
+              "signature": "a3f9c5d7ed937074b4d351aab89a811387b32631bb56c213c7adc30307bd09b6",
+              "orderStages": [],
+              "samples": [],
+              "estimatedFills": [],
+              "status": "cash",
+              "orderCount": 0,
+              "duplicates": 0,
+              "marks": 165,
+              "ordersSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "estimatesOnly": true,
+  "portfolios": {
+    "V0": {
+      "conservative": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      },
+      "base": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      },
+      "optimistic": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      }
+    },
+    "V2": {
+      "conservative": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      },
+      "base": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      },
+      "optimistic": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      }
+    }
+  },
+  "paired": {
+    "V0": {
+      "conservative": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      },
+      "base": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      },
+      "optimistic": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      }
+    },
+    "V2": {
+      "conservative": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      },
+      "base": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      },
+      "optimistic": {
+        "net": "0",
+        "blocks": [
+          "0",
+          "0",
+          "0"
+        ],
+        "drawdown": "0",
+        "terminal": "10000",
+        "peak": "10000"
+      }
+    }
+  },
+  "gate": {
+    "pass": false,
+    "checks": {
+      "better": false,
+      "stable": false,
+      "stressFloor": true,
+      "absoluteDecay": true,
+      "budgetDecay": true,
+      "safeAndVerified": true,
+      "baseAbsolute": true,
+      "baseRelative": true,
+      "conservativeAbsolute": true,
+      "conservativeRelative": true,
+      "completePairResult": false
+    },
+    "change": "0",
+    "blocks": [
+      "0",
+      "0",
+      "0"
+    ],
+    "decay": "0",
+    "budget": "150",
+    "share": "0",
+    "verifiedAffected": 0,
+    "n": 6,
+    "impactShare": "0",
+    "needV1": false
+  },
+  "pairedGate": {
+    "pass": false,
+    "checks": {
+      "better": false,
+      "stable": false,
+      "stressFloor": true,
+      "absoluteDecay": true,
+      "budgetDecay": true,
+      "safeAndVerified": true,
+      "baseAbsolute": true,
+      "baseRelative": true,
+      "conservativeAbsolute": true,
+      "conservativeRelative": true
+    },
+    "change": "0",
+    "blocks": [
+      "0",
+      "0",
+      "0"
+    ],
+    "decay": "0",
+    "budget": "150",
+    "share": "0",
+    "verifiedAffected": 0,
+    "n": 6,
+    "impactShare": "0",
+    "needV1": false
+  }
+}
