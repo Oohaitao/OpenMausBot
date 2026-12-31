@@ -1,0 +1,1475 @@
+{
+  "start": {
+    "at": 1798756596680,
+    "commit": "84c9965538193b3cbea555fab4c00b99bc8088c5",
+    "digest": "b5353af609c64585a731dc92d99adc38c27d40208c1f4edba15d33928fe3a71d"
+  },
+  "completed": {
+    "root": "ed3507918493f8a9b0cb2c882a7f8eb42700d1348ae19b1b68d9a28c5bb6e43c",
+    "at": 1798758262776,
+    "sessions": 28
+  },
+  "route": {
+    "agent": "7eb20f07b41116d285f6cb9240c5526bb376c277dfa0910a302d32a383d992c8",
+    "model": "gemini-helium",
+    "driver": "antigravityAgent",
+    "effort": "high",
+    "instance": "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+    "binary": "aecc6f5f38c7b8176a3b8ce4e5bf43f400a07a23d81cd892cb24cfcf73ab2eb6",
+    "release": "2de21550d8eebf98b21e7c5bbb430dadece3dc66a1ae021cab3feeab2fe42b76"
+  },
+  "total": {
+    "positions": 22,
+    "requests": 28,
+    "retries": 6,
+    "failed": 6,
+    "absent": 0,
+    "unknown": 0,
+    "input": 584648,
+    "output": 406659,
+    "knownTokens": 991307,
+    "cached": 109217,
+    "rejectedTokens": 284517,
+    "inferenceMs": 1524272,
+    "hostMs": 2523,
+    "usd": null
+  },
+  "byArm": {
+    "V0": {
+      "positions": 12,
+      "requests": 14,
+      "retries": 2,
+      "failed": 2,
+      "absent": 0,
+      "unknown": 0,
+      "input": 264253,
+      "output": 194941,
+      "knownTokens": 459194,
+      "cached": 33680,
+      "rejectedTokens": 90718,
+      "inferenceMs": 719534,
+      "hostMs": 1259,
+      "usd": null
+    },
+    "V2": {
+      "positions": 10,
+      "requests": 14,
+      "retries": 4,
+      "failed": 4,
+      "absent": 0,
+      "unknown": 0,
+      "input": 320395,
+      "output": 211718,
+      "knownTokens": 532113,
+      "cached": 75537,
+      "rejectedTokens": 193799,
+      "inferenceMs": 804738,
+      "hostMs": 1264,
+      "usd": null
+    }
+  },
+  "rows": [
+    {
+      "i": 0,
+      "arm": "V0",
+      "step": 0,
+      "t": 1797154230,
+      "clock": {
+        "feedMs": 1205,
+        "prepMs": 481,
+        "calculationMs": 1
+      },
+      "prefix": "c3e7a047d08719f260a6b50cd8a641d044117da5b5812b1988de7aa6c6829bcb",
+      "frame": "2571fc0a32ec0c205ea2431a2195b8a94384e58e9625b0fbce0bb42f8795c97c",
+      "input": "1eb3fce40f966c2e716d79dc85b945cf8add9e9a298a1c82b7aebc450f782471",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "0a9ddf985e16459d9e8327443f0a22272c8fae7aa30077caec42224b94b99b35",
+          "file": "fcb38686e7529b261411377a90028c9faf4edfe606b5bd9f2ffa66c25a5d248d",
+          "error": null,
+          "wait": 109,
+          "start": 1798756599017,
+          "end": 1798756646011,
+          "elapsedMs": 46994,
+          "usage": {
+            "input": 16623,
+            "output": 12586,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "d36c352e48933a636af0c336ef7bf1d5556ae1534e509f2cd46e5ef578e9b7c8",
+          "response": "e8f78d4e351ae427dcf0ba1b0b9e2dc22e32acc3dceb6f1d612a3f693ba279a4",
+          "session": "58f43eb3f5edf624ec2fa22714e6643fc191351ae78dc8d599575c1d2e7f3c60"
+        }
+      ],
+      "answer": "422e94cee3423511ac729a92989d7917c3fd35d1f5767d9ba6c6112dff00c988",
+      "choice": "wait",
+      "error": null,
+      "follow": true,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798756646020,
+      "seal": "878aebe083c3effbab318306f71d766ddaf937b78c0f0a89602387e62aa6fcad",
+      "decision": {
+        "outlook": "neutral",
+        "side": "none",
+        "select": "none",
+        "observe": "mid",
+        "operator": "lt",
+        "threshold": 48208,
+        "explanation": "14f207667eadcaf5430123d2e16872c39148334a687db927ac65375d3a717772"
+      }
+    },
+    {
+      "i": 0,
+      "arm": "V2",
+      "step": 0,
+      "t": 1797154230,
+      "clock": {
+        "feedMs": 0,
+        "prepMs": 0,
+        "calculationMs": 0
+      },
+      "prefix": "c3e7a047d08719f260a6b50cd8a641d044117da5b5812b1988de7aa6c6829bcb",
+      "frame": "2571fc0a32ec0c205ea2431a2195b8a94384e58e9625b0fbce0bb42f8795c97c",
+      "input": "7410b7251415e2b377a60ef1f0b9838c8395c2fd42d38ecbc7640de5a40049c7",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "9473f48475adbd87d2e0845651df687a1fbe60005738ab6b40751ec6eef39b3a",
+          "file": "14f88c07e490ac43b59d29c485542fe17cae96423986409bc4725dbb5ef4d454",
+          "error": null,
+          "wait": 92,
+          "start": 1798756646593,
+          "end": 1798756708323,
+          "elapsedMs": 61730,
+          "usage": {
+            "input": 18476,
+            "output": 17612,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "ef1a26e08e242853b8666e1838fb749add07334ff035217fa5ec899fd40672e6",
+          "response": "7cbccf835d3c26e05cd705e7650fc5153d238707cf1e4ed509650326ac1d55dc",
+          "session": "b86a1fa7abe006040694665467522af4c484e07d0fb69c7ec51b271adf080cf7"
+        }
+      ],
+      "answer": "ec201641e5a3bde5ada0cf722d7002e5f73e7d6b24ef19fad50c9b260ec19f77",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798756708329,
+      "seal": "840cade5538f9ec4c5611c6f98b7ee8ddfcc1b8bf2aeb03d613331bc504bc572",
+      "decision": {
+        "outlook": "neutral",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "6968f8cdb9ac7aa0add19336edafcc129bd4701038337937f2930e5d8f3fd6f6"
+      }
+    },
+    {
+      "i": 0,
+      "arm": "V0",
+      "step": 1,
+      "t": 1797156030,
+      "clock": {
+        "feedMs": 1273,
+        "prepMs": 482,
+        "calculationMs": 0
+      },
+      "prefix": "ac206d874c6876820516ab537994c96abb0f42258ea1a7b26c7e518b97fb39cd",
+      "frame": "7f503f8f3528212985d2a9857b425a5eeb79be5db11010683825e31e785e10e2",
+      "input": "32894c5dda71689ec9cddcc6dddad4eda78d9879682cb3fbacdc4c2bd28b353c",
+      "previous": "878aebe083c3effbab318306f71d766ddaf937b78c0f0a89602387e62aa6fcad",
+      "observed": 48192.05,
+      "met": true,
+      "attempts": [
+        {
+          "sent": "e2333635ee452396bb26dd67a52c79043be6a52df896aa6a8d183756298a6e33",
+          "file": "fd76340d0d85e7a27bd0842b8ef7288f418cb79f0016770bbdbb071aa2009e57",
+          "error": null,
+          "wait": 85,
+          "start": 1798756710645,
+          "end": 1798756759070,
+          "elapsedMs": 48425,
+          "usage": {
+            "input": 17148,
+            "output": 13209,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "21bf27c01d0807f4898f245550c8af88a135ad191b07aba910d04d41d68d009a",
+          "response": "f015c71968b0180395d436ade66cc33fc2a3b527d08b2e1f186f730c75a31aa4",
+          "session": "9b010510cf9f5a9217e1809d425a47ca2b7860f86a690b97043b380b166e182c"
+        }
+      ],
+      "answer": "1a285f7f084bcc0286f9a84951911191a926e26db35b229d8d3b19467465c039",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798756759071,
+      "seal": "2d0619365ad5de57b51c5f28e830bdcc9098da27c97607887d7d8b0322f194c9",
+      "decision": {
+        "outlook": "neutral",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "47dc126d1043a9a5ad17c89a71f3b9ddbfa9dddc48df2f99f5401b9604fdec1a"
+      }
+    },
+    {
+      "i": 1,
+      "arm": "V2",
+      "step": 0,
+      "t": 1797168630,
+      "clock": {
+        "feedMs": 1230,
+        "prepMs": 472,
+        "calculationMs": 0
+      },
+      "prefix": "f1c1197720e5480c5154c218494b5a3d59f085eec279a3e20d68ca1b42cb12f5",
+      "frame": "10ff760928ffea3e0847b07d6394dcc4e6f0a6d62f135afdd6da7fad23e1852d",
+      "input": "e4f0229d34003f514b26d886adc59f8acf9194548245b03f6ab987a066b1830c",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "4bb8488d87f5ea2fe9ae7acfaf5a3763d66f785bc4551c656e1b051185a12772",
+          "file": "6e51c11f74f01bf55a4b2d4f98b0afd6ba35c99066358e5a72b257268a9e300a",
+          "error": "multiple_turns_and_cache",
+          "wait": 91,
+          "start": 1798756761389,
+          "end": 1798756815546,
+          "elapsedMs": 54157,
+          "usage": {
+            "input": 32243,
+            "output": 14196,
+            "cachedInput": 18506
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "0c1a43889eff14223248cd4c7b5cbd010908bfaa6680a792b22217b5d4b60670",
+          "response": "232fbba631924aafd8eb02038316a84332c09023886b32caafade767d0a792a3",
+          "session": "5c0aeb9ba72b013e72e5232a227c763e96a25ed0542c834ac0e241b0a6a11d68"
+        },
+        {
+          "sent": "a7e1332f82989fa53212aeba31c8b9e950e6d86ec6ca7e5e3a10e8502d55f070",
+          "file": "c5c8c160a053634e79e9e41ecbf5d27cfe31a4aac23c37916fdaf276547c40b0",
+          "error": null,
+          "wait": 85,
+          "start": 1798756831129,
+          "end": 1798756883457,
+          "elapsedMs": 52328,
+          "usage": {
+            "input": 18505,
+            "output": 12667,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "04872312bc09da20f0137b7101fed72d09f3f1343783f3211d3502df38bcf29d",
+          "response": "8ab2bf3f652922d0fcc709eea59ba17735b6aae54fc35fb710437d0b29877641",
+          "session": "6c1b3c234cc5d1ecc4d2a81d3a7e9c6a83f93881220b3ab7c3f3bda97a25a5bf"
+        }
+      ],
+      "answer": "76cff3f128c0e2e01afb1efb6b1df014f7839cbeef8119c3f88874e498c0226f",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798756883460,
+      "seal": "068d52eec41b1c685f47c255259a07aeebb60be334cfa04456c31f07cff7ebeb",
+      "decision": {
+        "outlook": "neutral",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "30fc405596aa90fc928f366e41b30d02db6eec3d1f67bb8daaaa8618356ff284"
+      }
+    },
+    {
+      "i": 1,
+      "arm": "V0",
+      "step": 0,
+      "t": 1797168630,
+      "clock": {
+        "feedMs": 0,
+        "prepMs": 0,
+        "calculationMs": 0
+      },
+      "prefix": "f1c1197720e5480c5154c218494b5a3d59f085eec279a3e20d68ca1b42cb12f5",
+      "frame": "10ff760928ffea3e0847b07d6394dcc4e6f0a6d62f135afdd6da7fad23e1852d",
+      "input": "2210a53f2169af2a122b904c4c2932bed7fe1937d840a1c5c86785ccb22016f7",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "8fac700a3c6d383ae4878f0788983c3e2696d7cf75c2d975e9e70874d2ffd35f",
+          "file": "15cd7641ff199904ce73e47146eee8e7ca4a6732557d497e00aaaab355e2c082",
+          "error": null,
+          "wait": 92,
+          "start": 1798756884033,
+          "end": 1798756932382,
+          "elapsedMs": 48349,
+          "usage": {
+            "input": 16639,
+            "output": 12225,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "f798abbfa0c17eea6e9ece42b1e9fd8aae6bc6a8489ccd1255b9e0bf20662437",
+          "response": "f7f67daac4bfabd8927512a279a185ef052e22e2a4bf590b47dadff73a772e4c",
+          "session": "a9ad818758154b2bfd9134df4bc4d36aba2df2b22a877cd833e5a2bba4588feb"
+        }
+      ],
+      "answer": "2aa5857af3c54be507b462d0453cd77aa462467dd6aa40dab502525e0369caf7",
+      "choice": "wait",
+      "error": null,
+      "follow": true,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798756932386,
+      "seal": "d9d438a9340d6159b7a8f9515613d72f4212eb8a3394fe450b6fe1f6e6651e67",
+      "decision": {
+        "outlook": "neutral",
+        "side": "none",
+        "select": "none",
+        "observe": "mid",
+        "operator": "gt",
+        "threshold": 47814.4,
+        "explanation": "f41061d2a04413ea52e142aea42f8b6b4a9fed67d2ddf1e516a77821608bc364"
+      }
+    },
+    {
+      "i": 1,
+      "arm": "V0",
+      "step": 1,
+      "t": 1797170430,
+      "clock": {
+        "feedMs": 1248,
+        "prepMs": 473,
+        "calculationMs": 0
+      },
+      "prefix": "30a06e29caace01c9a4365b428d72cfc6de54700ec7e61f663abb7102d2872ff",
+      "frame": "ea3d788fe2296792300d5d9fb40d4b8e5945447ebde0b910c660bd1f70792b16",
+      "input": "bb73791e1a81433d87e17ed3d8b0c0ae685cb990453455e78c149ad22a0852e0",
+      "previous": "d9d438a9340d6159b7a8f9515613d72f4212eb8a3394fe450b6fe1f6e6651e67",
+      "observed": 47856.75,
+      "met": true,
+      "attempts": [
+        {
+          "sent": "2ab91e268b08c3732a8cc2fc7f1c663220c2cbdbb5bb25156cea0b9ad9c487a7",
+          "file": "04471cdd0315839e3068e71a3a1fc39f498df4c07f209984044537e3f1494c8f",
+          "error": null,
+          "wait": 86,
+          "start": 1798756934668,
+          "end": 1798756989028,
+          "elapsedMs": 54360,
+          "usage": {
+            "input": 17083,
+            "output": 15079,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "9321c8f2bcf5446bc9fab4ba9a5907e2acf8775315e0aa484922900f7405f557",
+          "response": "e18e9eb9dacfa891f36cecbf2d5a90772040baf7ba850e1f0219140bee2a6101",
+          "session": "cf956cfdb209dd4562ee30e1da9300db3f606e10d675718e7f6c378231e43e6b"
+        }
+      ],
+      "answer": "e2da46f449ac605d2148ae0806cce169208982922198de5ec6e923dec9d28dd8",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798756989030,
+      "seal": "9fc19b86331f5c5c9796df8859922fb03dc1d793c07cce8f1d2fbe0d38bc2648",
+      "decision": {
+        "outlook": "neutral",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "fd0237aea00a3904f58ce0131bf07c3c7eb4e61adde73532907365833d6ca879"
+      }
+    },
+    {
+      "i": 2,
+      "arm": "V0",
+      "step": 0,
+      "t": 1797240630,
+      "clock": {
+        "feedMs": 1206,
+        "prepMs": 471,
+        "calculationMs": 0
+      },
+      "prefix": "8ec57c5b6bfbb0056d185f7a7cc531656623e7f86e41e7d9a0a9cc9726cd9b5d",
+      "frame": "3b3d30a0781960935cfea3ce6ec90e6913c3429c3d091bca988a71b622bb2173",
+      "input": "c9b07ed40ef4039d6c0e83c3af055a2dd0b6ea9ea09807cc0612fc5b112eafff",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "8b7ede0aa83cb47329a4e6369fb7502494babbd8c3fc4d9cd410fca3ac29d590",
+          "file": "134adb93336eab0c5cbcf2e276a629890c0c065c259f6fdefec6fb990a6d6601",
+          "error": "multiple_turns_and_cache",
+          "wait": 83,
+          "start": 1798756991260,
+          "end": 1798757039240,
+          "elapsedMs": 47980,
+          "usage": {
+            "input": 29629,
+            "output": 13310,
+            "cachedInput": 16645
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "e81d0029d8ce8cb92a4875fd688d2b157d5354fb7d6a1db7b16e9267eaf47f02",
+          "response": "1848abca2f4be5b50e962ff80720eea0dadfa5b7a1172b4ca21a9fc59ce6f011",
+          "session": "589d30cbbe5f2b4832d0f8f28c79bf2a6d16db023ed647d298391a463921d842"
+        },
+        {
+          "sent": "3347164989076f46fdc5a8b49f1b667508f114612483b114b21ed8d22c9ac9ef",
+          "file": "007ef3cb7c13ef715cc26dcfba65b71fe1e388938d1ba6e0a49e77b41cabd677",
+          "error": null,
+          "wait": 93,
+          "start": 1798757054814,
+          "end": 1798757104592,
+          "elapsedMs": 49778,
+          "usage": {
+            "input": 16650,
+            "output": 13921,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "08bc9ae11bb22c443bdd3f7adb04f4811aa1747377334b9326d09377b68c9402",
+          "response": "b71573a9db83097e2c6509c8d012ecbdb7b44ef4b515bd72294bc6998074af66",
+          "session": "e6c27c334b405311055391839bc0c93d8690aee4f553fb54f72829f2c7fa48b2"
+        }
+      ],
+      "answer": "4ce379cde8902a5521b7e1d65af299d8da8a8b216ddcca71eac192721c1bbe74",
+      "choice": "wait",
+      "error": null,
+      "follow": true,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757104595,
+      "seal": "9ba53cdf3c92545b6a784fa5e70ce755d6869b5f9d163905ec4f0a610ac0fa1a",
+      "decision": {
+        "outlook": "down",
+        "side": "none",
+        "select": "none",
+        "observe": "buyer15",
+        "operator": "lt",
+        "threshold": 0.45,
+        "explanation": "ade1181239fe95e1d4bfbf46631c3d6d891430b1100401d11d1499c4ca4e2148"
+      }
+    },
+    {
+      "i": 2,
+      "arm": "V2",
+      "step": 0,
+      "t": 1797240630,
+      "clock": {
+        "feedMs": 0,
+        "prepMs": 0,
+        "calculationMs": 0
+      },
+      "prefix": "8ec57c5b6bfbb0056d185f7a7cc531656623e7f86e41e7d9a0a9cc9726cd9b5d",
+      "frame": "3b3d30a0781960935cfea3ce6ec90e6913c3429c3d091bca988a71b622bb2173",
+      "input": "92a2078be281d43fbed1fde641cca4ebd88b6e641262c06c184ed968c4d903d9",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "9a7f9fb45a804ca996eea53a83f47ffc8b4125907f390ee65be1675ab960baed",
+          "file": "dbf2d4f6e87d27c475c479a46e2ed13ba6ca114033c368b123f13e6b36cd50a8",
+          "error": null,
+          "wait": 91,
+          "start": 1798757105155,
+          "end": 1798757177401,
+          "elapsedMs": 72246,
+          "usage": {
+            "input": 18485,
+            "output": 19390,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "9046f49a0158e04d6040db07a52fbdd2c68d1329e71ce58a4358b3f5abcfaebf",
+          "response": "c21a7ba6bac9a68b9e082ec26c61c5d61551452d01c0fb691c70bc942daedcda",
+          "session": "2a3b682df74be80e81b6cae6b22ece61144e1a780c6ad23c1766039c82ec0657"
+        }
+      ],
+      "answer": "8fb3bbaf9823dd7f49d70f3b9a7087ea5a1de813d169283465f1194c9a4a9493",
+      "choice": "wait",
+      "error": null,
+      "follow": true,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757177405,
+      "seal": "6f4d97ce48576795779a57d74a6ac9bd3b167338edd299a88e6de7e4c8af1ec4",
+      "decision": {
+        "outlook": "uncertain",
+        "side": "none",
+        "select": "none",
+        "observe": "buyer15",
+        "operator": "lt",
+        "threshold": 0.45,
+        "explanation": "6901498aab4ec9ca77f826fa864e7bbb4aa0acd28f43a6eb275e97a7d75393f7"
+      }
+    },
+    {
+      "i": 2,
+      "arm": "V0",
+      "step": 1,
+      "t": 1797242430,
+      "clock": {
+        "feedMs": 1269,
+        "prepMs": 486,
+        "calculationMs": 0
+      },
+      "prefix": "522e6c67dc0cdac4edcbd0cfa800b9f49fc9752a3798a8b6b039b45f71a332ca",
+      "frame": "63f23031e160a4e37f75ada5acebbe08de0647b8873bd5b250abf8e7a6d06b14",
+      "input": "5e4d1c2c804a25065f179eda4b0a676cace4a1b45c6fc79adac4d2bfa7dc4639",
+      "previous": "9ba53cdf3c92545b6a784fa5e70ce755d6869b5f9d163905ec4f0a610ac0fa1a",
+      "observed": 0.5276,
+      "met": false,
+      "attempts": [
+        {
+          "sent": "7e6b36380d8982141167a51e1cef724f5c00cf4744a6fa135310cdf779194aab",
+          "file": "ac26a6263060881c4b5cdbfa955a14f45db13f9b81e3576aa58245ac5d2af7c7",
+          "error": "multiple_turns_and_cache",
+          "wait": 89,
+          "start": 1798757179729,
+          "end": 1798757235067,
+          "elapsedMs": 55338,
+          "usage": {
+            "input": 32156,
+            "output": 15623,
+            "cachedInput": 17035
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "592a5d11ba0b7b3671b49a0ef1a89ed132af2e9cad36a485a16cad4c1af8f059",
+          "response": "13e7ad9d1a4a2a5cfde75fa623bf528961ecda32e79fcc2a1821f64221326a16",
+          "session": "b69d534e400f892663e80fbd65ca1cc57bfd6005495f67a4231cbafb00aa195b"
+        },
+        {
+          "sent": "faaa9c10c282af5ef6bd9c0a898fc49099085f7b994aab606edbf93a81187814",
+          "file": "2b38eb8c952ee2cff507c86f7c2f8f6d3f89ed1752f2215fee89e5feb2a601e6",
+          "error": null,
+          "wait": 85,
+          "start": 1798757250637,
+          "end": 1798757293738,
+          "elapsedMs": 43101,
+          "usage": {
+            "input": 17026,
+            "output": 11557,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "d2fdaf9d1b3575b945f476a4d08f952933017d980f35793d0c23faba7b9338ea",
+          "response": "fa630d868d0b799e4a3340f80862c6f3e709d1ef4723addc4bc93fc1e4e26883",
+          "session": "fea1db15a09d4ea4f127b7a9d59448d802639ccf5e8a24842936cb615645902f"
+        }
+      ],
+      "answer": "b85bcf1233da8f7784ac841e3060eecf39ce11bd5908a527bd9fd347bfe5d733",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757293742,
+      "seal": "5d11593325fd8ec0a8e62a01edb14cd85388bae030095ce420d307b33c387343",
+      "decision": {
+        "outlook": "neutral",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "1c67e201987312ba8a985e1ce9bee259cc8abdb27e58d03df7e1651a1288e15b"
+      }
+    },
+    {
+      "i": 2,
+      "arm": "V2",
+      "step": 1,
+      "t": 1797242430,
+      "clock": {
+        "feedMs": 0,
+        "prepMs": 0,
+        "calculationMs": 0
+      },
+      "prefix": "522e6c67dc0cdac4edcbd0cfa800b9f49fc9752a3798a8b6b039b45f71a332ca",
+      "frame": "63f23031e160a4e37f75ada5acebbe08de0647b8873bd5b250abf8e7a6d06b14",
+      "input": "0210b910413d03208ade60e0628be37da0b08cdb75e5c52d7396519031b0e7c0",
+      "previous": "6f4d97ce48576795779a57d74a6ac9bd3b167338edd299a88e6de7e4c8af1ec4",
+      "observed": 0.5276,
+      "met": false,
+      "attempts": [
+        {
+          "sent": "403f130ae547ff983b93b06560a3405a62a1869dc3b47a8981b224e264c46a36",
+          "file": "a2508d38e016f95f864a8cdf446286e882973b71912c1f60f1c6168e9b655711",
+          "error": "multiple_turns_and_cache",
+          "wait": 100,
+          "start": 1798757294315,
+          "end": 1798757347349,
+          "elapsedMs": 53034,
+          "usage": {
+            "input": 32419,
+            "output": 13895,
+            "cachedInput": 18984
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "66256a254f940ff87cefe8078f84e0e3b5d8a2125b8549ac5d67f2c71bf28ed5",
+          "response": "d494aa4a75301be1c986e8780f7d825c48e989d2ac842732f63ca4ef9c32d315",
+          "session": "e6b9a946bf586a2bb5c8d047af1178341a4996af8631b87b4d29a9f23e10e09a"
+        },
+        {
+          "sent": "3eb3e7be239c8b99b02b30ecc701ce3ee68acad6d29cc3f01d75bd75498af2ac",
+          "file": "5ddc321f36f4f0356c4c9265bea8c3ae9ca2cc6a7619312b8001d2b19f51dfb9",
+          "error": "multiple_turns_and_cache",
+          "wait": 85,
+          "start": 1798757362925,
+          "end": 1798757416772,
+          "elapsedMs": 53847,
+          "usage": {
+            "input": 34066,
+            "output": 15708,
+            "cachedInput": 18992
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "50afbe7e279580fb1ae47ffa272ccb0273097f1d96e44966bcb3f8f03b4b6f44",
+          "response": "e55d039baed486fe54bcdd6eaf2eb89fde7f64f427373506f3bf582031ff6cfa",
+          "session": "f28962f948bc18a0aa51e740fac75aa888a69309bc605e201874ca49c0de6fc7"
+        },
+        {
+          "sent": "4a599eb88b3877c894e2eceec3091d709de5cebfa70ac75ffdcd35b58446d730",
+          "file": "845664fea9e3a4b40bab8527de6e04079f32c5d8544815eff1321cefcb54e41b",
+          "error": null,
+          "wait": 93,
+          "start": 1798757447332,
+          "end": 1798757508907,
+          "elapsedMs": 61575,
+          "usage": {
+            "input": 18978,
+            "output": 17807,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "edfad824d9f853de006527229ab9fa50d696a86f5f44d20fcc001456267c4fbb",
+          "response": "c866d9dd6d073d3af77e1aa257e5e27a54c0b2151a7c3db5e1bb71414bc425f1",
+          "session": "c86106b422140d79778ccbd4d9953de09b5c017e6adb50ba31c037dee49683e8"
+        }
+      ],
+      "answer": "9e263a5b2e34ccce9e60b691786ceee8ec5121b8d33c379845d5abb46e8078c4",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757508914,
+      "seal": "57691bfbd1bf0e5821756f903685844917fab81edf85f6906c8544c516c95dae",
+      "decision": {
+        "outlook": "uncertain",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "993b28706dfd3dbf3a2ae6d7970c4aa8ebbefe90851caa41fd9da7fe70131e5f"
+      }
+    },
+    {
+      "i": 3,
+      "arm": "V2",
+      "step": 0,
+      "t": 1797255030,
+      "clock": {
+        "feedMs": 1315,
+        "prepMs": 479,
+        "calculationMs": 0
+      },
+      "prefix": "dd427f0c55fa5803ff3cbde96f998c8bb3b5f0ebb8e34d69d120bade529c9075",
+      "frame": "7c030646086efb93b4735d43e7f9570e261b012196102f73e079f89d5367f025",
+      "input": "cc72d45e54eb3c77baed7c126d11905a42d703a195083730855ff0c05d2b19ac",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "83ea45e591ef7be8292ad9e6d1f875327eee35f129d89d3c062f7e8269ede4ed",
+          "file": "862887400a2e5429fb18e74a87fb7d932af5cac0ed8a4aebe3a9637efd2b1306",
+          "error": null,
+          "wait": 95,
+          "start": 1798757511320,
+          "end": 1798757560273,
+          "elapsedMs": 48953,
+          "usage": {
+            "input": 18484,
+            "output": 11619,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "cab5330ff57aa3ed6fdd2441bfdf1c0898ce2a79edec0d477cf681f0160950bf",
+          "response": "18f747f40eb82306196fd98f8ad17b1f1519a9b29ef3bfc9d0e8c3b38e63801f",
+          "session": "d7438325ac6aee59e15d293f63832e2d9601e11739fef83713237a3a82d68ec5"
+        }
+      ],
+      "answer": "a7a2ba0034b3de383bd2bc24c487b54c183d7d42d5aa65baf95fc957d1ec0bca",
+      "choice": "wait",
+      "error": null,
+      "follow": true,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757560276,
+      "seal": "fea4cd786722c8e64060d041c450244187eb19b7411d1648332fd44aefa07ab0",
+      "decision": {
+        "outlook": "uncertain",
+        "side": "none",
+        "select": "none",
+        "observe": "mid",
+        "operator": "gt",
+        "threshold": 46933,
+        "explanation": "d92a460ae8e0499e3cb73906d4ebd1b3d0cf3222b77ae4c979befe10606b9d04"
+      }
+    },
+    {
+      "i": 3,
+      "arm": "V0",
+      "step": 0,
+      "t": 1797255030,
+      "clock": {
+        "feedMs": 0,
+        "prepMs": 0,
+        "calculationMs": 0
+      },
+      "prefix": "dd427f0c55fa5803ff3cbde96f998c8bb3b5f0ebb8e34d69d120bade529c9075",
+      "frame": "7c030646086efb93b4735d43e7f9570e261b012196102f73e079f89d5367f025",
+      "input": "2ba5f4de26e36b2a1ef9ed704f193c908b32e8793a35618b10cf0fb6ac8f8aa0",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "ed7887636e7f4df5c3d08581a6216c9ea8a5d95c7988c4115ca35abe93f0587d",
+          "file": "1424909f7f5377b869d7f2e2dec7980da68f4ac475702ecd2af21e41c10ec343",
+          "error": null,
+          "wait": 91,
+          "start": 1798757560837,
+          "end": 1798757605514,
+          "elapsedMs": 44677,
+          "usage": {
+            "input": 16643,
+            "output": 10950,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "dcf60a6417862f647fec9b45dfe8e11315182a08ec5cfa2d9a265a6049c3a0bb",
+          "response": "89375b8e6d8c447a782961e806043562e248d8ff99e87ef07ad30893f797791f",
+          "session": "63810529eca8005aae6cbe8a62329956f4085b6a50eb6d2d44dcd2dda5fb8f31"
+        }
+      ],
+      "answer": "3490309b365e3356386c5a1d14edfc4b6bdb9a18fccf515bf74b836c0819933d",
+      "choice": "wait",
+      "error": null,
+      "follow": true,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757605516,
+      "seal": "7efcf0df7f0bd9398bc386756fd8c48e9064585a06112c1c3a1f5f16e239437c",
+      "decision": {
+        "outlook": "uncertain",
+        "side": "none",
+        "select": "none",
+        "observe": "mid",
+        "operator": "gt",
+        "threshold": 46933,
+        "explanation": "3bf31569a9564ac623f9f625aee1c7c86200fe91a0c43fc49eccd5920beba0ff"
+      }
+    },
+    {
+      "i": 3,
+      "arm": "V2",
+      "step": 1,
+      "t": 1797256830,
+      "clock": {
+        "feedMs": 1219,
+        "prepMs": 481,
+        "calculationMs": 0
+      },
+      "prefix": "f3703f3c118b2d210e6d8c8a6f3c253ff5482f00c7fd822e02a0cbbdb4e33fb0",
+      "frame": "dae4c5932aff33db023d25dc8ebe9aaa846b0ef3a47fc7fd760cf8fc81dbc8d4",
+      "input": "8af70437e5c16b9f6eb744affe165f6e8a7f33891472fb3c384e59701076b999",
+      "previous": "fea4cd786722c8e64060d041c450244187eb19b7411d1648332fd44aefa07ab0",
+      "observed": 46866.05,
+      "met": false,
+      "attempts": [
+        {
+          "sent": "b06c9eb54d4bd0a91708a423e79dbe4435c0932c17c2ea46822172c5b710259b",
+          "file": "c13ff09ae0a4636738ff5de630b2e1b87511d07e9e186a7d1a96e67b4b528c62",
+          "error": null,
+          "wait": 84,
+          "start": 1798757607772,
+          "end": 1798757660585,
+          "elapsedMs": 52813,
+          "usage": {
+            "input": 18905,
+            "output": 13906,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "6bf84332e87d98269624a77e330e2d1de78389c376e7a8f7105ccca2923e929b",
+          "response": "af0492e4993d6ce1a40276087b2a5b4a837c9ab975211d42d05eb3aead29cfad",
+          "session": "8b69da75b3d2b1ddbff2293751df607044524603b0b73631eff3e4f6e5d37d94"
+        }
+      ],
+      "answer": "6ebf04d4f516a00f2eeb9318b7fd49ea962a7bd0802f38226a0c646ce3b460bc",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757660587,
+      "seal": "f7098a21a4fc3949de5f736f93e49d48c6e72002a36885a163805322bb986977",
+      "decision": {
+        "outlook": "uncertain",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "9598bf1a548bdebd7296d64a34fe3acfe8974bbe08721893d903b2d51621167a"
+      }
+    },
+    {
+      "i": 3,
+      "arm": "V0",
+      "step": 1,
+      "t": 1797256830,
+      "clock": {
+        "feedMs": 0,
+        "prepMs": 0,
+        "calculationMs": 0
+      },
+      "prefix": "f3703f3c118b2d210e6d8c8a6f3c253ff5482f00c7fd822e02a0cbbdb4e33fb0",
+      "frame": "dae4c5932aff33db023d25dc8ebe9aaa846b0ef3a47fc7fd760cf8fc81dbc8d4",
+      "input": "958956d63bd2454891d25f1792fc00b055318a5a70bd7fb8e232ea41b03df451",
+      "previous": "7efcf0df7f0bd9398bc386756fd8c48e9064585a06112c1c3a1f5f16e239437c",
+      "observed": 46866.05,
+      "met": false,
+      "attempts": [
+        {
+          "sent": "e09a0dbb8e46c8dd9f2d9a6dc3328208437d164470fc797c4d09adf3dc965391",
+          "file": "8209deff0d5d453704c28a3b32661d29cbdad7251f6801bf6167ade7a1c52c24",
+          "error": null,
+          "wait": 93,
+          "start": 1798757661154,
+          "end": 1798757736411,
+          "elapsedMs": 75257,
+          "usage": {
+            "input": 17070,
+            "output": 21131,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "90edd3a8471a0be99fc368ff4309aeb3550f4cb492309335b71af2aecbb463af",
+          "response": "37acb6f7e5304a6dcebbcaf35b1f59e71e323cfc30f4c42f761670808f239de2",
+          "session": "ddc5a5bc5acf41c0ec1feee5709229822791e203a2d16d6856a60f04748c5e0c"
+        }
+      ],
+      "answer": "bb37d1fbc6ff60a4c13cad59e3fd192a680eb5735c8ed9bfa3b3e8aeee328fdc",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757736416,
+      "seal": "bcc5db29702463fe33321bc564bfc1badb6bd8c8955111751acc3e4176636e5e",
+      "decision": {
+        "outlook": "down",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "753be7ae1b1c63ce7ec8de5ad39ccb0573a2bc9fb9cadd0566a59c5a1519c8c7"
+      }
+    },
+    {
+      "i": 4,
+      "arm": "V0",
+      "step": 0,
+      "t": 1797269430,
+      "clock": {
+        "feedMs": 1273,
+        "prepMs": 481,
+        "calculationMs": 0
+      },
+      "prefix": "0cb730445b0aaabe3e53025b02096479ecafe4ebe48e9603e3b1113d55f48504",
+      "frame": "c17611c04538b735b4d18269e861d4b0433c338fc5e61ff83c47ce8889fc9656",
+      "input": "f70cdeffb39b9b26ae5c932fdc3b7ff1a61275ee36e2c7a2fd78db5158c609b2",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "2fd31e46e75494d9e879a961019db45a7124c17ac227710643ca6196f5e44ae5",
+          "file": "8a96c9ae9a64a55003400a5e5573f60860c00fe0858ac0ab47bab463a8ddfd90",
+          "error": null,
+          "wait": 85,
+          "start": 1798757738734,
+          "end": 1798757793253,
+          "elapsedMs": 54519,
+          "usage": {
+            "input": 16666,
+            "output": 14050,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "d7c89a99b7de450afafdc9eed73d932fbda24d9a4d7b21319655cf53817c995a",
+          "response": "620aabda2c9e19880bcfee962ed0e76cd2835ec4ba13c7d2f50dd9da29aea3c3",
+          "session": "c59049eb436f5d095ae713abd500def2dfabfb6b42b864806b2211ffd9d4732c"
+        }
+      ],
+      "answer": "fc275899d4e5919f475486f5fce4f0b7f193db420d4d503470cb1d11780a1166",
+      "choice": "wait",
+      "error": null,
+      "follow": true,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757793257,
+      "seal": "694478dc7b565d1d762137449a3f75dafee388e4bd4098a0063ceec7a120f0c7",
+      "decision": {
+        "outlook": "down",
+        "side": "none",
+        "select": "none",
+        "observe": "mid",
+        "operator": "lt",
+        "threshold": 46472.6,
+        "explanation": "5ac6a76ff513f1e0656e7b14fdc2683088e86680b8352d57211cc8e1c9ea97d4"
+      }
+    },
+    {
+      "i": 4,
+      "arm": "V2",
+      "step": 0,
+      "t": 1797269430,
+      "clock": {
+        "feedMs": 0,
+        "prepMs": 0,
+        "calculationMs": 1
+      },
+      "prefix": "0cb730445b0aaabe3e53025b02096479ecafe4ebe48e9603e3b1113d55f48504",
+      "frame": "c17611c04538b735b4d18269e861d4b0433c338fc5e61ff83c47ce8889fc9656",
+      "input": "bcbbeebd30cae96925ec8babf950eb07473733d2549ebe82d9f6cfb468fb84a6",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "33e05721f5b2a755253414fb2726306423280f843773694196a09c954785236a",
+          "file": "b84fd0144f62e60394e554fbc506fb5e55f34c85f8953268c3bf7de1bed98c59",
+          "error": null,
+          "wait": 94,
+          "start": 1798757793813,
+          "end": 1798757879299,
+          "elapsedMs": 85486,
+          "usage": {
+            "input": 18510,
+            "output": 18949,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "33bc56a5dd70fa8c0053c94692f984eee0e67deb9e8b7a2903798931012062db",
+          "response": "fb2b7aecb07f912e8f8ed8c1df14a58437430464b0de654edb7b02581c4ffaa8",
+          "session": "fe2456bc3e034f298440adc75d83e8f3f39a9bca4c92d8487d5526e5787febbe"
+        }
+      ],
+      "answer": "aea90bcf9764e5f34cefd392992753cc12f259d8cbf9cb88e16d89e7dc233c95",
+      "choice": "wait",
+      "error": null,
+      "follow": true,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757879302,
+      "seal": "a983cc51d6d3987c96a82528557b436c00849f54f8c70c0dc22f1fe196858ab7",
+      "decision": {
+        "outlook": "down",
+        "side": "none",
+        "select": "none",
+        "observe": "buyer15",
+        "operator": "lt",
+        "threshold": 0.48,
+        "explanation": "cbbe71953ecc88d10cbf35aefc54479a48ad42decc5ab6c26553b7e359ecd8ea"
+      }
+    },
+    {
+      "i": 4,
+      "arm": "V0",
+      "step": 1,
+      "t": 1797271230,
+      "clock": {
+        "feedMs": 1261,
+        "prepMs": 476,
+        "calculationMs": 0
+      },
+      "prefix": "8548ddc4a7c6fd148ff573470e1c899841f4feecb167c6be83eece7666194511",
+      "frame": "013cbda4917fc7139b3f45d1ab5cf067f78199691744bb7039f21994407517da",
+      "input": "0d5f4fdb82f7a6ccc8fa6ade9829303ae5dcb7de9fb88ff3c474191bd3b5da77",
+      "previous": "694478dc7b565d1d762137449a3f75dafee388e4bd4098a0063ceec7a120f0c7",
+      "observed": 46530.649999999994,
+      "met": false,
+      "attempts": [
+        {
+          "sent": "3f3b7d34de25fc5ae7c9b91f665ef4abf184df02c68601d8b3ed46dfcbe809e7",
+          "file": "3ad40614d164bd680996a675186c02c7416c5f16235f83424faaa16a85ed973f",
+          "error": null,
+          "wait": 84,
+          "start": 1798757881601,
+          "end": 1798757938289,
+          "elapsedMs": 56688,
+          "usage": {
+            "input": 17211,
+            "output": 14405,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "4e09cef406e38874e4e943d8e0517842877917c9fae67fc3ef4b4751f4711943",
+          "response": "f006aae7aab3e318a1a92c8f07cdc5f914dfda0461ea394a7ae4bac42c56ddc9",
+          "session": "d003ea8611b748433b31f8c4c21c4e34dcdf1eab91cb6c9188d8bd75c7e37740"
+        }
+      ],
+      "answer": "2a58d0392d06779e0c8816c143a75e6303910b33d1071c1055e735e30e5e26c0",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798757938290,
+      "seal": "4f48fae2b4cb3decd6433d080406c29002c6265c7122d361d5a2ca743b64a826",
+      "decision": {
+        "outlook": "down",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "286d23742bcf18c85c7e44b4bf0ff73ec77a6612ce8a118a2fa07bb3d25152a1"
+      }
+    },
+    {
+      "i": 4,
+      "arm": "V2",
+      "step": 1,
+      "t": 1797271230,
+      "clock": {
+        "feedMs": 0,
+        "prepMs": 0,
+        "calculationMs": 1
+      },
+      "prefix": "8548ddc4a7c6fd148ff573470e1c899841f4feecb167c6be83eece7666194511",
+      "frame": "013cbda4917fc7139b3f45d1ab5cf067f78199691744bb7039f21994407517da",
+      "input": "2ffbaf70c053ff4de1330ccaa80c157aac58b068b4369c952106c37bd1c71f83",
+      "previous": "a983cc51d6d3987c96a82528557b436c00849f54f8c70c0dc22f1fe196858ab7",
+      "observed": 0.4416,
+      "met": true,
+      "attempts": [
+        {
+          "sent": "dfd9b154196a87ed340a0b14779a22d8f32f4f0c5497259b8788bda51b24f8cb",
+          "file": "7ead5fe8aa1780f62abb058902ffcec6bc9fcfeb0769e517491f3c179bfe9681",
+          "error": "multiple_turns_and_cache",
+          "wait": 92,
+          "start": 1798757938854,
+          "end": 1798758002162,
+          "elapsedMs": 63308,
+          "usage": {
+            "input": 34793,
+            "output": 16479,
+            "cachedInput": 19055
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "89bc5027b527bb04ad58c8b2c7d92f04250ee28f71039505b62bc57ee600ac46",
+          "response": "1cdb4edfdb9f6ea287403b859fff79aef0b61d88a4e1520ea30e2406957d3e7b",
+          "session": "01b673c698a5b9932a1c85acb1570db946f019b0e1507e6091ef920cd10ec423"
+        },
+        {
+          "sent": "bed4a7e63d27a4ffe88ef05a2e52047394fc7c281684be19f9be6fb6a644f735",
+          "file": "960aba7404839d5ad16eff38e7f1fef939d529a3ea49121f8b45182f259c67fa",
+          "error": null,
+          "wait": 93,
+          "start": 1798758017745,
+          "end": 1798758069899,
+          "elapsedMs": 52154,
+          "usage": {
+            "input": 19054,
+            "output": 14655,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "7a8f012453d469b00e639eda9068016b93c277f647cac94571f6921780999e6a",
+          "response": "06e1df14fae8108459c208a8e2c8eb610c1e298944ab46b206406dec08789052",
+          "session": "4c4db4d4f2543dc36c27a58a7f397e272efd847fd8aa4a6752bf5108b5d30b38"
+        }
+      ],
+      "answer": "33898374867411efb89448b73c8dfaeaf0e988a033bf4c5a772c31acebbefdd6",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798758069902,
+      "seal": "53be3c1eb6f8e009e45682e63f65528454f591395ac54652f341b55e4eae6428",
+      "decision": {
+        "outlook": "uncertain",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "4bb7b6f9f826ff53b72864a122dd0cb8ce0106a9aa56d0be2f920985b5ed443d"
+      }
+    },
+    {
+      "i": 5,
+      "arm": "V2",
+      "step": 0,
+      "t": 1797283830,
+      "clock": {
+        "feedMs": 1244,
+        "prepMs": 477,
+        "calculationMs": 0
+      },
+      "prefix": "1edd77da617ca78f45f559830a5879f8936b897e575e4c66bed1dad68d10c384",
+      "frame": "394457facaa3f6b035718b0d1e3c842c5071512be34bf16ff43cedade521814d",
+      "input": "c113069ec24b6f000a803ca18ee8bc4bef3b0d3b32f5cd68601045136df242c5",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "3884cd44a672bedfc6086b8afab2ef7df9906d8e4e2bf30ecebf2d3d777af078",
+          "file": "ace2c423d50fc4ba83e20990210687d33d1399fae86ce564c1ddd149b032e347",
+          "error": null,
+          "wait": 83,
+          "start": 1798758072177,
+          "end": 1798758127359,
+          "elapsedMs": 55182,
+          "usage": {
+            "input": 18483,
+            "output": 15015,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "742884023329b9288c42edc4ed55e91942a6c81a1243caf7eeb0199a7eef76b9",
+          "response": "53cdf482413140fe9cf3b13772ebc4804bb1e9fbc09b3524d7c904ae91c89737",
+          "session": "76365c599e44bb99912e1079d09c00fef49311e3a652cd6ce3c7bad84d17a755"
+        }
+      ],
+      "answer": "55ec27537183d0ca428b9f6e7cc79f740c1907dc21068352722bf354492aa3ee",
+      "choice": "wait",
+      "error": null,
+      "follow": true,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798758127361,
+      "seal": "7a74b2b8ec350113246cccc6de5a6a3076115c717295ce5969d8c8c9957fa63c",
+      "decision": {
+        "outlook": "uncertain",
+        "side": "none",
+        "select": "none",
+        "observe": "buyer15",
+        "operator": "gt",
+        "threshold": 0.52,
+        "explanation": "1c7f4ad706130ac08d85139baf7c26f12f8109e32271a77c1e2c02ada9356b66"
+      }
+    },
+    {
+      "i": 5,
+      "arm": "V0",
+      "step": 0,
+      "t": 1797283830,
+      "clock": {
+        "feedMs": 0,
+        "prepMs": 0,
+        "calculationMs": 0
+      },
+      "prefix": "1edd77da617ca78f45f559830a5879f8936b897e575e4c66bed1dad68d10c384",
+      "frame": "394457facaa3f6b035718b0d1e3c842c5071512be34bf16ff43cedade521814d",
+      "input": "9be4477261fcec46cff71c772737126018a2cfef3e90bce162625f7f822f5b2b",
+      "previous": null,
+      "observed": null,
+      "met": null,
+      "attempts": [
+        {
+          "sent": "d7be70bbd95f345d0f9548530a8a43e5d54a11d29ce878a8fde84a022f2abc44",
+          "file": "80eefb822c9830094c170c0f8b712e02c7824150d0471efb90187c92a6746a20",
+          "error": null,
+          "wait": 93,
+          "start": 1798758127929,
+          "end": 1798758178800,
+          "elapsedMs": 50871,
+          "usage": {
+            "input": 16639,
+            "output": 13634,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "062944550ce9ebe37abdbabea954eab06ce6d2fa8b94d8538b7b26e373087fcf",
+          "response": "c2d7f103a9998ca97a3aa188ff38c47e3279c0ff5c6c4c70f485a66ac27b90f6",
+          "session": "639f76e6c53bb8dbfa7054f1615ad5327ae67cbcb5c6b49594b8cc78ed95d96d"
+        }
+      ],
+      "answer": "8424df297eae07eb4e9b5c0bb12c7e8b9bb6692e7dc788c3c4d5aa0059290728",
+      "choice": "wait",
+      "error": null,
+      "follow": true,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798758178802,
+      "seal": "db6256af16b7991d9f085869f4220e3f7a97ee2e4932557d0e19b8fa8f41058b",
+      "decision": {
+        "outlook": "down",
+        "side": "none",
+        "select": "none",
+        "observe": "buyer15",
+        "operator": "gt",
+        "threshold": 0.5,
+        "explanation": "5d3c9f8ce015f1c3b967bade3cfdf44711dfac6c2655c0ff6d61916b3618e3d6"
+      }
+    },
+    {
+      "i": 5,
+      "arm": "V2",
+      "step": 1,
+      "t": 1797285630,
+      "clock": {
+        "feedMs": 1246,
+        "prepMs": 472,
+        "calculationMs": 0
+      },
+      "prefix": "434dcc970d91d709446968eaab42eb64b85f67712e88d9310627db90c23acef2",
+      "frame": "194cd37150e79be663732f55e61dd0c6eb1ff526ae8611b3c7ac43edca10d087",
+      "input": "d15cdff049bde3f71c02b3992fbbc18e84fa7d3088ce2ca182ef06278660261a",
+      "previous": "7a74b2b8ec350113246cccc6de5a6a3076115c717295ce5969d8c8c9957fa63c",
+      "observed": 0.4917,
+      "met": false,
+      "attempts": [
+        {
+          "sent": "93546e393a4896ca26c9931f9c14b17539ea81d8744f7aae761b3be4d0e04a65",
+          "file": "fa378401a7f375af9f379c04cd6abc4dc01b926612d7b64d932568d207f91211",
+          "error": null,
+          "wait": 86,
+          "start": 1798758181082,
+          "end": 1798758219007,
+          "elapsedMs": 37925,
+          "usage": {
+            "input": 18994,
+            "output": 9820,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "637396c1c152d64a1a08ec54ac650465545cafc4f8f072e3ffa823559899f748",
+          "response": "40f1db3320aca40c07ed471a2fd7b844f0817a821c17e9eb93049dbf6128a17e",
+          "session": "9d48d8a186d56baaf6db21e2601fc5e654de25a8090e08709b524b9ee9927432"
+        }
+      ],
+      "answer": "73450648833f2f5aeec7d0c776019e882845f3776bb58202bace0a1a60430647",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798758219011,
+      "seal": "0ce3dc9030321ee078f4cac3e7b0c8621034027a87da53aebc5da993c6a68427",
+      "decision": {
+        "outlook": "neutral",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "21fce158df0b871a440c336fd5932aea6af5fe7927a84c0376bdebc057be2cc0"
+      }
+    },
+    {
+      "i": 5,
+      "arm": "V0",
+      "step": 1,
+      "t": 1797285630,
+      "clock": {
+        "feedMs": 0,
+        "prepMs": 0,
+        "calculationMs": 0
+      },
+      "prefix": "434dcc970d91d709446968eaab42eb64b85f67712e88d9310627db90c23acef2",
+      "frame": "194cd37150e79be663732f55e61dd0c6eb1ff526ae8611b3c7ac43edca10d087",
+      "input": "b74d2da3bc2ae270ed9c56a871eebd89a67fddbcbbe01b9a6b313ec54e20b96d",
+      "previous": "db6256af16b7991d9f085869f4220e3f7a97ee2e4932557d0e19b8fa8f41058b",
+      "observed": 0.4917,
+      "met": false,
+      "attempts": [
+        {
+          "sent": "b77d6a920ba1e68ffc82dc4e77bba7237876a4778a661d91e928574013e2d634",
+          "file": "865133cbf9beaa59ec113a52ab837aca0ebfc838b894a556c1596f5cb50bdf6a",
+          "error": null,
+          "wait": 91,
+          "start": 1798758219575,
+          "end": 1798758262772,
+          "elapsedMs": 43197,
+          "usage": {
+            "input": 17070,
+            "output": 13261,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "585255d027f9217671145af0b3ac7198de2e539d8adba382adc0e626473a1567",
+          "response": "694e81a620b1a1660834a61abaf9369175cc6e49ff47d7e5a7fed4e6e1b962f7",
+          "session": "5a6c2d4c0fd89da433eae3e6a46f548552af53a082f0459d6871d516cd22c214"
+        }
+      ],
+      "answer": "1018e3368b2c9dbe5c0d8c9e371f73a6466f5adfd016f7cd3d330dd562354e4e",
+      "choice": "pass",
+      "error": null,
+      "follow": false,
+      "instruction": null,
+      "alternative": null,
+      "affected": false,
+      "sealed": 1798758262775,
+      "seal": "7ba3ab7f9bf4cc483ebf666b57242987fbda6068377752a7a6e1bc46179f0571",
+      "decision": {
+        "outlook": "neutral",
+        "side": "none",
+        "select": "none",
+        "observe": "none",
+        "operator": "none",
+        "threshold": 0,
+        "explanation": "aeacc25cb25e499fa728bf88d1e0f4a209b8fec286c6089294804a3090a83574"
+      }
+    }
+  ]
+}
