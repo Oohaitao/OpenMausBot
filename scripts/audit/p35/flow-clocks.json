@@ -1,0 +1,117 @@
+{
+  "row": "P3.5-06",
+  "prior": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+  "previous": "d686b4dc543c6853571b4c7853e8c232404ca92f81319da6dc6fdd3d2efa8cd8",
+  "data": "Binance BTCUSDT perpetual 15s observed trade aggregates and one quote per minute. Clock data only.",
+  "interval": "All 4h UTC blocks after the first eligible 8h opening following the previous study and before first mandate lookback. Complete 15-second inputs through minute 90 and 120 at +30s, complete quote clocks from minute 74 through 239. No price or outcome selection.",
+  "earlierInputCheck": "The only overlapping time tags in 8370 accessible tool/model records describe the end and admin timestamps of one backfill job, not observations, forecasts or outcomes. Earliest regular mandate bar 2026-12-15 07:00 UTC.",
+  "clockHash": "9b27d6f1854920bb69bfa4305427e5eb0c9e83ba3b1ac3a3834c76d5ac8a4e18",
+  "candidates": [
+    {
+      "start": "2026-12-13T08:00:00Z",
+      "missingFlow": [
+        0,
+        0
+      ],
+      "missingBook": 0,
+      "selected": true
+    },
+    {
+      "start": "2026-12-13T12:00:00Z",
+      "missingFlow": [
+        0,
+        0
+      ],
+      "missingBook": 0,
+      "selected": true
+    },
+    {
+      "start": "2026-12-13T16:00:00Z",
+      "missingFlow": [
+        359,
+        479
+      ],
+      "missingBook": 0,
+      "selected": false
+    },
+    {
+      "start": "2026-12-13T20:00:00Z",
+      "missingFlow": [
+        360,
+        480
+      ],
+      "missingBook": 0,
+      "selected": false
+    },
+    {
+      "start": "2026-12-14T00:00:00Z",
+      "missingFlow": [
+        183,
+        183
+      ],
+      "missingBook": 0,
+      "selected": false
+    },
+    {
+      "start": "2026-12-14T04:00:00Z",
+      "missingFlow": [
+        0,
+        0
+      ],
+      "missingBook": 2,
+      "selected": false
+    },
+    {
+      "start": "2026-12-14T08:00:00Z",
+      "missingFlow": [
+        0,
+        0
+      ],
+      "missingBook": 0,
+      "selected": true
+    },
+    {
+      "start": "2026-12-14T12:00:00Z",
+      "missingFlow": [
+        0,
+        0
+      ],
+      "missingBook": 0,
+      "selected": true
+    },
+    {
+      "start": "2026-12-14T16:00:00Z",
+      "missingFlow": [
+        0,
+        0
+      ],
+      "missingBook": 0,
+      "selected": true
+    },
+    {
+      "start": "2026-12-14T20:00:00Z",
+      "missingFlow": [
+        0,
+        0
+      ],
+      "missingBook": 0,
+      "selected": true
+    }
+  ],
+  "starts": [
+    1797148800,
+    1797163200,
+    1797235200,
+    1797249600,
+    1797264000,
+    1797278400
+  ],
+  "blocks": [
+    0,
+    0,
+    1,
+    1,
+    2,
+    2
+  ]
+}
