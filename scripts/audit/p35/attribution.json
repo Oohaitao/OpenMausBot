@@ -1,0 +1,37 @@
+{
+  "row": "P3.5-05",
+  "fixedAt": "2026-12-31 21:20:26 UTC",
+  "task": "Descriptive two-sided development audit only. Already seen. Do not infer independent benefit, promotion, causation or a mandatory trading rule.",
+  "execution": "ff7baed2c956e7eff1701ba32cbba92398c8cef7",
+  "frozen": {
+    "results.json": "6b7bf50669536d56c0ebc65cc93141e9271160bb915256d210bac2155a2c4d49",
+    "commitment-1-results.json": "881fdd3949bea9d9ae6ebb6d3342d6512203d9b103660b5e61bf229b6a7e626f",
+    "alternatives-1-results.json": "ab4e35c3f6968fcd5bc4a7f32bdaf220a0ccde18c99cff54472a67d7e35cd7aa",
+    "scenario-results.json": "a5c17ac12815102e9598600dc714fdbd60379690984f99d441838cb02d02bfd8",
+    "promotion.json": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509"
+  },
+  "A": "All 26 P3.5-02 positions, preserving original failures, non-entries, dispositions and versions. Use every first sealed B and revision separately, never sum overlapping alternatives. For the common 12-window C screen use the corresponding P3.5-01 D2 decisions only. Do not claim a repeated wait where a decision was missing. Report observed one-step decision and complete-chain status separately.",
+  "B": "Flat book, act on the first subsequently executable quote at the originally stated worst entry, size, protective stop, goal and entry deadline. The original close/volume/buyer gate is B-confirm. Compare B-now (price eligibility without waiting for confirmation) and B-later (same eligibility after 900 seconds) separately to isolate timing. Same normalized lot count and absolute exit in each arm. Compare against no entry at the same decision, not a hypothetical later model answer. Common liquidation at the completed 15m boundary holdBars after the decision close, or administrative end of three bars if earlier. Never extend entry lifetime. All cases with an earlier test horizon explicitly flagged. Not a claim of post-fill hold duration.",
+  "C": {
+    "method": "Reuse the locked impulse rule from 01. First valid signal per window among the three decision frames only. Buy on upside, short on downside. Prior high/low, relative volume and buyer thresholds are strict. Enter on fresh quote with adverse limit from the signal close. Stop/target distances measured from that close. Hold to the end of the test unless an exit side crosses. No optimization per window. Never use post-window data.",
+    "priorRange": 5,
+    "priorVolume": 20,
+    "minVolume": 1,
+    "buyAbove": 0.55,
+    "sellBelow": 0.45,
+    "weight": 0.15,
+    "adverseLimitBps": 26,
+    "stopBps": 60,
+    "targetBps": 120
+  },
+  "executionRules": {
+    "ttl": 90,
+    "equity": 10000,
+    "lot": 0.001,
+    "notionalCap": 0.2,
+    "riskBps": 25,
+    "tick": 0.1,
+    "exit": "Time or first stop/target on executable-side sample, with executable size and scenario costs per P3.5-04. Lot floor on fixed weight at entry limit. Do not chase. Retain all expired/rejected paths and unidentified fills."
+  },
+  "evaluation": "Attribute direction, waiting, entry execution, size, stop, exit management, market/cost, technical failure. Compare only completed paths; report sign for all three. A positive alternative marks potential delay cost; a negative one marks downside avoided under the estimate. Mixed, missing, nonexecuted and unobserved are separate. Report historical preflight rejections, controls, executed positions and model failures separately. Avoid hindsight error labels. No tools or model calls for decisions. No holdout or business writes."
+}
