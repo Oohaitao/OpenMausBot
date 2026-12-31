@@ -6,6 +6,12 @@
 
 ## V3 进度
 
+<a id="p35-plan"></a>
+
+### 2026-12-31 22:09 · P3.5 施工顺序调整
+
+[主表](NORTH_STAR_EXECUTION_PLAN_V3.md#acceptance)在 P3-03 后增列六项，暂缓 P4、P5。仅登记[架构边界](NORTH_STAR_EXECUTION_PLAN_V3.md#p35)及[基线交付与停点](NORTH_STAR_EXECUTION_PLAN_V3.md#p35-baseline)。本次未运行盲测、未勾选新项。P3-03 的研究效率证据保留，交易能力另验。
+
 <a id="p3-03-02"></a>
 
 ### 2026-12-31 20:43 · ☑ P3-03 证明负责人确有进步
