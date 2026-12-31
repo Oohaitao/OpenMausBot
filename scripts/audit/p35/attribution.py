@@ -16,6 +16,8 @@ plan=load(root/"attribution.json")
 scope="Previously seen development only. One current decision versus no entry. No full-trajectory imputation or independent improvement claim."
 labels=("direction","waiting","entry","size","stop","exit","market_cost","system")
 rules=plan["executionRules"]
+correction="1c11426621eca1b6a84c38538a62e343fafbc7fc"
+first="3f24ac4b420d7b5335786eed49f4df84a11cfe251aad1f8a715f1c53d8d3b60c"
 
 
 def check_seals():
@@ -23,10 +25,14 @@ def check_seals():
            "diagnostic plan changed")
     for key,h in plan["frozen"].items():
         verify(digest(root/key)==h,key)
+    diff=subprocess.check_output(["git","diff","--name-only",plan["execution"],correction,
+                  "--","quant/investment","scripts/audit/p35/scenario_review.py","scripts/audit/p35/nautilus_check.py"])
+    verify(diff.decode().splitlines()==["quant/investment/scenario.py","scripts/audit/p35/scenario_review.py"],
+           "unexpected correction")
     for path in ("quant/investment/conditional.py","quant/investment/scenario.py",
                  "scripts/audit/p35/nautilus_check.py","scripts/audit/p35/scenario_review.py"):
         verify((root.parents[2]/path).read_bytes()==subprocess.check_output(
-            ["git","show",plan["execution"]+":"+path]),"estimator changed")
+            ["git","show",correction+":"+path]),"estimator changed")
 
 
 def windows():
@@ -125,12 +131,13 @@ def attributed(r,sign,decision,missing):
     net=r["net_bps"]
     reasons=r["reasons"]
     gross=r["gross"]
+    raw=r["mid_pnl"]
     last=fills[-1] if len(fills)>1 else None
     price_issues=sorted(set(reasons)&{"not_triggered","price_outside","execution_expired","plan_expired"})
     status="matched" if first else "no_quote_inside_limit" if "price_outside" in reasons else (
         "preflight_blocked" if "precheck_failed" in reasons or "size_outside" in reasons else
         "no_entry_before_end")
-    return dict(direction=dict(side="long" if sign>0 else "short",realizedBeforeFees=gross,
+    return dict(direction=dict(side="long" if sign>0 else "short",midOnly=raw,
                     originalAtEntry=decision),
         waiting=dict(alternativeMinusFlatBps=net if decision else None,
                      classification=sign_group([r]) if decision else "missing_decision"),
@@ -144,12 +151,13 @@ def attributed(r,sign,decision,missing):
         exit=dict(mode=last["effect"] if last else None,time=last and last["at"],cutoff=r["exitAt"],
                   residual=r["exposure"]),
         market_cost=dict(**{k:r[k] for k in ("spread","slippage","fees","funding","groups")},
-                         reversedByCosts=bool(gross and D(gross)>0 and net and D(net)<=0)),
+                         reversedByCosts=bool(raw and D(raw)>0 and net and D(net)<=0),
+                         reversedByFeesOrFunding=bool(gross and D(gross)>0 and net and D(net)<=0)),
         system=dict(missingAnswers=missing,unresolved=r["unresolved"],chainComplete=not missing))
 
 
 def path(result,directive):
-    r={k:result[k] for k in ("net_bps","gross","fees","slippage","spread","funding","fills","exposure",
+    r={k:result[k] for k in ("net_bps","mid_pnl","gross","fees","slippage","spread","funding","fills","exposure",
                              "unresolved","drawdown_bps")}
     r["reasons"]=list(dict.fromkeys(x["reason"] for x in result["transitions"]))
     r["groups"]=[o["group"] for o in result["orders"]]
@@ -187,6 +195,8 @@ def branch_b(db,owner,cross,w,group):
         sign=1 if terms["side"]=="long" else -1
         gap=sign*(D(str(terms["entry"]))-D(str(terms["condition"]["price"])))*10000/D(str(terms["entry"]))
         data=dict(window=w,origin=dict(id=item["id"],version=item["version"],seal=row["seal"],
+                  breakEvenAtLimit=item["pricing"]["atEntry"]["breakEvenProbability"],
+                  stressRatio=item["pricing"]["stress"]["ratio"],rationale=item["explanation"],
                   choice=item["decision"],step=row["j"],gateBandBps=plain(gap),
                   weight=terms["weight"],entry=terms["entry"],entryUntil=terms["until"],holdBars=terms["holdBars"]),
                   sign=sign,missing=missing,branches={})
@@ -244,6 +254,36 @@ def validate(data):
     for b in data["B"]:
         verify(set(b["branches"])=={"now","later","confirm"},"missing alternative")
     verify(data["nautilus"]["orders"]==data["nautilus"]["matched"],"match")
+    for b in data["B"]:
+        for scenario in ("base","conservative","optimistic"):
+            paths=[a["scenarios"][scenario]["path"] for a in b["branches"].values()]
+            for key in ("requested","stop","exitAt"):
+                verify(len({p[key] for p in paths})==1,"not a timing comparison")
+
+
+def verify_correction(records):
+    path=root.parents[2]/".git/p35/att05-failed-1.json"
+    verify(digest(path)==first,"first diagnostic changed")
+    earlier=load(path)
+    verify(all(earlier[k]==records[k] for k in ("A","historical","anchors","cost")),"different input")
+    changes=[]
+    def check(prev,now,key):
+        verify(prev["inputs"]==now["inputs"],"event substitution")
+        for k,old in prev["scenarios"].items():
+            nxt=now["scenarios"][k]
+            if nxt["receipt"]==old["receipt"]:
+                continue
+            if old["path"]["fills"]!=nxt["path"]["fills"]:
+                verify(old["path"]["fills"] and not nxt["path"]["fills"],"introduced fill")
+                changes.append([*key,k])
+    for old,new in zip(earlier["B"],records["B"],strict=True):
+        for name in old["branches"]:
+            check(old["branches"][name],new["branches"][name],[old["window"],name])
+    for old,new in zip(earlier["C"],records["C"],strict=True):
+        if old.get("path"):
+            check(old["path"],new["path"],[old["window"],"C"])
+    verify(len(changes)==4 and all(row[0] in ("W10","W11") for row in changes),"unexpected changed fills")
+    return changes
 
 
 def run(remote):
@@ -269,13 +309,15 @@ def run(remote):
     for r in results:
         if r["error"]:
             used[r["error"]]+=1
-    records=dict(scope=scope,parameters=digest(root/"attribution.json"),
+    records=dict(scope=scope,parameters=digest(root/"attribution.json"),priorInvalid=first,
+        estimatorCorrection=correction,
         A=a,B=b,C=c,channels=list(labels),historical=facts,anchors=official(),nautilus=native(cross),
         cost=dict(newInference=0,requests=len(results),retries=len(results)-len(a),
                   rejected=dict(used),knownTokens=sum(t["usage"]["input"]+t["usage"]["output"] for t in results if t["usage"]),
                   missingUsage=sum(not t["usage"] for t in results),missingUSD=all(t["usd"] is None for t in results),
                   priorBase="P3.5-01 results and P3.5-02 attempts are references, not new calls."))
     validate(records)
+    records["invalidAdmissionsRemoved"]=verify_correction(records)
     return records
 
 

@@ -66,3 +66,22 @@ class AttributionTest(unittest.TestCase):
                 for scenario,r in arm["scenarios"].items():
                     self.assertEqual(set(r["breakdown"]),set(labels))
                     self.assertEqual(r["breakdown"],attributed(r["path"],x["sign"],x["origin"]["choice"],x["missing"]))
+
+    def test_both_signs_and_preflight_rejections(self):
+        d=load(root/"attribution-results.json")
+        paths={(b["window"],b["origin"]["version"]):b["branches"] for b in d["B"]}
+        self.assertEqual(paths["W03",2]["now"]["comparison"],"possible_cost")
+        self.assertEqual(paths["W09",1]["now"]["comparison"],"possible_avoidance")
+        self.assertEqual(paths["W03",1]["now"]["comparison"],"no_execution")
+        self.assertTrue(all(x["confirm"]["comparison"]=="no_execution" for x in paths.values()))
+        self.assertEqual(len(d["invalidAdmissionsRemoved"]),4)
+        costs=paths["W07",1]["now"]["scenarios"]["base"]["breakdown"]["market_cost"]
+        self.assertTrue(costs["reversedByCosts"])
+        self.assertEqual([v["version"] for v in d["historical"] if v["result"]=="REJECTED"],[370,374,376,386])
+        for r in d["C"]:
+            if "path" not in r:continue
+            self.assertEqual(r["original"][r["step"]]["action"],"wait")
+            for item in r["path"]["scenarios"].values():
+                p=item["path"]
+                self.assertEqual(D(p["mid_pnl"])-sum(D(p[k]) for k in ("spread","slippage","fees","funding")),
+                                 D(p["net_bps"]))
