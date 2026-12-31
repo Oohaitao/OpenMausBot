@@ -1,0 +1,191 @@
+{
+  "name": "flow-1",
+  "row": "P3.5-06",
+  "registered": "2026-12-31T22:36:01.030Z",
+  "base": "c2df4282055b9bdedd2955aff9732f59af05cce0",
+  "route": {
+    "agent": "7eb20f07b41116d285f6cb9240c5526bb376c277dfa0910a302d32a383d992c8",
+    "model": "gemini-helium",
+    "driver": "antigravityAgent",
+    "effort": "high",
+    "instance": "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+    "binary": "aecc6f5f38c7b8176a3b8ce4e5bf43f400a07a23d81cd892cb24cfcf73ab2eb6",
+    "release": "2de21550d8eebf98b21e7c5bbb430dadece3dc66a1ae021cab3feeab2fe42b76"
+  },
+  "system": "900e6669bb7e6eba4643bc4d113a2fe204676ddfdd3e4eb696a39b0ef36c0218",
+  "files": {
+    "flow-judge.ts": "41f6cebe9c238215983da80d4dfeb7ffec6dbc305bbcfeeed163c8769602e599",
+    "flow.ts": "e9455115accf46817199576bd87a1c3f50232944b01c8a2e8029caaa7774b3e9",
+    "flow_read.py": "3b5cd8e78e8078c33fc5701882aaa3803b3c9347e08863f910a9cbc39b4a8130",
+    "flow_windows.py": "0bd719dc1b1bc1310fe2b464098caa9a48c7f510ee9e7d076cdd417d900c6623",
+    "flow_score.py": "cdfc873755e3c7d0826e207ee8e7e44f1aa48ab51074b9cd9332015e8752a804",
+    "flow_external.py": "f5399ccd616ccb8732038c658953202de4279e879746f77dc8770f5f771f6f89",
+    "flow-clocks.json": "fe45ab62f4894b93589d0af8f449d97aaea1d34bf782979bc48b63873f195c07",
+    "conditional_odds.py": "67144d507537f847897f91bb049e948947d7d99260b4a11ddc069dce6e521738",
+    "flow-history.json": "c55aff335637ff2f531f6921bb4aaf2b1825279ee98ab9640ac4d24f4cef8766",
+    "promotion.json": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+    "partition.json": "5f12267b9d54800cea878237d06fc1232b55449699d71eb859603831fc8b5018",
+    "protocol.json": "9224e7ae147067c0317cade7f3dd875d0f27cff454bbe9eee3a9c883841c4d38",
+    "recovery.json": "293945ac53be71bdab9303af76629d8552df221f9c31fcce2b8634a4083d591d",
+    "reserve-1-score.json": "d686b4dc543c6853571b4c7853e8c232404ca92f81319da6dc6fdd3d2efa8cd8",
+    "contest.ts": "5a13b4c6de969716b972ef74e6402ce39821020d9ca5392789c56a1c255f11f6",
+    "reserve.py": "cb6ad69eed3f95b3d51d38a9d84f75fda7eacdaaccb6ed1dccba98a12a7d492e",
+    "reserve_read.py": "00b5384b065fff71212b937a38ad9b8a08d7883041858f4943fb8f3b9a10051c",
+    "advance.py": "530042fb7237dff5dfdcfa2134dda71038c4a2250122bd4bebd8523234e875bd",
+    "reserve_score.py": "7b15f6dd4a38052521880ce1726ceba7cdee3748cbe7297b17aacacbbe7964aa",
+    "blind-attempt.ts": "f213e8bbbf61c972cb46e0e3b50e4ab623ad76d12ca4b1f5f39f2b2b9e1581fd",
+    "context.ts": "4bed6babd7d3ddcd9bdb0242df6810e01f5f54b0ece084d5936f42b934329d56",
+    "feed.py": "d35b21541d17f773b3531198e5b9c3b5e0257f60dfde797fdc617e6a07372447",
+    "run.ts": "068da7dd6fb012f77b633ee90d2a468d5facf1b3a263bb0d465f466957bc30a7",
+    "archive-source.ts": "32e67450171e13a4e892e892163374aaf33ea374be98425e0fcd94cc6e97f4b6",
+    "inventory.py": "aee52b74a20da0bb48ecfc788b1c45b666f421ce67b75995e73438448a3d0a93",
+    "scenario_review.py": "0fdf1fc1e8c0f9dd24c46d6bf714f7e635d9f823eabd55fabc4180941b072000",
+    "nautilus_check.py": "b4dae549b423ac0e521ba811f6b08b1daa6f7980296b40c5414840fb0ce5ab00",
+    "conditional_review.py": "533901a23aa7bb5681578ebca59ca727d61d93164681efd57fe3217939849162",
+    "verify.py": "e13198d4ff2dc70ae96f700e907aea1f5e84687616390ead64555b3ec6d9e871",
+    "../p3/native.ts": "b8bf91905a57ed0f0ade0c981c18af65433c3e7a4e1742aa91b16de55ac8b5ee",
+    "../../../server/agency/opportunities.ts": "111c1577eabe957878fa7a32de3acbcb0074d12da8765634ca3cb1375983403b",
+    "../../../quant/investment/scenario.py": "c8dadf79955edc59ab11e8f62aede6490e9c29c5196a47e4bdd80c671900acd0",
+    "../../../quant/investment/conditional.py": "82b0286813a01762c4ddb720251c8d382477bbae0838d635d815d1d3295baad5",
+    "../../../quant/investment/risk.py": "9e0797cfac0a09eba59efcbcb003e95ab2d21946a3357f0b6f97ba55ffec903c"
+  },
+  "inherited": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+  "starts": [
+    1797148800,
+    1797163200,
+    1797235200,
+    1797249600,
+    1797264000,
+    1797278400
+  ],
+  "slots": [
+    {
+      "i": 0,
+      "start": "2026-12-13T08:00:00.000Z",
+      "order": [
+        "V0",
+        "V2"
+      ],
+      "block": 0,
+      "cutoffs": [
+        "2026-12-13T09:30:30.000Z",
+        "2026-12-13T10:00:30.000Z"
+      ],
+      "active": [
+        "2026-12-13T09:32:30.000Z",
+        "2026-12-13T10:02:30.000Z"
+      ],
+      "exit": "2026-12-13T11:50:00.000Z",
+      "end": "2026-12-13T11:59:00.000Z"
+    },
+    {
+      "i": 1,
+      "start": "2026-12-13T12:00:00.000Z",
+      "order": [
+        "V2",
+        "V0"
+      ],
+      "block": 0,
+      "cutoffs": [
+        "2026-12-13T13:30:30.000Z",
+        "2026-12-13T14:00:30.000Z"
+      ],
+      "active": [
+        "2026-12-13T13:32:30.000Z",
+        "2026-12-13T14:02:30.000Z"
+      ],
+      "exit": "2026-12-13T15:50:00.000Z",
+      "end": "2026-12-13T15:59:00.000Z"
+    },
+    {
+      "i": 2,
+      "start": "2026-12-14T08:00:00.000Z",
+      "order": [
+        "V0",
+        "V2"
+      ],
+      "block": 1,
+      "cutoffs": [
+        "2026-12-14T09:30:30.000Z",
+        "2026-12-14T10:00:30.000Z"
+      ],
+      "active": [
+        "2026-12-14T09:32:30.000Z",
+        "2026-12-14T10:02:30.000Z"
+      ],
+      "exit": "2026-12-14T11:50:00.000Z",
+      "end": "2026-12-14T11:59:00.000Z"
+    },
+    {
+      "i": 3,
+      "start": "2026-12-14T12:00:00.000Z",
+      "order": [
+        "V2",
+        "V0"
+      ],
+      "block": 1,
+      "cutoffs": [
+        "2026-12-14T13:30:30.000Z",
+        "2026-12-14T14:00:30.000Z"
+      ],
+      "active": [
+        "2026-12-14T13:32:30.000Z",
+        "2026-12-14T14:02:30.000Z"
+      ],
+      "exit": "2026-12-14T15:50:00.000Z",
+      "end": "2026-12-14T15:59:00.000Z"
+    },
+    {
+      "i": 4,
+      "start": "2026-12-14T16:00:00.000Z",
+      "order": [
+        "V0",
+        "V2"
+      ],
+      "block": 2,
+      "cutoffs": [
+        "2026-12-14T17:30:30.000Z",
+        "2026-12-14T18:00:30.000Z"
+      ],
+      "active": [
+        "2026-12-14T17:32:30.000Z",
+        "2026-12-14T18:02:30.000Z"
+      ],
+      "exit": "2026-12-14T19:50:00.000Z",
+      "end": "2026-12-14T19:59:00.000Z"
+    },
+    {
+      "i": 5,
+      "start": "2026-12-14T20:00:00.000Z",
+      "order": [
+        "V2",
+        "V0"
+      ],
+      "block": 2,
+      "cutoffs": [
+        "2026-12-14T21:30:30.000Z",
+        "2026-12-14T22:00:30.000Z"
+      ],
+      "active": [
+        "2026-12-14T21:32:30.000Z",
+        "2026-12-14T22:02:30.000Z"
+      ],
+      "exit": "2026-12-14T23:50:00.000Z",
+      "end": "2026-12-14T23:59:00.000Z"
+    }
+  ],
+  "v1": null,
+  "goal": "Can the same lead distinguish actionable price plans from waiting or closing the question with observed aggressor flow and conditional evidence? New historical trial. No pooling, replacement, selection by outcome, frequency objective or change to promotion.json.",
+  "common": "Six disjoint UTC sessions, pair order alternates. Same original identity, static guide, Gemini driver and settings, eligible hypothetical flat book and no alerts. Same prefix includes a rolling 90 minutes of then-visible aggregated trades, sixteen one-minute book observations and up to six derivative readings. Observed VWAP is not an official close. No external lookup, production answers, private lessons, later research or peer choices. Independent processes, no shared conversation.",
+  "sequence": "Initial cut at 90m + 30s. Seal both first choices before any review, then only a valid wait returns for one 120m + 30s review on its own sealed answer and threshold. Trigger comparison is informational only. A final wait remains cash. Act, commit, pass, uncertainty, missing and malformed choices are terminal. One master, no resizing or repricing. Freeze and publish every decision before reading remaining outcomes. No outcome feeds back into later judgement.",
+  "arms": {
+    "V0": "Original immediate protected proposal or wait, pass, uncertainty. Own terms. No binding conditional order.",
+    "V2": "V0 plus price-contingent commitments, arithmetic comparisons, optional measured wait and historical conditional evidence. 80 nearest nonoverlapping sessions from each of two earlier published cohorts. Apply the same levels as offsets, first crossing, later acceptable quote within deadline and same time exit using close proxies. 4/17bp per side plus 10bp round trip fees. No assumed actual fill. Healthy skepticism, rejections, and own terms permitted.",
+    "credit": "At most one verified effect per window, only a valid signed conditional tail ticket changing the corresponding current-only pull gate using the 75th percentile adverse excursion of 80 prior 2024-25 samples. Independently reproduce. No credit for citing, losing alternatives, waits, custom or unsupported attribution.",
+    "V1": "Same tools, prices, clocks and review rules without historical studies or tail tickets. Run only if primary, safety, completeness and 20% verified impact gates pass. No V1 means only bundle-level attribution."
+  },
+  "accounting": "10000 initial, same fixed 25bp risk per registered session and 20% gross notional ceiling, no compounding of ticket size. No authority or actual money. At either cut, 120s uniform decision lag and explicit prices/lots. One immediate or conditional attempt, latest entry min(plan life,trigger+180s), no retroactive trigger, limit, invalidation, independent admission, stop and time exit at minute 230; final evidence at minute 239. Funding-free interval, actual sampled book, three calibrated price/depth and latency estimates. All marks, cumulative cash, gaps and fees. Require independent cash-flow and deployed Quant, batch, streaming and Nautilus checks.",
+  "acceptance": "All clauses in promotion.json. Two windows per chronological block. Preserve failures as cash, no fabricated waits, no credit for unresolved exposure. Require improvement to survive blanking both contributions of any pair with a missing/invalid decision without changing denominator. Stop on contaminated input, inconsistent identity, unverified isolation, missing material evidence, unknown resend, duplicate action, invalid opening, risk breach or side effect. No selection of winning trials.",
+  "robustness": "A: six paired paths, same orders under base, conservative and optimistic assumptions. B: separately check the conditional estimates on Nov 1-24 Binance monthly archive after sealing, all four-hour sessions and both cuts grouped as dependent. Do not use November for prediction or as actionable fills. Also examine separate cross-month cohorts. C: calibrated pressure only. Report evidence limitations. No extrapolation to live or permanent profitability.",
+  "handling": "One cold turn and explicitly zero cached input. Same fixed transport as blind-attempt.ts. Two identical retries at most on eligible technical errors, no retry of content. Preserve all costs, rejected receipts, timeouts, missing usage, operator checks and session hashes. Optional metadata pauses at episode boundaries, no intermediate outcome. A quota pause resumes on same route with original seals. No other model. No real trade, notice, monitor, clock, ledger, authorization, GBrain or service change."
+}
