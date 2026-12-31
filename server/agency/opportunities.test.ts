@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {reviewIdeas,quote,makeCase,readIdeas,opportunityContext,promptForIdeas,sourceScope,type IdeaInput} from "./opportunities.ts";
+import {atDecision,reviewIdeas,quote,makeCase,readIdeas,opportunityContext,promptForIdeas,sourceScope,type IdeaInput} from "./opportunities.ts";
 import {frame,original} from "../../scripts/audit/p35/context.ts";
 import type {Observation} from "../../shared/agency.ts";
 
@@ -119,4 +119,37 @@ site("rebuilds the open obligation from original snapshots, hides withdrawn hist
     repricing:"new low"}]).errors).toEqual(["reuse_working_plan"]);
   const absent=opportunityContext({...m,views},work(after),{...o,instruments:[]})!;
   expect(reviewIdeas(absent,[]).rows[0]).toMatchObject({decision:"unresolved",gate:"missing",terms:row.terms});
+});
+
+site("starts a real commitment at decision time, not at the earlier snapshot, and scopes the selected account",()=>{
+  const {book}=original(),m=book.m;
+  const [before,after]=m.views.slice(449,451);
+  const at=book.source.original<Observation>(before.snapshot!),o=book.source.original<Observation>(after.snapshot!);
+  const work=(v:typeof before)=>m.work.find(w=>w.id===v.work)!;
+  expect(at.as_of*1000).toBeLessThan(Date.parse("2026-12-31T07:00Z"));
+  expect(before.at).toBeGreaterThan(Date.parse("2026-12-31T07:00Z"));
+  const prev=opportunityContext(m,work(before),at)!;
+  const product=prev.markets[0].product;
+  const row=reviewIdeas(prev,[{...input,product,baseline:{...b,entry:50980,stop:51235,target:50665,
+    until:o.as_of+900,condition:{direction:"below",price:51000}}}]).rows[0];
+  expect(row.state).toBe("waiting");
+  const views=m.views.map(v=>v===before?{...v,opportunities:[row]}:v);
+  const ctx=opportunityContext({...m,views},work(after),o)!;
+  const obligation=promptForIdeas(ctx).pending[0];
+  expect(obligation.firstHit?.closeAt).toBe(Date.parse("2026-12-31T07:15Z")/1000);
+  expect(obligation.frozenAt).toBe(Math.floor(before.at/1000));
+  const other=o.portfolio.accounts.find(a=>a.id!==o.portfolio.execution_account_id)!;
+  const changed={...o,accountGrant:{...o.accountGrant!,account_id:other.id},
+    portfolio:{...o.portfolio,execution_account_id:other.id}};
+  expect(opportunityContext({...m,views},work(after),changed)?.pending).toEqual([]);
+  expect(sourceScope(m,work(after),{...changed,accountGrant:o.accountGrant})).toBeUndefined();
+});
+
+site("does not reopen a research commitment whose validity ended before the lead finished",()=>{
+  const f=frame(2,0);
+  const draft=reviewIdeas({namespace:"research",markets:[makeCase("BTC",f.bars,f.cutoff,900,18,44)],pending:[]},
+    [{...input,decision:"commit"}]).rows[0];
+  expect(atDecision(draft,(f.cutoff+95)*1000)).toMatchObject({state:"committed",frozenAt:f.cutoff+95});
+  expect(atDecision(draft,b.until*1000)).toMatchObject({state:"closed",decision:"invalidate",gate:"expired"});
+  expect(draft.state).toBe("committed");
 });

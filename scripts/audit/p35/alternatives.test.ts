@@ -19,3 +19,32 @@ it.runIf(site&&existsSync(archive(roundName+"-completed.json")))("checks every s
   expect(result.rows.length).toBe(8);
   expect(new Set(result.rows.map(r=>r.seal)).size).toBe(8);
 },90000);
+
+it.runIf(site&&existsSync(archive(roundName+"-completed.json")))("compares dispositions against the exact long and short benchmarks without treating them as orders",async()=>{
+  const {reviewIdeas,makeCase}=await import("../../../server/agency/opportunities.ts");
+  const {read,path}=await import("./partition.ts");
+  const sealed=read(path(roundName+"-results.json"));
+  const plans=sealed.rows.filter((r:{j:number;result:unknown[]})=>r.j===0&&r.result.length===1);
+  expect(plans).toHaveLength(2);
+  for(const first of plans){
+    const stem=archive(roundName+"-"+first.id+"-0");
+    const i=Number(first.id.slice(1))-1,f=frame(i,0),later=frame(i,1);
+    const raw=read(stem+"."+(first.attempts.length-1)+".result").reply;
+    expect(raw.response).toBe(first.attempts.at(-1).response);
+    const namespace=roundName+"-"+first.id;
+    const open=reviewIdeas({namespace,markets:[makeCase(first.result[0].product,f.bars,f.cutoff,900,18,44)],pending:[]},
+      JSON.parse(raw.text).opportunities).rows[0];
+    const ctx={namespace,markets:[makeCase(open.product,later.bars,later.cutoff,900,18,44)],pending:[open]};
+    expect(open.terms).toEqual(first.result[0].terms);
+    expect(open.state).toBe("waiting");
+    // Exercising branches, not attributing these counterfactual decisions to the lead.
+    for(const decision of ["commit","abandon","invalidate"]){
+      const replay=reviewIdeas(ctx,[{id:open.id,product:open.product,version:open.version,decision,
+        reason:"Branch check against the original terms.",learn:open.learn,invalidIf:open.invalidIf}]);
+      expect(replay.errors).toEqual([]);
+      expect(replay.rows[0]).toMatchObject({id:open.id,version:open.version,
+        state:decision==="commit"?"committed":"closed",decision,terms:open.terms});
+      expect(replay.rows[0]).not.toHaveProperty("intent");
+    }
+  }
+},30000);

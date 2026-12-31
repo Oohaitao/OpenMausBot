@@ -11,6 +11,7 @@ import {git,sha} from "../p3/register.ts";
 import {original} from "./context.ts";
 import {archive,path,read} from "./partition.ts";
 import {append,classification,digestFile,integrity,verifyRecovery} from "./run.ts";
+import {verifyArchive} from "./archive-source.ts";
 
 type Binding=ReturnType<typeof original>["b"];
 type Reply=Awaited<ReturnType<typeof nativeTurn>>;
@@ -30,8 +31,9 @@ export function openRound(name:string,row:string,files:string[],send:boolean){
   const file=path(name+".json"),fixed=read(file),digest=digestFile(file);
   const start=archive(name+"-start.json"),end=archive(name+"-completed.json");
   verifyRecovery();
-  check(fixed.name===name&&same(fixed.files,sourceDigests(files))&&fixed.row===row,"changed study");
+  check(fixed.name===name&&fixed.row===row&&same(Object.keys(fixed.files),files),"changed study");
   if(send){
+    check(same(fixed.files,sourceDigests(files)),"changed study sources");
     const commit=git("rev-parse","HEAD");
     check(!existsSync(end)&&!git("status","--porcelain")&&
       git("ls-remote","origin","refs/heads/main").split(/\s/)[0]===commit&&
@@ -42,6 +44,10 @@ export function openRound(name:string,row:string,files:string[],send:boolean){
   const receipt=read(start);
   check(receipt.at>Date.parse(fixed.registered)&&receipt.digest===digest&&
     sha(git("show",receipt.commit+":scripts/audit/p35/"+name+".json")+"\n")===digest,"unregistered study");
+  if(!send){
+    check(existsSync(end),"cannot read an incomplete study");
+    verifyArchive(receipt.commit,fixed.files);
+  }
   return {start:receipt,end,fixed};
 }
 export const sourceDigests=(files:string[])=>Object.fromEntries(files.map(file=>[file,digestFile(path(file))]));

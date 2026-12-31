@@ -30,7 +30,7 @@ import { observationService } from "./observation.ts";
 import { authorizedLead } from "./role-bindings.ts";
 import { INTENT_PROTOCOL, canonicalTargets } from "./intent.ts";
 import { linkPositionReview, reviewScopeValid } from "./position-review.ts";
-import {opportunityContext,type reviewIdeas} from "./opportunities.ts";
+import {atDecision,opportunityContext,type reviewIdeas} from "./opportunities.ts";
 
 type IdleInput={
   trigger:string;hasOpenPosition:boolean;hasUnreadNews:boolean;hasDueReview:boolean;
@@ -194,9 +194,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       id:id(),previous:latest(m)?.id,reviewed:w.original,scenario:w.scenario,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
       thesis:decision.thesis,claim:decision.claim,counter:decision.counter,change:decision.change,invalidation:decision.invalidation,
       uses:decision.uses,action,next,learning:decision.learning,finding:decision.finding,notify:decision.notify,assessments:decision.assessments,
-      ...(ideas?.rows.length?{opportunities:ideas.rows}:{}),
       ...(ideas?.errors.length?{opportunityIssues:ideas.errors}:{}),
     };
+    if(ideas?.rows.length)view.opportunities=ideas.rows.map(row=>atDecision(row,view.at));
     const urgent=!!w.riskReview || w.trigger==="risk" || !!w.hit && !!w.probeGap ||
       view.assessments?.some(a=>a.positionInvalidated) ||
       w.scanEvents?.some(e=>e.kind==="portfolio" || e.kind==="news" && e.severity==="HIGH" && !e.upcoming);

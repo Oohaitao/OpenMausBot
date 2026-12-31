@@ -1,0 +1,655 @@
+{
+  "start": {
+    "at": 1798749191560,
+    "commit": "b6f045a0f1595e2f4b30b2c0fbb38287062d4d79",
+    "digest": "866ab6f3f7ff4ca466095d916f98024b77a5c9272bd5961cf2f37949c0a17233"
+  },
+  "completed": {
+    "root": "bcd4d00b79a1a50aad000f4389bf2ce9bf721559e321a8a780b1149714bbd457",
+    "sessions": 11,
+    "at": 1798749862436
+  },
+  "rows": [
+    {
+      "id": "W02",
+      "j": 0,
+      "at": 1798092060,
+      "clock": {
+        "setupMs": 605,
+        "feedMs": 249
+      },
+      "identity": "e07c066040e60de615b9bda7e2cdbe4887ff7ef0c9d98f5cfa0464ea121c1737",
+      "frame": "5ab66584a65c69cc5065d7c4acd1493ba45e5463a85f8f4149f172d689253d99",
+      "input": "3e6b47b9f822f939a74724dfc0f35116464c4e0b5b780944f4329f63bdd2fb50",
+      "attempts": [
+        {
+          "sent": "b3aecad03374c5a168d8b7e915b5f67f0da519daad7740d79fdc7ce45a10af8d",
+          "file": "a56379d8a91a7d2ac98c781293d01aba420c9184e1cdd34bdf9d085086811684",
+          "error": null,
+          "wait": 95,
+          "start": 1798749193001,
+          "end": 1798749253316,
+          "elapsedMs": 60315,
+          "usage": {
+            "input": 18176,
+            "output": 16779,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "c0ead13b8b45ccf9c96ee7fa30b1db77d9fa21f618f95044f58ef915c136b94f",
+          "response": "004b59bfa58941e360823c8fa67378733d398c102636b4a94089ba9ac93c4c05",
+          "session": "5b55f5178ceb25d485c5defac44fb52f20db29be4c631bfe7f0c12424a038ae0"
+        }
+      ],
+      "answer": "24c01d3dcfb04005195baeec5ed1ac1a92a64288dde2b039b42e4f0ef0222399",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "bc7e167ea6307c16ee254ae3ecbda1ab03077ea7a070c2bdac5cd48a3ddb8a5f",
+      "errors": [],
+      "seal": "caa846a704ec54cd7b36a518f873c0489b04c179aee21f8b5c1a88b7beffc789",
+      "sealedAt": 1798749253328,
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "935c381115c29f360c3bfe2a",
+          "version": 1,
+          "product": "CRYPTO/binance/PERPETUAL/BTCUSDT",
+          "asOf": 1798092060,
+          "decision": "wait",
+          "state": "waiting",
+          "frozenAt": 1798092060,
+          "gate": "new",
+          "terms": {
+            "side": "long",
+            "entry": 47880,
+            "stop": 47580,
+            "target": 48480,
+            "weight": 0.15,
+            "until": 1798093860,
+            "holdBars": 3,
+            "condition": {
+              "direction": "above",
+              "price": 47880,
+              "volumeOver": 1.5,
+              "buyerAbove": 0.55
+            }
+          },
+          "pricing": {
+            "atClose": {
+              "price": 47720.4,
+              "costBps": 18,
+              "netRewardBps": 141.17720723212685,
+              "lossBps": 47.42137953579632,
+              "ratio": 2.9770792965978217,
+              "riskOnEquityBps": 7.113206930369448,
+              "breakEvenProbability": 0.25144080000000163
+            },
+            "atEntry": {
+              "price": 47880,
+              "costBps": 18,
+              "netRewardBps": 107.31328320802004,
+              "lossBps": 80.65664160401002,
+              "ratio": 1.3304953079361133,
+              "riskOnEquityBps": 12.098496240601502,
+              "breakEvenProbability": 0.4290933333333333
+            },
+            "stress": {
+              "price": 47880,
+              "costBps": 44,
+              "netRewardBps": 81.31328320802004,
+              "lossBps": 106.65664160401002,
+              "ratio": 0.7623836826769432,
+              "riskOnEquityBps": 15.998496240601503,
+              "breakEvenProbability": 0.5674133333333333
+            },
+            "delayCostBps": -33.86392402410681,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "explanation": "d6e9be45092053b112da76a059c2056b4c900e96a1a57261ea6e30a74aa8638b"
+        }
+      ]
+    },
+    {
+      "id": "W02",
+      "j": 1,
+      "at": 1798092960,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 247
+      },
+      "identity": "e07c066040e60de615b9bda7e2cdbe4887ff7ef0c9d98f5cfa0464ea121c1737",
+      "frame": "1f34e73d6c720542edff366dbad9b595cf66ef7aa4468e6eb9db85857ae25a2e",
+      "input": "6adff8065827e3e6b7f8c6de20667ae6fc1996544d5fc2dab785493e5cc2b17d",
+      "attempts": [
+        {
+          "sent": "215938f133cc760bdd9d7983ea3cef1366f35cc58aa6d6109f37d06061005d99",
+          "file": "c3bddaf166428742194877af7527d28ed682d234425f7cf9f777ed03dfbf8f67",
+          "error": "multiple_turns_and_cache",
+          "wait": 84,
+          "start": 1798749254129,
+          "end": 1798749302374,
+          "elapsedMs": 48245,
+          "usage": {
+            "input": 31696,
+            "output": 13164,
+            "cachedInput": 19043
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "ccc2387468f281a867c6eb5f7e08f80f1dff5ac8c0b2579e63e37dfa3ff4c74a",
+          "response": "e912dff2586cfbc47f5f88e0e371237d95e881cf57e8ae251cc6afdd2d1abf80",
+          "session": "9d03c5093f82c75896da0afca1cb698b7783684419c4b48eae3f44ee150da98e"
+        },
+        {
+          "sent": "b6540e0808c1a38b10f32d1e404243dc9a00a2db9405bc94d27921a48fe6f3dc",
+          "file": "3ba785d20bc660e585552eb544ae2f552c35f1ed3641a0cd462abec61695b9b5",
+          "error": null,
+          "wait": 88,
+          "start": 1798749317934,
+          "end": 1798749359002,
+          "elapsedMs": 41068,
+          "usage": {
+            "input": 19052,
+            "output": 10929,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "c000bd61745e3a09c76eeee6824e8b6b48fe5d4b4e2caf67a36696e187fc3994",
+          "response": "55ad4734a27c45f0653064ef1c91a847e7079800dc7e2197a9de060b7be023e4",
+          "session": "30c208ccd1a4bab807810206d3fe6f876c7c44657315c600edf142ee80b3f561"
+        }
+      ],
+      "answer": "42e8747faf0a593f5fb5f5afc88d5c67b081a3edc92f82bcd70b14010b987519",
+      "prior": "bc7e167ea6307c16ee254ae3ecbda1ab03077ea7a070c2bdac5cd48a3ddb8a5f",
+      "choices": "eab8f52536411f6a7643bb7cff28f796257183f866b6029e8fb6dd305dc07272",
+      "errors": [],
+      "seal": "91e478d26fa9b640d0a0aac6bbbe1155238e655049ca8a70a4097e3bd9f1cbb8",
+      "sealedAt": 1798749359006,
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "935c381115c29f360c3bfe2a",
+          "version": 1,
+          "previousVersion": 1,
+          "product": "CRYPTO/binance/PERPETUAL/BTCUSDT",
+          "asOf": 1798092960,
+          "decision": "wait",
+          "state": "waiting",
+          "frozenAt": 1798092060,
+          "gate": "missed",
+          "terms": {
+            "side": "long",
+            "entry": 47880,
+            "stop": 47580,
+            "target": 48480,
+            "weight": 0.15,
+            "until": 1798093860,
+            "holdBars": 3,
+            "condition": {
+              "direction": "above",
+              "price": 47880,
+              "volumeOver": 1.5,
+              "buyerAbove": 0.55
+            }
+          },
+          "pricing": {
+            "atClose": {
+              "price": 47780.1,
+              "costBps": 18,
+              "netRewardBps": 128.48357789121442,
+              "lossBps": 59.87935981716207,
+              "ratio": 2.1457072734834024,
+              "riskOnEquityBps": 8.98190397257431,
+              "breakEvenProbability": 0.31789353333333176
+            },
+            "atEntry": {
+              "price": 47880,
+              "costBps": 18,
+              "netRewardBps": 107.31328320802004,
+              "lossBps": 80.65664160401002,
+              "ratio": 1.3304953079361133,
+              "riskOnEquityBps": 12.098496240601502,
+              "breakEvenProbability": 0.4290933333333333
+            },
+            "stress": {
+              "price": 47880,
+              "costBps": 44,
+              "netRewardBps": 81.31328320802004,
+              "lossBps": 106.65664160401002,
+              "ratio": 0.7623836826769432,
+              "riskOnEquityBps": 15.998496240601503,
+              "breakEvenProbability": 0.5674133333333333
+            },
+            "delayCostBps": -21.170294683194385,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "explanation": "b0b1a04fe2df240952ce3f5a693b24d2bdc826160b9ae8d0138c36f696eaee23"
+        }
+      ]
+    },
+    {
+      "id": "W05",
+      "j": 0,
+      "at": 1798221660,
+      "clock": {
+        "setupMs": 778,
+        "feedMs": 264
+      },
+      "identity": "3de9abe5156e3c63cd247445d81e2b9fee6614b6de11c4254a44c30e35af834d",
+      "frame": "47f6b7da57811edf82f778512c66c447acd8950ac1742182a7bdc0c65bfe4232",
+      "input": "cae034cd48455a60ff70854568f75b57e90385745009dc0be89d931ad4ddce77",
+      "attempts": [
+        {
+          "sent": "a32ee39d9f9670ad4aa9b4e1df2ad8611407e4e778d9318082627ad598cf8fdf",
+          "file": "a30f2e0b086e21671e9707fa873c4e20e83ac22df7e72fa7b8d0c3b5bcc6b3b5",
+          "error": null,
+          "wait": 85,
+          "start": 1798749360596,
+          "end": 1798749406242,
+          "elapsedMs": 45646,
+          "usage": {
+            "input": 18187,
+            "output": 11724,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "c343bd9eec510079bf6ce6c23267bcece006415a3bd6dca6242ec795673c0bfb",
+          "response": "5ae47fc45005e469027e68302832502f93fc94f5f3bcfc2c3936d3533be77686",
+          "session": "8142de74f02d249bbdc789902cb69783e68a37598039ccc53fdf787c3fb93401"
+        }
+      ],
+      "answer": "26c882f9fd12dfb62473c406ec1bdbe90fc7d1a8648fc2361c00587ac04f8b7c",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "errors": [],
+      "seal": "031bbda9cc856be3ee0b007bbf2c646fd698cb3f4c3b857a81381eea38837500",
+      "sealedAt": 1798749406246,
+      "choice": "none",
+      "result": []
+    },
+    {
+      "id": "W05",
+      "j": 1,
+      "at": 1798222560,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 253
+      },
+      "identity": "3de9abe5156e3c63cd247445d81e2b9fee6614b6de11c4254a44c30e35af834d",
+      "frame": "3c96bd4f67c990fda512a01f26dd8ffe24f48954a519487766893b354e123913",
+      "input": "7ed1228eadf0d12df6e66f83511fd035f4ac1314c90afe9862a0a8a78d776b6c",
+      "attempts": [
+        {
+          "sent": "a4e2319971f351accc0bb06b06142905194877e5f8e22b2b94787d5f6a76af6a",
+          "file": "d0c77e659ec61787dc92a028fe0bf178237de329d28857b6369483d0a4f95439",
+          "error": "multiple_turns_and_cache",
+          "wait": 83,
+          "start": 1798749407047,
+          "end": 1798749470674,
+          "elapsedMs": 63627,
+          "usage": {
+            "input": 35298,
+            "output": 17738,
+            "cachedInput": 18184
+          },
+          "usd": null,
+          "turns": 2,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "2ec060f6573db2b1b8fa85f7513efe7c49c5873c1fa1064cacccfc451026b87f",
+          "response": "211c11ed3495a034dcf8b37238cc214efa5b2c1e81a8224f31256bb324692af5",
+          "session": "402fe0c81dd4fce55d3a547f41e34e115ac7d614c8ec24b18e23b15fb3511378"
+        },
+        {
+          "sent": "5cafa327eb6a1e7154497369c09535f546a34d65e7f0e0fe0408a6518d399bfc",
+          "file": "3b2ed369397ffee820c419c8cdd6f0ce065add358711aa4d0f5884e25f0c5630",
+          "error": null,
+          "wait": 95,
+          "start": 1798749486254,
+          "end": 1798749537720,
+          "elapsedMs": 51466,
+          "usage": {
+            "input": 18191,
+            "output": 13503,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "7518de4f2056384df5050c0cab17e7b0715ceb6937ecb52e0b5728a5874f49a7",
+          "response": "a11c4adfb677396c94c91d871ee61f122f0400cb3befcd39cd8410435e90c67a",
+          "session": "356e6320d4cb719ce92535b897863c9414dcc6c799b4dcf885472a209345724c"
+        }
+      ],
+      "answer": "a61ed3d1909b06afdea542ae4bd6ccdab535bf5ef8298f69a455b85842a2af36",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "errors": [],
+      "seal": "a72de77dbcb12ddde4aa247bbf52c7eec95a09ce4fcce5535ef4c130b935a90d",
+      "sealedAt": 1798749537725,
+      "choice": "none",
+      "result": []
+    },
+    {
+      "id": "W06",
+      "j": 0,
+      "at": 1798270260,
+      "clock": {
+        "setupMs": 849,
+        "feedMs": 249
+      },
+      "identity": "e892b523b74d0db3ea1a08d8df4cae3274765895531b7f4bdbf595a18e72b7ce",
+      "frame": "381567dfb2147fbb1aaaba645693c9f0670380ce5e86d15fb61b926c9da5477e",
+      "input": "76f00ca305e136b0dbc3689cc1b4f9332f4bff2b0460d2cd0f6f81ba2f5c154d",
+      "attempts": [
+        {
+          "sent": "6b8d007ca50c9402d25f1c5d4e27c50f4e48890a18e48cbca42a5efc01267e1f",
+          "file": "eb32a7d2932b2d986bdaadc720dc6e9829a873663203db8b3142a27944f0a9a1",
+          "error": null,
+          "wait": 91,
+          "start": 1798749539381,
+          "end": 1798749613646,
+          "elapsedMs": 74265,
+          "usage": {
+            "input": 18201,
+            "output": 18995,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "9724a7f033f872da2cee76583693f9b2755e64008f88789a7766bb19f59cbf19",
+          "response": "a3c05e98edc825b37fb3d817cc4e50a8e1a92693ad0e13378f27459f622aee8b",
+          "session": "fd744a8707beb357bdd189fe963c170f1cf5e9fabae1826ba9b5dc29d62823ac"
+        }
+      ],
+      "answer": "3027c2c73546f9577c5b19c2387fce500936c1153041c0813e74b5d28d34ce20",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "errors": [],
+      "seal": "5e22fdd6e539906dd163638b18513350eed0f6c666c6a178f6b0334b4cb598fc",
+      "sealedAt": 1798749613649,
+      "choice": "none",
+      "result": []
+    },
+    {
+      "id": "W06",
+      "j": 1,
+      "at": 1798271160,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 261
+      },
+      "identity": "e892b523b74d0db3ea1a08d8df4cae3274765895531b7f4bdbf595a18e72b7ce",
+      "frame": "a0c5a8381bb3875b2721a7949cc4303c64e5405306796c258635f99d1f15dc26",
+      "input": "b8918ace0972be96766d2ba58353d66193ab842637a6a85d6505804d64a29845",
+      "attempts": [
+        {
+          "sent": "655bbec837c2153e87a80c43628485a4671f59d15f87729ae06433573b35cc80",
+          "file": "ebd3366ab8089bedf8537fe49eca32a86b1b61a3c88ae6708af316d688ef1287",
+          "error": null,
+          "wait": 84,
+          "start": 1798749614465,
+          "end": 1798749665605,
+          "elapsedMs": 51140,
+          "usage": {
+            "input": 18187,
+            "output": 12769,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "60141ac1a1c70e42fa03746b3a410399e901888f9e49656940a762909eea3c52",
+          "response": "4bdd672a3c34e2973931b70b2e1f8c5fdcf5e1afbd9352f1ba37dc5ac306dea4",
+          "session": "ed00802b67f0adefebb5461727a0f0e30bb55782870a8d5a833a55ba2aaae4a8"
+        }
+      ],
+      "answer": "6e51354dfc40a00db0d7fc650148c60aba888d5d306d0339e9fe48d2a0740565",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "errors": [],
+      "seal": "533a9cbe0a7847624738eb4ccdf7aa1335c67cc6b18ee7bb28de0d663bf129fc",
+      "sealedAt": 1798749665608,
+      "choice": "none",
+      "result": []
+    },
+    {
+      "id": "W09",
+      "j": 0,
+      "at": 1798419660,
+      "clock": {
+        "setupMs": 714,
+        "feedMs": 258
+      },
+      "identity": "01159b885f2a36c4f57567b544562288b0680fa46c662b447920797f2f7c7810",
+      "frame": "148a5a7c1c49a2e3e7441dc0e1d89d452e8ef4d75de8eb1721be14fb3047a3e1",
+      "input": "bb753f01302a141210dacd3ed40dbe1abb7f3d9f55482a236c665475af4af21d",
+      "attempts": [
+        {
+          "sent": "b9f2e7ad11263828a12adc0757ca3ac020022e28e340a151bef802b89f993f15",
+          "file": "d8c5365f89f95ad8229fafecc1944743d620b3bb8d213a9eaf9cf289e8b065f4",
+          "error": null,
+          "wait": 84,
+          "start": 1798749667139,
+          "end": 1798749730619,
+          "elapsedMs": 63480,
+          "usage": {
+            "input": 18276,
+            "output": 20189,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "e266adb5a2121e0e3b411eba4091b6a1fef96971f815c7eed0a11b56ace7072b",
+          "response": "6ee8a0b62ca71c06a8a3f5238f4c19dc20d07db7c8fcb6fb8452c7f7e7d7671c",
+          "session": "fe2962462b46a650c72ce3fc8c1977ee0a1c4fb8d23dbf640acdfe4a97b88960"
+        }
+      ],
+      "answer": "5fda3c15fdfe967b710577ce7c757b313555547dcbd599c7e52c7e50fef816f1",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "choices": "35d5161be2cca7adce9790627c22d2a068c73a9a7090ca8069c02e15cd3e3d43",
+      "errors": [],
+      "seal": "706049f239d2e82f5d9ee527a255122fd3a5e10f95f115b882c4db40bf3da467",
+      "sealedAt": 1798749730623,
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "a98223292581d5cf95317d3c",
+          "version": 1,
+          "product": "CRYPTO/binance/PERPETUAL/BTCUSDT",
+          "asOf": 1798419660,
+          "decision": "wait",
+          "state": "waiting",
+          "frozenAt": 1798419660,
+          "gate": "new",
+          "terms": {
+            "side": "short",
+            "entry": 49000,
+            "stop": 49310,
+            "target": 48500,
+            "weight": 0.15,
+            "until": 1798422360,
+            "holdBars": 2,
+            "condition": {
+              "direction": "below",
+              "price": 49000,
+              "volumeOver": 1,
+              "buyerBelow": 0.5
+            }
+          },
+          "pricing": {
+            "atClose": {
+              "price": 49188.5,
+              "costBps": 18,
+              "netRewardBps": 121.9717413623103,
+              "lossBps": 42.700895534525344,
+              "ratio": 2.8564211554694765,
+              "riskOnEquityBps": 6.405134330178801,
+              "breakEvenProbability": 0.2593077777777778
+            },
+            "atEntry": {
+              "price": 49000,
+              "costBps": 18,
+              "netRewardBps": 84.0408163265306,
+              "lossBps": 81.26530612244898,
+              "ratio": 1.0341536916122551,
+              "riskOnEquityBps": 12.189795918367347,
+              "breakEvenProbability": 0.49160493827160495
+            },
+            "stress": {
+              "price": 49000,
+              "costBps": 44,
+              "netRewardBps": 58.0408163265306,
+              "lossBps": 107.26530612244898,
+              "ratio": 0.5410958904109588,
+              "riskOnEquityBps": 16.089795918367347,
+              "breakEvenProbability": 0.648888888888889
+            },
+            "delayCostBps": -37.930925035779694,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "explanation": "f961b7ca8dd71bc1f9311d4b9c3749827bb50a6cef896021bdc7a98778a04247"
+        }
+      ]
+    },
+    {
+      "id": "W09",
+      "j": 1,
+      "at": 1798420560,
+      "clock": {
+        "setupMs": 0,
+        "feedMs": 259
+      },
+      "identity": "01159b885f2a36c4f57567b544562288b0680fa46c662b447920797f2f7c7810",
+      "frame": "cdd393269bfee6a818b66cd8e1253e4e3116d7c0abf1a3ef646590e670ea44f3",
+      "input": "a30508ccbf02cc36f3bf9b431d66f8d45ec8f08a30030f3f18a638e6e6f98e27",
+      "attempts": [
+        {
+          "sent": "026bfc07002f8a7dc25a7941357201f2f970afc9a4eb0b4e31c1f4eb77e4acf4",
+          "file": "9d2822d1b5ee876b48883b04ed46fbd53cfe79eaf684585fe499c50a4091bfad",
+          "error": "cached_input",
+          "wait": 83,
+          "start": 1798749731435,
+          "end": 1798749788513,
+          "elapsedMs": 57078,
+          "usage": {
+            "input": 36049,
+            "output": 17650,
+            "cachedInput": 19112
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "5b2e9f68b820b30b79a5c186dbe455b5a208f7a96f50bc4cd6faff48af497cf0",
+          "response": "082b21a6def07469c551b970f8dae51f2847121ca67b2c5db4e406124f2f0a7b",
+          "session": "ada0d2485671ddf0c076ed85adc04f23d1046a4f77c21fc096e1bb0b9c15886e"
+        },
+        {
+          "sent": "d7a01363f799f88660fb32218a46b5857cd1a8c15126728e1f6352dcd4074734",
+          "file": "4df54c281cb0819e9eff818a71c04b326c26cd66ff6d2443684d7e0a32933768",
+          "error": null,
+          "wait": 85,
+          "start": 1798749804077,
+          "end": 1798749862431,
+          "elapsedMs": 58354,
+          "usage": {
+            "input": 19118,
+            "output": 16343,
+            "cachedInput": 0
+          },
+          "usd": null,
+          "turns": 1,
+          "model": "gemini-helium",
+          "actualModel": null,
+          "receipt": "3142b2293e98a50807e4011fbb8114dd55dabd16946aa61d15f16a00283d280f",
+          "response": "2ba8c71a341bf980539154d04e6b2fc9b04330ba9aa2965b6bce6dbc548a1310",
+          "session": "9edbb3831f40c411daa59e8f55b56a79121d2dbdd622b0ec672daeb45cf3e969"
+        }
+      ],
+      "answer": "c1bc33c38b81ab4a1f0f99bf37f8648f5605cfe838983f9fc5363cfe794ed5da",
+      "prior": "35d5161be2cca7adce9790627c22d2a068c73a9a7090ca8069c02e15cd3e3d43",
+      "choices": "c3d8d1b13379f0363add6552dcdde872a0feb08e0763b22a736f4f986c936fdb",
+      "errors": [],
+      "seal": "0d09fd6575e9de7a65812c2a2d8a33273c8244ae920200c4754edb11fc6afb58",
+      "sealedAt": 1798749862435,
+      "choice": "opportunity",
+      "result": [
+        {
+          "id": "a98223292581d5cf95317d3c",
+          "version": 1,
+          "previousVersion": 1,
+          "product": "CRYPTO/binance/PERPETUAL/BTCUSDT",
+          "asOf": 1798420560,
+          "decision": "wait",
+          "state": "waiting",
+          "frozenAt": 1798419660,
+          "gate": "missed",
+          "terms": {
+            "side": "short",
+            "entry": 49000,
+            "stop": 49310,
+            "target": 48500,
+            "weight": 0.15,
+            "until": 1798422360,
+            "holdBars": 2,
+            "condition": {
+              "direction": "below",
+              "price": 49000,
+              "volumeOver": 1,
+              "buyerBelow": 0.5
+            }
+          },
+          "pricing": {
+            "atClose": {
+              "price": 49148.9,
+              "costBps": 18,
+              "netRewardBps": 114.0273698902725,
+              "lossBps": 50.77794620021985,
+              "ratio": 2.2456081512367034,
+              "riskOnEquityBps": 7.616691930032977,
+              "breakEvenProbability": 0.3081086666666649
+            },
+            "atEntry": {
+              "price": 49000,
+              "costBps": 18,
+              "netRewardBps": 84.0408163265306,
+              "lossBps": 81.26530612244898,
+              "ratio": 1.0341536916122551,
+              "riskOnEquityBps": 12.189795918367347,
+              "breakEvenProbability": 0.49160493827160495
+            },
+            "stress": {
+              "price": 49000,
+              "costBps": 44,
+              "netRewardBps": 58.0408163265306,
+              "lossBps": 107.26530612244898,
+              "ratio": 0.5410958904109588,
+              "riskOnEquityBps": 16.089795918367347,
+              "breakEvenProbability": 0.648888888888889
+            },
+            "delayCostBps": -29.986553563741893,
+            "costBasis": "research scenario, excludes funding"
+          },
+          "explanation": "612818207d53de4b8a3bfc9ff4bc8ec288beca0605562c9d805ce093cc54680e"
+        }
+      ]
+    }
+  ]
+}

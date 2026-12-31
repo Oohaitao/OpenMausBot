@@ -169,12 +169,24 @@ export function reviewIdeas(context:ReviewContext,raw:unknown){
   for(const _ of remaining)errors.push("unrecognized_product");
   return {rows,errors};
 }
+export function atDecision(row:Opportunity,decisionMs:number):Opportunity{
+  if(!row.terms||row.state==="closed")return row;
+  const at=Math.floor(decisionMs/1000);
+  const frozenAt=row.decision==="unresolved"||row.version===row.previousVersion
+    ?row.frozenAt:Math.max(row.asOf,at);
+  if(row.terms.until<=at)return {...row,frozenAt,decision:"invalidate",gate:"expired",state:"closed",
+    reason:"Deadline elapsed by the time of the decision."};
+  return {...row,frozenAt};
+}
 export function sourceScope(m:Mandate,w:Work,obs:Observation){
   const rev=m.revisions.find(x=>x.version===w.revision);
   if(!rev||rev.profile.agent!==ROLE_IDS.investChief||m.domain!=="investment"||w.once||w.revisit||
     w.scenario||w.stage||w.parent||w.trigger==="paper"||w.trigger==="ask"||w.riskReview||
     !obs.scope.pool||!obs.portfolio.accounts.length)return;
-  return proofHash([m.id,m.owner,rev.profile.agent,w.revision,obs.scope.pool,obs.scope.interval,
+  const selected=obs.portfolio.execution_account_id??obs.accountGrant?.account_id??null;
+  if(selected!==null&&(!obs.portfolio.accounts.some(a=>a.id===selected)||
+    obs.accountGrant?.account_id!=null&&selected!==obs.accountGrant.account_id))return;
+  return proofHash([m.id,m.owner,rev.profile.agent,w.revision,obs.scope.pool,obs.scope.interval,selected,
     obs.portfolio.accounts.map(x=>x.id).sort((a,b)=>a-b)]);
 }
 export function opportunityContext(m:Mandate,w:Work,o:Observation):ReviewContext|undefined{
@@ -199,6 +211,7 @@ export function opportunityContext(m:Mandate,w:Work,o:Observation):ReviewContext
   });
   if(!markets.length)return;
   const found=new Map<string,Opportunity>();
+  const frozen=new Map<string,number>();
   const revoked=m.views.some(v=>v.opportunities?.length)?recallRestrictions(m,[m]).hidden:new Set<string>();
   const hide=new Set<string>();
   for(const v of m.views){
@@ -206,7 +219,12 @@ export function opportunityContext(m:Mandate,w:Work,o:Observation):ReviewContext
     for(const row of v.opportunities??[]){
       if(row.namespace!==namespace||row.asOf>o.as_of)continue;
       if(v.withdrawn||revoked.has(v.work)||v.corrections?.some(c=>c.effect!=="same"))hide.add(row.id);
-      found.set(row.product,row);
+      // A close during inference belongs to neither a new test nor a newly priced version.
+      // Subsequent dispositions keep the first signed time of this version.
+      const key=row.id+"/"+row.version;
+      const frozenAt=frozen.get(key)??Math.max(row.asOf,Math.floor(v.at/1000));
+      frozen.set(key,frozenAt);
+      found.set(row.product,{...row,frozenAt});
     }
   }
   const pending=[...found.values()].filter(row=>row.state!=="closed"&&!hide.has(row.id)&&
