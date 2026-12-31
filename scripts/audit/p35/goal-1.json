@@ -1,0 +1,126 @@
+{
+  "name": "goal-1",
+  "row": "P3.5-06",
+  "registered": "2026-12-31T22:49:56.800Z",
+  "base": "ab52a84a270df2b2a90d53a993ac29f2db3f478b",
+  "route": {
+    "agent": "7eb20f07b41116d285f6cb9240c5526bb376c277dfa0910a302d32a383d992c8",
+    "model": "gemini-helium",
+    "driver": "antigravityAgent",
+    "effort": "high",
+    "instance": "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+    "binary": "aecc6f5f38c7b8176a3b8ce4e5bf43f400a07a23d81cd892cb24cfcf73ab2eb6",
+    "release": "2de21550d8eebf98b21e7c5bbb430dadece3dc66a1ae021cab3feeab2fe42b76"
+  },
+  "system": "900e6669bb7e6eba4643bc4d113a2fe204676ddfdd3e4eb696a39b0ef36c0218",
+  "files": {
+    "goal.ts": "f8a4c17757e031059662cf16d94f400e4e5cd68de224b04f10b253fc42aed4f1",
+    "blind-attempt.ts": "f213e8bbbf61c972cb46e0e3b50e4ab623ad76d12ca4b1f5f39f2b2b9e1581fd",
+    "archive-source.ts": "32e67450171e13a4e892e892163374aaf33ea374be98425e0fcd94cc6e97f4b6",
+    "contest.ts": "5a13b4c6de969716b972ef74e6402ce39821020d9ca5392789c56a1c255f11f6",
+    "receipts.ts": "afa42d554bf169a3662972a8036f79fb9bf0c09cc3f1d54622824aa908c1b9f4",
+    "context.ts": "4bed6babd7d3ddcd9bdb0242df6810e01f5f54b0ece084d5936f42b934329d56",
+    "partition.ts": "67579dc5e51bfd6e567065b2d41601f997f05de138fbf465f75e189bb9937ba1",
+    "partition.json": "5f12267b9d54800cea878237d06fc1232b55449699d71eb859603831fc8b5018",
+    "protocol.json": "9224e7ae147067c0317cade7f3dd875d0f27cff454bbe9eee3a9c883841c4d38",
+    "recovery.json": "293945ac53be71bdab9303af76629d8552df221f9c31fcce2b8634a4083d591d",
+    "decision.ts": "9ad214d95cd5c3eac7caeb827a3cf62109c45147e8410b3b62ace96c7c1ce17b",
+    "results.json": "6b7bf50669536d56c0ebc65cc93141e9271160bb915256d210bac2155a2c4d49",
+    "run.ts": "068da7dd6fb012f77b633ee90d2a468d5facf1b3a263bb0d465f466957bc30a7",
+    "feed.py": "d35b21541d17f773b3531198e5b9c3b5e0257f60dfde797fdc617e6a07372447",
+    "promotion.json": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+    "../p3/native.ts": "b8bf91905a57ed0f0ade0c981c18af65433c3e7a4e1742aa91b16de55ac8b5ee",
+    "../../../server/agency/reasoning.ts": "b4ebbb97a4b55c867766c16a6084d2412f2db517d8b824139e7bb4bb99176aa4",
+    "../../../server/agency/packet.ts": "a8fd729a05787f349c17789b6e8974631b87cbc423f9962167f241d08614fb81"
+  },
+  "evidence": {
+    "goalHash": "1afcfe8108f6504e32ae5415e6063d0ac02c5f21db9e95b989ff76a4e2c5349c",
+    "firstVisible": 1798436916066,
+    "versions": [
+      13,
+      14
+    ],
+    "onlineToVersion462": {
+      "n": 83,
+      "wait": 56,
+      "propose": 4,
+      "eligible": 27,
+      "explicitlyClosed": 52,
+      "sameGoal": 83,
+      "gemini": {
+        "n": 27,
+        "wait": 27,
+        "propose": 0,
+        "eligible": 0,
+        "explicitlyClosed": 27
+      },
+      "versions": [
+        382,
+        386,
+        387,
+        409
+      ],
+      "root": "fd52b9f4a384f52009a8186a8055b85ec720c967bcbfe7ea027ffd509f827a8f"
+    },
+    "originalCosts": {
+      "calls": 9,
+      "retries": 0,
+      "failures": 0,
+      "errors": {},
+      "input": 172762,
+      "output": 145719,
+      "knownTokens": 318481,
+      "knownRejectedTokens": 0,
+      "reportedCache": 0,
+      "unknownUsage": 0,
+      "modelMs": 520972,
+      "rejectedMs": 0,
+      "idleMs": 829,
+      "usd": null
+    },
+    "originalSlots": [
+      83,
+      87,
+      88,
+      92,
+      94,
+      99,
+      100,
+      104,
+      108
+    ],
+    "slots": [
+      {
+        "i": 9,
+        "id": "W10",
+        "at": [
+          1798462860,
+          1798463760,
+          1798464660
+        ]
+      },
+      {
+        "i": 10,
+        "id": "W11",
+        "at": [
+          1798668060,
+          1798668960,
+          1798669860
+        ]
+      },
+      {
+        "i": 11,
+        "id": "W12",
+        "at": [
+          1798706760,
+          1798707660,
+          1798708560
+        ]
+      }
+    ]
+  },
+  "question": "Does restoring the active owner investment objective change the lead's judgement under the same hypothetical eligibility? Development only, not a promotion comparison or V1. Retain previous controls exactly, never request them again.",
+  "design": "All three previously seen D2 windows beginning after that objective became effective. Three steps each. Verify historical requests in a separate evaluator. Treatment appends only the active original goal field to the unmodified D2 request. Static guide, cut-specific facts, schema, available lessons, eligibility, six-state measurement and 2048 reserve unchanged. Earlier replies and pending terms are exclusive to their arm. First-step comparison isolates input difference, follow-ups can diverge. Separate dates and sampling noise preclude sole causal attribution. No private content in published files.",
+  "measure": "Count each valid immediate proposal, advance choice, wait, identified side, review change, invalid or missing record; keep errors. Never reinterpret a watch as an order. No positive criterion, trade quota, net performance, holding, paper or live claim. No replacement for missing choices. Only actual paired results may support descriptive differences.",
+  "stop": "Nine positions in chronological order. Same transport and clock, no tools or shared history. Single turn, explicit zero cached input, at most two unchanged technical retries. Stop at an unknown request, isolation breach, model, source or permission change. Pause and verify the same route on quota. No business writes, calls to dispatchers, external notices or grants."
+}
