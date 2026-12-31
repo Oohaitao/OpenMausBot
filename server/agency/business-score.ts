@@ -1,3 +1,4 @@
+import { lossVerdict } from "./gain-audit.ts";
 import { registeredComparisons } from "./trial-registration.ts";
 import { isDeepStrictEqual } from "node:util";
 import { proofHash } from "./independence.ts";
@@ -181,7 +182,7 @@ export function businessAudit(
   if(independentReuse<2 || comparison.unpaired || methods.unverified ||
       comparison.candidates!==summary.problems || !comparison.independent)gaps.push("insufficient_pairs");
   if(!audit.validated)gaps.push("unproven_gain");
-  const negative=audit.gain==="REJECT_NEGATIVE_GAIN";
+  const negative=audit.gain==="REJECT_NEGATIVE_GAIN" || comparison.pairs.some(p=>lossVerdict(p)==="REJECT_NEGATIVE_GAIN");
   const verdict=negative?"rejected":gaps.length?"pending":"validated";
   return {tools,toolsMatch,requestsMatch,assessmentsMatch,problemSetMatch,methodsMatch,programsMatch,programs,trialsMatch,trials,researchMatch,research,
     comparisonsMatch,comparisons,

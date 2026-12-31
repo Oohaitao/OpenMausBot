@@ -17,13 +17,39 @@ from scripts import verify_l4_evidence as vle
 
 class TestFrozenReview(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires the committed ledger")
+    def test_registered_monitor_decisions_match_their_reuse_and_replacement(self):
+        db = Path(os.environ["OMB_L4_AUDIT_DB"])
+        m = vle.load_mandate_readonly(db)
+        before = vle._parse_iso_ms("2026-12-31T10:25:00Z")
+        from scripts import l4_decisions
+
+        def read(key):
+            return vle._read_verified_object(db.parent / "objects", key)[0]
+
+        for number in (441, 442, 445, 446, 447, 448, 449, 450, 451, 452, 454):
+            view = m["views"][number - 1]
+            work = next(w for w in m["work"] if w["id"] == view["work"])
+            rows = [r for r in m["receipts"] if r["work"] == work["id"] and r["at"] < before]
+            scope = vle.provenance.mandate_scope(m)
+            self.assertTrue(l4_decisions._decision(m, work, view, rows, before, read, scope))
+            replacement = next((w for w in m["work"] if w.get("original") == view["id"] and w.get("wake")), None)
+            transition = next(r for r in m["receipts"] if
+                              (number != 442 and r in rows and r["status"] == "reused") or
+                              (number == 442 and r["status"] == "cancelled" and r["at"] == replacement["at"]))
+            self.assertFalse(l4_decisions._decision(dict(m, receipts=m["receipts"] + [transition]),
+                                                    work, view, rows, before, read, scope))
+        at = vle._parse_iso_ms("2026-12-31T10:08:00Z")
+        trial = vle.l4_trials.audit(m, read, vle._parse_iso_ms("2026-12-30T20:00:00Z"), at)
+        self.assertEqual((trial["compared"], trial["failed"], trial["pending"]), (15, 8, 1))
+
+    @unittest.skipUnless(os.environ.get("OMB_L4_AUDIT_DB"), "requires the committed ledger")
     def test_historical_problems_retain_revision_and_negative_methods_cannot_disappear(self):
         db = Path(os.environ["OMB_L4_AUDIT_DB"])
         results = vle.verify_l4_evidence(mandate_db=db, objects_dir=db.parent / "objects",
                                          usage_jsonl=[db.parent.parent / "usage/2026-12.jsonl"],
                                          from_utc="2026-12-20T00:00:00Z", until_utc="2026-12-29T00:00:00Z")
         cost = results["accounting"]
-        self.assertEqual(cost["counts"]["distinct_original_problems"], 310)
+        self.assertEqual(cost["counts"]["distinct_original_problems"], 311)
         self.assertEqual(cost["counts"]["judged_original_problems"], 281)
         # Later-source children and withdrawn recall aliases cannot prove the original decision.
         self.assertEqual(cost["business_outcomes"]["verified"], 125)
@@ -33,7 +59,7 @@ class TestFrozenReview(unittest.TestCase):
         comparisons = results["frozen_methods_audit"]["comparisons"]
         self.assertEqual({k: v for k, v in comparisons.items() if k != "digest"},
                          dict(total=52, policy=52, inputs=52, groups=52, windows=52, reports=52, verified=49, settled=48,
-                              notDue=0, beyondHead=1))
+                              notDue=0, beyondHead=0))
         research = results["frozen_methods_audit"]["research"]
         self.assertEqual({k: v for k, v in research.items() if k != "digest"},
                          dict(total=77, verified=73, paperLinked=55, unrooted=10, cancelled=2, frozen=43,
@@ -228,7 +254,7 @@ class TestFrozenReview(unittest.TestCase):
         self.assertEqual(inventory["evaluations_total"], 241)
         self.assertEqual(inventory.get("assessments_by_result"), dict(supported=116, refuted=32, inconclusive=142))
         accounting = result["accounting"]
-        self.assertEqual(accounting["counts"]["verified_effective_original_problems"], 23)
+        self.assertEqual(accounting["counts"]["verified_effective_original_problems"], 22)
         self.assertEqual(accounting.get("business_outcomes", {}).get("verified"), 15)
         self.assertTrue(vle._is_sha256(accounting["business_outcomes"]["digest"]))
 

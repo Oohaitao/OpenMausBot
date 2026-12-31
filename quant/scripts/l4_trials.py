@@ -136,6 +136,30 @@ def _model(r):
     return r.get("kind") == "model" and r.get("trigger") != "intake"
 
 
+def research_model(row, read):
+    """Verify a pinned request separately from an independently reported model."""
+    selection = row.get("model") or {}
+    if (not _text(selection.get("model")) or not _text(selection.get("instanceId"))
+            or row.get("recallSuppressed") or not row.get("input") or not row.get("result")
+            or row.get("status") != "received"):
+        return False
+    if row.get("actualModel") is not None:
+        return row["actualModel"] == selection["model"]
+    if row.get("source") != "api" or not row.get("agent") or not row.get("identityVersion") or not row.get("id"):
+        return False
+    request = read(row["input"])
+    message = request["messages"][1]
+    identity = json.loads(message["content"])["identity"]
+    response = read(row["result"])
+    return bool(request["model"] == selection["model"]
+                and request.get("reasoningEffort") == selection.get("effort", selection.get("variant"))
+                and message["role"] == "user" and identity["botId"] == row["agent"]
+                and identity["version"] == row["identityVersion"] and not response.get("error")
+                and (response.get("actualModel") is None or response["actualModel"] == selection["model"])
+                and (_text(response.get("text")) or isinstance(response.get("toolCalls"), list)
+                     and response["toolCalls"]))
+
+
 def _status(m, w, rows, read, cutoff):
     marks = [r for r in rows if r.get("action") == LABEL]
     if not marks:
@@ -157,14 +181,21 @@ def _status(m, w, rows, read, cutoff):
             or any(r["version"] > w["revision"] and r["at"] <= first["at"] for r in m["revisions"])):
         return "invalid", None, None
     group = expected["group"]
+    last = calls[-1]
+    pending = _natural(last.get("at")) and last["at"] < cutoff and (
+        last.get("status") == "requested" and not last.get("result") and w["state"] == "running"
+        or _natural(last.get("elapsedMs")) and last["at"] + last["elapsedMs"] >= cutoff)
+    completed = calls[:-1] if pending else calls
     if (any(r.get("status") != "received" or not r.get("result") or not r.get("input")
             or not _natural(r.get("at")) or not _natural(r.get("elapsedMs")) or r["at"] + r["elapsedMs"] >= cutoff
-            or r.get("actualModel") != first["model"]["model"] or r.get("recallSuppressed")
+            or not research_model(r, read) or r.get("recallSuppressed")
             or any(r.get(k) != first.get(k) for k in ("model", "source", "identityVersion", "trigger", "agent"))
-            for r in calls) or any(r.get("kind") == "input" or r.get("action") == "本人要求续做"
+            for r in completed) or any(r.get("kind") == "input" or r.get("action") == "本人要求续做"
                                    or r.get("status") == "attention" for r in rows)
-            or w["state"] in ("blocked", "unknown", "cancelled")):
+            or not pending and w["state"] in ("blocked", "unknown", "cancelled")):
         return "failed", group, None
+    if pending:
+        return "pending", group, None
     views = [v for v in m.get("views") or [] if v.get("work") == w["id"] and v["at"] < cutoff]
     seals = [r for r in rows if r.get("action") == FREEZE]
     if w["state"] != "done" or not w.get("finished") or w["finished"] >= cutoff or not views or not seals:
@@ -196,7 +227,7 @@ def audit(m, read, start=None, cutoff=None):
         if r.get("at", 0) < cutoff:
             index[r.get("work")].append(r)
     works = {w["id"]: w for w in m.get("work") or [] if w.get("id")}
-    counts = dict(candidates=0, unregistered=0, registered=0, invalid=0, failed=0, pending=0, compared=0)
+    counts = dict(candidates=0, unregistered=0, registered=0, configuredOnly=0, invalid=0, failed=0, pending=0, compared=0)
     groups, keys, comparisons = set(), [], []
     for work_id, rows in index.items():
         w = works.get(work_id)
@@ -215,6 +246,9 @@ def audit(m, read, start=None, cutoff=None):
         if group:
             groups.add(group)
             counts["registered"] += 1
+            if any(_model(r) and r.get("status") == "received" and _natural(r.get("elapsedMs"))
+                   and r["at"] + r["elapsedMs"] < cutoff and r.get("actualModel") is None for r in rows):
+                counts["configuredOnly"] += 1
         keys.append(_hash([work_id, first.get("id"), first.get("at"), mark.get("id"), mark.get("result"),
                            status, group, comparison]))
     complete = bool(counts["candidates"] and counts["compared"] == counts["candidates"] == len(set(comparisons))

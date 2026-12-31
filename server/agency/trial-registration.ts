@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { researchModel } from "./research-model.ts";
 import type { Mandate, Observation, Receipt, Work } from "../../shared/agency.ts";
 import { autonomous, proofHash } from "./independence.ts";
 import { receipt, type Ledger } from "./ledger.ts";
@@ -108,12 +109,19 @@ export function trialStatus(m:Mandate,w:Work|undefined,rows:Receipt[],read:Read,
     !isDeepStrictEqual(expected,read(mark.result)) || proofHash(expected)!==mark.result ||
     obs.fetched_at*1000>mark.at || obs.accountGrant!.updated>mark.at)return {state:"invalid"};
   const group=expected.group;
-  if(calls.some(r=>r.status!=="received" || !r.result || !r.input || !natural(r.at) || !natural(r.elapsedMs) ||
-     r.at+r.elapsedMs>=until || r.actualModel!==first.model?.model || !isDeepStrictEqual(r.model,first.model) ||
+  // A later reply, even a rejection, cannot decide the trial at this cutoff.
+  const last=calls.at(-1)!;
+  const pending=natural(last.at) && last.at<until && (
+    last.status==="requested" && !last.result && w.state==="running" ||
+    natural(last.elapsedMs) && last.at+last.elapsedMs>=until);
+  const completed=pending?calls.slice(0,-1):calls;
+  if(completed.some(r=>r.status!=="received" || !r.result || !r.input || !natural(r.at) || !natural(r.elapsedMs) ||
+     r.at+r.elapsedMs>=until || !researchModel(r,read) || !isDeepStrictEqual(r.model,first.model) ||
      r.source!==first.source || r.identityVersion!==first.identityVersion || r.trigger!==first.trigger ||
      r.agent!==first.agent || r.recallSuppressed) ||
      rows.some(r=>r.kind==="input" || r.action==="本人要求续做" || r.status==="attention") ||
-     w.state==="blocked" || w.state==="unknown" || w.state==="cancelled")return {state:"failed",group};
+     !pending && (w.state==="blocked" || w.state==="unknown" || w.state==="cancelled"))return {state:"failed",group};
+  if(pending)return {state:"pending",group};
   const views=m.views.filter(v=>v.work===w.id && v.at<until);
   const seals=rows.filter(r=>r.action===frozen);
   if(w.state!=="done" || !w.finished || w.finished>=until || !views.length || !seals.length)return {state:"pending",group};
@@ -137,7 +145,7 @@ export function auditTrials(m:Mandate,read:Read,from:number,until:number){
     index.get(r.work)!.push(r);
   }
   const works=new Map(m.work.map(w=>[w.id,w]));
-  const counts={candidates:0,unregistered:0,registered:0,invalid:0,failed:0,pending:0,compared:0};
+  const counts={candidates:0,unregistered:0,registered:0,configuredOnly:0,invalid:0,failed:0,pending:0,compared:0};
   const groups=new Set<string>(),digests:string[]=[],comparisons:string[]=[];
   for(const [id,rows] of index){
     const w=works.get(id),first=rows.find(modelCall),mark=rows.find(r=>r.action===label);
@@ -147,7 +155,11 @@ export function auditTrials(m:Mandate,read:Read,from:number,until:number){
     counts.candidates++;
     counts[result.state]++;
     if(result.comparison)comparisons.push(result.comparison);
-    if(result.group){groups.add(result.group);counts.registered++;}
+    if(result.group){
+      groups.add(result.group);
+      counts.registered++;
+      if(rows.some(r=>modelCall(r) && r.status==="received" && natural(r.elapsedMs) && r.at+r.elapsedMs<until && r.actualModel==null))counts.configuredOnly++;
+    }
     digests.push(proofHash([id,first?.id,first?.at,mark?.id,mark?.result,result.state,result.group,result.comparison]));
   }
   return {...counts,groups:groups.size,complete:counts.candidates>0 && counts.compared===counts.candidates && groups.size===1 &&

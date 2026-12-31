@@ -8,6 +8,11 @@ import re
 from collections import Counter
 from typing import NamedTuple
 
+if __package__:
+    from . import l4_trials
+else:
+    import l4_trials
+
 
 class RecallScope(NamedTuple):
     local: set
@@ -163,7 +168,7 @@ def _assignment(m, w, boundary, read, first=True):
     obs = read(w["snapshot"])
     selected = model["model"]["model"]
     if (not _time(model["at"]) or revision["at"] > w["at"] or not selected or model.get("source") != "api"
-            or selected != read(model["input"])["model"] or model.get("actualModel") != selected
+            or selected != read(model["input"])["model"] or not l4_trials.research_model(model, read)
             or not model.get("identityVersion") or model["identityVersion"] != packet["identity"]["version"]
             or packet["identity"]["botId"] != profile["agent"] or model.get("agent", profile["agent"]) != profile["agent"]
             or packet["domain"] != m["domain"] or packet.get("researchQuestion") is not None

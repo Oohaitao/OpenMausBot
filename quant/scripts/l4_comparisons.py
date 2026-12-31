@@ -133,7 +133,7 @@ def _checks(m, work, views, revs, verified, row, read, cutoff):
                         and begin * 1000 <= v["at"] < end * 1000 and obs["as_of"] * 1000 <= v["at"])
         flags["groups"] = bool(complete and w["context"] == scope and _group(m, w, v, obs, models, profile) == f["group"]
                                and v["risk"]["accountGrant"] == obs["accountGrant"]
-                               and all(r.get("status") == "received" and r.get("actualModel") == r["model"]["model"]
+                               and all(r.get("status") == "received" and l4_trials.research_model(r, read)
                                        and _natural(r["at"]) and _natural(r.get("elapsedMs"))
                                        and w["at"] <= r["at"] <= r["at"] + r["elapsedMs"] <= v["at"] for r in models))
         flags["windows"] = (complete and f["from"] == begin and f["until"] == end and v["at"] <= row["at"] < end * 1000

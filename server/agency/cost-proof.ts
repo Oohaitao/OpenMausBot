@@ -1,7 +1,7 @@
 import { investmentMode, type Bar, type Observation, type Receipt, type Report, type Risk, type Work } from "../../shared/agency.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { marketProof } from "./feedback-audit.ts";
-import { recordedReport } from "./review-evidence.ts";
+import { packetSnapshot, recordedReport, type Turn } from "./review-evidence.ts";
 import { sameCutoff } from "./evidence-access.ts";
 import { AnswerIssue } from "./correction.ts";
 import { checkReportReferences } from "./references.ts";
@@ -105,6 +105,37 @@ export function deliveryStatus(rows:Receipt[]){
   return "sent";
 }
 
+// The planner records a concrete condition for a monitor reference. Prove
+// that exact expansion from the request and the committed transition, without
+// re-running planning or accepting an arbitrary current watch.
+function verifiedNext(source:AuditSource,w:Work,v:Report,last:Receipt,answer:NonNullable<ReturnType<typeof originalAnswer>>,until:number){
+  if(answer.next.kind!=="monitor")return same(answer.next,v.next);
+  const {ref,reason}=answer.next,m=source.mandate;
+  const packet=packetSnapshot(source.original<{messages:Turn[]}>(last.input!).messages);
+  const policy=packet.monitorPolicy as {nextRefs?:string[];editIds?:string[]}|undefined;
+  const watches=m.work.filter(j=>j.id===ref),watch=watches[0];
+  const registered=(j:Work)=>!!j.original && m.receipts.filter(r=>r.work===j.id && r.kind==="event" &&
+    r.status==="waiting" && r.ref===j.original && r.at===j.at).length===1;
+  if(!ref || watches.length!==1 || watch.revision!==w.revision || !watch.wake || !watch.wakeScope ||
+    !["condition","price","bar"].includes(watch.wake.kind) || !same(watch.wakeScope,w.context) ||
+    watch.at>last.at || !registered(watch) || (watch.finished??Infinity)<=v.at ||
+    (watch.wake.deadline??Infinity)<=v.at || policy?.nextRefs?.filter(id=>id===ref).length!==1 ||
+    !Array.isArray(packet.monitors) || packet.monitors.filter(item=>item.id===ref).length!==1)return false;
+  const changes=answer.monitors.filter(c=>c.id===ref || c.key===ref);
+  const events=m.receipts.filter(r=>r.kind==="event" && r.at>=v.at && r.at<until);
+  const reuse=events.filter(r=>r.work===w.id && r.status==="reused" && r.ref===ref);
+  if(!changes.length)return reuse.length===1 && reuse[0].at<(watch.finished??Infinity) &&
+    watch.linkedViews?.filter(id=>id===v.id).length===1 && same({...watch.wake,reason},v.next);
+  const change=changes[0];
+  if(changes.length!==1 || change.id!==ref || change.cancel || !change.condition || reuse.length ||
+    policy?.editIds?.filter(id=>id===ref).length!==1 || !same({...change.condition,reason},v.next))return false;
+  const replaced=m.work.filter(j=>j.original===v.id && j.revision===w.revision &&
+    j.wakeAfter===v.at && j.at>=v.at && j.at<until && same(j.wakeScope,w.context) && same(j.wake,change.condition));
+  const cancelled=events.filter(r=>r.work===ref && r.status==="cancelled");
+  return watch.state==="cancelled" && cancelled.length===1 && cancelled[0].at===watch.finished &&
+    replaced.length===1 && registered(replaced[0]) && cancelled[0].at<=replaced[0].at;
+}
+
 export function verifiedDecision(source:AuditSource,w:Work,v:Report,rows:Receipt[],until:number){
   const m=source.mandate;
   if(v.at>=until || v.work!==w.id || v.revision!==w.revision || w.state!=="done" || !w.finished ||
@@ -122,8 +153,8 @@ export function verifiedDecision(source:AuditSource,w:Work,v:Report,rows:Receipt
     saved.snapshot!==v.snapshot || !same(saved.risk,v.risk) || observation.as_of*1000>v.at ||
     !same(saved.reviewWindow,v.reviewWindow) || !originalRisk(source,w,v,observation,own))return;
   const answer=originalAnswer(source,w,last);
-  const fields=["action","counter","claim","invalidation","uses","next","assessments"] as const;
-  if(!answer || !fields.every(key=>same(saved[key],v[key]) && same(answer[key],v[key])))return;
+  const fields=["action","counter","claim","invalidation","uses","assessments"] as const;
+  if(!answer || !same(saved.next,v.next) || !verifiedNext(source,w,v,last,answer,until) || !fields.every(key=>same(saved[key],v[key]) && same(answer[key],v[key])))return;
   const children=m.work.filter(c=>c.parent===w.id && v.uses.some(u=>c.id===u.ref));
   if(children.some(c=>!c.artifact || c.revision!==w.revision || c.state!=="done" || !c.finished ||
     c.finished>v.at || !source.original(c.artifact)))return;

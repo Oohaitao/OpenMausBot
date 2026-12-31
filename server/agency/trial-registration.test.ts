@@ -115,3 +115,66 @@ it.runIf(db)("checks the registration sequence as a pure projection on an observ
   }
   expect(check([mark,...calls,freeze],{...w,state:"cancelled"})).toBe("failed");
 });
+
+const nativeFrom=Date.parse("2026-12-30T20:00:00Z"),nativeUntil=Date.parse("2026-12-31T10:25:00Z");
+
+it.runIf(db)("preserves actual failures and recognizes settled trials with a pinned request but no cloud attestation",async()=>{
+  const s=auditSource(db!),m=s.mandate;
+  const result=auditTrials(m,s.original,nativeFrom,nativeUntil);
+  expect(result).toMatchObject({candidates:24,registered:24,invalid:0,failed:8,compared:16,
+    groups:13,configuredOnly:21,complete:false});
+  const {comparisonAudit}=await import("./comparison-audit.ts");
+  expect(comparisonAudit(s,nativeFrom,nativeUntil)).toMatchObject({total:16,groups:16,verified:16,settled:16});
+  const independent=execFileSync("/opt/openmausbot/quant/.venv/bin/python",["-B","-c",`
+from pathlib import Path
+import os, json
+from quant.scripts import verify_l4_evidence as v, l4_trials as t
+f = Path(os.environ["OMB_L4_AUDIT_DB"])
+m = v.load_mandate_readonly(f)
+def read(key):
+    return v._read_verified_object(f.parent / "objects", key)[0]
+print(json.dumps(t.audit(m, read, ${nativeFrom}, ${nativeUntil})))
+`],{encoding:"utf8"});
+  expect(JSON.parse(independent)).toEqual(result);
+},30000);
+
+it.runIf(db)("binds every unreported turn to the selected instance, model, effort and original response",()=>{
+  const s=auditSource(db!),m=s.mandate;
+  const mark=m.receipts.find(r=>r.action==="Register comparison before inference" &&
+    r.at>=Date.parse("2026-12-31T09:05:00Z"))!;
+  const w=m.work.find(w=>w.id===mark.work)!;
+  const rows=m.receipts.filter(r=>r.work===mark.work);
+  const last=rows.findLast(r=>r.kind==="model")!;
+  expect(last.actualModel).toBeUndefined();
+  const status=(patch:Partial<Receipt>,read=s.original)=>trialStatus(m,w,rows.map(r=>r===last?{...r,...patch}:r),read,nativeUntil).state;
+  expect(status({})).toBe("compared");
+  for(const patch of [{actualModel:"other"},{model:{...last.model!,instanceId:"other"}},{result:undefined},
+    {agent:undefined},{recallSuppressed:true} as const,{usageStatus:"unavailable",status:"unavailable"}])
+    expect(status(patch)).toBe("failed");
+  for(const patch of [{model:"different"},{reasoningEffort:"different"}]){
+    const read=<T,>(key:string):T=>key===last.input?{...s.original<object>(key),...patch} as T:s.original<T>(key);
+    expect(status({},read)).toBe("failed");
+  }
+  for(const reply of [{text:" "},{text:"ok",error:"refused"},{text:"ok",actualModel:"conflicting"},
+    {toolCalls:"invalid"}]){
+    const read=<T,>(key:string):T=>key===last.result?reply as T:s.original<T>(key);
+    expect(status({},read)).toBe("failed");
+  }
+  expect(last.actualModel).toBeUndefined();
+});
+
+it.runIf(db)("does not treat an in-flight turn as a failure or use a later response at the cutoff",()=>{
+  const s=auditSource(db!),m=s.mandate;
+  const mark=m.receipts.findLast(r=>r.action==="Register comparison before inference" && r.at<nativeUntil)!;
+  const w=m.work.find(w=>w.id===mark.work)!;
+  const first=m.receipts.find(r=>r.work===w.id && r.kind==="model")!;
+  const cutoff=first.at+first.elapsedMs!;
+  const rows=m.receipts.filter(r=>r.work===w.id && r.at<cutoff);
+  const read=<T,>(key:string):T=>{
+    if(key===first.result)throw Error("Future response");
+    return s.original<T>(key);
+  };
+  expect(trialStatus(m,w,rows,read,cutoff).state).toBe("pending");
+  expect(trialStatus(m,{...w,state:"running"},rows.map(r=>r!==first?r:
+    {...r,status:"requested",elapsedMs:undefined,result:undefined}),read,cutoff).state).toBe("pending");
+});

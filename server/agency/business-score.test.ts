@@ -83,7 +83,7 @@ it.runIf(db)("separates the committed B window's actual calls from exchange even
     tripped:1,reconciled:1,rejected:1,failures:0,unverified:0,
     measured:217,measuredMs:343727,unmeasured:3,totalMs:null,
   });
-  expect(report.summary).toMatchObject({effective:15,unfinished:1,crosses:1,perResult:null});
+  expect(report.summary).toMatchObject({effective:15,unfinished:1,crosses:2,perResult:null});
 });
 
 it.runIf(db)("does not confirm a replay, a receipt with a wrong event or a response outside the window",()=>{
@@ -118,7 +118,7 @@ it.runIf(db)("matches the independently verified problem set and keeps financial
   const result=reconcileVerifier(source,verifier,from,until);
   expect(result.business).toMatchObject({
     tools:{active:220,passive:5,confirmed:3,totalMs:null},toolsMatch:true,requestsMatch:true,methodsMatch:true,
-    effective:15,independentEffective:15,problemSetMatch:true,legacyEffective:23,
+    effective:15,independentEffective:15,problemSetMatch:true,legacyEffective:22,
     assessments:290,memoryEvaluations:241,assessmentsMatch:true,methodPairs:0,
     programs:{total:30,bound:30,datasets:30,results:28,verified:28},programsMatch:true,
     comparisonsMatch:true,comparisons:{total:27,policy:27,groups:27,inputs:27,windows:27,reports:27,verified:27,settled:26,notDue:1,beyondHead:0},
@@ -144,7 +144,7 @@ it.runIf(db)("matches the independently verified problem set and keeps financial
 },30000);
 
 it.runIf(db)("keeps whole days separate by revision and never fills missing historical account bindings",()=>{
-  for(const [day,problems,judged,verified] of [[27,50,46,34],[28,37,35,16]]){
+  for(const [day,problems,judged,verified] of [[27,50,46,34],[28,38,35,16]]){
     const raw=execFileSync(process.execPath,["scripts/audit-north-star.ts",
       "2026-12-"+day+"T00:00:00Z","2026-12-"+(day+1)+"T00:00:00Z"],{encoding:"utf8",maxBuffer:16384});
     const report=JSON.parse(raw);
@@ -176,3 +176,40 @@ it.runIf(db)("rejects ambiguous or missing tool evidence on legacy decisions wit
     expect(()=>originalAnswer(changed,parent,model)).toThrow();
   }
 });
+
+it.runIf(db)("retains the late exchange receipts and the earlier scan across accounting windows",()=>{
+  const {mandate:m}=auditSource(db!);
+  const late=m.receipts.filter(r=>r.work===m.views[408].work && r.action==="交易所回执" && r.at>=until);
+  expect(late).toHaveLength(32);
+  expect(late.filter(r=>r.at>=Date.parse("2026-12-29T00:00:00Z"))).toHaveLength(30);
+  expect(late.at(-1)?.status).toBe("STOPPED");
+  const first=m.receipts.find(r=>r.action==="Register comparison before inference")!;
+  const scan=m.receipts.filter(r=>r.work===first.work);
+  const boundary=Date.parse("2026-12-29T00:00:00Z");
+  expect(scan.some(r=>r.kind==="tool" && r.at<boundary && r.status==="returned")).toBe(true);
+  expect(scan.find(r=>r.kind==="model")!.at).toBeGreaterThan(boundary);
+});
+
+it.runIf(db)("verifies the exact monitor reuse or replacement before crediting a settled judgment",async()=>{
+  const {verifiedDecision}=await import("./cost-proof.ts");
+  const source=auditSource(db!),m=source.mandate,end=Date.parse("2026-12-31T10:25:00Z");
+  for(const n of [441,442,445,446,447,448,449,450,451,452,454]){
+    const v=m.views[n-1],w=m.work.find(j=>j.id===v.work)!;
+    const link=m.receipts.find(r=>n===442 ? r.status==="cancelled" && r.at===m.work.find(j=>j.original===v.id && j.wake)!.at
+      : r.work===w.id && r.status==="reused")!;
+    const check=(receipts=m.receipts,until=end)=>verifiedDecision({...source,mandate:{...m,receipts}},w,v,receipts,until)?.outcome;
+    expect(check()).toBe("verified_wait");
+    expect(check(m.receipts.filter(r=>r!==link))).toBeUndefined();
+    expect(check([...m.receipts,link])).toBeUndefined();
+    expect(check(m.receipts,link.at)).toBeUndefined();
+  }
+});
+
+it.runIf(db)("keeps prior work on the same question out of the denominator and does not attribute an unbound cost loss to a method",()=>{
+  const report=JSON.parse(execFileSync(process.execPath,["scripts/audit-north-star.ts",
+    "2026-12-30T20:00:00Z","2026-12-31T10:25:00Z"],{encoding:"utf8",maxBuffer:65536}));
+  expect(report.reconciliation.mismatches).toEqual([]);
+  expect(report.summary).toMatchObject({effective:17,crosses:3,perResult:null});
+  expect(report.business).toMatchObject({problemSetMatch:true,requestsMatch:true,methodsMatch:true,
+    independentEffective:17,methodPairs:0,verifiedMethods:0,verdict:"rejected",trials:{compared:16,failed:8,complete:false}});
+},30000);

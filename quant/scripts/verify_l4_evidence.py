@@ -1274,7 +1274,16 @@ def recompute_window_accounting(
     # Separate cross-window works across ALL measured receipts & owner finished timestamp
     cross_window_work_ids: set[str] = set()
     unfinished_work_ids: set[str] = set()
-    for wid in measured_owners:
+    # Costs belong to the original problem. An older owner of that same
+    # question can have all its requests outside this reporting interval.
+    active_problems = set(measured_owners.values())
+    related = dict(measured_owners)
+    for wid in work_all_starts:
+        if wid not in related:
+            key = l4_decisions.problem_key(root_work(work_by_id[wid], follow_attention=True))
+            if key in active_problems:
+                related[wid] = key
+    for wid in related:
         wobj = work_by_id.get(wid) or {}
         finished = wobj.get("finished")
         starts = work_all_starts.get(wid) or []
@@ -1362,7 +1371,7 @@ def recompute_window_accounting(
     def all_judgments(counts: Counter[tuple[int, str]]) -> set[tuple[int, str]]:
         return {pid for pid, n in judgments_by_problem.items() if counts[pid] == n}
 
-    incomplete_problems = {measured_owners[wid] for wid in cross_window_work_ids | unfinished_work_ids}
+    incomplete_problems = {related[wid] for wid in cross_window_work_ids | unfinished_work_ids}
     judged_problems = len(judgments_by_problem)
     effective_ids = all_judgments(verified) - incomplete_problems
     effective_problems = len(effective_ids)

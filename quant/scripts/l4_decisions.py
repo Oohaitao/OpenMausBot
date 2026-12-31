@@ -112,7 +112,45 @@ def _action_time(raw):
     return (elapsed.days * 86400 + elapsed.seconds) * 1000 + elapsed.microseconds // 1000
 
 
-def _recorded_answer(m, w, v, read, scope):
+def _monitor_expansion(m, w, v, row, packet, action, before):
+    """Match a legal, original monitor reference and a unique recorded transition."""
+    key = action["next"]["ref"]
+    policy = packet["monitorPolicy"]
+    old = provenance.only(j for j in m["work"] if j["id"] == key)
+
+    def registered(j):
+        return j.get("original") and provenance.only(
+            r for r in m["receipts"] if r["work"] == j["id"] and r["kind"] == "event"
+            and r["status"] == "waiting" and r.get("ref") == j["original"] and r["at"] == j["at"])
+
+    if (not key or not old or not registered(old) or old["revision"] != w["revision"]
+            or old["wake"]["kind"] not in ("condition", "price", "bar") or not old.get("wakeScope")
+            or old["wakeScope"] != w["context"] or old["at"] > row["at"]
+            or old.get("finished", math.inf) <= v["at"] or old["wake"].get("deadline", math.inf) <= v["at"]
+            or policy["nextRefs"].count(key) != 1 or not provenance.only(
+                x for x in packet["monitors"] if x.get("id") == key)):
+        return False
+    changes = [c for c in action.get("monitors", []) if key in (c.get("id"), c.get("key"))]
+    events = [r for r in m["receipts"] if r["kind"] == "event" and v["at"] <= r["at"] < before]
+    reuse = [r for r in events if r["work"] == w["id"] and r["status"] == "reused" and r.get("ref") == key]
+    reason = action["next"]["reason"]
+    if not changes:
+        return (len(reuse) == 1 and reuse[0]["at"] < old.get("finished", math.inf)
+                and old.get("linkedViews", []).count(v["id"]) == 1 and dict(old["wake"], reason=reason) == v["next"])
+    change = changes[0]
+    if (len(changes) != 1 or change.get("id") != key or change.get("cancel") or not change.get("condition")
+            or reuse or policy["editIds"].count(key) != 1 or dict(change["condition"], reason=reason) != v["next"]):
+        return False
+    replacement = provenance.only(j for j in m["work"] if j.get("original") == v["id"]
+                                  and j["revision"] == w["revision"] and j.get("wakeAfter") == v["at"]
+                                  and v["at"] <= j["at"] < before and j.get("wakeScope") == w["context"]
+                                  and j.get("wake") == change["condition"])
+    cancelled = provenance.only(r for r in events if r["work"] == key and r["status"] == "cancelled")
+    return bool(old["state"] == "cancelled" and cancelled and cancelled["at"] == old["finished"]
+                and replacement and registered(replacement) and cancelled["at"] <= replacement["at"])
+
+
+def _recorded_answer(m, w, v, read, scope, before):
     row, packet, reply = provenance.turn(m, w, v["at"], read, scope)
     action = provenance.text_action(reply)
     if not action or action["kind"] != "report":
@@ -185,7 +223,12 @@ def _recorded_answer(m, w, v, read, scope):
     for item in action.get("assessments") or []:
         item["ref"] = resolve(item["ref"])
         item["refs"] = [resolve(k) for k in item["refs"]]
-    return all(action.get(k) == v.get(k) for k in ("action", "claim", "counter", "invalidation", "uses", "next", "assessments"))
+    if action["next"]["kind"] == "monitor":
+        if not _monitor_expansion(m, w, v, row, packet, action, before):
+            return False
+    elif action["next"] != v["next"]:
+        return False
+    return all(action.get(k) == v.get(k) for k in ("action", "claim", "counter", "invalidation", "uses", "assessments"))
 
 
 def _decision(m, w, v, receipts, before, read, scope):
@@ -223,7 +266,7 @@ def _decision(m, w, v, receipts, before, read, scope):
             or mode["authorized"] is not obs["accountGrant"]["enabled"]
             or rev["profile"].get("executionPolicy") == "observe" and not mode["restricted"]):
         return False
-    return _recorded_answer(m, w, v, read, scope) and _settled(v, obs, before, read)
+    return _recorded_answer(m, w, v, read, scope, before) and _settled(v, obs, before, read)
 
 
 def outcomes(m, views, eligible, root, start, end, read, digest):

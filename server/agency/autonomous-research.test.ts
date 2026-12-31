@@ -1,7 +1,11 @@
 import { isDeepStrictEqual as same } from "node:util";
 import { expect, it } from "vitest";
-import type { Bar, Condition, DiscoveryEvent, Observation } from "../../shared/agency.ts";
-import { db, recordedInvestment } from "../testing/investment-experience.ts";
+import type { Bar, Condition, DiscoveryEvent, Observation, Work } from "../../shared/agency.ts";
+import { brain, db, recordedInvestment } from "../testing/investment-experience.ts";
+import { memoryEpoch } from "../memory-epoch.ts";
+import { accountIndexEntity } from "./account-memory.ts";
+import { independentTasks, taskIdentity } from "./independence.ts";
+import { paperWork } from "./records.ts";
 import { authoredDecision, ownerInput } from "./continuity.ts";
 import { verifiedDecision } from "./cost-proof.ts";
 import { sameCutoff } from "./evidence-access.ts";
@@ -191,29 +195,13 @@ audit("rebuilds the parallel three-minute evidence and prior pivots, then reveal
     next.close_at===hit.close_at && next.source===base.source && next.available_at===hit.available_at &&
     next.c>limit && next.c<nearest && next.v>average && next.taker_buy_ratio!>0.55).toBe(true);
 });
-import { expect, it } from "vitest";
-import { accountIndexEntity } from "./account-memory.ts";
-import { authoredDecision } from "./continuity.ts";
-import { verifiedDecision } from "./cost-proof.ts";
-import { independentTasks, taskIdentity } from "./independence.ts";
-import { paperWork } from "./records.ts";
-import { programDataset } from "./program-evidence.ts";
-import { brain, db, recordedInvestment } from "../testing/investment-experience.ts";
-import { memoryEpoch } from "../memory-epoch.ts";
-import type { Observation } from "../../shared/agency.ts";
 
 const reuseAudit=it.runIf(db && brain.configured);
-const cutoff22=Date.parse("2026-12-28T14:00:00Z");
-function fieldsFor(m:any,w:any){return m.work.filter((j:any)=>j.parent===w.id&&j.stage==="fields"&&j.state==="done");}
-function outFor(source:any,j:any){return source.original(j.artifact!);}
-function fieldRows(source:any,j:any){return outFor(source,j).rows as Record<string,unknown>[];}
-
 reuseAudit("reuses a verified method on an independent task, with fresh evidence and an explicit limit",async()=>{
-  const {m,source,ledger,decision,bot,packet,rows}=recordedInvestment(db!);
+  const {m,source,ledger,decision,bot,rows}=recordedInvestment(db!);
   const first=decision(229),later=decision(243);
   const method=m.knowledge.find(k=>k.evidence?.method &&
     k.evidence.sources.includes(first.view.id) && k.evidence.work===first.work.id)!;
-  const before=first.first,after=later.first;
   const firstId=taskIdentity(m,first.work)!,laterId=taskIdentity(m,later.work)!;
   const firstObs=source.original<Observation>(first.work.snapshot!);
   const laterObs=source.original<Observation>(later.work.snapshot!);
@@ -224,12 +212,13 @@ reuseAudit("reuses a verified method on an independent task, with fresh evidence
   const body=JSON.parse(String(expanded.items[0]?.full_content));
   const recalled=later.work.recall!.items.find(i=>i.ref===method.id)!;
   const use=later.answer.uses.find(u=>u.ref===method.id)!;
-  const jobs=fieldsFor(m,later.work);
+  const jobs=m.work.filter(j=>j.parent===later.work.id && j.stage==="fields" && j.state==="done");
+  const fieldRows=(job:Work)=>source.original<{rows:Record<string,unknown>[] }>(job.artifact!).rows;
   const bars=jobs.find(j=>j.inputs?.group==="bars")!;
   const factors=jobs.find(j=>j.inputs?.group==="factors")!;
   const oi=jobs.find(j=>j.inputs?.group==="derivatives")!;
   const evidence=m.work.find(j=>j.parent===later.work.id&&j.stage==="evidence")!;
-  const factorRows=fieldRows(source,factors),oiRows=fieldRows(source,oi);
+  const factorRows=fieldRows(factors),oiRows=fieldRows(oi);
   expect(method.state==="committed" && !method.withdrawn && !method.reviewRequired &&
     method.evidence!.domain==="account" && method.evidence!.layer==="MEDIUM_TERM" &&
     method.evidence!.work===first.work.id && method.evidence!.sources.includes(first.view.id) &&
@@ -245,24 +234,24 @@ reuseAudit("reuses a verified method on an independent task, with fresh evidence
     first.work.id!==later.work.id && first.work.event!==later.work.event &&
     first.work.question!==later.work.question).toBe(true);
   expect(authoredDecision(m,bot,first.view) && authoredDecision(m,bot,later.view) &&
-    verifiedDecision(source,first.work,first.view,first.receipts,cutoff22)?.outcome==="verified_wait" &&
-    verifiedDecision(source,later.work,later.view,later.receipts,cutoff22)?.outcome==="verified_wait").toBe(true);
+    verifiedDecision(source,first.work,first.view,first.receipts,end)?.outcome==="verified_wait" &&
+    verifiedDecision(source,later.work,later.view,later.receipts,end)?.outcome==="verified_wait").toBe(true);
   expect(jobs.length===3 && jobs.every(j=>{
     const row=rows(j).find(r=>r.kind==="tool"&&r.status==="returned");
-    const output=outFor(source,j),delivered=later.last.results.find(r=>r.ref===j.id);
-    return row?.result===j.artifact && row.input &&
+    const output=source.original(j.artifact!),delivered=later.last.results.find(r=>r.ref===j.id);
+    return row && row.result===j.artifact && row.input &&
       (j.snapshot===later.work.snapshot || j.snapshot===evidence.artifact) &&
       delivered?.status==="done" && delivered.data && JSON.stringify(delivered.data)===JSON.stringify(output) &&
       later.answer.uses.some(u=>u.ref===j.id&&u.use==="adopt"&&u.reason.trim());
   })).toBe(true);
-  expect(fieldRows(source,bars).length>=2 &&
+  expect(fieldRows(bars).length>=2 &&
     factors.inputs?.name==="TAKER_BUY_RATIO" && factorRows.length>=3 && factorRows.every(r=>
       Number(r.available_at)<=laterObs.as_of) &&
     oiRows.length>=3).toBe(true);
 });
 
 reuseAudit("rejects a remembered rule when the new evidence does not satisfy its scope",()=>{
-  const {m,source,decision,packet}=recordedInvestment(db!);
+  const {m,decision}=recordedInvestment(db!);
   const current=decision(450);
   const rejected=m.knowledge.find(k=>k.text.startsWith("缩量反弹没有突破阻力"))!;
   const item=current.work.recall!.items.find(i=>i.ref===rejected?.id);
@@ -276,6 +265,6 @@ reuseAudit("rejects a remembered rule when the new evidence does not satisfy its
     ratio.value<1 && buy.value>0.45 &&
     current.answer.action==="wait" && current.view.risk?.orders_sent===0 &&
     current.view.next.kind==="condition").toBe(true);
-  expect(shown.ref===item.ref && shown.text===item.text && shown.source===item.source &&
+  expect(item && shown.ref===item.ref && shown.text===item.text && shown.source===item.source &&
     !shown.accountEntity).toBe(true);
 });

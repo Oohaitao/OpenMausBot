@@ -1,4 +1,5 @@
 import { isDeepStrictEqual as same } from "node:util";
+import { researchModel } from "./research-model.ts";
 import type { Observation, Receipt, Report } from "../../shared/agency.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { marketProof } from "./feedback-audit.ts";
@@ -26,7 +27,7 @@ export function comparisonChecks(source:AuditSource,r:Receipt,until:number){
     const expected=comparisonEvidence(m,w,v,o,models);
     checks.inputs=f.input===proofHash(o.instruments.map(i=>[i.product.id,i.data])) && o.as_of===f.cutoff;
     checks.groups=!!expected && same(w.context,o.scope) && f.group===expected.group &&
-      same(v.risk?.accountGrant,o.accountGrant) && models.every(c=>c.status==="received" && c.actualModel===c.model?.model &&
+      same(v.risk?.accountGrant,o.accountGrant) && models.every(c=>c.status==="received" && researchModel(c,source.original) &&
         natural(c.at) && natural(c.elapsedMs) && w.at<=c.at && c.at+c.elapsedMs<=v.at);
     const window=v.reviewWindow;
     checks.windows=!!window && !!expected && f.from===expected.from && f.until===expected.until &&

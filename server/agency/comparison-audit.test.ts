@@ -8,8 +8,15 @@ const from=Date.parse("2026-12-20T00:00:00Z"),until=Date.parse("2026-12-29T00:00
 it.runIf(db)("recomputes all committed comparison groups before checking provenance and settlement",()=>{
   const s=auditSource(db!);
   expect(comparisonAudit(s,from,until)).toMatchObject({
-    total:52,policy:52,inputs:52,groups:52,windows:52,reports:52,verified:49,settled:48,notDue:0,beyondHead:1,
+    total:52,policy:52,inputs:52,groups:52,windows:52,reports:52,verified:49,settled:48,notDue:0,beyondHead:0,
   });
+  // The last settlement was received after the interval. The live head has
+  // since advanced, but this report must still stay out of the settled count.
+  const last=s.mandate.receipts.findLast(r=>r.at<until && r.action==="冻结独立对照口径")!;
+  const later=s.mandate.views.find(v=>v.id===last.ref)!.outcome!.assessedAt;
+  expect(later).toBeGreaterThan(until);
+  expect(comparisonChecks(s,last,until)).toMatchObject({verified:true,settled:false});
+  expect(comparisonChecks(s,last,later+1).settled).toBe(true);
 });
 
 it.runIf(db)("rejects changes to scope, policy, grant or statements and observes the exclusive cutoff",()=>{

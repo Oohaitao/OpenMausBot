@@ -13,7 +13,7 @@ const billed=(r:Receipt)=>r.kind==="model" || r.trigger==="scout";
 const measured=(r:Receipt)=>billed(r) || r.kind==="tool" || r.kind==="message" || r.kind==="input" ||
   r.kind==="memory" || r.status==="blocked" || r.status==="silent" || r.action==="本人要求续做";
 
-function activity(source:AuditSource,rows:Receipt[],calls:RequestRow[],missing:Set<string>){
+export function auditActivity(source:AuditSource,rows:Receipt[],calls:RequestRow[],missing:Set<string>){
   const tools=rows.filter(r=>r.kind==="tool"),memory=rows.filter(r=>r.kind==="memory");
   const invoked=tools.filter(r=>!["read","projected","reused"].includes(r.status));
   const reads=new Map<string,number>(),faults=new Set<string>();
@@ -79,7 +79,7 @@ function pairChronologically(candidates:FrozenCost[]){
 type Problem={calls:RequestRow[];receipts:Receipt[];all:Receipt[];members:Work[]};
 type Result={problem:string;group?:string;works:number;judgments:number;verified:number;observed:boolean;silent:number;citations:number[];
   outcome:string;unfinished:boolean;crosses:boolean;spanMs:number|null;spend:ReturnType<typeof requestSpend>;
-  stats:ReturnType<typeof activity>;blockedTokens:number;terminalBlockedTokens:number;postBlockTokens:number;};
+  stats:ReturnType<typeof auditActivity>;blockedTokens:number;terminalBlockedTokens:number;postBlockTokens:number;};
 
 // Compare provider attribution per request. Use binary64 for prices so that
 // Python and JS need not agree on decimal/exponent spelling.
@@ -162,7 +162,7 @@ export function costAudit(source:AuditSource,from:number,until:number){
     const unfinished=members.some(w=>["ready","waiting","running","unknown"].includes(w.state) &&
       all.some(r=>r.work===w.id && measured(r) && r.at<until)) || receipts.some(r=>r.status==="requested" || r.status==="unknown");
     const spanMs=ends.length && !crosses && !unfinished?Math.max(...ends)-Math.min(...starts):null;
-    const stats=activity(source,receipts,calls,missing);
+    const stats=auditActivity(source,receipts,calls,missing);
     const unlinked=calls.some(c=>c.attention && c.owner.id===c.origin.id || !!c.w.parent && c.owner.id===c.w.id);
     const invalid=!!(stats.unconfirmed || stats.repeated || crosses || unfinished || unlinked || calls.some(c=>c.unknown) ||
       receipts.some(r=>r.input && missing.has(r.input) || r.result && missing.has(r.result)));

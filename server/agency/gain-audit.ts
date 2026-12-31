@@ -35,6 +35,10 @@ export function pairedGain(methods:Methods,comparison:Comparison){
   const proofs:PairProof[]=[];
   const result=(verdict:GainVerdict)=>({verdict,proofs});
   const losses=comparison.pairs;
+  // A regression in unlinked costs still rejects the business comparison.
+  // It cannot establish a causal gain or loss for an unidentified method.
+  if(!methods.frozen && !methods.pairs.length && !methods.negative && !methods.rejected &&
+    comparison.policy===lossVersion)return result("PENDING_OBSERVATION");
   const verdicts=[...methods.pairs.map(methodVerdict),...losses.map(lossVerdict)];
   if(methods.negative || verdicts.includes("REJECT_NEGATIVE_GAIN"))return result("REJECT_NEGATIVE_GAIN");
   if(methods.rejected || comparison.policy!==lossVersion || verdicts.includes("REJECT_INCOMPARABLE"))

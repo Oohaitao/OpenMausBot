@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
+import { researchModel } from "./research-model.ts";
 import type { Mandate, Observation, Receipt, Report, Work } from "../../shared/agency.ts";
 import { sameCutoff, wakeWindow } from "./evidence-access.ts";
 import type { Ledger } from "./ledger.ts";
@@ -23,7 +24,7 @@ function request(m:Mandate,w:Work,at:number,read:Read,first=true){
   const input=read<{model:string;messages:Turn[]}>(row.input);
   const packet=packetSnapshot(input.messages),rev=unique(m.revisions.filter(r=>r.version===w.revision));
   if(!w.snapshot || !rev || !timestamp(row.at) || rev.at>w.at || !row.model?.model || row.source!=="api" ||
-    row.model.model!==input.model || row.actualModel!==input.model || !row.identityVersion ||
+    row.model.model!==input.model || !researchModel(row,read) || !row.identityVersion ||
     packet.identity?.botId!==rev.profile.agent || packet.identity?.version!==row.identityVersion ||
     row.agent!=null && row.agent!==rev.profile.agent || packet.domain!==m.domain ||
     packet.researchQuestion!=null && (first || packet.researchQuestion!==w.researchQuestion?.text))return;
