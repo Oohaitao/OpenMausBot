@@ -1,0 +1,122 @@
+{
+  "registration": "7326b0b8463cc02f396312d6db341eb665bdc5a5ad7753927a51bc3c9637e163",
+  "row": "P3.6-05",
+  "attempts": [
+    {
+      "request": "4d23f9810ea7e30361d09a0d8c7b7bb0d2dadc4d242a2adeacdfa21cc5320abd",
+      "receipt": "9f140f9229d2e4c876a2ce1dc0a0ca46c17031fc18a3edfd5836de042ed86b07",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "5fae7b59532bd99e3bf910ec0bd0b6a8d74cc19d8463c60d2cc81a280d53bda0",
+      "usage": {
+        "input": 2780,
+        "output": 977
+      },
+      "costUsd": null,
+      "elapsedMs": 22077,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "c504d3647d2a783bb9f7092b34f6abe924b05aff465db034904011539707cd0a",
+      "receipt": "e646493f8efafa3e6d30871cc601a18c38aff6ab9e36a21f732e7fc7263dc1ff",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "463d74b8a300e7d26e01fcc6fa0b73ec58cf972647315ec09a0d6ff34b206a3c",
+      "usage": {
+        "input": 3732,
+        "output": 561
+      },
+      "costUsd": null,
+      "elapsedMs": 12958,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "f943fe2df06460fb331d8e34bb8e16ea440c5c2a2cc90cee4267213962ee14a7",
+      "receipt": "b2a58c7d314b97d1a538eff1606db06ba3874d895c237fe62ddda5ec46e2d082",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "0e49cdf8b64db4090fe4c89247b0f4ac547421f898f63a28ae57984c2abb50bb",
+      "usage": {
+        "input": 4218,
+        "output": 846
+      },
+      "costUsd": null,
+      "elapsedMs": 18777,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    }
+  ],
+  "tools": [],
+  "spent": {
+    "calls": 3,
+    "tokens": 13114
+  },
+  "fixes": [],
+  "inputs": [
+    "d7de96e3f64e1891191e715a4a8aa4fdfb9dd8557f069c403fb5abec4f368a41",
+    "b1d0c571f83413d2d57c409f55672724af62d6b8a0edbdabfcc9da03162df7ef"
+  ],
+  "due": 1796216700,
+  "lead": {
+    "first": "176c61310f5757551be7dada60d9dfbdfc5f002d992c06376ed1248ba973ef30",
+    "plan": "ccef60d9743045017a15f5e873bef1626e6c0bce7220196e0ccc155f4023d87a",
+    "report": "8b9d299be4d9147ac75859ef1a6e783b5c00b4336d8ff2023c2e91db8787d519",
+    "before": 1,
+    "after": 0,
+    "previousVersion": 1,
+    "submittedVersion": 2,
+    "updated": true,
+    "notice": "8a782cb5fdcad4df91af5f09f4ffe8a16bd5d51d830c7ad14dbb2dba19150d0f",
+    "original": "cancelled",
+    "registered": 1,
+    "next": "bar",
+    "final": "f7ca822b66ebbf8deface27c28178899100d1f833b1a6cf5b8919887e0d8d563",
+    "verified": true
+  },
+  "cases": {
+    "progress": {
+      "old": "waiting",
+      "topic": 1,
+      "independent": "preserved",
+      "outcome": "a3bcb2d7757537fed8397c8e4243f7df442db0ceadfb575454c56e4ef0e0227c"
+    },
+    "changed": {
+      "old": "cancelled",
+      "topic": 2,
+      "independent": "preserved",
+      "outcome": "d81b57a770647c4c0aaf0bcf1c1ad8577b38083d58e17041ff58359cdc6ddbde"
+    },
+    "replace": {
+      "old": "cancelled",
+      "topic": 1,
+      "independent": "preserved",
+      "outcome": "0095e2fb779f07b556ca24d2e474156116eaf3620188dd67ebfb56dadeacbcfd"
+    },
+    "cancel": {
+      "old": "cancelled",
+      "topic": 1,
+      "independent": "preserved",
+      "outcome": "8d6422a8b2a84f2e7fc6c73d14e3f3058e2b715aecbfb613218c5cf07d71dba3"
+    },
+    "expire": {
+      "old": "waiting",
+      "topic": 1,
+      "independent": "preserved",
+      "outcome": "aa598c16d06dd09ca50be5a9fbeba75e53877b5732ed22133320d2aca1e4c690"
+    },
+    "protected": {
+      "old": "waiting",
+      "topic": 2,
+      "independent": "preserved",
+      "outcome": "b4eb9d912b0a974b26d7b8131d8e3ab14816386119e0680798d28443cd27e771"
+    },
+    "separate": {
+      "old": "cancelled",
+      "topic": 2,
+      "independent": "preserved",
+      "outcome": "d04be3bbe17075fea7dd67ae2c1fa855cfd3d3d563b48ba770fbf3186a7e33fa"
+    }
+  }
+}
