@@ -1,0 +1,357 @@
+{
+  "result": "5935ef9a31ec29aa382c3919f3ae0c6e2d3c5731057a1968042c7b5e5ee1862d",
+  "index": 3,
+  "v0": {
+    "base": {
+      "netPct": "-0.2073546700446",
+      "drawdownPct": "0.2073546700446",
+      "feePct": "0.0492398272446",
+      "lowerPct": "-0.2073546700446",
+      "upperPct": "-0.2073546700446",
+      "ambiguous": 0,
+      "fills": 3,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "dbdc92455cb01fcedf52023e7bd48f9605127c8881ce69bd04d55bc09c15e481",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796259780,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "c51fd60a9e8ca4f36bb5b2057536140245f285b1c740854d43e4e25371de805a"
+        },
+        {
+          "type": "entered",
+          "at": 1796259780,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "edb84574100b836caaaf5aacb154ccdc1cbb0c67dd3b93ccb45e2fd876e9fb2a"
+        },
+        {
+          "type": "exited",
+          "at": 1796260500,
+          "version": 1,
+          "reason": "exit",
+          "ambiguous": false,
+          "proof": "7cdc045e177ae731a576cc07c9f2b7292b2d45e154cd4e753910b96cca7b08be"
+        },
+        {
+          "type": "submitted",
+          "at": 1796261640,
+          "version": 2,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "a0d94a3288fb58248a72a965055516a58335709fe1a2c94fcfb67ddc220d50f8"
+        },
+        {
+          "type": "entered",
+          "at": 1796261640,
+          "version": 2,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "9994460eb1eebe0aeb2015c26daca899778af758976ce2cad7e273a1e40cebb3"
+        },
+        {
+          "type": "exited",
+          "at": 1796261700,
+          "version": 2,
+          "reason": "exit",
+          "ambiguous": false,
+          "proof": "b2b46e797032c8cfadbb30078a3343ce0f1ea243f2549622a1cbf24adc0ec6f9"
+        },
+        {
+          "type": "submitted",
+          "at": 1796262300,
+          "version": 3,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "39998926a5e2e57d4d36d79d62193a6dc182711603bcc944cd3a1170cf82dfcd"
+        },
+        {
+          "type": "entered",
+          "at": 1796262300,
+          "version": 3,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "1817cda3919541539c5a3a664bf202cc7861e8786674a697708a14c67879fe2c"
+        },
+        {
+          "type": "exited",
+          "at": 1796264100,
+          "version": 3,
+          "reason": "exit",
+          "ambiguous": false,
+          "proof": "ff89a9e5e3a4656d56384419ddb96b7fd7957e91c4f3316ddc6dabd841685ed7"
+        }
+      ]
+    },
+    "conservative": {
+      "netPct": "0",
+      "drawdownPct": "0",
+      "feePct": "0",
+      "lowerPct": "0",
+      "upperPct": "0",
+      "ambiguous": 0,
+      "fills": 0,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "64d2767e6ee3944706bd0c88f71330129a1e20437fad7ac5f6569094355aac30",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796259780,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "c51fd60a9e8ca4f36bb5b2057536140245f285b1c740854d43e4e25371de805a"
+        },
+        {
+          "type": "not_filled",
+          "at": 1796259780,
+          "version": 1,
+          "reason": "worst_price",
+          "ambiguous": false,
+          "proof": "5ea080951a7f6ef46b2cfc2075a371946db827f1dd2474a7024c904b3c4ba274"
+        },
+        {
+          "type": "inactive",
+          "at": 1796259840,
+          "version": 1,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "c31260c681e0cbb5d590ac3b89f3d0ca2d105561160e085df8d1225fcbec4903"
+        },
+        {
+          "type": "inactive",
+          "at": 1796260200,
+          "version": 1,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "4c7f3dd3d65c3523d020c77019a8b3220b4b8e201e891d5277a327f085477cdb"
+        },
+        {
+          "type": "inactive",
+          "at": 1796260500,
+          "version": 1,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "232a910f137d2dc5d103bd37903b0d401edb3853f49b0e691f5835fc7510c7bb"
+        },
+        {
+          "type": "submitted",
+          "at": 1796261640,
+          "version": 2,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "a0d94a3288fb58248a72a965055516a58335709fe1a2c94fcfb67ddc220d50f8"
+        },
+        {
+          "type": "not_filled",
+          "at": 1796261640,
+          "version": 2,
+          "reason": "worst_price",
+          "ambiguous": false,
+          "proof": "880889c6fac4dbcf8e89c8ac170a0b6931ac5781c30ce4b51961022b65ac5215"
+        },
+        {
+          "type": "inactive",
+          "at": 1796261700,
+          "version": 2,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "24625c573f4e1540db8a026a9ddb2635b589428d62e45ed18a04466c48e34333"
+        },
+        {
+          "type": "submitted",
+          "at": 1796262300,
+          "version": 3,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "39998926a5e2e57d4d36d79d62193a6dc182711603bcc944cd3a1170cf82dfcd"
+        },
+        {
+          "type": "not_filled",
+          "at": 1796262300,
+          "version": 3,
+          "reason": "worst_price",
+          "ambiguous": false,
+          "proof": "79458d22e5c4e3b0c00d764bcb65c48ed7c303797336c2b0268d34b52f633f7f"
+        },
+        {
+          "type": "inactive",
+          "at": 1796262360,
+          "version": 3,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "4e06cdad827067fb567908cc6b1824986fb6cb29af6dfb8d22d3694532de3250"
+        },
+        {
+          "type": "inactive",
+          "at": 1796262720,
+          "version": 3,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "31ec4d38e88ad5882f08596ea63de7306c267f1cc8b274d290cc78ae533c59e2"
+        },
+        {
+          "type": "inactive",
+          "at": 1796263200,
+          "version": 3,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "5434fc900a6fe2131debddd27de398d0c9bb44318c01e1e1d41597ce659f0a08"
+        },
+        {
+          "type": "inactive",
+          "at": 1796263800,
+          "version": 3,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "ec044c77f3b3d42d7bdee9a96d652e93fee60da5274da4aa7d6a65f5f2b8064d"
+        },
+        {
+          "type": "inactive",
+          "at": 1796264100,
+          "version": 3,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "6f56c2dd970642006a7762a079330f20cb4b72a118a5cb5da9532cbdaa26ddd5"
+        }
+      ]
+    },
+    "calls": 35,
+    "tokens": 201527,
+    "ms": 442635,
+    "tools": 15,
+    "proof": "94abca76b7d869ca5986c323eede12cae1b485f9e85c2db6cfa080370be41902",
+    "signed": 12,
+    "decisions": 25
+  },
+  "v2": {
+    "base": {
+      "netPct": "-0.11459602725",
+      "drawdownPct": "0.11459602725",
+      "feePct": "0.02963668725",
+      "lowerPct": "-0.11459602725",
+      "upperPct": "-0.11459602725",
+      "ambiguous": 0,
+      "fills": 1,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "2294bd871e4e39db848579f556aa5713964100468ba970466e90abedb2c63da5",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796259780,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "c51fd60a9e8ca4f36bb5b2057536140245f285b1c740854d43e4e25371de805a"
+        },
+        {
+          "type": "entered",
+          "at": 1796259780,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "edb84574100b836caaaf5aacb154ccdc1cbb0c67dd3b93ccb45e2fd876e9fb2a"
+        },
+        {
+          "type": "exited",
+          "at": 1796260320,
+          "version": 1,
+          "reason": "exit",
+          "ambiguous": false,
+          "proof": "18f4506d53787994470e8ebf3bbbed2dd80681eeec500ffa6e4beb48aeb0cb32"
+        }
+      ]
+    },
+    "conservative": {
+      "netPct": "0",
+      "drawdownPct": "0",
+      "feePct": "0",
+      "lowerPct": "0",
+      "upperPct": "0",
+      "ambiguous": 0,
+      "fills": 0,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "64d2767e6ee3944706bd0c88f71330129a1e20437fad7ac5f6569094355aac30",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796259780,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "c51fd60a9e8ca4f36bb5b2057536140245f285b1c740854d43e4e25371de805a"
+        },
+        {
+          "type": "not_filled",
+          "at": 1796259780,
+          "version": 1,
+          "reason": "worst_price",
+          "ambiguous": false,
+          "proof": "5ea080951a7f6ef46b2cfc2075a371946db827f1dd2474a7024c904b3c4ba274"
+        },
+        {
+          "type": "inactive",
+          "at": 1796259840,
+          "version": 1,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "c31260c681e0cbb5d590ac3b89f3d0ca2d105561160e085df8d1225fcbec4903"
+        },
+        {
+          "type": "inactive",
+          "at": 1796260080,
+          "version": 1,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "1ab2d015c0e9b2c80f14a03579d0a1b3413b4f30a7755cd56b81472ca5004ad3"
+        },
+        {
+          "type": "inactive",
+          "at": 1796260320,
+          "version": 1,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "4ae245ede01b7813f9df90da89fa9507eae69e8d4479a62d5d2eda430c5fe8c0"
+        }
+      ]
+    },
+    "calls": 20,
+    "tokens": 115652,
+    "ms": 289239,
+    "tools": 6,
+    "proof": "296c66a1a11f6d6a0feacd1a3658cdbbc155ef948786cb9b0d1772dc49d3afb0",
+    "signed": 4,
+    "decisions": 15
+  },
+  "review": {
+    "calls": 1,
+    "tokens": 22446,
+    "ms": 10225,
+    "tools": 0
+  },
+  "first": {
+    "minute": 60,
+    "original": "wait",
+    "revised": "wait"
+  },
+  "verdict": {
+    "decision": "insufficient",
+    "applied": false,
+    "counterexample": false,
+    "minute": null,
+    "matched": false
+  },
+  "deltaPp": {
+    "base": "0.0927586427946",
+    "conservative": "0"
+  },
+  "holdoutAuthorized": false
+}

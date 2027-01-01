@@ -1,0 +1,41 @@
+{
+  "index": 3,
+  "verified": "5935ef9a31ec29aa382c3919f3ae0c6e2d3c5731057a1968042c7b5e5ee1862d",
+  "scope": "All discretionary exits separately against prior signed protection and deadline. Do not add path differences or feed back.",
+  "v0": [
+    {
+      "cost": "base",
+      "minutes": 12,
+      "protectedExit": "time",
+      "paths": 1,
+      "holdMinusExitPp": "0.051503615310",
+      "upperPp": "0.051503615310"
+    },
+    {
+      "cost": "base",
+      "minutes": 1,
+      "protectedExit": "time",
+      "paths": 1,
+      "holdMinusExitPp": "-0.0230552362152",
+      "upperPp": "-0.0230552362152"
+    },
+    {
+      "cost": "base",
+      "minutes": 30,
+      "protectedExit": "time",
+      "paths": 1,
+      "holdMinusExitPp": "-0.035368147080",
+      "upperPp": "-0.035368147080"
+    }
+  ],
+  "v2": [
+    {
+      "cost": "base",
+      "minutes": 9,
+      "protectedExit": "time",
+      "paths": 1,
+      "holdMinusExitPp": "0.052153030440",
+      "upperPp": "0.052153030440"
+    }
+  ]
+}

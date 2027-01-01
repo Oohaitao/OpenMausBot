@@ -1,6 +1,7 @@
 """Negative controls using the actual first window and registered candidate."""
 import json
 import unittest
+from decimal import Decimal
 from copy import deepcopy
 
 from guard import load, PRIVATE, ROOT, stamp
@@ -44,3 +45,17 @@ class PairedChecks(unittest.TestCase):
             changed["messages"][1]["content"]=json.dumps(m,ensure_ascii=False,separators=(",",":"))
             with self.assertRaises(ValueError):
                 require_pair(a,changed,lesson)
+
+    def test_recorded_exits_keep_protection_without_borrowing_later_orders(self):
+        from learning_exits import audit
+        from learning_prefix import reconstruct
+        original=load(ROOT/"learning-pair-1-4-exits.json")
+        self.assertEqual(audit(3),original)
+        self.assertEqual([x["minutes"] for x in original["v0"]],[12,1,30])
+        self.assertEqual([x["minutes"] for x in original["v2"]],[9])
+        result=reconstruct(3)
+        checked=load(ROOT/"learning-pair-1-4-check.json")
+        for key in ("v0","v2"):
+            self.assertTrue(result[key]["complete"])
+            self.assertEqual(result[key]["proof"],checked[key]["proof"])
+            self.assertEqual(Decimal(result[key]["markedNetPct"]),Decimal(checked[key]["base"]["netPct"]))
