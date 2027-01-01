@@ -1,0 +1,30 @@
+{
+  "original": "38d2b3165498a8fdd61726fbbf9b934b145060ab22d1fa697ae9b680cadf7317",
+  "receipt": "a04108425af8a1c189a2c7074a072bb793b392d6d0498b95fec9e6d58a862255",
+  "version": "035175b0bb3f43e23cbae94f562cfa97ce7f2a5c988bd7c1ad189801618565d1",
+  "counterAt": 1796262360,
+  "signal": "5761dc98f6b2cfe35bda05d8d5ed91e7110ce506b7b2023ea2f70eed67e7f205",
+  "instruction": "fae6595f4424dcde70b0459e064abb129cd79506afaa18f4c58c17093300a6e7",
+  "isolation": {
+    "blockedContexts": 8,
+    "callsDenied": 16,
+    "visible": 2
+  },
+  "outcome": {
+    "at": 1796270400,
+    "blocked": 2,
+    "visible": 0
+  },
+  "withdrawn": [
+    {
+      "ref": "58d195c5f31e1c44a4ef0a5a80216f89d4c9a91b862317430510ebad86ab1a33",
+      "source": "3d422948d4dfd177deb7d263751cba2e531a2137f108f4d011cef23f446f96ca",
+      "status": "suspended"
+    },
+    {
+      "ref": "d7b2191a33e79a37e61630afad2e49c6fe8761c593ead2d2b647f73b94fae1d0",
+      "source": "42d7c0c819b4c2c84a48151b628481b3114f3ea99dfe2065b0a4e60f8a98fe10",
+      "status": "suspended"
+    }
+  ]
+}

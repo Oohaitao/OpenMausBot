@@ -1,0 +1,61 @@
+{
+  "registered": "2027-01-01T14:40:52.511Z",
+  "plan": {
+    "name": "transfer-1",
+    "row": "P3.6-09",
+    "route": {
+      "driver": "openai-compat",
+      "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+      "model": "gpt-6.3-astra",
+      "effort": "provider_default",
+      "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+      "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+      "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+    },
+    "lock": "3e9c04e72eae967a5fe3d417c7dbdaea2ae60ed51378c06580e9751d9619a779",
+    "policyVersion": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+    "windows": [
+      "2026-12-03T04:00:00Z",
+      "2026-12-03T08:00:00Z"
+    ],
+    "cutoff": 1796274000,
+    "sources": [
+      "market_klines_1m",
+      "market_flow_1m"
+    ],
+    "tools": [
+      "skill",
+      "program"
+    ],
+    "budget": {
+      "calls": 26,
+      "tokens": 440000,
+      "output": 4500,
+      "timeoutMs": 180000
+    },
+    "method": "Original negative lesson, no prior bars. Both earlier methods remain withdrawn. One optional, distinct decision-process test proposed by the same lead. No subsequent change to definition, criteria or instructions.",
+    "timing": "Development 5 minute 60 then minute 240. Development 6 same times. Two independent observation decisions at warmup use identical skill access and input, only difference is the frozen instruction. Check first subsequent match at close for monitors. No intrawindow position or order.",
+    "handling": "One tool per judgment, one same-cutoff correction per batch. No payment or return imputation. Reject scope drift. Stop on error recurrence, refusal, uncertain result, exhaustion or lead retirement. No replacement, no holdout access. Test evidence is checked independently.",
+    "initial": "c4394d7d9e57268e3b2734392de09b91fa19a83956a6ed4cc7f3252a0af78d24",
+    "files": {
+      "transfer.ts": "44a69085c797b856385df4d588e7609c14fa73812e500ae6438a510fb3fd7579",
+      "research-retirement.json": "e981a45b1b00f0634e9f5437782ec19047dce0cee72bb48af5536fa07b0366fd",
+      "research_retire.ts": "f24d84a3c6c86242505a67af0acb5b409483bba0c8083e27d7ab61a14109503f",
+      "research_protocol.ts": "6b49012732eaf3e395d836f05497760475f8e85b7e8aa3b6d4a9663b13717c79",
+      "research_tools.ts": "4e583f6ed28d6f9934f1d94db5cbd3945467cb5773fdac34a3094d6cc94fbd94",
+      "site.ts": "8809b6d323d06f52c1be91ad11120731db9308f86ec5f600c98688a0052798e9",
+      "frame.py": "973ae9a7ada3098cb521e1501b2dda39f5f6ebacc1b437486d5eb44298ccecd4",
+      "research_data.py": "24cba549f22cc546acd8471daf85a27cd52f9644e0ce483fc0b845cb08156870",
+      "receipt.ts": "f5bf1bfc0388c8adc5419f41e5942e9a08c3cd098233e93325f44dd9d72d83bf",
+      "transfer_check.py": "00b14fff43aac662e06bcf968ce9fd56a2642cbd04b9629c7dc7eba1375458c7",
+      "research_check.py": "6c2d774a3c4792219a01d1a78ad777de1f1cab3061426f310e82ccbfff300478",
+      "research-1.json": "035175b0bb3f43e23cbae94f562cfa97ce7f2a5c988bd7c1ad189801618565d1",
+      "../../../server/agency/paired-research.ts": "24126d3813d0b09ba067b3c76baf9888a9127cc149a8d579968a8ba63a2389bd",
+      "../../../server/agency/program-evidence.ts": "1c1ca2ca916b27c9df46b942f6b154253a29f10f9a62ccd1e65e14ccd39fdef7",
+      "../../../server/agency/packet.ts": "51903d946f60c7ae6fe2d36de81a5e9fc9e0b67d15930c118f1cc7e010f0d106",
+      "../../../server/agency/reasoning.ts": "388c9b0d8aca71d48a6eb0e78991cd709516939de079a50776de497ba277f605",
+      "../../../server/agency/research-jobs.ts": "129382ed9f69a55407f759bdaefb6181db545e0fd1d41c255410aa6da40c938a",
+      "../../../server/agency/research-scope.ts": "172b2837d9e75755ba05ab9c1252d4970b1c68a53bf1ae24764ad64fe0e314a2"
+    }
+  }
+}
