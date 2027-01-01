@@ -1,0 +1,111 @@
+{
+  "row": "P3.6-10",
+  "priorRows": "00254557f61617f02d8f8c46302e4eb36ecb214f7f13625a620b6be70417ae69",
+  "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "originalStop": "977f43ad82e217d0c3656311939a30781566ca8145927b97abd412275e94fb06",
+  "registration": "6ce3a79b3412e91fca7c5e4b7b6258da62970a4bda0bf7108115fd2442582482",
+  "formation": "83f9c7b09e8608ee52d4ab8d741fb8e80087345e8baafe834ceb6ebeaccb1272",
+  "revision": "c061d617f4e5b4a1984f36c7969c1b6d9e81880c49b51bf60b27535ddb2e7da6",
+  "field": "next",
+  "checks": [
+    {
+      "window": 3,
+      "verdict": "7bfbb11bebe28cf8682a2feb8f8382f392eb657103a7bceadc5dc5981c1df465",
+      "reason": "NO_RETAINED_REVISION",
+      "linked": null,
+      "alertChanges": [],
+      "exitFacts": {
+        "original": [],
+        "revised": []
+      }
+    },
+    {
+      "window": 6,
+      "verdict": "2957c763bea80d4aa463ea7ab00de8efb2119917d76559ab92a5c94662e51901",
+      "reason": "NO_RETAINED_REVISION",
+      "linked": 3,
+      "alertChanges": [
+        {
+          "decision": 3,
+          "minute": 70,
+          "reference": {
+            "minute": 82,
+            "event": "condition",
+            "triggered": true
+          },
+          "chosen": {
+            "minute": 85,
+            "event": "deadline",
+            "triggered": false
+          },
+          "latestObservedHighOneTickBelow": 69,
+          "sameDeadline": true,
+          "shiftMinutes": 3,
+          "followup": "submit",
+          "unobservedAlternativeReturn": null
+        },
+        {
+          "decision": 12,
+          "minute": 130,
+          "reference": {
+            "minute": 140,
+            "event": "deadline",
+            "triggered": false
+          },
+          "chosen": {
+            "minute": 140,
+            "event": "deadline",
+            "triggered": false
+          },
+          "latestObservedHighOneTickBelow": 129,
+          "sameDeadline": true,
+          "shiftMinutes": 0,
+          "followup": "wait",
+          "unobservedAlternativeReturn": null
+        }
+      ],
+      "exitFacts": {
+        "original": [],
+        "revised": [
+          {
+            "minute": 129,
+            "executed": true,
+            "actualReason": "exit",
+            "priorReview": "close",
+            "conditionMet": true,
+            "deadlineReached": false,
+            "flowSign": 1
+          }
+        ]
+      }
+    }
+  ],
+  "costOfReserve": {
+    "calls": 83,
+    "tools": 17,
+    "tokens": 441503,
+    "ms": 1042426,
+    "input": 403691,
+    "output": 37812,
+    "cachedInput": 79094,
+    "reasoning": 1318,
+    "duplicateQueries": 0,
+    "unknownPrice": 83,
+    "costUsd": null
+  },
+  "accountingControl": "cdb950117c535063cf5cad603e24e344921c1e931982dc448e7cd6ff41c0da19",
+  "scoreCode": {
+    "score.py": "132198896ad876bddf0d2406685473758696ef6bad5a955e8724813d759458ba",
+    "score_reference.py": "b3456cbf603fcfd8d58593a18715812d2146ba93862d71d874ae665ce5b02c21",
+    "settlement.py": "fb22a34b349be544666d5e152ec0621d7b05ff2a971ddcff08a207deb6ad22aa",
+    "settlement_ref.py": "1694421dfa544a9042cb223a93055dc602b879296a65e22d6dde9af20c4adbbb",
+    "score_controls.py": "ec9d406484ee05dac9485a0329497a6f1cac8307edd72cfb4c0ed15eb81c4a0e",
+    "current_score_check.py": "96613b24f58e15324709c69dd2c3cbf68d33b81fc68f6b45ffead3b9c17a21cc"
+  },
+  "eligibleDevelopmentRemaining": 0,
+  "stop": "NO_RETAINED_REVISION",
+  "independentWindows": 12,
+  "minimumChanged": 3,
+  "holdoutAuthorized": false,
+  "independentScore": null
+}

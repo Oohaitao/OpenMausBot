@@ -1,0 +1,389 @@
+{
+  "index": 5,
+  "paths": "6f259f8241a742eecb4c924a0eebba0ab011e9b7fabc0e04dd0d99592b6b336d",
+  "analysis": "4d2864c1681b26c5062abd89fc020d09b6a5e9c1e3d6618fe213d1f794bd03cc",
+  "firstLinked": 3,
+  "v0": {
+    "base": {
+      "netPct": "0",
+      "drawdownPct": "0",
+      "feePct": "0",
+      "lowerPct": "0",
+      "upperPct": "0",
+      "ambiguous": 0,
+      "fills": 0,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "3612d5862b4f47fa3dafed52799b111b38aedfbc03080dfb6025024948568f82",
+      "events": []
+    },
+    "conservative": {
+      "netPct": "0",
+      "drawdownPct": "0",
+      "feePct": "0",
+      "lowerPct": "0",
+      "upperPct": "0",
+      "ambiguous": 0,
+      "fills": 0,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "3612d5862b4f47fa3dafed52799b111b38aedfbc03080dfb6025024948568f82",
+      "events": []
+    },
+    "exits": [],
+    "confirmed": {
+      "calls": 2,
+      "tokens": 8543,
+      "tools": 0,
+      "ms": 25156
+    },
+    "decisions": 1,
+    "actions": {
+      "pass": 1
+    },
+    "status": {
+      "absent": 1
+    },
+    "linkedChanges": [],
+    "closed": [],
+    "rejection": null
+  },
+  "v2": {
+    "base": {
+      "netPct": "0.09770034906",
+      "drawdownPct": "0.57686260046299915442064201137744704611",
+      "feePct": "0.05422201094",
+      "lowerPct": "0.09770034906",
+      "upperPct": "0.09770034906",
+      "ambiguous": 0,
+      "fills": 2,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "b0fd482673ea1875a8737758c1c27bf0c3e50dbd196429f31c6979f6f78cb4c7",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796289900,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "b5d63f6079d9a372b2ad3c32c856342cab6a37a0d9c7c0e5800217d4c00d5441"
+        },
+        {
+          "type": "entered",
+          "at": 1796289900,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "e9f9688a8d66415b116a57c17ddd6b21d015b2a42d165777149a09d59719b28c"
+        },
+        {
+          "type": "protected",
+          "at": 1796291100,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "6572e9c7454cf3a47d44197f425201d40ec05ca1b92d59134df81c967f25a72f"
+        },
+        {
+          "type": "exited",
+          "at": 1796291280,
+          "version": 1,
+          "reason": "stop",
+          "ambiguous": false,
+          "proof": "20e4c72800b6c2630b5161723397512385d360ea4f1998e6f29aef48e2f179a7"
+        },
+        {
+          "type": "submitted",
+          "at": 1796291700,
+          "version": 2,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "31ee407fd6e616f551879cdb37fb41c232353471dd59b12ed8a8bb0779251a61"
+        },
+        {
+          "type": "triggered",
+          "at": 1796292180,
+          "version": 2,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "3a23f521a5d61bc333d7cd3dd1948b888053508489260dec6654b0f17ed12968"
+        },
+        {
+          "type": "entered",
+          "at": 1796292180,
+          "version": 2,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "5a4f09cc02125c78c6749bfdb4b8b8a1a362a9222983e00fb7195cb18b506e5c"
+        },
+        {
+          "type": "exited",
+          "at": 1796292540,
+          "version": 2,
+          "reason": "exit",
+          "ambiguous": false,
+          "proof": "39aa70e40e493241235ee96a7f715d96f271711ab44e7bd2de78dec9a643a04d"
+        }
+      ]
+    },
+    "conservative": {
+      "netPct": "-0.043276853995",
+      "drawdownPct": "0.68145698804217334550250091109302694949",
+      "feePct": "0.054221883995",
+      "lowerPct": "-0.043276853995",
+      "upperPct": "-0.043276853995",
+      "ambiguous": 0,
+      "fills": 2,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "147fca2512a04cc8ad741846a338e6b9a0f6acffc2f14a980486d1b6a92983cc",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796289900,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "b5d63f6079d9a372b2ad3c32c856342cab6a37a0d9c7c0e5800217d4c00d5441"
+        },
+        {
+          "type": "entered",
+          "at": 1796289900,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "74bd8d26e08a8c25e9bea9f468d8c95f49a1f45c1243e34f7727712ae6d32eda"
+        },
+        {
+          "type": "protected",
+          "at": 1796291100,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "6572e9c7454cf3a47d44197f425201d40ec05ca1b92d59134df81c967f25a72f"
+        },
+        {
+          "type": "exited",
+          "at": 1796291280,
+          "version": 1,
+          "reason": "stop",
+          "ambiguous": false,
+          "proof": "b0e7ccae48f63915f48f93593a3ed7faa6413fbce0d512a030c5c13d6b4ed1be"
+        },
+        {
+          "type": "submitted",
+          "at": 1796291700,
+          "version": 2,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "31ee407fd6e616f551879cdb37fb41c232353471dd59b12ed8a8bb0779251a61"
+        },
+        {
+          "type": "triggered",
+          "at": 1796292180,
+          "version": 2,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "3a23f521a5d61bc333d7cd3dd1948b888053508489260dec6654b0f17ed12968"
+        },
+        {
+          "type": "entered",
+          "at": 1796292180,
+          "version": 2,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "4099dc486540e78d09bbff27f89232f90f36bcfe08047e87021f99225db6af9c"
+        },
+        {
+          "type": "exited",
+          "at": 1796292540,
+          "version": 2,
+          "reason": "exit",
+          "ambiguous": false,
+          "proof": "737b23deaf6d161da1bf65b93239c40cf6e7170c86a8e611eefe231516e12e56"
+        }
+      ]
+    },
+    "exits": [
+      {
+        "cost": "base",
+        "minutes": 6,
+        "protectedExit": "time",
+        "paths": 1,
+        "holdMinusExitPp": "0.498998794710",
+        "upperPp": "0.498998794710"
+      },
+      {
+        "cost": "conservative",
+        "minutes": 6,
+        "protectedExit": "time",
+        "paths": 1,
+        "holdMinusExitPp": "0.4996472337675",
+        "upperPp": "0.4996472337675"
+      }
+    ],
+    "confirmed": {
+      "calls": 36,
+      "tokens": 175315,
+      "tools": 4,
+      "ms": 422536
+    },
+    "decisions": 16,
+    "actions": {
+      "wait": 8,
+      "submit": 2,
+      "hold": 3,
+      "protect": 1,
+      "exit": 1,
+      "pass": 1
+    },
+    "status": {
+      "inapplicable": 14,
+      "applied": 2
+    },
+    "linkedChanges": [
+      {
+        "decision": 3,
+        "minute": 70,
+        "valid": true,
+        "referenceAction": "wait",
+        "action": "wait",
+        "correction": false,
+        "contextShape": true,
+        "reference": {
+          "minute": 82,
+          "event": "condition",
+          "active": false
+        },
+        "chosen": {
+          "minute": 85,
+          "event": "deadline",
+          "active": false
+        },
+        "base": {
+          "reference": {
+            "netPct": "0",
+            "fills": 0,
+            "lowerPct": "0",
+            "upperPct": "0",
+            "feePct": "0"
+          },
+          "chosen": {
+            "netPct": "0",
+            "fills": 0,
+            "lowerPct": "0",
+            "upperPct": "0",
+            "feePct": "0"
+          }
+        },
+        "conservative": {
+          "reference": {
+            "netPct": "0",
+            "fills": 0,
+            "lowerPct": "0",
+            "upperPct": "0",
+            "feePct": "0"
+          },
+          "chosen": {
+            "netPct": "0",
+            "fills": 0,
+            "lowerPct": "0",
+            "upperPct": "0",
+            "feePct": "0"
+          }
+        }
+      },
+      {
+        "decision": 12,
+        "minute": 130,
+        "valid": true,
+        "referenceAction": "wait",
+        "action": "wait",
+        "correction": false,
+        "contextShape": true,
+        "reference": {
+          "minute": 140,
+          "event": "deadline",
+          "active": false
+        },
+        "chosen": {
+          "minute": 140,
+          "event": "deadline",
+          "active": false
+        },
+        "base": {
+          "reference": {
+            "netPct": "0.09770034906",
+            "fills": 2,
+            "lowerPct": "0.09770034906",
+            "upperPct": "0.09770034906",
+            "feePct": "0.05422201094"
+          },
+          "chosen": {
+            "netPct": "0.09770034906",
+            "fills": 2,
+            "lowerPct": "0.09770034906",
+            "upperPct": "0.09770034906",
+            "feePct": "0.05422201094"
+          }
+        },
+        "conservative": {
+          "reference": {
+            "netPct": "-0.043276853995",
+            "fills": 2,
+            "lowerPct": "-0.043276853995",
+            "upperPct": "-0.043276853995",
+            "feePct": "0.054221883995"
+          },
+          "chosen": {
+            "netPct": "-0.043276853995",
+            "fills": 2,
+            "lowerPct": "-0.043276853995",
+            "upperPct": "-0.043276853995",
+            "feePct": "0.054221883995"
+          }
+        }
+      }
+    ],
+    "closed": [
+      {
+        "entryMinute": 85,
+        "minutes": 23,
+        "exit": "stop",
+        "resizes": 0,
+        "grossPct": "0.4710828",
+        "feePct": "0.0273964014",
+        "netPct": "0.4436863986"
+      },
+      {
+        "entryMinute": 123,
+        "minutes": 6,
+        "exit": "exit",
+        "resizes": 0,
+        "grossPct": "-0.31916044",
+        "feePct": "0.02682560954",
+        "netPct": "-0.34598604954"
+      }
+    ],
+    "rejection": null
+  },
+  "cash": {
+    "netPct": "0",
+    "drawdownPct": "0",
+    "feePct": "0",
+    "lowerPct": "0",
+    "upperPct": "0",
+    "ambiguous": 0,
+    "fills": 0,
+    "paths": 1,
+    "minutes": 240,
+    "equityAndInventory": "3612d5862b4f47fa3dafed52799b111b38aedfbc03080dfb6025024948568f82",
+    "events": []
+  },
+  "deltaPp": {
+    "base": "0.09770034906",
+    "conservative": "-0.043276853995"
+  },
+  "holdoutAuthorized": false
+}

@@ -1,0 +1,63 @@
+{
+  "registration": "6ce3a79b3412e91fca7c5e4b7b6258da62970a4bda0bf7108115fd2442582482",
+  "index": 5,
+  "version": "c061d617f4e5b4a1984f36c7969c1b6d9e81880c49b51bf60b27535ddb2e7da6",
+  "check": "13fe5b3c8abb07814fcf04c0c766232ff0b277a52f263bf5f7dc2b02c5368eb4",
+  "review": {
+    "attempts": [
+      {
+        "request": "62fead7fb3225cca2723a43328cc73e9d0c106257bc80c95dcc8ea94e18337a6",
+        "receipt": "54a1b5c38cdbd6a3f17f01b009b91f543daffb701a95fa69050a8ccd03a1ce45",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "132f99d9e6d3036a1e5ced89be5dcc3384ceacdaca4503f3fa661b6fe7af343a",
+        "usage": {
+          "input": 11713,
+          "output": 108,
+          "reasoning": 10
+        },
+        "costUsd": null,
+        "elapsedMs": 6108,
+        "error": null,
+        "finish": "tool_calls",
+        "tools": [
+          "read_minutes",
+          "read_minutes"
+        ]
+      },
+      {
+        "request": "8e197a0268b46960970a64add1665a7c6ced4781160f5e768abf725add139ecd",
+        "receipt": "568e6f33c6af1b3a9ba295052f6142b7220afee78734d25e2fb3c529382cf0b6",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "3e26cc64a8c6a0889973aace33f425c7c9a656f46815bf6da7ec4e86bbde8b4d",
+        "usage": {
+          "input": 12425,
+          "output": 610,
+          "reasoning": 9,
+          "cachedInput": 11710
+        },
+        "costUsd": null,
+        "elapsedMs": 14277,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      }
+    ],
+    "tools": [
+      "0bc0926f88feb81685a551b56af1436acc4323dac9dff84d5b9513e1253c3aef",
+      "898d66ffbf440553e6ce916909e66f37124b98e92247a20518de588b0c823c40"
+    ],
+    "spent": {
+      "calls": 2,
+      "tokens": 24856
+    }
+  },
+  "receipt": "568e6f33c6af1b3a9ba295052f6142b7220afee78734d25e2fb3c529382cf0b6",
+  "verdict": {
+    "decision": "insufficient",
+    "supported": false,
+    "counterexample": false,
+    "sourceDecision": null
+  },
+  "disposition": "insufficient",
+  "holdoutAuthorized": false
+}
