@@ -119,7 +119,7 @@ class Session:
         base = {"action","thesis","counter","claim"}
         require(all(type(obj.get(k)) is str and obj[k].strip() for k in base), "REASON_AND_COUNTER_REQUIRED")
         kind = obj["action"]
-        require(kind in ("observe","pass","wait","submit","replace","cancel","exit","protect","hold"),"UNKNOWN_ACTION")
+        require(kind in ("observe","pass","wait","submit","replace","cancel","exit","protect","hold","add","reduce"),"UNKNOWN_ACTION")
         last = self.end-60
         alarm = None
         if "next" in obj:
@@ -145,11 +145,16 @@ class Session:
             else:
                 require(current and type(obj.get("version")) is int and obj["version"]==current["version"],
                         "CURRENT_VERSION_REQUIRED")
-                require(self.position if kind in ("exit","protect") else self.pending if kind in ("replace","cancel") else True,
+                require(self.position if kind in ("exit","protect","add","reduce") else self.pending if kind in ("replace","cancel") else True,
                         "WRONG_PLAN_STATE")
                 base.add("version")
             if kind in ("submit","replace"):
                 base.add("plan")
+            elif kind in ("add","reduce"):
+                require(not alarm and self.now < current["exit"], "RESIZE_UNAVAILABLE")
+                base.add("quantity")
+                if kind=="add":
+                    base.update(("stop","worst"))
             elif kind=="protect":
                 base.add("stop")
             elif kind in ("cancel","exit"):
@@ -164,6 +169,8 @@ class Session:
             self.version += 1
             self.pending = p
             self.record("submitted",self.now,p,plan=p.copy())
+        elif kind in ("add","reduce"):
+            self.resize(obj,receipt)
         elif kind=="cancel":
             self.record("cancelled",self.now,self.pending,by=receipt)
             self.pending = None
@@ -177,11 +184,61 @@ class Session:
             self.record("protected",self.now,current,stop=stop,by=receipt)
         self.decisions[key] = identity
         self.event = None
-        if kind=="cancel":
+        if kind in ("add","reduce"):
+            self.advance(Alarm(self.now+60))
+        elif kind=="cancel":
             self.event = self.wake("cancelled")
         elif kind not in ("pass","observe"):
             self.advance(alarm,receipt if kind=="exit" else None)
         return True
+
+    def resize(self,obj,receipt):
+        """Execute a signed change at the next open. Gap protection takes priority."""
+        p = self.position
+        bar = self.tape.rows[(self.now-self.tape.start)//60]
+        sign, held = p["direction"], p["qty"]
+        qty = number(obj["quantity"])
+        require(qty >= TERMS["min_qty"] and qty % TERMS["step_size"] == 0, "INVALID_QUANTITY_STEP")
+        add = obj["action"]=="add"
+        self.policy.check_current()
+        def check(value):
+            equity = self.cash + held*(value-p["entry"])
+            self.policy.check_entry(equity=equity,held=held,target=held+sign*qty,price=value,
+                                    stop=stop,take=p["take"],fee=FEE)
+            require(qty*value >= TERMS["min_notional"], "BELOW_MIN_NOTIONAL")
+            require((abs(held)+qty)*value/self.policy.limits.max_leverage+qty*value*FEE<=equity,
+                    "INSUFFICIENT_MARGIN")
+        if add:
+            stop,worst = price(obj["stop"]),price(obj["worst"])
+            require((stop-p["stop"])*sign>=0,"CANNOT_WIDEN_STOP")
+            check(worst)
+        else:
+            require(abs(held)-qty>=TERMS["min_qty"],"INVALID_REDUCTION")
+        value = adverse(bar.open,sign if add else -sign,self.slip)
+        if ((bar.open-p["stop"])*sign<=0 or
+                p["take"] is not None and (bar.open-p["take"])*sign>=0):
+            self.record("not_filled",bar.t,p,reason="gap_protection",by=receipt)
+            return
+        fee = qty*value*FEE
+        if add:
+            try:
+                require((value-worst)*sign<=0,"worst_price")
+                check(value)
+            except ValueError as error:
+                self.record("not_filled",bar.t,p,reason=str(error),by=receipt)
+                return
+            original=p["entry"]
+            p["entry"]=(abs(held)*p["entry"]+qty*value)/(abs(held)+qty)
+            p["stop"]=stop
+            self.checks.extend(dict(phase=phase,at=self.now,version=self.version+1,price=px,
+                equity=self.cash+held*(px-old),limits=self.policy.version)
+                for phase,px,old in (("add_submit",worst,original),("add_fill",value,original)))
+        else:
+            self.cash += sign*qty*(value-p["entry"])
+        self.cash -= fee
+        self.version += 1
+        p.update(qty=held+sign*qty*(1 if add else -1),version=self.version,receipt=receipt)
+        self.record("added" if add else "reduced",bar.t,p,quantity=qty,price=value,fee=fee)
 
     def enter(self, bar):
         p = self.pending

@@ -38,7 +38,7 @@ class QualityTest(unittest.TestCase):
     def test_real_account_missing_wrong_or_drifted_fails_closed(self):
         from investment.replay_risk import account_policy
         from services.trading_risk_policy import RiskLimits
-        with guarded(load(ROOT/"calendar.json")["policyVersion"]) as policy:
+        with guarded(load(ROOT/"learning-scope.json")["policyVersion"]) as policy:
             for missing in policy.limits.model_dump():
                 with self.subTest(key=missing), self.assertRaises(ValidationError):
                     RiskLimits.model_validate(policy.limits.model_dump(exclude={missing}))
@@ -52,7 +52,7 @@ class QualityTest(unittest.TestCase):
             verify_binding(policy, verify_paused(policy))
 
     def test_margin_exact_boundary_from_current_settings(self):
-        with guarded(load(ROOT/"calendar.json")["policyVersion"]) as policy:
+        with guarded(load(ROOT/"learning-scope.json")["policyVersion"]) as policy:
             limits = policy.limits
             equity = Decimal(10000)
             # A unit conversion check, with the same source as the deployed preflight.
@@ -80,7 +80,7 @@ class QualityTest(unittest.TestCase):
         from guard import stamp
         from services.canonical_market.repository import MarketDataRepository
         t = stamp("2026-12-26T11:50:00Z")
-        with guarded(load(ROOT/"calendar.json")["policyVersion"]):
+        with guarded(load(ROOT/"learning-scope.json")["policyVersion"]):
             check_site()
             self.assertTrue(A <= t < B)
             repo = MarketDataRepository("binance")
@@ -127,7 +127,7 @@ class QualityTest(unittest.TestCase):
         from quality import query, residual_exceeded, check_site
         examples = [(0., 0., 1e-8, 1), (0., 0., 1.00001e-8, 1), (1e9, 1e9, 2e9+1e-6, 1),
                     (1e9, 1e9, 2e9+1e-5, 1), (1., 2., -1., -1), (1., 2., 1., -1)]
-        with guarded(load(ROOT/"calendar.json")["policyVersion"]):
+        with guarded(load(ROOT/"learning-scope.json")["policyVersion"]):
             check_site()
             for buy, sell, total, sign in examples:
                 expr = residual_exceeded("buy", "sell", "total", "+" if sign > 0 else "-")

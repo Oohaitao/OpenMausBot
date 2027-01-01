@@ -9,7 +9,7 @@ from replay import DEV, replay_guard
 class DecisionTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        scope=replay_guard()
+        scope=replay_guard(learning=True)
         cls.policy=scope.__enter__()
         cls.addClassCleanup(scope.__exit__,None,None,None)
         cls.base=decide(cls.policy,0,"observation",[])

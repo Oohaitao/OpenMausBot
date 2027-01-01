@@ -57,7 +57,7 @@ def summary(b):
                         for item in result["checks"]])
 
 
-def decide(policy,index,mode,chain):
+def decide(policy,index,mode,chain,*,report=None):
     require(type(index) is int and 0<=index<len(DEV),"UNREGISTERED_DEVELOPMENT_WINDOW")
     b=Session(load_window(DEV[index]),policy,mode)
     history=[]
@@ -78,6 +78,8 @@ def decide(policy,index,mode,chain):
         stable=digest(state(b))
         require(not b.decide(event["id"],obj,item["receipt"]) and stable==digest(state(b)),"DUPLICATE_BOOKING")
         history.append({"at":iso(event["at"]),**{k:v for k,v in obj.items() if k!="claim"}})
+    if report is not None:
+        return report(b,history)
     return dict(id=b.event and b.event["id"],n=(b.now-b.tape.start)//60,
                 replay=project(b,history),summary=summary(b),rules=load(ROOT/"contract.json")["filters"])
 

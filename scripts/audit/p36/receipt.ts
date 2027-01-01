@@ -12,7 +12,7 @@ export type Spend={calls:number;tokens:number};
 export const lock=(s:Setup)=>hash([s.site.route,s.frame.profile,s.frame.revision,s.frame.products,
   s.frame.interval,s.frame.version,s.frame.risk,s.frame.state]);
 export function recheck(s:Setup){
-  const next=setup(s.index,s.n);
+  const next=setup(s.index,s.n,s.learning);
   ensure(lock(next)===lock(s) && same(next.frame.market,s.frame.market),"Scope or input changed");
 }
 export function claim(file:string,data:unknown){

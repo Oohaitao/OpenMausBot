@@ -29,6 +29,6 @@ def frame(policy, index, n, request=None):
 
 
 if __name__ == "__main__":
-    with replay_guard() as account:
+    with replay_guard(learning=sys.argv[1:]==["--learning"]) as account:
         result = frame(account, **json.load(sys.stdin))
     print(json.dumps(result,ensure_ascii=False,allow_nan=False,separators=(",", ":")))

@@ -17,8 +17,17 @@ ACTIVE = ContextVar("p36_audit", default=False)
 
 
 @contextmanager
-def replay_guard():
-    with guarded(PLAN["policyVersion"]) as policy:
+def replay_guard(*, learning=False):
+    version = PLAN["policyVersion"]
+    if learning:
+        scope = load(ROOT/"learning-scope.json")
+        require(scope["prior"] == version and scope["holdoutAuthorized"] is False
+                and scope["calendar"] == digest((ROOT/"calendar.json").read_bytes())
+                and scope["development"] == PLAN["development"] and scope["quality"] == ACCEPTED,
+                "DEVELOPMENT_SCOPE_DRIFT")
+        version = scope["policyVersion"]
+        require(isinstance(version,str) and len(version)==64, "UNBOUND_POLICY")
+    with guarded(version) as policy:
         require(digest((ROOT/"quality.json").read_bytes()) == ACCEPTED, "MISSING_ADMISSION")
         certificate = load(ROOT/"quality.json")
         require(certificate["accepted"] is True and certificate["originalReport"] == PRIOR

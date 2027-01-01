@@ -26,7 +26,7 @@ export function dialog(name:string,start:Setup,budget:Budget){
         ({id,name,arguments:args})=>({id,type:"function",function:{name,arguments:args}}))}];
       for(const call of reply.toolCalls){
         ensure(call.name==="read_minutes" && call.id,"Not a visible source");
-        const out=frame(s.index,s.n,JSON.parse(call.arguments));
+        const out=frame(s.index,s.n,JSON.parse(call.arguments),s.learning);
         ensure(out.asOf===s.frame.market.asOf,"Tool cutoff drift");
         tools.push(hash([call,out]));
         previous.push({role:"tool",tool_call_id:call.id,content:JSON.stringify(out)});

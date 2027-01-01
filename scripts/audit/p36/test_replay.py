@@ -12,7 +12,7 @@ from replay import (Alarm, Clock, Tape, DEV, Minute, Window, market, load_window
 class ReplayTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        gate = replay_guard()
+        gate = replay_guard(learning=True)
         gate.__enter__()
         cls.addClassCleanup(gate.__exit__, None, None, None)
         cls.tape = load_window(DEV[0])

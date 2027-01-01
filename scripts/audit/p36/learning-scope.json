@@ -1,0 +1,17 @@
+{
+  "row": "P3.6-10",
+  "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "calendar": "e1a7f397217ed9981d748fc4641ac8e7009adde15d19ab816a4c339cfeedc8b4",
+  "quality": "d4abd299f04d3122cf0740a523d1a2ea0deac3a8aad10f3a6ac12bf1c8fc38a5",
+  "development": [
+    "2026-12-02T12:00:00Z",
+    "2026-12-02T16:00:00Z",
+    "2026-12-02T20:00:00Z",
+    "2026-12-03T00:00:00Z",
+    "2026-12-03T04:00:00Z",
+    "2026-12-03T08:00:00Z"
+  ],
+  "prior": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+  "N": 12,
+  "holdoutAuthorized": false
+}
