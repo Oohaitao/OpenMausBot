@@ -1,0 +1,21 @@
+{
+  "index": 0,
+  "registration": "17587bd1cc5dba4dff51cf2e6bac32d11091fa063440a8d19d50c8cc7075c8a8",
+  "result": "b6b6e72945f7f2c7cce75faa7154b1345c79c659517bb4b8583d0a3f12a13c89",
+  "check": "24b6fe0a33a09428da852173f8b0b3197a9ed785e97f16c86cd91203bf6739a9",
+  "firstLinked": null,
+  "verdict": {
+    "decision": "insufficient",
+    "supported": false,
+    "counterexample": false,
+    "sourceDecision": null
+  },
+  "disposition": "insufficient",
+  "confirmed": {
+    "calls": 76,
+    "tokens": 413223,
+    "tools": 17,
+    "ms": 925942
+  },
+  "holdoutAuthorized": false
+}

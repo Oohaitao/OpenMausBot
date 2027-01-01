@@ -1,0 +1,410 @@
+{
+  "row": "P3.6-10",
+  "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "partition": "657e6a0ff5b2de4ee7a70d7f2c588cdc6e0633d532ff5a3f26b3d849a3c9b40b",
+  "priorRows": "00254557f61617f02d8f8c46302e4eb36ecb214f7f13625a620b6be70417ae69",
+  "priorFiles": 186,
+  "scoreControl": "cdb950117c535063cf5cad603e24e344921c1e931982dc448e7cd6ff41c0da19",
+  "registration": "17587bd1cc5dba4dff51cf2e6bac32d11091fa063440a8d19d50c8cc7075c8a8",
+  "formation": "55a7de4d615385ec1a869a61233c7fdffa2ec10d3e56c6f7e14726d873cec9ba",
+  "version": "83feec6fb9a00c59b0ebddc3c57267fb15c8bf20c768f6034dc69ebe917b02f3",
+  "checks": [
+    {
+      "reason": "NO_RETAINED_REVISION",
+      "sourceDecision": null,
+      "exactChanges": [],
+      "triggerComparisons": [],
+      "v0": {
+        "decisions": 13,
+        "validReferences": 13,
+        "actions": {
+          "wait": 8,
+          "submit": 1,
+          "hold": 2,
+          "exit": 1,
+          "pass": 1
+        },
+        "status": {
+          "absent": 13
+        },
+        "sameClockDifferences": 0,
+        "explicitApplications": 0,
+        "risingCloseShortReferences": 0,
+        "correction": null,
+        "closed": 1,
+        "outcome": {
+          "base": {
+            "netPct": "-0.473819501124",
+            "feePct": "0.032333093124",
+            "drawdownPct": "0.51773769057622512252521760279786948431",
+            "fills": 1,
+            "ambiguous": 0,
+            "lowerPct": "-0.473819501124",
+            "upperPct": "-0.473819501124"
+          },
+          "conservative": {
+            "netPct": "-0.557885597277",
+            "feePct": "0.032333363277",
+            "drawdownPct": "0.55969793288198608522944928476593816693",
+            "fills": 1,
+            "ambiguous": 0,
+            "lowerPct": "-0.557885597277",
+            "upperPct": "-0.557885597277"
+          }
+        }
+      },
+      "v2": {
+        "decisions": 19,
+        "validReferences": 19,
+        "actions": {
+          "wait": 7,
+          "submit": 2,
+          "hold": 7,
+          "exit": 2,
+          "pass": 1
+        },
+        "status": {
+          "inapplicable": 19
+        },
+        "sameClockDifferences": 0,
+        "explicitApplications": 0,
+        "risingCloseShortReferences": 0,
+        "correction": null,
+        "closed": 2,
+        "outcome": {
+          "base": {
+            "netPct": "-0.888631116021",
+            "feePct": "0.072792354021",
+            "drawdownPct": "0.94329401620689428054688275554417297539",
+            "fills": 2,
+            "ambiguous": 0,
+            "lowerPct": "-0.888631116021",
+            "upperPct": "-0.888631116021"
+          },
+          "conservative": {
+            "netPct": "-0.72878772337125",
+            "feePct": "0.04040098087125",
+            "drawdownPct": "0.73104923920277840506972869975247925149",
+            "fills": 1,
+            "ambiguous": 0,
+            "lowerPct": "-0.72878772337125",
+            "upperPct": "-0.72878772337125"
+          }
+        }
+      },
+      "cash": "0",
+      "deltaPp": {
+        "base": "-0.414811614897",
+        "conservative": "-0.17090212609425"
+      },
+      "management": {
+        "v0": {
+          "entries": {
+            "base": [
+              {
+                "minute": 85,
+                "entryMinute": 85,
+                "trigger": "open",
+                "side": "long",
+                "fixedTake": true,
+                "passed": [
+                  "worst",
+                  "fill"
+                ]
+              }
+            ],
+            "conservative": [
+              {
+                "minute": 85,
+                "entryMinute": 85,
+                "trigger": "open",
+                "side": "long",
+                "fixedTake": true,
+                "passed": [
+                  "worst",
+                  "fill"
+                ]
+              }
+            ]
+          },
+          "exitReviews": [
+            {
+              "minute": 98,
+              "executed": true,
+              "actualReason": "exit",
+              "priorReview": "close",
+              "conditionMet": true,
+              "deadlineReached": false,
+              "flowSign": -1
+            }
+          ],
+          "comparisons": [
+            {
+              "cost": "base",
+              "minute": 98,
+              "action": "exit",
+              "status": "closed",
+              "prior": {
+                "minute": 203,
+                "reason": "stop",
+                "bounds": 1
+              },
+              "chosen": {
+                "minute": 98,
+                "reason": "exit",
+                "bounds": 1
+              },
+              "chosenMinusPriorPp": "0.360874992240"
+            },
+            {
+              "cost": "conservative",
+              "minute": 98,
+              "action": "exit",
+              "status": "closed",
+              "prior": {
+                "minute": 203,
+                "reason": "stop",
+                "bounds": 1
+              },
+              "chosen": {
+                "minute": 98,
+                "reason": "exit",
+                "bounds": 1
+              },
+              "chosenMinusPriorPp": "0.360405667020"
+            }
+          ],
+          "fills": {
+            "base": [
+              {
+                "priceMovePct": "-0.41562",
+                "slippagePct": "0.025866408",
+                "feePct": "0.032333093124",
+                "netPct": "-0.473819501124"
+              }
+            ],
+            "conservative": [
+              {
+                "priceMovePct": "-0.41562",
+                "slippagePct": "0.109932234",
+                "feePct": "0.032333363277",
+                "netPct": "-0.557885597277"
+              }
+            ]
+          },
+          "requestMemory": {
+            "reference": {
+              "requests": 17,
+              "withClosedTrades": 8
+            },
+            "final": {
+              "requests": 14,
+              "withClosedTrades": 7
+            }
+          }
+        },
+        "v2": {
+          "entries": {
+            "base": [
+              {
+                "minute": 85,
+                "entryMinute": 85,
+                "trigger": "open",
+                "side": "long",
+                "fixedTake": true,
+                "passed": [
+                  "worst",
+                  "fill"
+                ]
+              },
+              {
+                "minute": 149,
+                "entryMinute": 149,
+                "trigger": "open",
+                "side": "long",
+                "fixedTake": true,
+                "passed": [
+                  "worst",
+                  "fill"
+                ]
+              }
+            ],
+            "conservative": [
+              {
+                "minute": 85,
+                "entryMinute": 85,
+                "trigger": "open",
+                "side": "long",
+                "fixedTake": true,
+                "passed": [
+                  "worst",
+                  "fill"
+                ]
+              }
+            ]
+          },
+          "exitReviews": [
+            {
+              "minute": 127,
+              "executed": true,
+              "actualReason": "exit",
+              "priorReview": "close",
+              "conditionMet": true,
+              "deadlineReached": false,
+              "flowSign": -1
+            },
+            {
+              "minute": 160,
+              "executed": true,
+              "actualReason": "exit",
+              "priorReview": "close",
+              "conditionMet": true,
+              "deadlineReached": true,
+              "flowSign": -1
+            }
+          ],
+          "comparisons": [
+            {
+              "cost": "base",
+              "minute": 127,
+              "action": "exit",
+              "status": "closed",
+              "prior": {
+                "minute": 203,
+                "reason": "stop",
+                "bounds": 1
+              },
+              "chosen": {
+                "minute": 127,
+                "reason": "exit",
+                "bounds": 1
+              },
+              "chosenMinusPriorPp": "0.299730060000"
+            },
+            {
+              "cost": "base",
+              "minute": 160,
+              "action": "exit",
+              "status": "closed",
+              "prior": {
+                "minute": 203,
+                "reason": "stop",
+                "bounds": 1
+              },
+              "chosen": {
+                "minute": 160,
+                "reason": "exit",
+                "bounds": 1
+              },
+              "chosenMinusPriorPp": "0.457987531680"
+            },
+            {
+              "cost": "conservative",
+              "minute": 127,
+              "action": "exit",
+              "status": "closed",
+              "prior": {
+                "minute": 203,
+                "reason": "stop",
+                "bounds": 1
+              },
+              "chosen": {
+                "minute": 127,
+                "reason": "exit",
+                "bounds": 1
+              },
+              "chosenMinusPriorPp": "0.299340255000"
+            },
+            {
+              "cost": "conservative",
+              "minute": 160,
+              "action": "exit",
+              "status": "no_position"
+            }
+          ],
+          "fills": {
+            "base": [
+              {
+                "priceMovePct": "-0.551025",
+                "slippagePct": "0.03232041",
+                "feePct": "0.040400622705",
+                "netPct": "-0.623746032705"
+              },
+              {
+                "priceMovePct": "-0.20658",
+                "slippagePct": "0.025913352",
+                "feePct": "0.032391731316",
+                "netPct": "-0.264885083316"
+              }
+            ],
+            "conservative": [
+              {
+                "priceMovePct": "-0.551025",
+                "slippagePct": "0.1373617425",
+                "feePct": "0.04040098087125",
+                "netPct": "-0.72878772337125"
+              }
+            ]
+          },
+          "requestMemory": {
+            "reference": {
+              "requests": 23,
+              "withClosedTrades": 12
+            },
+            "final": {
+              "requests": 20,
+              "withClosedTrades": 10
+            }
+          }
+        },
+        "firstTradeDelta": {
+          "base": {
+            "entryPp": "0",
+            "exitPp": "-0.02518992",
+            "sizePp": "-0.116669082",
+            "feeEffectPp": "-0.008067529581",
+            "netPp": "-0.149926531581"
+          },
+          "conservative": {
+            "entryPp": "0",
+            "exitPp": "-0.02515716",
+            "sizePp": "-0.1376773485",
+            "feeEffectPp": "-0.00806761759425",
+            "netPp": "-0.17090212609425"
+          }
+        }
+      },
+      "window": 1,
+      "verdict": "53b54debce0a6da3542a29b39ecc841b8e7b69c3762ec67de9f9a9be4b7a07c1",
+      "confirmed": {
+        "calls": 76,
+        "tokens": 413223,
+        "tools": 17,
+        "ms": 925942
+      },
+      "wallMs": 602343
+    }
+  ],
+  "costIncludingFormation": {
+    "calls": 80,
+    "tools": 20,
+    "tokens": 459339,
+    "ms": 961968,
+    "input": 424235,
+    "output": 35104,
+    "cachedInput": 99171,
+    "reasoning": 1245,
+    "duplicateQueries": 0,
+    "unknownPrice": 80,
+    "costUsd": null,
+    "providerUnionMs": 624617
+  },
+  "scope": "Post-review development evidence. Includes the source review once. Separate management alternatives omit all later instructions and cannot be added. Memory counts include tools and corrections. No independent score.",
+  "nextPairedWindow": 2,
+  "developmentRemaining": 1,
+  "status": "CONTINUE_AFTER_PUBLICATION",
+  "independentWindows": 12,
+  "minimumChanged": 3,
+  "holdoutAuthorized": false,
+  "independentScore": null
+}

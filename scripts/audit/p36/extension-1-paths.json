@@ -1,0 +1,1544 @@
+{
+  "registration": "17587bd1cc5dba4dff51cf2e6bac32d11091fa063440a8d19d50c8cc7075c8a8",
+  "index": 0,
+  "version": "83feec6fb9a00c59b0ebddc3c57267fb15c8bf20c768f6034dc69ebe917b02f3",
+  "v0": {
+    "trading": {
+      "trace": [
+        {
+          "n": 60,
+          "event": "warmup",
+          "action": "wait",
+          "reference": "49a87c5219426f70eff3f693bbfe22f514ed00add6cbb703006e0ec6559bdf12",
+          "request": "4901ac631f2dd6f6fac3979f0c4eed5dfc26a8cf1f511908aafe530337dc44c1",
+          "receipt": "3dbbd0c42dd2b2c4d70d91b73d2f0d57c653255f90e2fcb51233fcd2895b0ad0",
+          "proof": "b26a97eab6bbaf31aea7ec477fbf0e0c6bd10d2d0897d1d96f7ee2cdbe65e58a"
+        },
+        {
+          "n": 75,
+          "event": "deadline",
+          "action": "wait",
+          "reference": "efe1f7f1216df16ee63538de66d0e80f93c8b1a1c38f83ca87bc68dfd368a3b5",
+          "request": "20584ed87dea905c05a8cab5b0d22950b317a053b05e929fe77ebf31288d9a27",
+          "receipt": "14f12f6bdb14f9ccacc7e5ac2559b9eeef8d88586ed2a09f345e5e5b94f1fb25",
+          "proof": "04a91a9d28d2c12cf1da6ad9e63375ce6b14d5bce837afea6df76fe1bd9d1108"
+        },
+        {
+          "n": 78,
+          "event": "condition",
+          "action": "wait",
+          "reference": "d8a8fde86716e50eea61981d7e03395aa3045f69cd29f64938f7ba519eb13db9",
+          "request": "7877582aa85ef66469f8bea6fc4d2f0e36076b7e10bc8422cf9d6f6bd5f2660a",
+          "receipt": "c7bde348c6ce16c7c7096ba39de737db0f293219c139798f8fd10022acfd8030",
+          "proof": "51a27e56a7a84d9dfb94dfc375c87c17a776dff39c0a3ae693d409fa0a651cc1"
+        },
+        {
+          "n": 85,
+          "event": "deadline",
+          "action": "submit",
+          "reference": "4e646fc93ba56047443a496e1fe3d41c1459749e108484896763c2ff0e5263fa",
+          "request": "adb5efdcfc01adb2fff3c42dc232e284baf8df786ba915f1a39c98760b5ca1ee",
+          "receipt": "0d819657c88412a30a7bd42146bdeffef441a9f63dbe052ec798242a7241b381",
+          "proof": "ec48d36cfe317836f85e577e5e7aea3d14b9fd83932ced20a4afe8b53b335d48"
+        },
+        {
+          "n": 86,
+          "event": "entered",
+          "action": "hold",
+          "reference": "722bf85416c24afd15978748423223bb910ed9a95f3975cc062c796fce5c7b48",
+          "request": "87151a710f8afc39af49515edfac8cc3a08408124933db474bbb3b182fffcceb",
+          "receipt": "2eb119f263453f46974b18675f30657c811002979b5ef5c7a9338a8e794f55e1",
+          "proof": "4b1db84783f0530db3f1a61cad41c94860dfc6b4714da9c45ac4fbbba96dd5e3"
+        },
+        {
+          "n": 95,
+          "event": "deadline",
+          "action": "hold",
+          "reference": "dad7ecb2ea4893ef19d90b265f61f0a0235cbd9f485431d0610314de81e4359d",
+          "request": "8092d68dea1dec349a16cd884e812ee2ff0b61170eecd2c867db6a5ef7d43f6c",
+          "receipt": "c33c75d35e5a10b9addd776f6be8b90a8c0106c89810615a6423ad9f562b7621",
+          "proof": "5804aa4fb166822226852058d27378922f5e61e567d806199e7ef49855358263"
+        },
+        {
+          "n": 98,
+          "event": "condition",
+          "action": "exit",
+          "reference": "a535cc1c7e1d5f9dc3f11aa4b9676f9bbaefbdce060372fcdff67b24b9efd258",
+          "request": "5f70e9c8382c4e2cba0ad8622a3bf91fbb86f792f4e91666669de8dfc1649e0a",
+          "receipt": "815910c780c69105af24f5b30320854dbc567baeaa7171cf745255bd3f588a52",
+          "proof": "a237a8e600be6a4a02a1c590c5f03ccd89b3da981284eb1c239ac7b48ca4b2de"
+        },
+        {
+          "n": 99,
+          "event": "exited",
+          "action": "wait",
+          "reference": "941fe844bbba9165c3b47cb0be9b527fc3ae4933854c827cd90aa31b656c8014",
+          "request": "0a71920b9e299ca2b05f4148fd5c23ce647e84f35fab6aa9c2e4b91b46a31382",
+          "receipt": "18696bab6f4728cc8f1cef9aa986641bf234628a53946ca6544220bc7da68085",
+          "proof": "cd3d293a89cf8fae608a389399d833ba840106b5dee52d0584ffba9823eb6162"
+        },
+        {
+          "n": 105,
+          "event": "deadline",
+          "action": "wait",
+          "reference": "31a13b5f0bd891ad1967f8bfd91ea04a9cc081da2c31ee4a49a2fc4a56eff33b",
+          "request": "f1ad46a308359522aab98ed53f61b36cab97ea8c31a161ff09c5285e282ad5fd",
+          "receipt": "e41642ce0d493b2db38a8bd0fb63d8066efb750b2975489370f780fa652f3675",
+          "proof": "c1889aae2c5b069084760a2211dc07826adba72c66a2757f8ccd2a6b0cd66f07"
+        },
+        {
+          "n": 115,
+          "event": "deadline",
+          "action": "wait",
+          "reference": "a9f46b8e8220c5c7ed896a1110a1dbf558bfacb0dee76ec5fcce65065afc9f4c",
+          "request": "50e6b96d7a58c72824bdd97eced0fd0532d8b44887e7d8697a17957b104a0b98",
+          "receipt": "3c1a7d9cbb359a98a59b62b2f744a022756d0bff69c7206b8b5d5fd358528d34",
+          "proof": "a1952c63fd94c494bd5f08dc52db15a8093db60a389342171e4cabb706dba82b"
+        },
+        {
+          "n": 125,
+          "event": "deadline",
+          "action": "wait",
+          "reference": "cd46381c39ecd0c5db1d660b569d3a75f3287dcaae94c941e9ec39a81db5e124",
+          "request": "008207dfa29d6d85d68b0167224749b3c49d1049f7a12e66abdc094eaac8b0cb",
+          "receipt": "989cf203f3ddff4faafc76757ed87dcde78d794a80b2444dd0f9da865a402438",
+          "proof": "23041eba3da8b40d6461a42394160fa49398443eb951a604a9e82cd10c820427"
+        },
+        {
+          "n": 135,
+          "event": "deadline",
+          "action": "wait",
+          "reference": "ab8514923ceec56768de7f76e0eeb6acd9e2ebb6b9bb4b7128541b654860356d",
+          "request": "4a43baa71bbd90193c5c61b8fd2bd4ee31865cd1a73899f8a6cadee89fee05a7",
+          "receipt": "ce96c815ddc26a3f53ac4d762394fa7a3a89535fb6f7694a2ea3e81a836d6fde",
+          "proof": "72530e4c0c41c82bb65bda1dd1dc040e3f22fdb47599f74e0c851777cbffb2d8"
+        },
+        {
+          "n": 145,
+          "event": "deadline",
+          "action": "pass",
+          "reference": "b6488dff8c66da45469a7a4e5cde1dd1a3ef91cbd0e9404ba4cec54597760050",
+          "request": "d4b5dd486dfed4455b69bd8a6f01572ae7a11da22189d4b77ef0853c76bdb9c8",
+          "receipt": "7703e8f29927826fb187db8023b911fc509378f532c099335fac4d9fc6fa4be2",
+          "proof": "c655865391d8e98acb4640bf95c184ea096b5a77bebd9b03aea1aa4b81408067"
+        }
+      ],
+      "proof": "c655865391d8e98acb4640bf95c184ea096b5a77bebd9b03aea1aa4b81408067",
+      "reviewDigest": "62677da9f10dd1aa7fa3e089d712d72e51d5a6d4875c5f0a4aeab8ca6f90aaed"
+    },
+    "spent": {
+      "calls": 14,
+      "tokens": 74146
+    },
+    "attempts": [
+      {
+        "request": "4901ac631f2dd6f6fac3979f0c4eed5dfc26a8cf1f511908aafe530337dc44c1",
+        "receipt": "3dbbd0c42dd2b2c4d70d91b73d2f0d57c653255f90e2fcb51233fcd2895b0ad0",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "73dc9510b8f6aea57f9c4bbc1966897a257556f137cc6243409888064a47c08a",
+        "usage": {
+          "input": 4545,
+          "output": 517
+        },
+        "costUsd": null,
+        "elapsedMs": 12037,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "20584ed87dea905c05a8cab5b0d22950b317a053b05e929fe77ebf31288d9a27",
+        "receipt": "14f12f6bdb14f9ccacc7e5ac2559b9eeef8d88586ed2a09f345e5e5b94f1fb25",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "00e24fbcb8b05b0bceda180caf231743466931013aac54383f401d74d294f25c",
+        "usage": {
+          "input": 4526,
+          "output": 526
+        },
+        "costUsd": null,
+        "elapsedMs": 12299,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "7877582aa85ef66469f8bea6fc4d2f0e36076b7e10bc8422cf9d6f6bd5f2660a",
+        "receipt": "c7bde348c6ce16c7c7096ba39de737db0f293219c139798f8fd10022acfd8030",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "6e68d061857cce2b28a02c34168592fa11d3502e378d366a1491147d0acc0a8c",
+        "usage": {
+          "input": 4651,
+          "output": 553
+        },
+        "costUsd": null,
+        "elapsedMs": 12986,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "adb5efdcfc01adb2fff3c42dc232e284baf8df786ba915f1a39c98760b5ca1ee",
+        "receipt": "0d819657c88412a30a7bd42146bdeffef441a9f63dbe052ec798242a7241b381",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "8b90c7fdf093d2573f6d85a227b41aa92199a297e651eb91c452565161efc609",
+        "usage": {
+          "input": 4664,
+          "output": 528
+        },
+        "costUsd": null,
+        "elapsedMs": 12159,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "87151a710f8afc39af49515edfac8cc3a08408124933db474bbb3b182fffcceb",
+        "receipt": "2eb119f263453f46974b18675f30657c811002979b5ef5c7a9338a8e794f55e1",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "377d299d875b78c3ffe441e6a85908a8bf1c69899eba685dd8270548ee0eb82a",
+        "usage": {
+          "input": 4782,
+          "output": 481
+        },
+        "costUsd": null,
+        "elapsedMs": 11271,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "8092d68dea1dec349a16cd884e812ee2ff0b61170eecd2c867db6a5ef7d43f6c",
+        "receipt": "c33c75d35e5a10b9addd776f6be8b90a8c0106c89810615a6423ad9f562b7621",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "533ed618617314d1131f3c693f2c815808320acaa590791b6331399f9842f5c5",
+        "usage": {
+          "input": 4847,
+          "output": 485
+        },
+        "costUsd": null,
+        "elapsedMs": 11624,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "5f70e9c8382c4e2cba0ad8622a3bf91fbb86f792f4e91666669de8dfc1649e0a",
+        "receipt": "815910c780c69105af24f5b30320854dbc567baeaa7171cf745255bd3f588a52",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "b157d218be1c4604bfd5aca34fe99a77e46c185da92be2f964633debaf3ef2c1",
+        "usage": {
+          "input": 4780,
+          "output": 470
+        },
+        "costUsd": null,
+        "elapsedMs": 11126,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "0a71920b9e299ca2b05f4148fd5c23ce647e84f35fab6aa9c2e4b91b46a31382",
+        "receipt": "18696bab6f4728cc8f1cef9aa986641bf234628a53946ca6544220bc7da68085",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "928b26910f9039e031fffbe3e0db1708ae0d426e0de9f4fe335cdebc837b3a47",
+        "usage": {
+          "input": 4849,
+          "output": 489
+        },
+        "costUsd": null,
+        "elapsedMs": 11511,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "f1ad46a308359522aab98ed53f61b36cab97ea8c31a161ff09c5285e282ad5fd",
+        "receipt": "e41642ce0d493b2db38a8bd0fb63d8066efb750b2975489370f780fa652f3675",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "3974dc9ec8e6298dba22adc1a5d4afcdfc61e848fb6350775a5af68114864373",
+        "usage": {
+          "input": 4849,
+          "output": 578,
+          "reasoning": 45
+        },
+        "costUsd": null,
+        "elapsedMs": 13658,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "50e6b96d7a58c72824bdd97eced0fd0532d8b44887e7d8697a17957b104a0b98",
+        "receipt": "3c1a7d9cbb359a98a59b62b2f744a022756d0bff69c7206b8b5d5fd358528d34",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "0cc5f2e4747284cfdeec5a9b77acb7548b2ffa16d6b12e89ad38067aa5bdcf18",
+        "usage": {
+          "input": 4821,
+          "output": 487
+        },
+        "costUsd": null,
+        "elapsedMs": 11740,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "008207dfa29d6d85d68b0167224749b3c49d1049f7a12e66abdc094eaac8b0cb",
+        "receipt": "989cf203f3ddff4faafc76757ed87dcde78d794a80b2444dd0f9da865a402438",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "298d1ec6c91103b6689b6065e629a8faf0c82de32d0cf9aea4b56086168e8175",
+        "usage": {
+          "input": 4941,
+          "output": 482
+        },
+        "costUsd": null,
+        "elapsedMs": 11733,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "c3a7d5a0c89f3f036f1cc4bf396221500b815d4fa65f2478a82c4bd3a45889a0",
+        "receipt": "d55b3b33b75fc68af5c32cd07ad31c0ef8e436fc6d825fbdecdca1b491fa14f1",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "44f670d1cfcf0c26cabef349131109ac1340e3b9d14f7ea9fd565ef658e37d69",
+        "usage": {
+          "input": 5000,
+          "output": 40
+        },
+        "costUsd": null,
+        "elapsedMs": 2520,
+        "error": null,
+        "finish": "tool_calls",
+        "tools": [
+          "read_minutes"
+        ]
+      },
+      {
+        "request": "4a43baa71bbd90193c5c61b8fd2bd4ee31865cd1a73899f8a6cadee89fee05a7",
+        "receipt": "ce96c815ddc26a3f53ac4d762394fa7a3a89535fb6f7694a2ea3e81a836d6fde",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "e9f7a95a3641b11283d153b99be50deb6a7125e3ac382eb2952ed5712ac10be1",
+        "usage": {
+          "input": 5338,
+          "output": 571,
+          "cachedInput": 4997
+        },
+        "costUsd": null,
+        "elapsedMs": 13224,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "d4b5dd486dfed4455b69bd8a6f01572ae7a11da22189d4b77ef0853c76bdb9c8",
+        "receipt": "7703e8f29927826fb187db8023b911fc509378f532c099335fac4d9fc6fa4be2",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "a23986b18c5247f15fb34b3e3d8e683da1120d91fc3be201df69080376ff0b4f",
+        "usage": {
+          "input": 4914,
+          "output": 432
+        },
+        "costUsd": null,
+        "elapsedMs": 15643,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      }
+    ],
+    "tools": [
+      "85e7a5fa8e19fda6843758873b9de1a421fef586f3d9695641c78a0e9a3850a2"
+    ],
+    "references": {
+      "spent": {
+        "calls": 17,
+        "tokens": 81166
+      },
+      "attempts": [
+        {
+          "request": "162f281debfbfc227bf04d617085cac38bf8e0da5a297c83be1bef4fbab03a85",
+          "receipt": "49a87c5219426f70eff3f693bbfe22f514ed00add6cbb703006e0ec6559bdf12",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "c3e6bc22f96d3297d2b86bc1f512c857cedf8f0a7b8994c43f1cc544b8f89cb1",
+          "usage": {
+            "input": 3875,
+            "output": 557,
+            "reasoning": 40,
+            "cachedInput": 3872
+          },
+          "costUsd": null,
+          "elapsedMs": 15962,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "b2eb8fa01a0b2f3ca61895b9d47b7f374eadab86ab13bfb44090c2d9ce37d7ef",
+          "receipt": "efe1f7f1216df16ee63538de66d0e80f93c8b1a1c38f83ca87bc68dfd368a3b5",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "502dff27c474c6568f38a3cacf9d20d1801011eca9287925a2c60855f58cdedf",
+          "usage": {
+            "input": 3923,
+            "output": 490,
+            "reasoning": 40
+          },
+          "costUsd": null,
+          "elapsedMs": 13710,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "1cb2361a64e2633209605cf7513782a4ee446803de1c7a7a3dfabe5003f405d8",
+          "receipt": "5b8999dce3186b8591a8b2ff9d1a00f3c552d6e2191a3160fe605e4db181612d",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "cfce390257398379fd30f7cc151bdf203fb820a4d6951a56eea9e19d4690e521",
+          "usage": {
+            "input": 3972,
+            "output": 114,
+            "reasoning": 18
+          },
+          "costUsd": null,
+          "elapsedMs": 4119,
+          "error": null,
+          "finish": "tool_calls",
+          "tools": [
+            "read_minutes",
+            "read_minutes"
+          ]
+        },
+        {
+          "request": "444eb02793c9ca2eb2572359e436415f916ce82564fcbd3c27c32a7a2ea1dcb7",
+          "receipt": "d8a8fde86716e50eea61981d7e03395aa3045f69cd29f64938f7ba519eb13db9",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "2c076f84ebb814483eec4fec8463d9838503c2c74e9a83304d349c3f52bc14ab",
+          "usage": {
+            "input": 4465,
+            "output": 554,
+            "reasoning": 28,
+            "cachedInput": 3969
+          },
+          "costUsd": null,
+          "elapsedMs": 12712,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "a24e48b504d682cfbed11bd2abeba3eb6c0a67491141f443165c134ec0d51678",
+          "receipt": "aa0c3906dcabeda0308b19a8d8aa40039dc446436b518dc52e430b883debc1f5",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "025c9d017f5aa79622cecb0b82d83fff29d374b0ed58b2698c76f8c156033e98",
+          "usage": {
+            "input": 4037,
+            "output": 94
+          },
+          "costUsd": null,
+          "elapsedMs": 3619,
+          "error": null,
+          "finish": "tool_calls",
+          "tools": [
+            "read_minutes",
+            "read_minutes"
+          ]
+        },
+        {
+          "request": "958d2bfcfa5079ac5736d0359748f8e17eeecc8b38435992c97710e1913cdb75",
+          "receipt": "4e646fc93ba56047443a496e1fe3d41c1459749e108484896763c2ff0e5263fa",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "e175a36720654af92c069130ce7535efac413a37a9dbc4ec56627fac92bf84f0",
+          "usage": {
+            "input": 5374,
+            "output": 519,
+            "reasoning": 45,
+            "cachedInput": 4034
+          },
+          "costUsd": null,
+          "elapsedMs": 12573,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "7dff0e6c12bec2a2a2d8c2e80449497b43c40d3621826fcbbe4ef1250aa81d79",
+          "receipt": "722bf85416c24afd15978748423223bb910ed9a95f3975cc062c796fce5c7b48",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "afd992328c870e30d34dc31d0f6a5071b36dddd1f964cde509f5c6d25be869fc",
+          "usage": {
+            "input": 4207,
+            "output": 445,
+            "reasoning": 23
+          },
+          "costUsd": null,
+          "elapsedMs": 11255,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "77e8ae4513c97df37cb3889da892e2bc4e6d367ebd9ebe2d707c4fb29336c411",
+          "receipt": "dad7ecb2ea4893ef19d90b265f61f0a0235cbd9f485431d0610314de81e4359d",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "dc4483e447986724e50d6dd0ef8449f86acb50db06e381b2d76189a4c69e4801",
+          "usage": {
+            "input": 4222,
+            "output": 500,
+            "reasoning": 28
+          },
+          "costUsd": null,
+          "elapsedMs": 11887,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "cbce576d6514c73058931ed9c4cf2d967bdd89aa4dba2efae0681d47b18dddec",
+          "receipt": "a535cc1c7e1d5f9dc3f11aa4b9676f9bbaefbdce060372fcdff67b24b9efd258",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "f5c0e4634e909f7481e3d032b7bd6b888974a8e373b3d3003a5802547bb315e7",
+          "usage": {
+            "input": 4232,
+            "output": 453,
+            "reasoning": 58
+          },
+          "costUsd": null,
+          "elapsedMs": 10894,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "3691570f3015a547d6cdd7fad23a811d09b5011129c4d379dd719b7d65e02dfa",
+          "receipt": "13f6544d3017b5c38748cbd7cb28b5c7ea033a4b89bfcd9459339272379ba5b9",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "4afbd0b891def3ac066798a7af3dee13ffd83cc8f86f90032b820eda536f860b",
+          "usage": {
+            "input": 4205,
+            "output": 94
+          },
+          "costUsd": null,
+          "elapsedMs": 4427,
+          "error": null,
+          "finish": "tool_calls",
+          "tools": [
+            "read_minutes",
+            "read_minutes"
+          ]
+        },
+        {
+          "request": "f959a78a4e47fbda832855db045778157e9727c2ee10eb9e067d472ae8c82ccb",
+          "receipt": "941fe844bbba9165c3b47cb0be9b527fc3ae4933854c827cd90aa31b656c8014",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "0c926505c67eca7687a69242c911047a3d721d55ece5f0626ae9159336dfadcc",
+          "usage": {
+            "input": 4821,
+            "output": 519,
+            "reasoning": 28,
+            "cachedInput": 4202
+          },
+          "costUsd": null,
+          "elapsedMs": 12028,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "7c1011d0670546a0ee9fd92807fb9b74b12a791722715cf1593c4c9d29a07d65",
+          "receipt": "31a13b5f0bd891ad1967f8bfd91ea04a9cc081da2c31ee4a49a2fc4a56eff33b",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "857828508fcbf70bb9e43892331f0e1d7b00d887ab3eb0b9fe51bdaac5c317fe",
+          "usage": {
+            "input": 4191,
+            "output": 594,
+            "reasoning": 54
+          },
+          "costUsd": null,
+          "elapsedMs": 13637,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "48d8763dced612699469ee6dfc3ecfb5a934bd19f890bec1def65a858845701d",
+          "receipt": "a9f46b8e8220c5c7ed896a1110a1dbf558bfacb0dee76ec5fcce65065afc9f4c",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "b333a6c5b25536bb2ec7dc15a6231a0881ebf1e8d1f66a70c476fad45acd7262",
+          "usage": {
+            "input": 4181,
+            "output": 521,
+            "reasoning": 34
+          },
+          "costUsd": null,
+          "elapsedMs": 13956,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "f7162d9e93af4ad153fe2de170e4428fef23477d8f9bf85665d16295a3ed8e1a",
+          "receipt": "cd46381c39ecd0c5db1d660b569d3a75f3287dcaae94c941e9ec39a81db5e124",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "cb100cd047f7685f6dc58dda4445538c677917e8239d4bc5e73f6056a03bc57c",
+          "usage": {
+            "input": 4333,
+            "output": 491,
+            "reasoning": 36
+          },
+          "costUsd": null,
+          "elapsedMs": 13185,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "aadb813ccf93afe9d972af60831fb99dd8b378cd12bc56ec59c7fd99512046b8",
+          "receipt": "61f4e150100fef6cc35a2206c629f836934cd1d99c9c299c24dae97c9f5c9623",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "dfb7fed78a3f5efad24e2172520bc43a112fa645bb6657372d2b3e837a08377d",
+          "usage": {
+            "input": 4333,
+            "output": 36
+          },
+          "costUsd": null,
+          "elapsedMs": 2640,
+          "error": null,
+          "finish": "tool_calls",
+          "tools": [
+            "read_minutes"
+          ]
+        },
+        {
+          "request": "1177fa86b30efb1e1e3671110070d314d4b9d8ae06c2eea22d27f918bda677ba",
+          "receipt": "ab8514923ceec56768de7f76e0eeb6acd9e2ebb6b9bb4b7128541b654860356d",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "018f5be0bb9d18879ec41656ca7b0a317b31c8e7fbd2b71f0ab6572437fa0b66",
+          "usage": {
+            "input": 5482,
+            "output": 524,
+            "reasoning": 10,
+            "cachedInput": 4330
+          },
+          "costUsd": null,
+          "elapsedMs": 12297,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "893e1023237b2c5e180521e6f74dcef59875b58735cbfbe485b2e04c5b9ba093",
+          "receipt": "b6488dff8c66da45469a7a4e5cde1dd1a3ef91cbd0e9404ba4cec54597760050",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "22bcd01c84aafe5b512907e08201f2863731945715a1981655c9bbf54aed978c",
+          "usage": {
+            "input": 4327,
+            "output": 481,
+            "reasoning": 34
+          },
+          "costUsd": null,
+          "elapsedMs": 11619,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        }
+      ],
+      "tools": [
+        "1a3f2d9258a4e392a92e4cb842bce7ff8e42731abed070772eb8ce3d49665515",
+        "e4bc221a33e5ff2cd7810681c1cd03ad2c632150adb1da2fd7475cfa2dd13309",
+        "b3e08ece532b3ee2bedaa5c685f8e04f8dd844e241f279b1adaccbccd0198ed1",
+        "b860ec437933fd9aabdca61cbc9903c17c80bd41eb0d844b7977641b6b6697e6",
+        "7ad0dce126adb683d77c66b7fd45abe836e5db0d8af8cd55959818fe2a4d0a31",
+        "68ab165467d37a0c70782c06d7c497559cb6c7e336ae4cf201cbfb4dca2f78da",
+        "afc9367e0dbbd6a0a08e789aa34fd765b41f86daa1e4e249f2b0b6771c81ae9c"
+      ]
+    }
+  },
+  "v2": {
+    "trading": {
+      "trace": [
+        {
+          "n": 60,
+          "event": "warmup",
+          "action": "wait",
+          "reference": "69e4653c456e657171c04fab7c9ccb0156998a347988368e890bf13131848e27",
+          "request": "17d4d11a16f09b109e02d7be7c629ae43982f5fc4b1a6468b969d82723bbf3e0",
+          "receipt": "8a4f148f383c918eb4a026d3dfebb013553c1e3d704a6c957f0a1915aa7f8d4d",
+          "proof": "e423b48ecbedcff0f8a77565ce6fe7ba8cd67fcd26d2df1281840db7ed3d7c1a"
+        },
+        {
+          "n": 70,
+          "event": "deadline",
+          "action": "wait",
+          "reference": "27d59b36c6d23158628773b217a894f683a98b63d3111747cb4830b53f0912bc",
+          "request": "4baf77a13ecb9e9c699f903acf71a606e55ba646be4ecb030fdd53c78b9d0d5d",
+          "receipt": "135e0f80fe63b8fe404a7881a671f4ce9fd183e54023b4ca34d32cb27f960fb0",
+          "proof": "0e57606618ea4ffb909a8ffeb43c518e6e500fd682129e0bf5d686489d464555"
+        },
+        {
+          "n": 85,
+          "event": "deadline",
+          "action": "submit",
+          "reference": "37a54e64c345917e2483edc24ae32fb04e10430666cad6fe3a738d12826fa267",
+          "request": "d7766ac38292de693f8810ae52440809c36033c2d36303957d5f29f684514860",
+          "receipt": "c109b31158ce3706740242c5cc5947570bcb60401457cfce71eb0f9c97bea5a2",
+          "proof": "ccfd9df881ac0f6a06dde392f9ec39a25f6f9d22d729a26c60c1d9700d4b445b"
+        },
+        {
+          "n": 86,
+          "event": "entered",
+          "action": "hold",
+          "reference": "89b829726bf8fb857e55f0aa78a393352350e11052d5d8707d575f36d92fbbff",
+          "request": "f2adc18dcd62f72ec17b2f0025a3278ddcca76f63695a2d560403d5052f7528d",
+          "receipt": "da9a1ce1cf696ed6f34d3c911f6860700584fbc2db813326627423ab2e4e7e15",
+          "proof": "f547a3347cdb1f37de83276fe7275bdcd0e66f3af04be1fd48b7fc9277a14cc7"
+        },
+        {
+          "n": 90,
+          "event": "deadline",
+          "action": "hold",
+          "reference": "ae6b90362ded5fee7681e90222efc2fa5f4302a147a64577277dd59edf0328d7",
+          "request": "eda6d0203928aa71924c60c038b591803915c2c35eaac7847bd50961c5758a14",
+          "receipt": "515241dac85d05b8a00c1f1ef22797c33ed6d8c9a267ebf749c38a01d262cf22",
+          "proof": "7b63cc076505d63421bf7fb0157c6dd0b87f95afbc5d1816d0bee2f3aed51076"
+        },
+        {
+          "n": 100,
+          "event": "deadline",
+          "action": "hold",
+          "reference": "dfb87e45898e147b3faa94ce9b73ebfa7f73e2503e2ebb0b895c030ca4e02923",
+          "request": "216e2bd4286bac3f233667a65e5e673b2be75e815f00a2169af1acf2326646b3",
+          "receipt": "fe99e510d36cfca808ea2d8312bbdeb592018d414aee27f03ca747870853d48a",
+          "proof": "c8ee838d213c210952e7200d90da0091e5647c860bdb7833f90356b301a15eec"
+        },
+        {
+          "n": 105,
+          "event": "deadline",
+          "action": "hold",
+          "reference": "1e5394b9637ebf620ef4f132944047a3a9c099676718a70f7b327ecf71a5814b",
+          "request": "d187cc1c66a59d5223c4b522ce8a3718a20d605304d97bd080a9cfee5b90133c",
+          "receipt": "1ec4ad5c5e8deac6781fa2e77e7ff51fc37361dd62374cb001b482408e4015ba",
+          "proof": "19e28457ca6aab48f86896e7e3827d14d692e6058c936c3e76c17f3adf3a8968"
+        },
+        {
+          "n": 115,
+          "event": "deadline",
+          "action": "hold",
+          "reference": "39a0483e7ba26206c6eb0f2b03d55b8969b469d16d45870ab79078e3757e67fe",
+          "request": "ae36d613e852412e4bea0bd8f8244a43db9516e6ca180bdcc5ae0cb3eebcf198",
+          "receipt": "c489ba06c71be59a677b0473b4cc45e9cdeaad15f7eee4e12c8e00c35427ce86",
+          "proof": "53e5fe311c7004754a0a3a71276f1047e424fedaa6cc1b8c5a1de28b6fa0340f"
+        },
+        {
+          "n": 125,
+          "event": "deadline",
+          "action": "hold",
+          "reference": "f460c96d3052c8cc2614ab907641ecdae29445fa1ad104c3ac1b82648109910d",
+          "request": "ca994aef44aa51bde4c42bad5f7c545fe7186f63df8d1e9a6c7f1b8333b40f06",
+          "receipt": "43ce9df5be671930716deda34098ef236bcefb76d7e570b4f51c06649315a136",
+          "proof": "cd837f514436a0c6a9a6e5f3b24ce2291e25f895687803d11e5106c3164100d3"
+        },
+        {
+          "n": 127,
+          "event": "condition",
+          "action": "exit",
+          "reference": "c6663e101fe8c24036c78756c5290988920565ef476f982979470fbc97d9ea3a",
+          "request": "2750c27a7a25776768e6dc33031f7d6bee8eeec832eeb4a400951e8666d2e636",
+          "receipt": "ce0fec4a9fa49510ca1fab9b03785bccc26bb49ff9dae536da743e4238aa021f",
+          "proof": "5d51f107051fd9cee2c38c54b66e91060a66d80d500c663b1969b9c9fc712fe0"
+        },
+        {
+          "n": 128,
+          "event": "exited",
+          "action": "wait",
+          "reference": "d16a7a834820a7874d3fbaa892e8557bed8f6f00f1555d5d742e625bc7cdc8e1",
+          "request": "586599edaf56c2e59927fbe42dc233b35593cd232addb041e93100f3d74fc005",
+          "receipt": "9899207224a7b04e3fdd532c1bab454275036bd02f4a6d4791c19e51b6053561",
+          "proof": "bceef7efcdb4d57b2429289f906034c03d8bb2eb44271b3597823790bd2b9362"
+        },
+        {
+          "n": 140,
+          "event": "deadline",
+          "action": "wait",
+          "reference": "2bad32f9a83ae41fa3411cf689ae6dd4e35cc45c87e0dd7c44d70046f606a642",
+          "request": "c35d899bc7c082a2e18439106ad69ec6fbb1c3bc57b07b0e16d03349a796c5b0",
+          "receipt": "4c5a1734a7b6b2060adc9518f4c0247440e9cd470f760577cbfd1ff199910d62",
+          "proof": "85896e26049f675f057a82c8544726c0afcfd36bde23ae39cfab59a84401f48a"
+        },
+        {
+          "n": 149,
+          "event": "condition",
+          "action": "submit",
+          "reference": "1202e261ffc2646ce313aa4233ce68784d96a6ba36adb7163cef61854fef9837",
+          "request": "dcc49820af725bd013e75263e9a46e0309e33d84205c185266b41bf7a399fac2",
+          "receipt": "506650929664e6b2714526afae7f461d21d61b1b9ab3dc84884763e2d8a08ce4",
+          "proof": "c4b22e02a5f7d68d1928f3540a2da4d6c736bad4f731c43cfac1a6fa3dac443d"
+        },
+        {
+          "n": 150,
+          "event": "entered",
+          "action": "hold",
+          "reference": "55cf713e20776e56043356cd84fc7eaca0893109ee9b1ecd9f8b351375e3114e",
+          "request": "9cb709f05e3f7c5ce3cb7eca220613d2ef28716530b1a12479e6a1590162ff18",
+          "receipt": "1ee5a55fe679854165cc44021d8f60123cef16dcb66d2d1577ef839dee154645",
+          "proof": "1c3bf8a5f4d2737bc23e8f2eb33cebd72304e33959f06d6f61e5d512ea887f2a"
+        },
+        {
+          "n": 160,
+          "event": "condition",
+          "action": "exit",
+          "reference": "d6e456c6b82911267fd8913f7cc6179b86d3b777de00a84c6fd840466f2ca826",
+          "request": "fc02df38e27f38d396db181b75b3186a9b9b38a779f51370d90fa6062a1d80aa",
+          "receipt": "7131a72da03f7b8ee8a6eff0c61fcfbe7d4b8eaadc04fd9470499b22001cdf50",
+          "proof": "c5a5064cfa29eed4c00da9ad8c45a8db49590a8f4370bd5c1b05371c316c9b16"
+        },
+        {
+          "n": 161,
+          "event": "exited",
+          "action": "wait",
+          "reference": "f9d0ef65da65ead2450539819086dac46f5ea6c542421d4c7ed806ce861cd24e",
+          "request": "b51be78b3ec02ebda3a04666f42bc45f239c8417c2b9f088abf2b0b61d094a8f",
+          "receipt": "f716bfe8bccdb1c0c66d14269be1da0f7fbc183c8cfb06698d5731f19fdc7352",
+          "proof": "ad00fadba3918b49ad9e1297d51c46a4b56d75395e2feb4108259fd89361cccf"
+        },
+        {
+          "n": 175,
+          "event": "deadline",
+          "action": "wait",
+          "reference": "f9862ec5f48e5cd2250aced7e544417cae83eaae43cc230b0af29ab4d2ca5f1b",
+          "request": "2086920730e90bdea79b33cacc6a637024751015e83e8409ff3c6bd2adefc76a",
+          "receipt": "a510ac093741f2ab016ec7dc99dd7e37217e001ed9eb59a434d11cc9fb90746f",
+          "proof": "2ce1cbde89d7aec32ef6d2266f9ea45d0e191f21bfb196a113fa1a4b4e2bf47a"
+        },
+        {
+          "n": 184,
+          "event": "condition",
+          "action": "wait",
+          "reference": "b81096b3552a253942588e49faa01f844177538f15a806a52995e09eae76ac7b",
+          "request": "142ae55e92bdfcaad9af9df93c2d400b5475cebbe218cabbaefce4a8c27e7bf0",
+          "receipt": "446344bf2e1d384c57eb07a1db97956420f2821d1969b800f145b507972e12c4",
+          "proof": "3e20e2e338a7fa2e17c51c4f3333c85d0e2a977688491806d30f213cf679a4b4"
+        },
+        {
+          "n": 194,
+          "event": "deadline",
+          "action": "pass",
+          "reference": "765ed96aca79bf39fd8fdf226499f3675d2acd3c9708d17cd9b903a2d2236670",
+          "request": "4b11fcfdb2abe36d20ee86b87b5528f374007032434f6468b9431841a0f45a7e",
+          "receipt": "05e8d77f5faa2e93fd1b243add5a97fd4fcefdffcf604a0fdb48cbc535d9ca16",
+          "proof": "13f48571d3ac40b1526263ff3d06fa89b1204a8154a18837f7aef35b8177ce03"
+        }
+      ],
+      "proof": "13f48571d3ac40b1526263ff3d06fa89b1204a8154a18837f7aef35b8177ce03",
+      "reviewDigest": "86958254c42448690511989eef5422640d00ca46ad811474559a7c67ca8b2e91"
+    },
+    "spent": {
+      "calls": 20,
+      "tokens": 111199
+    },
+    "attempts": [
+      {
+        "request": "17d4d11a16f09b109e02d7be7c629ae43982f5fc4b1a6468b969d82723bbf3e0",
+        "receipt": "8a4f148f383c918eb4a026d3dfebb013553c1e3d704a6c957f0a1915aa7f8d4d",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "340bdf0c41975db91e65dcc8612e7a1b31793ac0fe657e3d3c75bffbec511381",
+        "usage": {
+          "input": 4577,
+          "output": 489
+        },
+        "costUsd": null,
+        "elapsedMs": 12716,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "4baf77a13ecb9e9c699f903acf71a606e55ba646be4ecb030fdd53c78b9d0d5d",
+        "receipt": "135e0f80fe63b8fe404a7881a671f4ce9fd183e54023b4ca34d32cb27f960fb0",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "a15f74ce3f368fdcbbab66d61fd970712597b2c32de2db8ededc003a916b4024",
+        "usage": {
+          "input": 4613,
+          "output": 490
+        },
+        "costUsd": null,
+        "elapsedMs": 11483,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "d7766ac38292de693f8810ae52440809c36033c2d36303957d5f29f684514860",
+        "receipt": "c109b31158ce3706740242c5cc5947570bcb60401457cfce71eb0f9c97bea5a2",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "adc94b13637f009812a59b40bf35993d75f6c977be5d4befaeb563e61d96bde4",
+        "usage": {
+          "input": 4794,
+          "output": 691,
+          "reasoning": 56
+        },
+        "costUsd": null,
+        "elapsedMs": 16368,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "f2adc18dcd62f72ec17b2f0025a3278ddcca76f63695a2d560403d5052f7528d",
+        "receipt": "da9a1ce1cf696ed6f34d3c911f6860700584fbc2db813326627423ab2e4e7e15",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "1baf638ff26eb47cda9a48ebf75075d9dbabdd35b3336253cff0e17c4f8576a0",
+        "usage": {
+          "input": 4956,
+          "output": 643,
+          "reasoning": 100
+        },
+        "costUsd": null,
+        "elapsedMs": 14605,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "eda6d0203928aa71924c60c038b591803915c2c35eaac7847bd50961c5758a14",
+        "receipt": "515241dac85d05b8a00c1f1ef22797c33ed6d8c9a267ebf749c38a01d262cf22",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "10c2e717f0212d627c73b61766c559a40d9468e491657da515f496b446c864bc",
+        "usage": {
+          "input": 4970,
+          "output": 511
+        },
+        "costUsd": null,
+        "elapsedMs": 11829,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "216e2bd4286bac3f233667a65e5e673b2be75e815f00a2169af1acf2326646b3",
+        "receipt": "fe99e510d36cfca808ea2d8312bbdeb592018d414aee27f03ca747870853d48a",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "e85757499581aa5ecce18b5677f5113dc9d2edb792db4a33271f7bfc9c6aaf8e",
+        "usage": {
+          "input": 4942,
+          "output": 458
+        },
+        "costUsd": null,
+        "elapsedMs": 11394,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "d187cc1c66a59d5223c4b522ce8a3718a20d605304d97bd080a9cfee5b90133c",
+        "receipt": "1ec4ad5c5e8deac6781fa2e77e7ff51fc37361dd62374cb001b482408e4015ba",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "a76fd11a794edba9ef6e2654d630bd4586ca9c442d3c8966aab407e07ffb1bd2",
+        "usage": {
+          "input": 4909,
+          "output": 501
+        },
+        "costUsd": null,
+        "elapsedMs": 11905,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "ae36d613e852412e4bea0bd8f8244a43db9516e6ca180bdcc5ae0cb3eebcf198",
+        "receipt": "c489ba06c71be59a677b0473b4cc45e9cdeaad15f7eee4e12c8e00c35427ce86",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "4ad2d83f6b21555702a6d6e073aebfaa26c4a45cc257b102a7391ff32dee4690",
+        "usage": {
+          "input": 4913,
+          "output": 500
+        },
+        "costUsd": null,
+        "elapsedMs": 12331,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "ca994aef44aa51bde4c42bad5f7c545fe7186f63df8d1e9a6c7f1b8333b40f06",
+        "receipt": "43ce9df5be671930716deda34098ef236bcefb76d7e570b4f51c06649315a136",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "56c1da960aff716495449ff21c1a10f02b99145d5e5e42849c939f8132b9403b",
+        "usage": {
+          "input": 5071,
+          "output": 592
+        },
+        "costUsd": null,
+        "elapsedMs": 13812,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "2750c27a7a25776768e6dc33031f7d6bee8eeec832eeb4a400951e8666d2e636",
+        "receipt": "ce0fec4a9fa49510ca1fab9b03785bccc26bb49ff9dae536da743e4238aa021f",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "62c8506ce542d988cd126ae2110aa549a74b3f8d820cd968403a8c87798130ed",
+        "usage": {
+          "input": 5016,
+          "output": 501
+        },
+        "costUsd": null,
+        "elapsedMs": 11896,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "caf2f34321314ba1c8f6a68c7816270223476ec2ec262bc284ef249d426fc959",
+        "receipt": "33bdd610a4f2361e0ed29589bfbe527d08afdbf78cf40a5a95a98be35da05f8e",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "01bcb4e687ea70e6feb721cb42154a27fd73f70c707a70fb782ec5f5ccb8a35b",
+        "usage": {
+          "input": 5067,
+          "output": 40
+        },
+        "costUsd": null,
+        "elapsedMs": 2291,
+        "error": null,
+        "finish": "tool_calls",
+        "tools": [
+          "read_minutes"
+        ]
+      },
+      {
+        "request": "586599edaf56c2e59927fbe42dc233b35593cd232addb041e93100f3d74fc005",
+        "receipt": "9899207224a7b04e3fdd532c1bab454275036bd02f4a6d4791c19e51b6053561",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "2e4a55194a536c6a581ecb22886736eb697df70ff54bdf5e597b44d1a1252dc4",
+        "usage": {
+          "input": 5296,
+          "output": 542,
+          "cachedInput": 5064
+        },
+        "costUsd": null,
+        "elapsedMs": 12515,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "c35d899bc7c082a2e18439106ad69ec6fbb1c3bc57b07b0e16d03349a796c5b0",
+        "receipt": "4c5a1734a7b6b2060adc9518f4c0247440e9cd470f760577cbfd1ff199910d62",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "b82fbbbd62ea006e5b3237babff5dfc5b3ffc7a188ad9c67d2db3b17a5ddc1f1",
+        "usage": {
+          "input": 5019,
+          "output": 489
+        },
+        "costUsd": null,
+        "elapsedMs": 11375,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "dcc49820af725bd013e75263e9a46e0309e33d84205c185266b41bf7a399fac2",
+        "receipt": "506650929664e6b2714526afae7f461d21d61b1b9ab3dc84884763e2d8a08ce4",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "a9ecdcd564b105a8d498becc58e25c420633d83688ba85ab98589b94f9fc6288",
+        "usage": {
+          "input": 5082,
+          "output": 560
+        },
+        "costUsd": null,
+        "elapsedMs": 13111,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "9cb709f05e3f7c5ce3cb7eca220613d2ef28716530b1a12479e6a1590162ff18",
+        "receipt": "1ee5a55fe679854165cc44021d8f60123cef16dcb66d2d1577ef839dee154645",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "cee7375243b26fb3459aa251395ef77463ef76e94a66a80e2cae691d39c9b4c5",
+        "usage": {
+          "input": 5253,
+          "output": 551
+        },
+        "costUsd": null,
+        "elapsedMs": 17786,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "fc02df38e27f38d396db181b75b3186a9b9b38a779f51370d90fa6062a1d80aa",
+        "receipt": "7131a72da03f7b8ee8a6eff0c61fcfbe7d4b8eaadc04fd9470499b22001cdf50",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "583b7559194342f45c0cb2f0b859ef3f009b585ea9ff21eb278aab897a757b2e",
+        "usage": {
+          "input": 5201,
+          "output": 482
+        },
+        "costUsd": null,
+        "elapsedMs": 16465,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "b51be78b3ec02ebda3a04666f42bc45f239c8417c2b9f088abf2b0b61d094a8f",
+        "receipt": "f716bfe8bccdb1c0c66d14269be1da0f7fbc183c8cfb06698d5731f19fdc7352",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "3de015088346d2163c5f3faa1b18004d1956a418ae5c9fbd469ea6aa64788823",
+        "usage": {
+          "input": 5345,
+          "output": 643
+        },
+        "costUsd": null,
+        "elapsedMs": 19723,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "2086920730e90bdea79b33cacc6a637024751015e83e8409ff3c6bd2adefc76a",
+        "receipt": "a510ac093741f2ab016ec7dc99dd7e37217e001ed9eb59a434d11cc9fb90746f",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "3e8d5eef6de88251b71f21f483d7983e7004cd10bb199cfcebf5a0a7f58729d8",
+        "usage": {
+          "input": 5161,
+          "output": 516
+        },
+        "costUsd": null,
+        "elapsedMs": 17098,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "142ae55e92bdfcaad9af9df93c2d400b5475cebbe218cabbaefce4a8c27e7bf0",
+        "receipt": "446344bf2e1d384c57eb07a1db97956420f2821d1969b800f145b507972e12c4",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "39e4974c7bf324d52fc9c5216e9d69c2ffc7123900c36f3aa7848b029f6296d8",
+        "usage": {
+          "input": 5329,
+          "output": 555
+        },
+        "costUsd": null,
+        "elapsedMs": 17965,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      },
+      {
+        "request": "4b11fcfdb2abe36d20ee86b87b5528f374007032434f6468b9431841a0f45a7e",
+        "receipt": "05e8d77f5faa2e93fd1b243add5a97fd4fcefdffcf604a0fdb48cbc535d9ca16",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "f0a6aa8c7e37cdbd214ed3c65803c6407bf1cc0a9e78732c4b80b2b5b6ad1046",
+        "usage": {
+          "input": 5355,
+          "output": 576,
+          "reasoning": 31
+        },
+        "costUsd": null,
+        "elapsedMs": 18704,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      }
+    ],
+    "tools": [
+      "d10f31edc7c08d45e16ad050baffd91861518cc5a6f1c8ed50de1c1bdcb8251a"
+    ],
+    "references": {
+      "spent": {
+        "calls": 23,
+        "tokens": 112528
+      },
+      "attempts": [
+        {
+          "request": "162f281debfbfc227bf04d617085cac38bf8e0da5a297c83be1bef4fbab03a85",
+          "receipt": "69e4653c456e657171c04fab7c9ccb0156998a347988368e890bf13131848e27",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "002bff0d02308aad1dd1fadd16ba73cce540ce651fc19df30a1a7b34de41db03",
+          "usage": {
+            "input": 3875,
+            "output": 459,
+            "reasoning": 33
+          },
+          "costUsd": null,
+          "elapsedMs": 13375,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "7a65049e01c362acd48e58fb326929eb1362cee6f341579bc9705a0a39883178",
+          "receipt": "27d59b36c6d23158628773b217a894f683a98b63d3111747cb4830b53f0912bc",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "894550eacee5d1bb45dbf9ac177bce1c1352a2ac518f923e862ce565e2ff97e0",
+          "usage": {
+            "input": 3925,
+            "output": 438,
+            "reasoning": 26
+          },
+          "costUsd": null,
+          "elapsedMs": 11318,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "ce29e8d85cb3964a7723417bf14956c8fcc58b4c1d78bcaeb78f40f32220e601",
+          "receipt": "2ff4965790da1728d82bb868b9b403fd2fec52c5c689533a9e1f4cf0b6a9b4ff",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "f1c2fb6d6f546a31307d693e8e3c171bac2d3ece3a2416765bd3398ea1c5b68a",
+          "usage": {
+            "input": 3983,
+            "output": 36
+          },
+          "costUsd": null,
+          "elapsedMs": 2565,
+          "error": null,
+          "finish": "tool_calls",
+          "tools": [
+            "read_minutes"
+          ]
+        },
+        {
+          "request": "0faae44eb60a6781400d8ef66fa5a1b99b514876f549fbdfebfddbb99d26ae6d",
+          "receipt": "37a54e64c345917e2483edc24ae32fb04e10430666cad6fe3a738d12826fa267",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "aaa746e98391dd32cab43b10170534b47716c77333bc2f9e61b1e4742b00511e",
+          "usage": {
+            "input": 4759,
+            "output": 568,
+            "reasoning": 33,
+            "cachedInput": 3980
+          },
+          "costUsd": null,
+          "elapsedMs": 13054,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "fe1289493b5ceff832d0919e36fbf2160fc494b4322d3082d594bfcecc5162c2",
+          "receipt": "89b829726bf8fb857e55f0aa78a393352350e11052d5d8707d575f36d92fbbff",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "e3304f82094a545f268e1324f0028a3d4fb864a25b3c4cf7573b332cb1308be6",
+          "usage": {
+            "input": 4241,
+            "output": 467,
+            "reasoning": 28
+          },
+          "costUsd": null,
+          "elapsedMs": 11090,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "499510ca07cf2bcb8235b4ed0f18540864099ad24b2a1d979397086ba29f9a65",
+          "receipt": "ae6b90362ded5fee7681e90222efc2fa5f4302a147a64577277dd59edf0328d7",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "a0cb75d640bbba44f3e757867ef2b67567ff2016e2c27e507e70f1aad55fcada",
+          "usage": {
+            "input": 4247,
+            "output": 479
+          },
+          "costUsd": null,
+          "elapsedMs": 11416,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "96f0f8eac223f0d7794a47e2b73ef0640d1e212e879d92449dae19f1a2174b76",
+          "receipt": "dfb87e45898e147b3faa94ce9b73ebfa7f73e2503e2ebb0b895c030ca4e02923",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "044d6cbf95e38ac10cff1eeafeb6d6bffb25db06dde3a583ea76b4d7e5cb8c91",
+          "usage": {
+            "input": 4263,
+            "output": 467,
+            "reasoning": 30
+          },
+          "costUsd": null,
+          "elapsedMs": 11694,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "8f664bd6466b504999fea6e8b28dde4a49ad7c372c7aa5b8573919c103fbd893",
+          "receipt": "1e5394b9637ebf620ef4f132944047a3a9c099676718a70f7b327ecf71a5814b",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "002089d7ee935a9dc2c8ca127afe1ed55a2e550519ddf69ab1bd7d75c6f007d7",
+          "usage": {
+            "input": 4192,
+            "output": 465,
+            "reasoning": 24
+          },
+          "costUsd": null,
+          "elapsedMs": 11581,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "576ec080989b825dae4b9915ad6385c42bb0938a10403ac8b56c1b26247fc572",
+          "receipt": "39a0483e7ba26206c6eb0f2b03d55b8969b469d16d45870ab79078e3757e67fe",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "eaa259a850dc10c62f46c82e9856381e63a520216439430d5c2b72bd5bf229fe",
+          "usage": {
+            "input": 4190,
+            "output": 490,
+            "reasoning": 43
+          },
+          "costUsd": null,
+          "elapsedMs": 11191,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "33e352f577f7672f55fbac239e6a48ae42fed16369ce6bd19cf0fbcaf2c9025c",
+          "receipt": "f460c96d3052c8cc2614ab907641ecdae29445fa1ad104c3ac1b82648109910d",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "41dcd31c317edede89637b04acb48bd415db9ea05ce52d49b8e9abff59b13c8d",
+          "usage": {
+            "input": 4316,
+            "output": 508,
+            "reasoning": 29
+          },
+          "costUsd": null,
+          "elapsedMs": 12273,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "65a54571fabdb70d499f8af8b12636a76a914062c67b0682adb2a4ac5e509cbd",
+          "receipt": "c6663e101fe8c24036c78756c5290988920565ef476f982979470fbc97d9ea3a",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "f8a1f2b49fc19133d82c7804bb4f6a80f0ad2171822a160f84cb14cc99ab67eb",
+          "usage": {
+            "input": 4312,
+            "output": 479,
+            "reasoning": 33
+          },
+          "costUsd": null,
+          "elapsedMs": 22158,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "5775f1a7958b253b45d44d4d0f72771c709fa8e53cc1bc2368f9ace85e3b38e1",
+          "receipt": "49e4408822860da4f421b85acd31fa0df94667db6ebb2a528b7728e1a706ab2c",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "88472ff204417ea96cc3c985b090377b4dac2f6059a01b41398142e6e29a94c5",
+          "usage": {
+            "input": 4324,
+            "output": 94
+          },
+          "costUsd": null,
+          "elapsedMs": 3573,
+          "error": null,
+          "finish": "tool_calls",
+          "tools": [
+            "read_minutes",
+            "read_minutes"
+          ]
+        },
+        {
+          "request": "9bdc8956084516c39ebfdfda6f0039dfec5521e3b6dab06a4190a22f7c64e9c2",
+          "receipt": "d16a7a834820a7874d3fbaa892e8557bed8f6f00f1555d5d742e625bc7cdc8e1",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "58919f241f82a1d13d1dd6dd466ac2bdb07d42afd91b75e7d2f4abc48f35b3c2",
+          "usage": {
+            "input": 4818,
+            "output": 465,
+            "cachedInput": 4321
+          },
+          "costUsd": null,
+          "elapsedMs": 10988,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "8fe24c8b1428965e41f727b425c2e6d480f7f8d024a253069ceafe9627927aba",
+          "receipt": "2bad32f9a83ae41fa3411cf689ae6dd4e35cc45c87e0dd7c44d70046f606a642",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "afb61ba03d64c2195309e0d1741048e7736be8b2c4820dc7b93cf318d140f051",
+          "usage": {
+            "input": 4313,
+            "output": 453,
+            "reasoning": 23
+          },
+          "costUsd": null,
+          "elapsedMs": 10591,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "adcae03dd9b3ebda77f6da46f0c567c1e43680052605c05355121b493fb7f667",
+          "receipt": "1202e261ffc2646ce313aa4233ce68784d96a6ba36adb7163cef61854fef9837",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "29c7acff4c317d100be7bc3e0d9da3063a722cfa947b208a5efa7aa32f51e411",
+          "usage": {
+            "input": 4305,
+            "output": 556,
+            "reasoning": 55
+          },
+          "costUsd": null,
+          "elapsedMs": 18289,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "420baa22ee6e1d8f999d1428d5c7e3a1a00bcf437351136c4a24271c2579060c",
+          "receipt": "55cf713e20776e56043356cd84fc7eaca0893109ee9b1ecd9f8b351375e3114e",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "5956efc93b620e6e87dd89710f039c68a57257ba516bd9602acc564e1b79c192",
+          "usage": {
+            "input": 4520,
+            "output": 471,
+            "reasoning": 14,
+            "cachedInput": 1664
+          },
+          "costUsd": null,
+          "elapsedMs": 21013,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "2e523fbef93e1acc9e006b8c41edee07688cb2029aa0f933148dc04927dda22f",
+          "receipt": "d6e456c6b82911267fd8913f7cc6179b86d3b777de00a84c6fd840466f2ca826",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "538076c9484673014fb60b709ec4326559402157845b6fc05afcf949eaba9c94",
+          "usage": {
+            "input": 4531,
+            "output": 410
+          },
+          "costUsd": null,
+          "elapsedMs": 14865,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "cd9351b4ecc2b7efcef5a871f4c23f9624c94271f5050e4658f28593f79ded00",
+          "receipt": "f9d0ef65da65ead2450539819086dac46f5ea6c542421d4c7ed806ce861cd24e",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "aadb4ed3e2d274f93f243b84746aab9adb7f5ae0d9f983899e026cb9ba80a1f0",
+          "usage": {
+            "input": 4527,
+            "output": 568,
+            "reasoning": 26
+          },
+          "costUsd": null,
+          "elapsedMs": 19010,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "b1a0e7ac71a76e538067d35b81d905c28619fd7cab33e2bf7959bf8c158a1d57",
+          "receipt": "f9862ec5f48e5cd2250aced7e544417cae83eaae43cc230b0af29ab4d2ca5f1b",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "d58fcd1e53fad80addef03dd5fe4f6dd0ec3d1063c421eb151222628bdd2bfbb",
+          "usage": {
+            "input": 4456,
+            "output": 451,
+            "reasoning": 22
+          },
+          "costUsd": null,
+          "elapsedMs": 17484,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "848c021b43742bad6df8810a40ee83d14fbeb20cc6b27a6cc0505504edcc6dac",
+          "receipt": "fe37aa6c4000841ed0d620ee0ad27159a95f82d6acf52699ac895fa9d594b830",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "82bf2ca4d60055241adf42c032a8ab0d05d95df93ebd98c2a68b489df41b8dd9",
+          "usage": {
+            "input": 4563,
+            "output": 94
+          },
+          "costUsd": null,
+          "elapsedMs": 8866,
+          "error": null,
+          "finish": "tool_calls",
+          "tools": [
+            "read_minutes",
+            "read_minutes"
+          ]
+        },
+        {
+          "request": "07cf21fdb4cee9264e4398226dea43c8b1d9fc39ac07379a917716920e95b57c",
+          "receipt": "b81096b3552a253942588e49faa01f844177538f15a806a52995e09eae76ac7b",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "5fa5a0c91dfe378034246895bb993d4d224e589e6ff7d5164e99009c7d953aa6",
+          "usage": {
+            "input": 5687,
+            "output": 536,
+            "reasoning": 46,
+            "cachedInput": 4560
+          },
+          "costUsd": null,
+          "elapsedMs": 13975,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        },
+        {
+          "request": "835172019d2c0a2f406a89dae1881b371327d9831576cea46c1a1a2b95231c5d",
+          "receipt": "ee22385eed188bca9f4c087c3517c9c8c6b4feb40c33aafd42d6078edcddf3bd",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "b5f2d68e22506a36c5c2e11f3815446911f6518bffbc8ca1cf9ffbe3dd5dd873",
+          "usage": {
+            "input": 4593,
+            "output": 94
+          },
+          "costUsd": null,
+          "elapsedMs": 9198,
+          "error": null,
+          "finish": "tool_calls",
+          "tools": [
+            "read_minutes",
+            "read_minutes"
+          ]
+        },
+        {
+          "request": "444c31bf50a1baa508a5a443165316fe470a31e0f262589e57826945d91f0edb",
+          "receipt": "765ed96aca79bf39fd8fdf226499f3675d2acd3c9708d17cd9b903a2d2236670",
+          "reportedModel": "gpt-6.3-astra",
+          "ref": "f435b0a04d349966a58156ecfbbd88d9248fa4a627149da6733395fd6c577f9c",
+          "usage": {
+            "input": 6028,
+            "output": 512,
+            "reasoning": 13,
+            "cachedInput": 4590
+          },
+          "costUsd": null,
+          "elapsedMs": 12317,
+          "error": null,
+          "finish": "stop",
+          "tools": []
+        }
+      ],
+      "tools": [
+        "f85da53e789afe46ca38504ddb817fd3a587fa14f7c5088bd7e03b59aae9ba78",
+        "bd348b9007d9773034740cac2a14c32e8bfddf7fc3464aba213585bbbbd72e02",
+        "b6b331409fcd24c7d3453eed1669a1435051e4ce5fd126e2bcd771768c6e3065",
+        "c0112a94f031c384224f1974893b4130970a87f7d862888a90ed145aaa255c04",
+        "8e4a29a24c26c0b17c036a223fc6eafb28599f570565bd0609b36d93c604c963",
+        "7136181a56a2f397befc9371f4a84daa3213c8ac21d7988a91f82cc0951f3bab",
+        "7deefb4b180874bded997b411140860827525086068f20f59d09123addc1172d"
+      ]
+    }
+  },
+  "holdoutAuthorized": false
+}
