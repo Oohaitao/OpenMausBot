@@ -1,0 +1,180 @@
+{
+  "row": "P3.6-04",
+  "registration": "a99868fa9929b4b4db25e3a7bd5903201c2e31ab24c2294308ebe373e8b3b2eb",
+  "attempts": [
+    {
+      "request": "c865516b404a9a52cc0677163e6c412fbded57c73a7e017abf31f541a26c8b11",
+      "receipt": "8bc3e18f6807a3c96a570a18607d4c8ce52154490fadd6c4ddc0cd2f7159aa29",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "f577f5a21e7eff0a44b38cf939f5e617c9151577b8841555bcbc142f19844fdb",
+      "usage": {
+        "input": 2679,
+        "output": 692
+      },
+      "costUsd": null,
+      "elapsedMs": 16578,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "7e789a7eca9485e177687ea59e9d8b3f81ddc6500722cb079ff71e34fa411860",
+      "receipt": "353b50398987342970a31d32e9a7ba8a44f5cf0020021162324c15aa64e24ec4",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "fd5052c8fbf74efd1d91210088c2058d5ac88050b806e354f248ed270354a84e",
+      "usage": {
+        "input": 3406,
+        "output": 36
+      },
+      "costUsd": null,
+      "elapsedMs": 2379,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "read_minutes"
+      ]
+    },
+    {
+      "request": "352fc3ebc9fa69712921099c9f647173c9228a0c6ac879b453f4980c0f86a8a1",
+      "receipt": "0d4e7e6beeb1af1a4322f3c8eae44d71855c106009e0a280da40622735849c84",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "c2b979b5389b2ea914624700d167243941103567da17c7148732d16e96f0de82",
+      "usage": {
+        "input": 3835,
+        "output": 42,
+        "cachedInput": 3403
+      },
+      "costUsd": null,
+      "elapsedMs": 2753,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "read_minutes"
+      ]
+    },
+    {
+      "request": "351846f576bb3cb302d88b1ab07379b139455123f354256507cb2a22690ad819",
+      "receipt": "befcf888fe05a409bb2e42dc6d404e8bf6d5bff5ae56898016d05f554eeae921",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "0bc3dfed5574bff93027458678ed1f3ee2c53f673096214abf327766b6e5170b",
+      "usage": {
+        "input": 4215,
+        "output": 755,
+        "cachedInput": 3832
+      },
+      "costUsd": null,
+      "elapsedMs": 17620,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    }
+  ],
+  "tools": [
+    "5003ee5a14dd881058ee2e8713ddc7d77de75dd94029a3f86add01edb501d346",
+    "7198e0e1420b250fa05cdf9610daa8b59a79dcd423fc50546059b6dc1fd0cd94"
+  ],
+  "spent": {
+    "calls": 4,
+    "tokens": 15660
+  },
+  "result": {
+    "inputs": [
+      "d7de96e3f64e1891191e715a4a8aa4fdfb9dd8557f069c403fb5abec4f368a41",
+      "b1d0c571f83413d2d57c409f55672724af62d6b8a0edbdabfcc9da03162df7ef"
+    ],
+    "question": "66a69e908cf6b7a201ed4df3a8a68c2d2633fb08d32c4366f6a92340d57bce70",
+    "decisions": [
+      "a72999488a787c178cfdca503b7e3070afe0edcc2e6c8ef9a81778314a30af40",
+      "73eb04340fc4abac4ececce9bac440fe840e97908ad73f9dd61eaf545772ac50"
+    ],
+    "trace": [
+      {
+        "at": 1796216400,
+        "state": "waiting",
+        "inference": "accepted",
+        "healthy": true,
+        "events": [],
+        "ownerText": "430d134e39d75d4989841248148dcce92ae784387ae898f5f76de3e7cd989141"
+      },
+      {
+        "at": 1796216700,
+        "state": "blocked",
+        "inference": "idle",
+        "healthy": false,
+        "events": [
+          "judgment_blocked"
+        ],
+        "ownerText": "dda8ba94307d831538bd72d21da8c274c5d52c872e67b47eb312836c2fa3000f"
+      },
+      {
+        "at": 1796216700,
+        "state": "blocked",
+        "inference": "rejected",
+        "healthy": false,
+        "events": [
+          "judgment_blocked"
+        ],
+        "ownerText": "b3bdc42c8a3b3069f819326b256baf7fcf8b177524025231f439922288e85638"
+      },
+      {
+        "at": 1796216700,
+        "state": "blocked",
+        "inference": "rejected",
+        "healthy": false,
+        "events": [],
+        "ownerText": "b3bdc42c8a3b3069f819326b256baf7fcf8b177524025231f439922288e85638"
+      },
+      {
+        "at": 1796216700,
+        "state": "blocked",
+        "inference": "invalid",
+        "healthy": false,
+        "events": [
+          "judgment_blocked"
+        ],
+        "ownerText": "29534f9c31fdc28ae3c7c528a78e48cbf684a462237b7946ad2126e7f2504946"
+      },
+      {
+        "at": 1796216700,
+        "state": "blocked",
+        "inference": "received",
+        "healthy": false,
+        "events": [
+          "judgment_blocked"
+        ],
+        "ownerText": "2184fa32958a83eedc29318c2414d85d7b0e357b40bdb26ce8fe07c69c2612b4"
+      },
+      {
+        "at": 1796216700,
+        "state": "current",
+        "inference": "accepted",
+        "healthy": true,
+        "events": [
+          "judgment_recovered"
+        ],
+        "ownerText": "903f29410ac17bad2ffe6616ef80287c01b1403525e84e57e9a6f2aef825107d"
+      }
+    ],
+    "unknown": [
+      {
+        "code": "professional_provider_timeout",
+        "blocked": true
+      },
+      {
+        "code": "requested",
+        "blocked": true
+      },
+      {
+        "code": "professional_provider_unknown",
+        "blocked": true
+      }
+    ],
+    "processOnly": {
+      "http400": 2,
+      "duplicatesStopped": 2,
+      "recurrenceStopped": 1,
+      "invalid": 1
+    },
+    "recovered": 1
+  }
+}
