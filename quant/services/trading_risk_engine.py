@@ -12,7 +12,7 @@ class RiskResult(BaseModel):
     decision: dict = Field(default_factory=dict)
 
 
-def take_profit_check(entry, target, is_long, minimum=.005, *, quantity=None, position=None):
+def take_profit_check(entry, target, is_long, minimum, *, quantity=None, position=None):
     """Directional price return, independently for a new tranche and blended cost.
     Decimal comparisons include the exact boundary without a permissive float epsilon.
     This function is also used after fills as an audit; callers must not discard
@@ -63,7 +63,7 @@ class RiskEngine:
             return reject('snapshot_mismatch')
         decision = {'symbol': intent.symbol, 'operation': intent.operation, 'reason': intent.thesis,
                     'snapshot_id': snapshot.snapshot_id, 'target_portion_of_balance': 0,
-                    'leverage': min(intent.requested_risk.leverage, max(1, int(max_leverage or 1)))}
+                    'leverage': intent.requested_risk.leverage}
         if intent.operation == 'hold':
             return RiskResult(approved=True, reason='hold', decision=decision)
         if intent.operation == 'cancel':
@@ -79,6 +79,16 @@ class RiskEngine:
             return reject('market_data_quality')
         if risk_state.get('frozen') or risk_state.get('loss_lockout'):
             return reject('risk_frozen')
+        from services.trading_risk_policy import RiskLimits
+        try:
+            limits = RiskLimits(max_leverage=max_leverage, margin_per_entry=risk_state['margin_per_entry'],
+                margin_total=risk_state['margin_total'], position_portion_tolerance=risk_state['position_portion_tolerance'],
+                stop_risk=risk_state['stop_risk'], stop_min=risk_state['min_stop_distance'],
+                take_profit_min=risk_state['min_take_profit_distance'], entry_deviation=risk_state['entry_deviation'])
+        except (KeyError, ValueError, TypeError):
+            return reject('account_risk_unavailable')
+        if not 1 <= decision['leverage'] <= limits.max_leverage:
+            return reject('account_leverage_limit')
         position = portfolio.get('positions', {}).get(intent.symbol)
         if position:
             try:
@@ -97,29 +107,28 @@ class RiskEngine:
             return reject('insufficient_balance_or_quote')
         leverage = decision['leverage']
         binance = risk_state.get('execution_exchange') == 'binance'
-        from services.trading_plans.position_kernel import portion_upper_bound
-        entry_limit = portion_upper_bound(risk_state.get('margin_per_entry', .1),
-            risk_state.get('position_portion_tolerance', 0))
         margin = min((equity if binance else available) * intent.requested_risk.target_portion,
-                     available,
-                     equity * float(entry_limit), max(0, equity * float(risk_state.get('margin_total', .3)) - used))
-        if margin <= 0 or margin * leverage < float(risk_state.get('min_notional', 10)):
+                     available, equity * float(limits.entry_margin_ratio), max(0, equity * limits.margin_total - used))
+        minimum = risk_state.get('min_notional')
+        if margin <= 0 or minimum is not None and margin * leverage < float(minimum):
             return reject('margin_or_minimum_order')
         stop, take = intent.stop_loss.price, intent.take_profit.price
         if stop is None:
             return reject('stop_loss_required')
         long = intent.operation == 'buy'
-        distance = (price - stop if long else stop - price) / price
-        if distance <= 0 or distance * leverage > float(risk_state.get('stop_risk', .4)) or distance < float(risk_state.get('min_stop_distance', .001)):
+        reference = Decimal(str(price))
+        distance = (reference - Decimal(str(stop))) * (1 if long else -1)
+        if (distance < reference * Decimal(str(limits.stop_min)) or
+                distance * leverage > reference * Decimal(str(limits.stop_risk))):
             return reject('stop_loss_boundary')
         if take is not None and ((long and take <= price) or (not long and take >= price)):
             return reject('take_profit_boundary')
         if binance and take is None:
             return reject('binance_requires_take_profit')
         entry = intent.entry_plan.price or price
-        if abs(entry / price - 1) > float(risk_state.get('entry_deviation', .003 if binance else .01)):
+        if abs(Decimal(str(entry)) - reference) > reference * Decimal(str(limits.entry_deviation)):
             return reject('entry_price_deviation')
-        check = take_profit_check(entry, take, long, risk_state.get('min_take_profit_distance', .005),
+        check = take_profit_check(entry, take, long, limits.take_profit_min,
                                   quantity=margin * leverage / entry, position=position)
         if not check['approved']:
             return RiskResult(approved=False, reason=check['reason'], decision={'take_profit_check': check})

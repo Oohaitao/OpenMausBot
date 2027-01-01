@@ -20,7 +20,7 @@ from services.account_scope import require_owned_account
 from services.canonical_market.realtime_cache import market_redis, read_cache
 from services.evidence_hash import digest
 from services.trading_portfolio import _wallets, equity_series, row, rows
-from services.trading_risk_policy import configured_limits, runtime_policy
+from services.trading_risk_policy import RiskConfigurationError, configured_limits, runtime_policy
 from services.shadow_admission import evaluate_shadow_gate
 from services.trading_plans.shadow_risk_evidence import heartbeat_key as shadow_heartbeat_key
 from services.strategy_review import _policy as review_policy
@@ -390,7 +390,11 @@ def risk(owner, account_id):
             WHERE mandate.account_id = :account AND mandate.owner_id = :owner
         ''', scope)
         account = row(connection, 'SELECT engine_type, execution_mode, max_leverage, initial_capital FROM accounts WHERE id = :account', scope)
-        local_authorization=authorization_evidence(connection,owner,account_id) if account['engine_type']=='FACTOR_DRIVEN' else None
+        try:
+            local_authorization=authorization_evidence(connection,owner,account_id) if account['engine_type']=='FACTOR_DRIVEN' else None
+        except RiskConfigurationError:
+            # Historical mandate evidence cannot supply missing limits. Keep the settings page accessible.
+            local_authorization=None
         live_observation=None
         if account['execution_mode']=='LIVE' and mandate and os.getenv('QUANT_LIVE_RISK_OBSERVATION_OWNER')=='openmausbot':
             observed=read_cache(live_observation_key(account_id))
@@ -424,8 +428,11 @@ def risk(owner, account_id):
         """, scope) if account['engine_type']=='FACTOR_DRIVEN' else None
         classic = row(connection, 'SELECT exchange FROM account_strategy_configs WHERE account_id = :account', scope)
         venue = mandate['exchange'] if account['execution_mode']=='LIVE' and mandate else adaptive['source'] if adaptive else classic['exchange'] if classic else 'hyperliquid'
-        limits = configured_limits(connection,account_id,venue,account['max_leverage'])
-        runtime_limits = limits
+        risk_error = None
+        try:
+            limits = configured_limits(connection, account_id)
+        except RiskConfigurationError as error:
+            limits, risk_error = None, str(error)
         capital = row(connection, '''
             SELECT peak_equity, day_start_equity, last_equity, consecutive_losses, cooldown_until, updated_at
             FROM adaptive_live_capital_states WHERE account_id = :account
@@ -521,9 +528,10 @@ def risk(owner, account_id):
         _protection_observations(mandate, wallets[mandate['exchange']], journals)
     for journal in journals:
         journal.pop('protection_client_id', None)
-    policy = runtime_policy(runtime_limits, account['max_leverage']) if account['engine_type'] == 'FACTOR_DRIVEN' else None
+    policy = runtime_policy(limits, account['max_leverage']) if limits and account['engine_type'] == 'FACTOR_DRIVEN' else None
     report = risk_heartbeat(account_id, policy, adaptive, native_shadow)
-    return {'engine_type': account['engine_type'], 'execution_mode':account['execution_mode'], 'limits': limits.model_dump(), 'mandate': mandate, 'capital': capital,
+    return {'engine_type': account['engine_type'], 'execution_mode':account['execution_mode'], 'limits': limits.model_dump() if limits else None,
+            'risk_error': risk_error, 'mandate': mandate, 'capital': capital,
             'admissions': admissions, 'events': events, 'journals': journals, 'bindings': bindings, 'heartbeat': report,
             'review_snapshots': review_snapshots,'local_authorization':local_authorization,
             'native_live_observation':live_observation,'risk_source':venue,

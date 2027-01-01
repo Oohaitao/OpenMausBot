@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { completeAccountRisk } from "../agency/account-risk.ts";
 import { ROLE_IDS } from "../agency/role-bindings.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
@@ -28,7 +29,7 @@ export const simRequestSchema = z.discriminatedUnion("action", [
     price: decimalString.optional(),
     stop_price: decimalString.optional(),
     take_profit_price: decimalString.optional(),
-    leverage: z.number().min(5).max(10).optional(),
+    leverage: z.number().positive().optional(),
     reduce_only: z.boolean().optional(),
     thesis_ref: z.string().trim().max(256).optional(),
     thesis_fact_id: z.string().trim().max(128).optional(),
@@ -50,7 +51,7 @@ export const simRequestSchema = z.discriminatedUnion("action", [
     start_utc: z.string().trim().min(1).max(64),
     end_utc: z.string().trim().min(1).max(64),
     initial_usdt: z.number().positive().optional(),
-    leverage: z.number().min(5).max(10).optional(),
+    leverage: z.number().positive().optional(),
     strategy_name: z.string().trim().min(1).max(128),
     params: z.record(z.string(), z.unknown()).optional(),
     research_window: z.string().optional(),
@@ -65,10 +66,6 @@ export const simRequestSchema = z.discriminatedUnion("action", [
     if (!data.reduce_only && !data.stop_price) invalid("stop_price", "Required to open or increase. Use reduce_only to exit.");
     if (data.order_type === "LIMIT" && !data.price) invalid("price", "Required for a limit order.");
     if (data.order_type === "MARKET" && data.price) invalid("price", "Market orders do not take a limit price.");
-  }
-  if (data.action === "backtest" && data.params && "stop_pct" in data.params) {
-    const stop = data.params.stop_pct;
-    if (typeof stop !== "number" || !(stop > 0 && stop < 1)) invalid("params.stop_pct", "Use a positive stop fraction below one.");
   }
 });
 
@@ -85,12 +82,14 @@ export type SimulationRequest = z.infer<typeof simRequestSchema>;
 type Trade = Extract<SimulationRequest, { action: "order" | "cancel" }>;
 type Fields = Record<string, unknown>;
 export type SimulationReply = { status: number; body: Fields; uncertain?: boolean };
+export type SimulationPolicy = { limits: unknown; version: string };
 type Simulator = {
   allowed: () => boolean;
   canWrite: () => boolean;
   callerId: () => string;
   active: () => void;
   signal: AbortSignal;
+  accountRisk?: () => Promise<SimulationPolicy>;
   baseUrl?: string;
   fetchImpl?: typeof fetch;
 };
@@ -136,13 +135,15 @@ export function simTradeIssue(data: Trade, state: Fields): string | undefined {
     return "invalid_stop_direction";
 }
 
-export function sameOrder(order: Fields, data: Trade, caller: string) {
+// Only historical receipts can omit the leverage used by the old service.
+const legacyReceiptLeverage = 5;
+export function sameOrder(order: Fields, data: Trade, caller: string, receiptLeverage: unknown = legacyReceiptLeverage) {
   if (order.client_order_id !== data.client_order_id) return false;
   if (data.action === "cancel") return order.status === "CANCELED";
   const equal = (x: unknown, y: unknown) => x == null || y == null ? x == null && y == null : Number(x) === Number(y);
   return order.caller_id === caller && order.side === data.side && order.order_type === data.order_type &&
     (!data.symbol || order.symbol === data.symbol) && Boolean(order.reduce_only) === Boolean(data.reduce_only) &&
-    equal(order.quantity, data.quantity) && equal(order.leverage, data.leverage ?? 5) && equal(order.limit_price, data.price) &&
+    equal(order.quantity, data.quantity) && equal(order.leverage, data.leverage ?? receiptLeverage) && equal(order.limit_price, data.price) &&
     equal(order.stop_price, data.stop_price) && equal(order.take_profit_price, data.take_profit_price) &&
     (order.thesis_ref ?? null) === (data.thesis_ref ?? null) && (order.thesis_fact_id ?? null) === (data.thesis_fact_id ?? null);
 }
@@ -193,11 +194,13 @@ export async function requestNautilusSim(deps: Simulator, request: unknown, reco
     }
   }
   const statePath = "/sim/sandbox/state", fillsPath = "/sim/sandbox/fills";
-  if (data.action === "health") return send("/health");
-  if (data.action === "state") {
-    const state = await send(statePath);
-    return state.status === 200 && data.symbol && state.body.symbol !== data.symbol
-      ? failure(409, "sim_state_symbol_mismatch") : state;
+  if (data.action === "health" || data.action === "state") {
+    const state = await send(data.action === "health" ? "/health" : statePath);
+    if (data.action === "state" && state.status === 200 && data.symbol && state.body.symbol !== data.symbol)
+      return failure(409, "sim_state_symbol_mismatch");
+    // Sandbox defaults are not account controls. Do not present them as sizing inputs.
+    for (const key of ["max_risk_pct", "min_leverage", "max_leverage", "default_leverage"]) delete state.body[key];
+    return state;
   }
   if (data.action === "fills") {
     const qs = new URLSearchParams();
@@ -209,12 +212,18 @@ export async function requestNautilusSim(deps: Simulator, request: unknown, reco
     const { action, ...payload } = data;
     return send("/sim/catalog/sync", "POST", payload);
   }
-  if (data.action === "backtest") {
-    const { action, window_label, ...payload } = data;
-    if (window_label) payload[window_label] ??= payload.start_utc + "/" + payload.end_utc;
-    return send("/sim/backtest", "POST", payload);
+  async function checkRisk(leverage?: number): Promise<SimulationReply> {
+    let policy: SimulationPolicy | undefined;
+    try { policy = await deps.accountRisk?.(); } catch { /* Fall through to the same non-disclosing failure. */ }
+    if (!policy?.version || !completeAccountRisk(policy.limits)) return failure(409, "sim_account_risk_unavailable");
+    if (leverage != null && leverage > policy.limits.max_leverage) return failure(409, "sim_account_leverage_exceeded");
+    // The installed API cannot bind position and stop checks to the account policy at each fill.
+    // A one-time local check cannot constrain subsequent fills or an opaque strategy template.
+    return failure(409, "sim_per_fill_account_risk_unsupported");
   }
+  if (data.action === "backtest") return checkRisk(data.leverage);
   const execute = async (trade: Trade): Promise<SimulationReply> => {
+    if (!reconcileOnly && trade.action === "order" && !trade.reduce_only) return checkRisk(trade.leverage);
     const [health, state] = await Promise.all([send("/health"), send(statePath)]);
     if (health.status !== 200 || state.status !== 200 || health.body.live_credentials_present !== false ||
         health.body.account_id !== "sim-nautilus-1" || state.body.account_id !== health.body.account_id)
@@ -222,14 +231,11 @@ export async function requestNautilusSim(deps: Simulator, request: unknown, reco
     const lookup = async (): Promise<SimulationReply> => {
       const fills = await send(fillsPath + "?limit=500");
       const order = rows(fills.body.orders).find(o => o.client_order_id === trade.client_order_id);
-      if (fills.status !== 200 || !order || !sameOrder(order, trade, caller))
+      if (fills.status !== 200 || !order || !sameOrder(order, trade, caller, reconcileOnly ? legacyReceiptLeverage : health.body.default_leverage))
         return failure(409, "sim_execution_unconfirmed_check_state_and_fills", true);
       return { status: 200, body: { reconciled: true, order } };
     };
     if (reconcileOnly) return lookup();
-    if (trade.action === "order" && !trade.reduce_only && (health.body.min_leverage !== 5 ||
-        health.body.max_leverage !== 10 || trade.leverage == null && health.body.default_leverage !== 5))
-      return failure(409, "sim_leverage_configuration_changed");
     const issue = simTradeIssue(trade, state.body);
     if (issue) return failure(409, issue);
     let result: SimulationReply;
@@ -242,7 +248,7 @@ export async function requestNautilusSim(deps: Simulator, request: unknown, reco
     if (result.uncertain) return lookup();
     if (result.status >= 400) return result;
     const order = result.body.order as Fields | undefined;
-    if (!order || !sameOrder(order, trade, caller)) return failure(409, "sim_order_receipt_mismatch", true);
+    if (!order || !sameOrder(order, trade, caller, health.body.default_leverage)) return failure(409, "sim_order_receipt_mismatch", true);
     const after = await send(statePath);
     const checked = after.status === 200 && after.body.account_id === health.body.account_id &&
       Array.isArray(after.body.positions) && Array.isArray(after.body.open_orders);

@@ -27,7 +27,7 @@ def check(result):
         raise ValueError("Nautilus comparison failed")
 
 
-def run(events,initial,incremental):
+def run(events,initial,incremental,leverage):
     instrument = build_btcusdt_perp_instrument()
     symbol = instrument.id
     ticks=[]
@@ -73,7 +73,7 @@ def run(events,initial,incremental):
     engine=BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
     try:
         engine.add_venue(symbol.venue,OmsType.NETTING,AccountType.MARGIN,[Money.from_str(initial+" USDT")],
-                         default_leverage=D(5),fee_model=MakerTakerFeeModel(maker_rate=MAKER,taker_rate=TAKER),
+                         default_leverage=D(leverage),fee_model=MakerTakerFeeModel(maker_rate=MAKER,taker_rate=TAKER),
                          liquidity_consumption=True,use_reduce_only=True,bar_execution=False,trade_execution=False)
         engine.add_instrument(instrument)
         strategy=Orders()
@@ -110,8 +110,8 @@ def run(events,initial,incremental):
 if __name__=="__main__":
     result=[]
     for case in json.load(sys.stdin):
-        batch=run(case["events"],case["equity"],False)
-        stream=run(case["events"],case["equity"],True)
+        batch=run(case["events"],case["equity"],False,case["leverage"])
+        stream=run(case["events"],case["equity"],True,case["leverage"])
         check(batch==stream)
         result.append(batch)
     print(json.dumps(dict(version=nautilus_trader.__version__,maker=str(MAKER),taker=str(TAKER),

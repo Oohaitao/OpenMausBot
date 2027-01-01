@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ColorType, AreaSeries, createChart, type UTCTimestamp } from "lightweight-charts";
 import { RotateCw, Inbox, Wallet, Landmark, Shield, ChartNoAxesCombined, ArrowUpRight, ArrowDownRight } from "lucide-react";
-import { riskInput, riskLimit } from "./risk-input";
+import { accountRiskFields, formatLimit, riskFields, riskSettingsHref } from "./risk-input";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useColorScheme } from "@/lib/color-scheme";
 import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
@@ -10,7 +10,7 @@ import type {
   FillAttribution, FillShortfall, EquityRiskObservations, PortfolioSource, PositionCoverage, QuantEquityReview, QuantMarketCapitalObservation,
   TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
   TradingConnectionObservation, TradingFill, TradingOrderReview, TradingPortfolio, TradingPosition, TradingRisk,
-  TradingRiskReview, EquityRiskSettings, LiveMandateLimits, TradingRun, TradingOverview,
+  TradingRiskReview, EquityRiskSettings, TradingRun, TradingOverview,
 } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
@@ -1262,101 +1262,34 @@ function ConnectionLinks({ connection, revision, onChanged, onRemoved }: {
   </div>;
 }
 
-const MANDATE_DEFAULTS: LiveMandateLimits = {
-  symbols: [], max_trade_risk: .005, max_daily_loss: .02, max_drawdown: .1,
-  max_slippage: .002, max_positions: 2, max_orders_per_hour: 4, max_consecutive_losses: 3, cooldown_seconds: 3600,
-};
-const MANDATE_FIELDS = [
-  ["max_trade_risk","trading.mandateTradeRisk",.000001,.05,.000001],
-  ["max_daily_loss","trading.dailyLossLimit",.000001,.2,.000001],
-  ["max_drawdown","trading.drawdownLimit",.000001,.5,.000001],
-  ["max_slippage","trading.mandateSlippage",.000001,.02,.000001],
-  ["max_positions","trading.mandatePositions",1,20,1],
-  ["max_orders_per_hour","trading.mandateOrderRate",1,100,1],
-  ["max_consecutive_losses","trading.mandateLossStreak",1,20,1],
-  ["cooldown_seconds","trading.mandateCooldown",0,86400,1],
-] as const;
-
-export function LiveMandateEditor({accountId,data,equity=false,onSaved}: {
-  accountId:number;data:EquityRiskSettings | TradingRisk;equity?:boolean;onSaved:()=>void;
+// Legacy views point to the same account editor and retain their emergency stop.
+export function AccountRiskSummary({accountId,data,onSaved}: {
+  accountId:number;data:EquityRiskSettings | TradingRisk;onSaved:()=>void;
 }) {
-  const mandate = data.mandate;
-  const [exchange,setExchange]=useState<QuantSource>(mandate?.exchange ?? data.risk_source ?? "binance");
-  const [draft,setDraft]=useState<LiveMandateLimits>(mandate?.limits ?? MANDATE_DEFAULTS);
-  const [symbols,setSymbols]=useState(draft.symbols?.join(", ") ?? "");
-  const [enabled,setEnabled]=useState(mandate?.enabled === true);
-  const canEnable = !equity && "live_dispatch_enabled" in data && data.live_dispatch_enabled;
-  const configuredSymbols = "configured_symbols" in data ? data.configured_symbols : undefined;
-  const [confirm,setConfirm]=useState<"save"|"stop"|null>(null);
+  const [confirm,setConfirm]=useState(false);
   const [pending,setPending]=useState(false);
   const [error,setError]=useState("");
-  async function submit(action:"save"|"stop") {
+  async function stop() {
     setPending(true);setError("");
     try {
-      const body=action==="stop"?{account_id:accountId}:{
-        account_id:accountId,expected_revision:data.mandate?.revision??0,exchange,enabled,
-        authorization:enabled?"AUTO_LIVE":"SHADOW_ONLY",
-        limits:{...draft,symbols:equity ? [] : symbols.split(/[,，\s]+/).filter(Boolean).map(value=>value.toUpperCase())},
-      };
-      await api("/api/quant/trading/"+(action==="stop"?"emergency-stop":"live-mandate"),{
-        method:"POST",body:JSON.stringify(body),
-      });
+      await api("/api/quant/trading/emergency-stop",{method:"POST",body:JSON.stringify({account_id:accountId})});
       onSaved();
     } catch (failure) {
       setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));
-    } finally {setPending(false);setConfirm(null);}
+    } finally {setPending(false);setConfirm(false);}
   }
-  return <Panel title="trading.mandateSettings">
-    <p className="text-xs text-ink-secondary">
-      {mandate?.enabled ? qtr("Account authorized", "当前账户已授权") : qtr("Account not authorized", "当前账户未授权")}
-      {" · "}{equity ? qtr("US equity live execution is unavailable. Instruments follow the approved strategy.", "美股暂不支持实盘，标的随审批通过的策略确定。")
-        : canEnable ? qtr("Execution is subject to strategy approval and risk checks.", "执行仍需策略准入和风控通过。")
-        : qtr("Live dispatch is off. Only disabled settings can be saved.", "服务器未启用实盘派发，只能保存关闭状态的配置。")}
-    </p>
-    <form className="space-y-3" onSubmit={event=>{
-      event.preventDefault();
-      if(enabled || data.mandate?.enabled)setConfirm("save");else void submit("save");
-    }}>
-      <fieldset disabled={pending} className="grid grid-cols-2 gap-2 sm:grid-cols-3 [&_input]:min-w-0 [&_select]:min-w-0">
-        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.source")}
-          <select className={CONTROL} value={exchange} disabled={Boolean(mandate || (equity && data.risk_source))}
-            onChange={event=>setExchange(event.target.value as QuantSource)}>
-            <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
-          </select>
-        </label>
-        {!equity && <label className="col-span-2 grid gap-1 text-xs text-ink-secondary">{t("trading.mandateSymbols")}
-          <input className={CONTROL} value={symbols} required placeholder={configuredSymbols?.join(", ")}
-            onChange={event=>setSymbols(event.target.value)} />
-        </label>}
-        {MANDATE_FIELDS.map(([key,label,min,max,step])=>{
-          const scale = step < 1 ? 100 : 1;
-          return <label key={key} className="grid min-w-0 gap-1 text-xs text-ink-secondary">
-            {t(label)}{scale === 100 ? " %" : ""}
-            <input className={CONTROL} type="number" min={min * scale} max={max * scale} step={scale === 100 ? "any" : 1} required
-              defaultValue={Number((draft[key] * scale).toPrecision(12))}
-              onChange={event=>{const value = Number(event.target.value)/scale;setDraft(old=>({...old,[key]:value}));}}/>
-          </label>;
-        })}
-      </fieldset>
-      {equity && !data.risk_source && <p className="text-xs text-ink-secondary">
-        {qtr("Configure the US equity venue first.", "请先配置美股账户的交易场所。")}
-      </p>}
-      {(canEnable || mandate?.enabled) && <label className="flex gap-2 items-center text-sm">
-        <input type="checkbox" checked={enabled} disabled={pending || !canEnable}
-          onChange={event=>setEnabled(event.target.checked)}/>{t("trading.explicitLiveAuthorization")}
-      </label>}
-      <div className="flex flex-wrap gap-2">
-        <button className={CONTROL} type="submit" disabled={pending || (enabled && !canEnable) || (equity && !data.risk_source)}>{t("trading.saveMandate")}</button>
-        {data.mandate && <button className={CONTROL+" text-danger"} type="button" disabled={pending}
-          onClick={()=>setConfirm("stop")}>{qtr("Stop new risk for this account", "停止当前账户新增风险")}</button>}
-      </div>
-    </form>
-    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-    <ConfirmDialog open={confirm!==null} pending={pending}
-      title={t(confirm==="stop"?"trading.emergencyStop":"trading.saveMandate")}
-      body={t(confirm==="stop"||!enabled?"trading.emergencyStopHelp":"trading.explicitLiveHelp")}
-      confirmLabel={t(confirm==="stop"?"trading.emergencyStop":"trading.saveMandate")}
-      onConfirm={()=>{if(confirm)void submit(confirm);}} onCancel={()=>{if(!pending)setConfirm(null);}}/>
+  return <Panel title="trading.riskConstraints">
+    {data.limits ? <Fields fields={accountRiskFields.map(key=>[riskFields[key][0],formatLimit(key,data.limits?.[key])])}/> :
+      <p role="alert">{qtr("Account limits unavailable.", "当前账户边界未配置或无效。")}</p>}
+    <a className={CONTROL} href={riskSettingsHref(accountId,[])}>{t("trading.editLimits")} #{accountId}</a>
+    {data.engine_type==="FACTOR_DRIVEN" && data.mandate && <>
+      <button className={CONTROL+" text-danger"} type="button" disabled={pending}
+        onClick={()=>setConfirm(true)}>{qtr("Stop new risk for this account", "停止当前账户新增风险")}</button>
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      <ConfirmDialog open={confirm} pending={pending} title={t("trading.emergencyStop")}
+        body={t("trading.emergencyStopHelp")} confirmLabel={t("trading.emergencyStop")}
+        onConfirm={()=>void stop()} onCancel={()=>{if(!pending)setConfirm(false);}}/>
+    </>}
   </Panel>;
 }
 
@@ -1368,19 +1301,8 @@ export function RiskWorkspace() {
     <PortfolioAccountStatus {...workspace} />
     {data && <>
       {workspace.account && <AccountLinks accountId={workspace.account.id}/>}
-      <Panel title="trading.riskConstraints">
-        <Fields fields={[
-          ["trading.maxLeverage", formatNumber(data.limits.max_leverage)],
-          ["trading.marginPerEntry", formatNumber(data.limits.margin_per_entry, true)],
-          ["trading.marginTotal", formatNumber(data.limits.margin_total, true)],
-          ["trading.stopRisk", formatNumber(data.limits.stop_risk, true)],
-          ["trading.minStopDistance", formatNumber(data.limits.stop_min, true)],
-          ["trading.minTakeProfitDistance", formatNumber(data.limits.take_profit_min, true)],
-          ["trading.entryDeviation", formatNumber(data.limits.entry_deviation, true)],
-        ]} />
-        {workspace.account && <RiskSettingsEditor key={workspace.account.id} accountId={workspace.account.id}
-          limits={data.limits} onSaved={workspace.refresh} />}
-      </Panel>
+      {workspace.account && <AccountRiskSummary key={workspace.account.id} accountId={workspace.account.id}
+        data={data} onSaved={workspace.refresh}/>}
       {workspace.account && <RiskReviewPanel key={workspace.account.id} account={workspace.account.id}
         snapshots={data.review_snapshots} />}
       <Panel title="trading.riskRuntime">
@@ -1394,8 +1316,6 @@ export function RiskWorkspace() {
           ["trading.identityStatus", data.mandate?.identity_status],
           ["trading.writeEnabled", data.mandate && status(data.mandate.identity_write_enabled)],
           ["trading.verifiedAt", formatTime(data.mandate?.identity_verified_at)],
-          ["trading.dailyLossLimit", formatNumber(data.mandate?.max_daily_loss_ratio, true)],
-          ["trading.drawdownLimit", formatNumber(data.mandate?.max_drawdown_ratio, true)],
           ["trading.consecutiveLosses", formatNumber(data.capital?.consecutive_losses)],
           ["trading.cooldownUntil", formatTime(data.capital?.cooldown_until || null)],
         ]} />
@@ -1406,10 +1326,6 @@ export function RiskWorkspace() {
           ["trading.riskMaxDelay",formatNumber(data.runtime_policy.risk_max_delay_seconds)],
           ["trading.riskHeartbeatTimeout",formatNumber(data.runtime_policy.risk_heartbeat_timeout_seconds)],
           ["trading.reconcileInterval",formatNumber(data.runtime_policy.reconcile_interval_seconds)],
-          ["trading.maxGrossExposure",formatNumber(data.runtime_policy.max_gross_exposure_ratio,true)],
-          ["trading.marginTotal",formatNumber(data.runtime_policy.max_margin_ratio,true)],
-          ["trading.stopRisk",formatNumber(data.runtime_policy.max_stop_risk_ratio,true)],
-          ["trading.maxLeverage",formatNumber(data.runtime_policy.leverage_cap)],
         ]}/>
       </Panel>}
       {data.capital && <Panel title="trading.capitalState">
@@ -1418,9 +1334,6 @@ export function RiskWorkspace() {
           ["trading.equity",formatNumber(data.capital.last_equity)],
           ["trading.observedAt",formatTime(data.capital.updated_at)]]}/>
       </Panel>}
-      {workspace.account && data.engine_type==="FACTOR_DRIVEN" && <LiveMandateEditor
-        key={workspace.account.id+":"+ (data.mandate?.revision??0)} accountId={workspace.account.id}
-        data={data} onSaved={workspace.refresh}/>}
       {data.native_live_observation && <Panel title="trading.nativeLiveObservation">
         <Fields fields={[
           ["trading.observedAt", formatTime(data.native_live_observation.completed_at)],
@@ -1675,67 +1588,6 @@ function RiskReviewPanel({ account, snapshots }: {
 function protectionPresence(value: boolean | null) {
   return t(value === true ? "trading.protectionPresent"
     : value === false ? "trading.protectionAbsent" : "trading.protectionUnknown");
-}
-
-const RISK_FIELDS = [
-  ["max_leverage", "trading.maxLeverage", "1", "100"],
-  ["margin_per_entry", "trading.marginPerEntry", "0.0001", "1"],
-  ["margin_total", "trading.marginTotal", "0.0001", "1"],
-  ["position_portion_tolerance", "trading.positionTolerance", "0", "1"],
-  ["entry_deviation", "trading.entryDeviation", "0.0001", "0.01"],
-  ["stop_min", "trading.minStopDistance", "0.0001", "0.1"],
-  ["take_profit_min", "trading.minTakeProfitDistance", "0.0001", "1"],
-  ["stop_risk", "trading.stopRisk", "0.0001", "0.4"],
-] as const;
-
-function RiskSettingsEditor({ accountId, limits, onSaved }: {
-  accountId: number; limits: TradingRisk["limits"]; onSaved: () => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<{ text: string; failed: boolean }>();
-  return <div className="space-y-3 border-t border-hairline pt-3">
-    <button className={CONTROL + " hover:bg-raised"} type="button" onClick={() => setEditing((open) => !open)}
-      aria-expanded={editing} disabled={pending}>
-      {t(editing ? "trading.hideLimitsEditor" : "trading.editLimits")}
-    </button>
-    {editing && <form className="space-y-3" onSubmit={async (event) => {
-      event.preventDefault();
-      const fields = new FormData(event.currentTarget);
-      const values = Object.fromEntries(RISK_FIELDS.map(([field]) => [field, riskLimit(field, Number(fields.get(field)))]));
-      if (values.margin_per_entry! > values.margin_total!) {
-        setMessage({ text: t("trading.marginBudgetError"), failed: true });
-        return;
-      }
-      setPending(true);
-      setMessage(undefined);
-      try {
-        await api("/api/quant/trading/risk-settings", {
-          method: "POST", body: JSON.stringify({ account_id: accountId, limits: values }),
-        });
-        setMessage({ text: t("trading.riskSaved"), failed: false });
-        setEditing(false);
-        onSaved();
-      } catch (error) {
-        setMessage({ text: error instanceof ApiError ? error.message : t("quant.unavailable"), failed: true });
-      } finally {
-        setPending(false);
-      }
-    }}>
-      <p className="text-xs text-ink-secondary">止损距离相对于价格，单笔风险上限相对于本单保证金。</p>
-      <fieldset disabled={pending} className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {RISK_FIELDS.map(([field, label, minimum, maximum]) => <label key={field} className="grid gap-1 text-xs text-ink-secondary">
-          {t(label)} {field === "max_leverage" ? "×" : "%"}
-          <input className={CONTROL + " min-w-0 tabular-nums"} name={field} type="number" required min={riskInput(field, Number(minimum))}
-            max={riskInput(field, Number(maximum))} step={field === "max_leverage" ? "1" : "any"} defaultValue={riskInput(field, limits[field])} />
-        </label>)}
-      </fieldset>
-      <button className={CONTROL + " hover:bg-raised"} type="submit" disabled={pending}>{t("trading.saveLimits")}</button>
-    </form>}
-    {message && <p role={message.failed ? "alert" : "status"} className={message.failed ? "text-sm text-danger" : "text-sm text-ink"}>
-      {message.text}
-    </p>}
-  </div>;
 }
 
 type ClassicAttribution={

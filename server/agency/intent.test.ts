@@ -4,10 +4,13 @@ import { assessAgreement, canonicalTargets, decimalEqual, positionEffect } from 
 import { executeProposal, recoverDispatch } from "./live.ts";
 import { ROLE_IDS } from "./role-bindings.ts";
 
+// Protocol markers for exact matching, never an input to the risk engine.
+const accountLimits={max_leverage:1,margin_total:.3,margin_per_entry:.01,stop_risk:.04,
+  entry_deviation:.003,stop_min:.0045,take_profit_min:.005,position_portion_tolerance:0};
 const snapshot=(quantity="-1")=>({
   id:"facts",as_of:3010,scope:{products:["spec"],pool:"scope",include:["bars"],required:[]},
   accountGrant:{account_id:1,revision:4},
-  portfolio:{status:"AVAILABLE",venue:"venue",pool:"scope",execution_account_id:1,accounts:[{id:1}],
+  portfolio:{status:"AVAILABLE",venue:"venue",pool:"scope",execution_account_id:1,accounts:[{id:1}],limits:accountLimits,
     venue_reported_equity:"100",venue_reported_available:"92",venue_reported_margin:"8",
     orders:[],positions:quantity?[{venue:"venue",venue_symbol:"P",position_side:"BOTH",quantity}]:[]},
   instruments:[{product:{id:"spec",venue:"venue",symbol:"P",currency:"USD",multiplier:2},fx:{quote_to_usd:1,observed_at:3000},
@@ -83,7 +86,7 @@ it("separates immutable assessment, refreshed checks, execution and fee evidence
   const m={domain:"investment",id:"m",owner:1,status:"active",work:[{id:"w",revision:1,state:"running",snapshot:"facts"}],
     views:[],receipts:[],revisions:[{version:1,profile}]} as unknown as Mandate;
   const targets=canonicalTargets(obs,[target("close")]).map(r=>r.target);
-  const risk={version:"portfolio/7",intent_protocol:"position_v2",snapshot_id:obs.id,orders_sent:0,
+  const risk={version:"portfolio/7",intent_protocol:"position_v2",snapshot_id:obs.id,orders_sent:0,risk_parameters:accountLimits,
     status:"OBSERVATION_WITHIN_LIMITS",pool:obs.scope.pool,expires_at:Math.floor(expiresAt/1000),
     accountGrant:grant,authorization:{revision:4,updated:grant.updated},valid_until:0,blockers:[],reserve_fraction:.2,reserve_min_usd:40,
     adjustments:[{product:"spec",intent:"close",effect:"close",actual_quantity:"-1",target_quantity:"0",estimate_quantity:"0",price:"10"}]};
@@ -111,6 +114,13 @@ it("separates immutable assessment, refreshed checks, execution and fee evidence
   jobs.assess=async()=>({...await assess(),version:"portfolio/6"});
   await submit();
   expect(tool).not.toHaveBeenCalled();
+  jobs.assess=assess;
+  for(const risk_parameters of [{}, {...accountLimits,stop_risk:accountLimits.stop_risk/100}]) {
+    jobs.assess=async()=>({...await assess(),risk_parameters} as Awaited<ReturnType<typeof assess>>);
+    await submit();
+    expect(v.execution).toMatchObject({status:"REJECTED",reason:"RISK_OR_BINDING_CHANGED"});
+    expect(tool).not.toHaveBeenCalled();
+  }
   jobs.assess=assess;
   for(shown of [undefined,{},null,{reserve:.1,reserve_usd:40},{reserve:.2,reserve_usd:80}]){
     await submit();

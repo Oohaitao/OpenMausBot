@@ -10,6 +10,7 @@ import { ready, type Jobs } from "./research-jobs.ts";
 import { INTENT_PROTOCOL, assessAgreement, canonicalTargets, decimalEqual, validDecimal } from "./intent.ts";
 import { confirmReview, reviewScopeValid } from "./position-review.ts";
 import { paperWork } from "./records.ts";
+import { sameAccountRisk } from "./account-risk.ts";
 
 export function formalWork(m:Mandate,w:Work) {
   const p=current(m).profile;
@@ -193,6 +194,7 @@ export async function executeProposal(m:Mandate,w:Work,v:Report,obs:Observation,
   if(!bound())return refuse("RISK_OR_BINDING_CHANGED");
   if(intent.protocol!==INTENT_PROTOCOL || risk.intent_protocol!==INTENT_PROTOCOL || risk.version!=="portfolio/7")
     return refuse("INTENT_PROTOCOL_REQUIRED");
+  if(intent.targets.some(t=>t.max_risk!=null) || !sameAccountRisk(obs,risk))return refuse("RISK_OR_BINDING_CHANGED");
   if(risk.warnings?.includes("OBSERVATION_ONLY_CONTRACT"))return refuse("UNSUPPORTED_CONTRACT");
   if(risk.conflicts?.length || risk.missing?.some(code=>!["CAPITAL_STALE","FX_MISSING_OR_STALE","PRICE_MISSING_OR_STALE"].includes(code)))
     return refuse(issue!);
@@ -223,6 +225,7 @@ export async function executeProposal(m:Mandate,w:Work,v:Report,obs:Observation,
   }
   if(!formalWork(m,w) || scopeChanged() || !bound())return refuse("RISK_OR_BINDING_CHANGED");
   const basis=ledger.read<Observation>(snapshot);
+  if(!sameAccountRisk(basis,approved))return refuse("RISK_OR_BINDING_CHANGED");
   if(w.riskReview && (!w.riskReview.verifiedAt || !reviewScopeValid(m,w,basis) || intent.targets.length!==1 ||
     intent.targets[0].product!==w.riskReview.product || !["close","reduce","protect"].includes(intent.targets[0].intent??"")))
     return refuse("RISK_OR_BINDING_CHANGED");

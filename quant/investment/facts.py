@@ -128,28 +128,27 @@ def select_account(group, account_id):
     return dict(group, execution_account=selected)
 
 
+def risk_account(group):
+    """Keep the pool's ledger identity without combining unrelated account limits."""
+    members = group["accounts"]
+    if "execution_account" in group:
+        selected = group["execution_account"]
+        if selected not in members or selected.get("market") != "CRYPTO":
+            raise ValueError("BINDING_CHANGED")
+        return selected
+    # Older grants can identify only a pool. Never select a member by row order.
+    candidates = members if len(members) == 1 else [a for a in members if a.get("market") == "CRYPTO"]
+    if len(candidates) != 1:
+        raise ValueError("RISK_ACCOUNT_AMBIGUOUS")
+    return candidates[0]
+
+
 def account_limits(connection, group):
-    accounts = [group["execution_account"]] if "execution_account" in group else group["accounts"]
-    limits = [configured_limits(connection, a["id"], group["venue"], a["leverage"]).model_dump()
-              for a in accounts]
-    minimums = {"stop_min", "take_profit_min"}
-    keys = dict.fromkeys(key for item in limits for key in item)
-    pooled = {key: (max if key in minimums else min)(item[key] for item in limits if key in item) for key in keys}
-    # Keep the original multiplier for shared gross and concentration budgets.
-    caps = {}
-    for account, policy in zip(accounts, limits):
-        market = account.get("market")
-        if not market:
-            return pooled
-        cap = policy["max_leverage"]
-        caps[market] = min(caps.get(market, cap), cap)
-    if len(caps) > 1:
-        pooled["market_leverage_caps"] = caps
-    return pooled
+    return configured_limits(connection, risk_account(group)["id"]).model_dump()
 
 
 def bound_wallet(connection, owner, group):
-    account = group.get("execution_account") or group["accounts"][0]
+    account = risk_account(group)
     credentials = connection.execute(text("""
         SELECT e.credential_encrypted FROM trader_exchange_bindings b
         JOIN exchange_connections e ON e.id=b.connection_id
@@ -679,6 +678,8 @@ def discover(owner, request, *, grant_reader=None):
             try:
                 with conn.begin_nested():
                     grant = grant_reader(conn, owner, group) if grant_reader else {}
+                    if grant.get("risk_error"):
+                        raise ValueError(grant["risk_error"])
                     portfolio = capital(conn, owner, select_account(group, grant.get("account_id")))
             except SQLAlchemyError:
                 portfolio = dict(
@@ -897,6 +898,8 @@ def snapshot(owner, settings, *, market_only=False, grant_reader=None):
         keys = list(dict.fromkeys(settings.products))
         grant = grant_reader(conn, owner, group) if grant_reader and not market_only else None
         if grant:
+            if grant.get("risk_error"):
+                raise ValueError(grant["risk_error"])
             group = select_account(group, grant.get("account_id"))
         symbols = set()
         if grant and grant["enabled"] and grant["supported"] and group["venue"] == "binance":

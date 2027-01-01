@@ -11,7 +11,7 @@ from services.account_scope import require_owned_account
 from services.strategy_schema import Strict
 from services.trading_portfolio import row
 from services.trading_risk_engine import RiskEngine
-from services.trading_risk_policy import configured_limits
+from services.trading_risk_policy import RiskConfigurationError, configured_limits
 
 
 class RequestedRisk(Strict):
@@ -69,22 +69,21 @@ def review_risk(owner, request):
         exchange = risk_state.get('execution_exchange') or evidence['execution_exchange']
         if exchange not in {'binance', 'hyperliquid'}:
             raise HTTPException(409, 'Recorded execution exchange unavailable')
-        limits = configured_limits(connection, request.account_id, exchange, evidence['max_leverage'])
+        try:
+            limits = configured_limits(connection, request.account_id)
+        except RiskConfigurationError as error:
+            raise HTTPException(409, str(error)) from None
     try:
         intent = RecordedIntent.model_validate(evidence['decision'])
         recorded_time = datetime.fromisoformat(snapshot['timestamp'])
         if recorded_time.tzinfo is None:
             recorded_time = recorded_time.replace(tzinfo=timezone.utc)
         observed_at = recorded_time.astimezone(timezone.utc).isoformat()
-        state = {**risk_state, 'execution_exchange': exchange, 'margin_per_entry': limits.margin_per_entry,
-                 'margin_total': limits.margin_total, 'entry_deviation': limits.entry_deviation, 'stop_risk': limits.stop_risk,
-                 'min_stop_distance': max(limits.stop_min, float(risk_state.get('min_stop_distance', 0))),
-                 'min_take_profit_distance': limits.take_profit_min,
-                 'position_portion_tolerance': limits.position_portion_tolerance if evidence['engine_type'] == 'FACTOR_DRIVEN' else 0}
-        maximum = min(limits.max_leverage, risk_state.get('max_leverage', limits.max_leverage))
+        state = {**risk_state, **limits.model_dump(), 'execution_exchange': exchange,
+                 'min_stop_distance': limits.stop_min, 'min_take_profit_distance': limits.take_profit_min}
         result = RiskEngine().validate_and_normalize(intent,
             SimpleNamespace(snapshot_id=request.snapshot_id, symbol=request.symbol, data=snapshot),
-            portfolio, maximum, state)
+            portfolio, limits.max_leverage, state)
     except (ValidationError, KeyError, TypeError, ValueError, OverflowError):
         raise HTTPException(409, 'Recorded risk evidence is incomplete') from None
     prior = evidence['prior_risk'] or {}

@@ -10,6 +10,7 @@ import { RiskReasons } from "./Evidence";
 import { commitment, OverviewStatus } from "./MandateOverview";
 import {LiveMode,executionLabels,useLive} from "./LiveControls";
 import {NewsStatus} from "../quant/NewsHealth";
+import {formatLimit,riskSettingsHref} from "../quant/risk-input";
 import "./trade.css";
 
 type Balance=Observation["portfolio"];
@@ -210,12 +211,17 @@ function RiskPanel({active,pool}:{active?:Summary;pool:Pool}){
   const limits=item?.risk;
   const p=active?.current.profile;
   return <section className="tx-card tx-risk">
-    <div className="tx-line"><h3>硬性风控</h3><a href={"#settings?section=risk&account_id="+(item?.account_id??pool.accounts[0]?.id)}>设置参数 <ArrowUpRight/></a></div>
+    <div className="tx-line"><h3>硬性风控</h3><a href={riskSettingsHref(item?.account_id,item?.accounts??pool.accounts.map(a=>a.id))}>设置参数 <ArrowUpRight/></a></div>
+    {item?.account_id && <p>当前执行账户 #{item.account_id}</p>}
+    {item && !limits && <p role="alert">账户边界未配置或无效，请到系统设置核对。</p>}
     {limits && <dl className="tx-limits">
-      <dt>杠杆上限</dt><dd>{limits.max_leverage} 倍</dd>
-      <dt>单笔 / 总保证金</dt><dd>{num(limits.margin_per_entry!*100)}% / {num(limits.margin_total!*100)}%</dd>
-      <dt>最小止损距离</dt><dd>价格的 {num(limits.stop_min!*100)}%</dd>
-      <dt>单笔风险上限</dt><dd>保证金的 {num(limits.stop_risk!*100)}%</dd>
+      <dt>杠杆上限</dt><dd>{formatLimit("max_leverage",limits.max_leverage)}</dd>
+      <dt>单次 / 累计保证金上限</dt><dd>净值的 {formatLimit("margin_per_entry",limits.margin_per_entry)} / {formatLimit("margin_total",limits.margin_total)}</dd>
+      <dt>单次仓位相对容差</dt><dd>{formatLimit("position_portion_tolerance",limits.position_portion_tolerance)}</dd>
+      <dt>入场偏差上限</dt><dd>{formatLimit("entry_deviation",limits.entry_deviation)}</dd>
+      <dt>最小止损距离</dt><dd>价格的 {formatLimit("stop_min",limits.stop_min)}</dd>
+      <dt>最小止盈距离</dt><dd>价格的 {formatLimit("take_profit_min",limits.take_profit_min)}</dd>
+      <dt>单笔止损风险上限</dt><dd>保证金的 {formatLimit("stop_risk",limits.stop_risk)}</dd>
       <dt>最低现金</dt><dd>{p?.reserveUntil && p.reserveUntil<Date.now()?"已到期":num((p?.reserve??0)*100)+"% · "+usdReserve(p?.reserveUsd)}</dd>
     </dl>}
     {v?.risk && <><h4>最近核算 · {stamp(v.at)}</h4><p>{riskLabel(v.risk)} · {executionSummary(v).label}</p>
@@ -260,7 +266,7 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
         onClick={()=>controls.change(active.id,active.current.version,active.status==="paused"?"resume":"pause")}>
         {active.status==="paused"?"恢复跟踪":"暂停跟踪"}</button>:<button className="om-primary" disabled={blocked||controls.busy}
         onClick={()=>create("",market)}>开始跟踪</button>}
-        <a href={"#settings?section=risk&account_id="+(info?.account_id??pool.accounts[0]?.id)}>账户边界 <ArrowUpRight/></a></div>
+        <a href={riskSettingsHref(info?.account_id,info?.accounts??pool.accounts.map(a=>a.id))}>账户边界 <ArrowUpRight/></a></div>
     </section>;
   return <>
     {active?<div className="tx-side"><OverviewStatus summary={active} settingsError={desk.settingsError}>

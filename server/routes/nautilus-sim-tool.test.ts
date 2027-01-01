@@ -1,12 +1,12 @@
 import { ROLE_IDS } from "../agency/role-bindings.ts";
 import { describe, expect, it, vi } from "vitest";
-import { createNautilusSimToolRoute, requestNautilusSim, resolveLoopbackSimUrl, simRequestSchema, simTradeIssue } from "./nautilus-sim-tool.ts";
+import { createNautilusSimToolRoute, requestNautilusSim, resolveLoopbackSimUrl, simRequestSchema, simTradeIssue, type SimulationPolicy } from "./nautilus-sim-tool.ts";
 
 const LOCAL_SIM = ["http://", "127.0.0.1", ":30090"].join("");
 const LAN_SIM = ["http://", "192.168.2.130", ":30090"].join("");
 
 function callRoute(
-  opts: { allowed?: boolean; canWrite?: boolean; callerId?: string; baseUrl?: string; fetchImpl?: typeof fetch },
+  opts: { allowed?: boolean; canWrite?: boolean; callerId?: string; baseUrl?: string; fetchImpl?: typeof fetch; accountRisk?: () => Promise<SimulationPolicy> },
   body: unknown,
 ) {
   let status = 0;
@@ -20,6 +20,7 @@ function callRoute(
     signal: new AbortController().signal,
     baseUrl: opts.baseUrl ?? LOCAL_SIM,
     fetchImpl: opts.fetchImpl,
+    accountRisk: opts.accountRisk,
   });
   return route({
     path: "/api/internal/nautilus-sim",
@@ -62,34 +63,54 @@ describe("nautilus_sim internal route", () => {
     positions: [], open_orders: [], mark_price_fresh: true, mark_price: "50000",
   };
   it("returns account state only for the requested instrument", async () => {
-    const fetchImpl = async () => Response.json(state);
+    const fetchImpl = async () => Response.json({...state,max_risk_pct:1});
     const read = (symbol: string) => callRoute({ fetchImpl }, { action: "state", symbol });
     expect(await read(state.symbol)).toMatchObject({ status: 200, payload: { symbol: state.symbol } });
+    const {payload}=await read(state.symbol);
+    for(const key of ["min_leverage","max_leverage","default_leverage","max_risk_pct"])expect(payload).not.toHaveProperty(key);
     expect(await read("OTHER")).toMatchObject({ status: 409, payload: { error: "sim_state_symbol_mismatch" } });
   });
   const order = {
     action: "order", client_order_id: "ord-1", side: "BUY", order_type: "MARKET", quantity: "0.002", stop_price: "48000", leverage: 5,
   };
-  it("uses the sandbox contract and verifies the receipt on both paths", async () => {
+  it("reads the bound account each time and never routes unverified fills or backtests to the simulator", async () => {
+    const fetchImpl=vi.fn();
+    const options={canWrite:true,callerId:ROLE_IDS.investChief,fetchImpl};
+    // Protocol fixture only, independent of the sandbox's advertised defaults.
+    const limits={max_leverage:2,margin_per_entry:.2,margin_total:.3,stop_risk:.1,entry_deviation:.001,
+      stop_min:.002,take_profit_min:.003,position_portion_tolerance:0};
+    for(const input of [order,{action:"backtest",strategy_name:"legacy",start_utc:"a",end_utc:"b",leverage:order.leverage}]){
+      expect(await callRoute(options,input)).toMatchObject({status:409,payload:{error:"sim_account_risk_unavailable"}});
+      const accountRisk=vi.fn().mockRejectedValueOnce(new Error("private details"))
+        .mockResolvedValueOnce({limits:{...limits,stop_min:undefined},version:"v"})
+        .mockResolvedValueOnce({limits,version:"v"})
+        .mockResolvedValueOnce({limits:{...limits,max_leverage:order.leverage},version:"next"});
+      for(const error of ["sim_account_risk_unavailable","sim_account_risk_unavailable","sim_account_leverage_exceeded","sim_per_fill_account_risk_unsupported"])
+        expect(await callRoute({...options,accountRisk},input)).toMatchObject({status:409,payload:{error}});
+      expect(accountRisk).toHaveBeenCalledTimes(4);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it("still verifies a reduce-only receipt with no new risk policy", async () => {
     const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
-      if (init?.method === "GET") return Response.json(state);
+      if (init?.method === "GET") return Response.json({...state,positions:[{side:"SELL",symbol:state.symbol,quantity:order.quantity}]});
       expect(String(url)).toBe(LOCAL_SIM + "/sim/sandbox/order");
       expect(init?.method).toBe("POST");
       expect(init?.headers).toMatchObject({ "X-Sim-Caller-Role": "investment_chief", "X-Sim-Caller-Id": ROLE_IDS.investChief });
       const input = JSON.parse(String(init?.body));
-      expect(input).toMatchObject({ limit_price: "49000", leverage: 7.5 });
+      expect(input).toMatchObject({ reduce_only: true, leverage: 7.5 });
       expect(input).not.toHaveProperty("price");
       return Response.json({ order: { ...input, caller_id: ROLE_IDS.investChief, status: "OPEN" } });
     }) as unknown as typeof fetch;
     const ok = await callRoute({ canWrite: true, callerId: ROLE_IDS.investChief, fetchImpl: fetchMock },
-      { ...order, order_type: "LIMIT", price: "49000", leverage: 7.5 });
+      { ...order, reduce_only:true, stop_price:undefined, leverage: 7.5 });
     expect(ok.status).toBe(200);
-    expect(ok.payload).toMatchObject({ protection: "verified", order: { client_order_id: "ord-1" } });
+    expect(ok.payload).toMatchObject({ protection: "missing", order: { client_order_id: "ord-1" } });
   });
 
-  it("checks the same leverage range for trades and historical backtests", () => {
-    for (const leverage of [4.99, 5, 7.5, 10, 10.01]) {
-      const allowed = leverage >= 5 && leverage <= 10;
+  it("checks syntax without setting a second leverage policy", () => {
+    for (const leverage of [-1,0,1,4.99,5,7.5,10,10.01]) {
+      const allowed = leverage>0;
       expect(simRequestSchema.safeParse({ ...order, leverage }).success).toBe(allowed);
       expect(simRequestSchema.safeParse({ action: "backtest", start_utc: "a", end_utc: "b",
         strategy_name: "custom", leverage }).success).toBe(allowed);

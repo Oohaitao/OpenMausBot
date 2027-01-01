@@ -28,6 +28,8 @@ it("keeps the full standing guidance under 4.5 KB and all tool schemas English",
   expect(guide).not.toMatch(/deliver|wake\.window/);
   expect(lifeGuide).toContain('"action":"deliver"');
   expect(investmentGuide).not.toMatch(/"action":"wait"|unlock research/);
+  expect(investmentGuide).toContain("capital.limits");
+  expect(investmentGuide+JSON.stringify(researchTools)).not.toContain("max_risk");
   expect(researchTools.map(t=>t.name).sort()).toEqual([
     "cli","delegate","discover","evidence","fields","intelligence","measure","memory_read","memory_search","nautilus_sim","program","remember_method","skill","study"]);
   for(const tool of researchTools){

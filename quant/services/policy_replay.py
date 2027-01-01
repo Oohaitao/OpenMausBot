@@ -5,29 +5,23 @@ from .strategy_schema import TIMEFRAMES,digest,satisfied
 
 
 def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_policy=None,
-           trade_cooldown_minutes=0,equity_costs=None,size_at_fill=False,point_in_time_signals=False):
+           trade_cooldown_minutes=0,equity_costs=None,size_at_fill=True,point_in_time_signals=False):
     from .strategy_backtester import aggregate
     from .research_regime import classify_regime
-    from services.trading_plans.portfolio_replay import replay as portfolio_replay
+    from services.trading_plans.portfolio_replay import replay as portfolio_replay, quantity_for_portion
+    from services.trading_plans.position_kernel import decimal
     from .strategy_backtester import verify_minutes
     verify_minutes(bars, allow_session_gaps=equity_costs is not None)
-    raw_fee_rate, raw_slippage = fee_rate, slippage
-    fee_rate = 0. if fee_rate is None else fee_rate
-    slippage = 0. if slippage is None else slippage
     policy=dsl.holding_policy.model_dump();rules=dsl.management_rules
     if not risk_policy:
         # Versioned holding policies are evaluated only against the frozen
         # AI-trader risk snapshot.  Falling back to DSL/account defaults would
         # create a second, un-audited risk authority.
         raise ValueError('TRADER_RISK_CONSTRAINTS_REQUIRED')
-    required = {'max_leverage', 'margin_per_entry', 'margin_total', 'stop_risk', 'stop_min', 'take_profit_min'}
-    if required - risk_policy.keys():
-        raise ValueError('TRADER_RISK_CONSTRAINTS_INCOMPLETE')
-    if risk_policy:
-        if policy['leverage_cap'] > risk_policy.get('max_leverage', 0):
-            raise ValueError('HOLDING_POLICY_EXCEEDS_TRADER_RISK')
-        if policy['max_position_portion'] > risk_policy.get('margin_per_entry', 0):
-            raise ValueError('HOLDING_POLICY_EXCEEDS_TRADER_RISK')
+    from services.trading_risk_policy import RiskLimits
+    limits = RiskLimits.model_validate(risk_policy)
+    if policy['leverage_cap'] > limits.max_leverage or policy['max_position_portion'] > limits.margin_total:
+        raise ValueError('HOLDING_POLICY_EXCEEDS_TRADER_RISK')
     identity=digest(dsl.model_dump())
     width=TIMEFRAMES[dsl.signal_timeframe or dsl.execution_timeframe]
     stamps={key:[r[0] for r in rows] for key,rows in features.items()}
@@ -130,17 +124,15 @@ def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_
         take=price+sign*atr*dsl.risk.take_profit_atr
         if position:
             stop=max(stop,float(position['stop_loss'])) if sign>0 else min(stop,float(position['stop_loss']))
-        from services.trading_plans.simulation_costs import fill_price
         if action == 'REDUCE':
             size = abs(float(position['quantity'])) * portion
         elif size_at_fill:
             size = None
         else:
-            entry_price = float(equity_costs.fill(at, price, sign, slippage, opening=True)
-                if equity_costs is not None else fill_price(price, sign, slippage, policy['leverage_cap'], opening=True))
-            if entry_price <= 0:
+            upper = decimal(price) * (1 + decimal(limits.entry_deviation))
+            if upper <= 0:
                 return None
-            size = equity * portion * policy['leverage_cap'] / entry_price
+            size = str(quantity_for_portion(equity, portion, policy['leverage_cap'], upper))
         return {'strategy_version_id':identity,'action':action,
              **({'entry_portion': portion} if size is None else {'quantity': size}),
              'stop_loss':stop,'take_profit':take,
@@ -153,18 +145,11 @@ def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_
             'available_at':at,'deadline':at+60,'action_id':f'{identity}:{at}:{action}'}
 
     active=[b for b in bars if start<=int(b['timestamp'])<end]
-    from types import SimpleNamespace
-    account_policy = SimpleNamespace(
-        max_gross_exposure_ratio=risk_policy['margin_total']*risk_policy['max_leverage'],
-        max_margin_ratio=risk_policy['margin_total'],
-        max_stop_risk_ratio=risk_policy['margin_total']*risk_policy['stop_risk'],
-        max_symbol_exposure_ratio=risk_policy['margin_total']*risk_policy['max_leverage'])
     report=portfolio_replay(bars=active,strategies={identity:{'definition':dsl.model_dump(),
         'definition_hash':identity,'holding_policy':policy}},decisions=[],initial_equity=initial,
-        fee_rate=raw_fee_rate,slippage=raw_slippage,funding=funding,evidence_kind='DETERMINISTIC_REPLAY',
+        fee_rate=fee_rate,slippage=slippage,funding=funding,evidence_kind='DETERMINISTIC_REPLAY',
         signal_provider=signal,close_at_end=True,on_fill=filled,
-        portion_tolerance=risk_policy.get('position_portion_tolerance',0),
-        risk_policy=account_policy, trader_risk_constraints=risk_policy,
+        trader_risk_constraints=limits.model_dump(),
         equity_costs=equity_costs, window_seconds=end-start if equity_costs is not None else None)
     ledger_by_exit={int(row.get('exit_at')):row for row in report.get('trades', [])}
     trades=[{'entry_at':p['opened_at'],'exit_at':p['last_action_at'],

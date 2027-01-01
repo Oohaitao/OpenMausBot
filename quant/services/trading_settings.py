@@ -1,5 +1,4 @@
 """Read and write the per-account risk settings used by investment mandates."""
-import json
 import os
 from functools import cache
 
@@ -8,7 +7,7 @@ from sqlalchemy import create_engine, text
 from database.connection import read_engine, source_pool_options
 
 from services.account_scope import require_owned_account
-from services.trading_risk_policy import RiskLimits, configured_limits
+from services.trading_risk_policy import RiskConfigurationError, RiskLimits, configured_limits
 
 
 @cache
@@ -31,9 +30,12 @@ def read_risk_settings(owner, account_id, market_type):
             FROM accounts a WHERE a.id=:account
         """), {'account': account_id}).mappings().one()
         venue = saved.exchange
-        limits = configured_limits(connection, account_id, venue, saved.max_leverage)
-    return {'limits': limits.model_dump(), 'engine_type': saved.engine_type, 'risk_source': venue,
-            'mandate': None}
+        result = {'engine_type': saved.engine_type, 'risk_source': venue, 'mandate': None}
+        try:
+            result['limits'] = configured_limits(connection, account_id).model_dump()
+        except RiskConfigurationError as error:
+            result.update(limits=None, risk_error=str(error))
+        return result
 
 
 def save_risk_limits(owner, account_id, limits, market_type='CRYPTO'):
@@ -41,15 +43,16 @@ def save_risk_limits(owner, account_id, limits, market_type='CRYPTO'):
     with trading_write_engine().begin() as connection:
         require_owned_account(account_id, owner, connection=connection, market_type=market_type)
         # Do not mutate the account record or change the exchange's current leverage.
-        previous = connection.execute(text('SELECT value FROM system_configs WHERE key = :key FOR UPDATE'),
-                                      scope).scalar_one_or_none()
-        if previous and 'position_portion_tolerance' not in limits.model_fields_set:
-            stored = json.loads(previous)
-            if 'position_portion_tolerance' in stored:
-                limits = RiskLimits.model_validate({**limits.model_dump(),
-                                                    'position_portion_tolerance': stored['position_portion_tolerance']})
+        # Full replacements only. Partial payloads must never reset omitted risk settings.
+        limits = RiskLimits.model_validate(limits.model_dump(exclude_unset=True))
         connection.execute(text('''
             INSERT INTO system_configs (key, value) VALUES (:key, :value)
             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP
-        '''), {**scope, 'value': json.dumps(limits.model_dump())})
-    return {'limits': limits.model_dump()}
+        '''), {**scope, 'value': limits.model_dump_json()})
+        try:
+            persisted = configured_limits(connection, account_id)
+        except RiskConfigurationError as error:
+            raise HTTPException(409, str(error)) from None
+        if persisted != limits:
+            raise HTTPException(409, 'ACCOUNT_RISK_SAVE_MISMATCH')
+    return {'limits': persisted.model_dump()}

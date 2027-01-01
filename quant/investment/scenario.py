@@ -1,6 +1,7 @@
 """Deterministic BTCUSDT-PERP scenario estimates, denominated in USDT.
 
-No venue, external clock, account, storage or notifications. Replay consumes the same
+No venue, account balances, clock changes or notifications. Read only the bound account's limits.
+Replay consumes the same
 time-ordered samples incrementally or in one call. Never infer a fill from a candle.
 """
 from decimal import Decimal as D, ROUND_FLOOR, ROUND_CEILING
@@ -11,6 +12,7 @@ from pydantic import Field, model_validator
 from services.evidence_hash import digest
 from .conditional import ConditionalBook, Fixed, Market, Plan, Positive, Scope, Stamp
 from .risk import plain_quantity as plain
+from .replay_risk import local_policy
 
 LOT, TICK, FEE = D(".001"), D(".1"), D(".0005")
 BP = D(10000)
@@ -180,7 +182,10 @@ def execution_quote(quote, group, scenario):
 
 class Replay:
     """The simulated venue replies only to a newly approved IOC. There are no resting entry orders."""
-    def __init__(self, tape, scenario):
+    def __init__(self, tape, scenario, *, policy=None):
+        self.policy = policy if policy is not None else local_policy()
+        if tape.scope.account not in ("normalized", self.policy.pool):
+            raise ValueError("REPLAY_ACCOUNT_MISMATCH")
         self.tape, self.scenario=tape,scenario
         self.book=ConditionalBook(tape.scope)
         self.quotes, self.fills, self.orders, self.transitions, self.curve, self.charges = [], [], [], [], [], []
@@ -190,8 +195,6 @@ class Replay:
         self.high=tape.equity
         self.drawdown=self.cash=self.fees=self.funding=self.slip=self.spread=self.mid_cash=D(0)
         self.last_ms=tape.start*1000
-        self.cap=tape.equity*D(".20")
-        self.max_loss=tape.equity*D(".0025")
 
     def emit(self, kind, at, **values):
         self.seq+=1
@@ -316,18 +319,19 @@ class Replay:
             self.missing.add("depth_below_lot")
             return
         increasing=abs(p.target)>abs(pos)
-        # A worse simulated fill must never make an ineligible observation admissible.
-        # Check the raw liquidation side, the unadjusted notional and the stressed price.
-        bound=floor(self.cap/max(price,e.ask)) if increasing else max(abs(pos),LOT)
+        equity = self.tape.equity + self.cash + pos * e.mid - self.fees - self.funding
+        bound = floor(self.policy.max_target(equity, pos, e.mid)) if increasing else max(abs(pos),LOT)
         closing_side=e.bid if buy else e.ask
         opening_side=e.ask if buy else e.bid
         intact=not increasing or ((closing_side-p.stop)*p.target>0 and
                                   (not p.take or (p.take-opening_side)*p.target>0))
-        # Cover entry, stop gap proxy and fees; reserve losses already taken in this episode.
-        worst=max(price,p.limit) if buy else min(price,p.limit)
-        accrued=max(D(0),-(self.cash+pos*price-self.fees-self.funding))
-        cost=(abs(worst-p.stop)+worst*D(".001")+worst*D(GROUPS[group][1])/BP) if increasing else 0
-        risk_ok=not increasing or (intact and bound>=LOT and cost*abs(p.target)+accrued<=self.max_loss)
+        risk_ok = intact
+        if increasing:
+            try:
+                self.policy.check_entry(equity=equity, held=pos, target=p.target,
+                    reference=e.mid, price=price, stop=p.stop, take=p.take, fee=FEE)
+            except ValueError:
+                risk_ok = False
         result=self.emit("check",at,program=self.book.program,grant=p.grant,authorized=p.approved is not None,
                          risk=risk_ok,valid_until=at+1,checked=at,position=pos,bound=max(LOT,bound),
                          bid=bid,ask=ask,clear=True,protection_ok=True,other_entry=False)
@@ -350,7 +354,7 @@ class Replay:
         report("partial" if partial else "filled",units,final)
         if partial:
             report("cancelled",units,final)
-        if self.book.position!=final or self.book.client or increasing and abs(final)*max(price,e.ask)>self.cap:
+        if self.book.position!=final or self.book.client or increasing and abs(final)>bound:
             raise ValueError("EXCESS_OR_UNSETTLED_FILL")
         if final:
             if not standing:
@@ -375,6 +379,7 @@ class Replay:
         self.mark(at,e.mid)
 
     def finish(self):
+        self.policy.check_current()
         if self.index!=len(self.tape.events):
             raise ValueError("INCOMPLETE_TAPE")
         self.check_slots(self.tape.end*1000)
@@ -387,7 +392,8 @@ class Replay:
         if self.cash != self.mid_cash-self.spread-self.slip or len(self.fills)!=len(self.orders):
             raise ValueError("COST_MISMATCH")
         net=self.cash-self.fees-self.funding
-        return dict(estimate=True,scenario=self.scenario,transitions=self.transitions,orders=self.orders,
+        return dict(estimate=True,scenario=self.scenario,risk_version=self.policy.version,
+            transitions=self.transitions,orders=self.orders,
             fills=self.fills,settlements=self.charges,duplicates=self.duplicates,unresolved=sorted(self.missing),
             exposure=plain(self.book.position),drawdown_bps=plain(self.drawdown),equity=self.curve,
             mid_pnl=plain(self.mid_cash) if not self.book.position else None,spread=plain(self.spread),
@@ -396,13 +402,14 @@ class Replay:
             net_bps=None if self.missing else plain(net*BP/self.tape.equity))
 
 
-def replay(tape,scenario):
-    book=Replay(tape,scenario)
+def replay(tape,scenario,*,policy=None):
+    book=Replay(tape,scenario,policy=policy)
     for event in tape.events:
         book.push(event)
     return book.finish()
 
 
-def compare(tape):
+def compare(tape,*,policy=None):
+    policy = policy if policy is not None else local_policy()
     return dict(read_only=True,inputs=digest(tape.model_dump(mode="json")),
-                scenarios={k:replay(tape,k) for k in FRACTION})
+                risk_version=policy.version, scenarios={k:replay(tape,k,policy=policy) for k in FRACTION})

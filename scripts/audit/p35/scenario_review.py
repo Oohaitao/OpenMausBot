@@ -3,10 +3,12 @@ Development only. The prescribed tickets are coverage branches, never retroactiv
 """
 from decimal import Decimal as D
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+from dotenv import dotenv_values
 
 from conditional_review import (MARKET, history, ideas, alternative, bars_at, close_event, deployed)
 from feed import get_clickhouse_client, bounds, book, minute_rows, query
@@ -14,8 +16,16 @@ from verify import root, load, digest, verify
 from investment.scenario import (Sample, Directive, Funding, TradeStudy, Replay, compare,
                                  Scope, Market, Plan, timestamp, plain, GROUPS, FEE)
 from services.evidence_hash import digest as signature
+from investment.replay_risk import local_policy
 
 SCOPE=Scope(account="normalized",environment="replay",**MARKET)
+
+
+def audit_policy():
+    for key, value in dotenv_values("/etc/openmausbot/quant.env").items():
+        if value and key in ("DATABASE_URL", "INVESTMENT_STATE_DIR"):
+            os.environ.setdefault(key, value)
+    return local_policy()
 
 
 def settlement():
@@ -113,14 +123,17 @@ def branch(db,h,label):
 
 def native(cases):
     """Supply only Quant-authorized study IOCs at their actual quote times to the local in-memory engine."""
+    policy=audit_policy()
     payload=[]
     for tape,result in cases:
         if result["orders"]:
-            payload.append(dict(events=result["orders"],equity=plain(tape.equity)))
+            verify(result.get("risk_version")==policy.version,"account risk changed")
+            payload.append(dict(events=result["orders"],equity=plain(tape.equity),leverage=policy.limits.max_leverage))
     if not payload:
         return dict(orders=0,matched=0)
     data=subprocess.check_output(["docker","exec","-i","nautilus-sim","python","-B",
             "-c",(root/"nautilus_check.py").read_text()],input=json.dumps(payload).encode(),timeout=120)
+    policy.check_current()
     info=json.loads(data)
     rows=iter(info.pop("results"))
     verify(info["streamingEqualsBatch"] and D(info["taker"])==FEE,"runtime drift")
@@ -144,13 +157,19 @@ def native(cases):
     return dict(**info,orders=total,matched=total,residualsCancelled=cancelled,activeStreams=len(payload))
 
 
-def independent(tape,result):
+def independent(tape,result,limits):
     """Reprice from the sequence of signed fills, raw mids and exact funding slots."""
     flows=result["fills"]
     quotes_by_time={x.visible_ms:x for x in tape.events if isinstance(x,Sample)}
     orders=result["orders"]
     verify(len(orders)==len({o["key"] for o in orders}),"double entry")
     position=cash=costs=spread=impact=fees=funding=D(0)
+    charges = {}
+    for tick in tape.events:
+        if isinstance(tick, Funding):
+            held = sum((D(f["amount"]) for f in flows if f["at"]*1000<tick.at_ms), D(0))
+            charges[tick.at_ms] = held*tick.rate*tick.mark
+    funding = sum(charges.values(), D(0))
     for o,f in zip(orders,flows,strict=True):
         q=quotes_by_time[o["visible"]]
         px,amount=D(f["price"]),D(f["amount"])
@@ -159,21 +178,23 @@ def independent(tape,result):
                (o["triggered"]*1000<=o["observed"] or f["effect"] in ("stop","take","time")),"temporal or limit error")
         verify((not o["reduce"] or position*amount<0 and abs(amount)<=abs(position)) and
                abs(amount)<=abs(D(o["amount"])),"unauthorized fill")
+        before=position
         position+=amount
         verify(position==D(f["position"])==D(f["protected"]),"size or protection mismatch")
         if not o["reduce"]:
             raw_exit=q.bid if amount>0 else q.ask
+            prior_funding=sum((charge for at,charge in charges.items() if at<=q.visible_ms),D(0))
+            equity=tape.equity+cash+before*q.mid-fees-prior_funding
+            margin_unit=q.mid*(1+D(str(limits.entry_deviation)))/limits.max_leverage
+            incremental=D(str(limits.margin_per_entry))*(1+D(str(limits.position_portion_tolerance)))
             verify((raw_exit-D(f["stop"]))*position>0 and
-                   max(q.ask,px)*abs(position)<=tape.equity/5,"raw price admission")
+                   abs(amount)*margin_unit<=equity*incremental and
+                   abs(position)*margin_unit<=equity*D(str(limits.margin_total)),"raw price admission")
         spread+=abs(amount)*(q.ask-q.bid)/2
         impact+=amount*(px-(q.ask if amount>0 else q.bid))
         fees+=abs(px*amount)*D("0.0005")
         costs+=amount*(px-q.mid)
         cash-=px*amount
-    for tick in tape.events:
-        if isinstance(tick,Funding):
-            held=sum((D(f["amount"]) for f in flows if f["at"]*1000<tick.at_ms),D(0))
-            funding+=held*tick.rate*tick.mark
     verify(costs==spread+impact and list(map(D,[result[k] for k in ("exposure","fees","spread","slippage","funding")]))
            ==[position,fees,spread,impact,funding],"cost mismatch")
     if result["pnl"] is not None:
@@ -187,16 +208,20 @@ def independent(tape,result):
 
 
 def audited(tape,owner=None):
-    output=compare(tape)
+    policy=audit_policy()
+    if owner is not None:
+        verify(owner==policy.owner,"wrong replay owner")
+    tape=tape.model_copy(update={"scope":tape.scope.model_copy(update={"account":policy.pool})})
+    output=compare(tape,policy=policy)
     if owner:
         remote=deployed(owner,"scenario-review",tape.model_dump_json().encode())
         verify(remote==output,"API disagreement")
     for name,result in output["scenarios"].items():
-        streamed=Replay(tape,name)
+        streamed=Replay(tape,name,policy=policy)
         for item in tape.events:
             streamed.push(item)
         verify(streamed.finish()==result,"stream drift")
-        independent(tape,result)
+        independent(tape,result,policy.limits)
     return output
 
 

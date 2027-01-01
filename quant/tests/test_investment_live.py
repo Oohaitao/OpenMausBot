@@ -17,6 +17,180 @@ from services.trading_engines.binance_trading_client import BinanceTradingClient
 from services.trading_risk_policy import RiskLimits
 
 
+def account_policy(**fields):
+    """Existing dispatch protocol fixtures, never used as replay or runtime policy."""
+    return RiskLimits.model_validate(dict({
+        "max_leverage": 3, "margin_per_entry": .1, "position_portion_tolerance": .1,
+        "margin_total": .3, "entry_deviation": .01, "stop_min": .001,
+        "take_profit_min": .005, "stop_risk": .4,
+    }, **fields))
+
+
+class AccountPolicy(unittest.TestCase):
+    def test_research_jobs_recheck_the_original_account_and_complete_policy(self):
+        from services import research_jobs as jobs
+        with (patch.object(jobs, 'require_owned_account') as owned,
+              patch.object(jobs, 'read_engine'), patch.object(jobs, 'configured_limits') as fetch):
+            for market in ('CRYPTO', 'US_EQUITY'):
+                equity = market == 'US_EQUITY'
+                snap = {'risk': account_policy().model_dump()} if equity else {
+                    'trader_risk_constraints': account_policy().model_dump(), 'account_id': 11}
+                job = {'account_id': 11, 'owner_id': 1, 'request': {'account_id': 11},
+                       'result': {'operation': 'EQUITY_HOLDOUT' if equity else 'CONFIGURED_REPLAY',
+                                  'configuration_snapshot': snap}}
+                fetch.return_value = account_policy()
+                jobs._check_research_risk(job)
+                self.assertEqual(owned.call_args.kwargs['market_type'], market)
+                self.assertEqual(fetch.call_args.args[1], 11)
+                with patch.dict(job['request'], account_id=12), self.assertRaisesRegex(ValueError, 'RISK_POLICY_VERSION_CHANGED'):
+                    jobs._check_research_risk(job)
+                fetch.return_value = account_policy(stop_min=.005)
+                with self.assertRaisesRegex(ValueError, 'RISK_POLICY_VERSION_CHANGED'):
+                    jobs._check_research_risk(job)
+
+    def replay_inputs(self, direction='long'):
+        from services.evidence_hash import digest
+        limits = account_policy()
+        definition = {'symbols': ['BTC'], 'direction': direction}
+        rule = {'max_holding_seconds': 300, 'max_additions': 1, 'min_action_interval_seconds': 0,
+                'max_position_portion': 1., 'leverage_cap': 20, 'allow_reduce': False}
+        versions = {'v': {'definition': definition, 'definition_hash': digest(definition), 'holding_policy': rule}}
+        data = dict(bars=[dict(timestamp=60, open=100, high=100, low=100, close=100)], strategies=versions,
+                    trader_risk_constraints=limits.model_dump(),
+                    initial_equity=1000, fee_rate=0, slippage=0, funding={}, evidence_kind='DETERMINISTIC_REPLAY')
+        base = dict(action_id='a', strategy_version_id='v', action='OPEN', deadline=120, available_at=60,
+                    position_revision=0, entry_ready=True, quantity=3.26, leverage=limits.max_leverage,
+                    stop_loss=98.901 if direction == 'long' else 101.101,
+                    take_profit=101.505 if direction == 'long' else 98.505,
+                    signal_evidence={'protection': {'reference_price': 100}})
+        return data, base
+
+    def test_replay_cannot_override_account_entry_or_stop_limits(self):
+        from services.trading_plans.portfolio_replay import replay
+        for direction in ('long', 'short'):
+            data, base = self.replay_inputs(direction)
+            self.assertEqual(replay(**data, decisions=[base])['actions'][0]['action'], 'OPEN')
+            for term, patch_, reason in [
+                    ('quantity', 3.27, 'REPLAY_POSITION_RISK_EXCEEDED'),
+                    ('leverage', 4, 'REPLAY_POSITION_RISK_EXCEEDED'),
+                    ('stop_loss', 98.902 if direction == 'long' else 101.1, 'REPLAY_STOP_MIN_DISTANCE'),
+                    ('stop_loss', 87 if direction == 'long' else 113, 'REPLAY_STOP_RISK_LIMIT'),
+                    ('take_profit', 101.504 if direction == 'long' else 98.506, 'REPLAY_TAKE_PROFIT_MIN_DISTANCE'),
+                    ('signal_evidence', {'protection': {'reference_price': 103}}, 'REPLAY_ENTRY_DEVIATION_LIMIT')]:
+                with self.subTest(direction=direction, term=term):
+                    report = replay(**data, decisions=[dict(base, **{term: patch_})])
+                    self.assertEqual(report['rejected_actions'][0]['reason'], reason)
+        del data['trader_risk_constraints']['entry_deviation']
+        with self.assertRaises(ValueError):
+            replay(**data, decisions=[])
+
+    def test_replay_stop_risk_includes_both_fees_on_the_actual_cost_basis_and_leverage(self):
+        from services.trading_plans.portfolio_replay import replay
+        from services.trading_plans.simulation_costs import EquityReplayCosts
+        data, base = self.replay_inputs()
+        data.update(decisions=[dict(base, quantity=1, leverage=2, stop_loss=80.9)], fee_rate=.001)
+        # Worst price loss 20.1, limit 20.2. Both margin fees together cost 0.09095.
+        self.assertEqual(replay(**data)['actions'][0]['action'], 'OPEN')
+        for rate, costs, reason in [
+                (.0012, None, 'REPLAY_STOP_RISK_LIMIT'),
+                (.001, EquityReplayCosts('equity', 'USD', 1, {60:0}, {}, 'NOT_APPLICABLE'), 'REPLAY_STOP_RISK_LIMIT'),
+                (None, None, 'REPLAY_ENTRY_FEE_UNAVAILABLE')]:
+            with self.subTest(rate=rate):
+                report = replay(**dict(data, fee_rate=rate, equity_costs=costs))
+                self.assertEqual(report['rejected_actions'][0]['reason'], reason)
+
+    def test_replay_revalues_after_loss_and_charges_total_margin_once_on_add(self):
+        from services.trading_plans.portfolio_replay import replay
+        data, base = self.replay_inputs()
+        data['bars'].append(dict(data['bars'][0], timestamp=120))
+        next_entry = dict(base, action_id='b', available_at=120, deadline=180)
+        addition = dict(next_entry, action='ADD', position_revision=1)
+        data['trader_risk_constraints']['margin_total'] = .22
+        self.assertEqual([a['action'] for a in replay(**data, decisions=[base, addition])['actions']], ['OPEN', 'ADD'])
+        data['trader_risk_constraints']['margin_total'] = .219
+        report = replay(**data, decisions=[base, addition])
+        self.assertEqual(report['rejected_actions'][0]['reason'], 'REPLAY_POSITION_RISK_EXCEEDED')
+        data['bars'][0]['low'] = 98
+        report = replay(**data, decisions=[base, next_entry])
+        self.assertLess(report['curve'][0]['equity'], data['initial_equity'])
+        self.assertEqual(report['rejected_actions'][0]['reason'], 'REPLAY_POSITION_RISK_EXCEEDED')
+
+    def test_replay_policy_sizes_on_the_upper_bound_with_no_extra_tolerance(self):
+        from services.policy_replay import replay
+        from services.strategy_schema import StrategyDSL
+        limits = account_policy(position_portion_tolerance=0)
+        dsl = StrategyDSL(name='risk', family='TREND_FOLLOWING', symbols=['BTC'], market_sources=['binance'],
+            factor_timeframes=['1m'], compatible_matching_timeframes=['3m'], direction='long',
+            signal_timeframe='1m', execution_timeframe='1m', regime_allow=['UNCERTAIN'],
+            factor_requirements=[dict(name='RSI14', period='1m', role='direction', op='gt', value=50)],
+            holding_policy=dict(max_holding_seconds=300, max_additions=1, min_action_interval_seconds=0,
+                                max_position_portion=.2, leverage_cap=3, allow_reduce=False),
+            management_rules=dict(add_on_new_signal=True, reduce_on_signal_loss=False,
+                                  initial_position_portion=.1, addition_portion=.1, reduction_fraction=1))
+        bars = [dict(timestamp=t, open=100, high=101, low=99, close=100) for t in range(60, 1020, 60)]
+        report = replay(dsl, bars, {('RSI14','1m'): [(900, 60), (960, 60)]}, fee_rate=0, slippage=0,
+                        initial=1000, start=60, end=1020, funding={}, risk_policy=limits.model_dump())
+        self.assertEqual(report['rejected_actions'], [])
+        self.assertEqual([a['action'] for a in report['actions']], ['OPEN', 'ADD'])
+        for fill in report['trades'][0]['fill_ledger']['fills'][:2]:
+            self.assertAlmostEqual(float(fill['quantity']), 300/101)
+
+    def test_partial_write_is_never_filled_by_defaults(self):
+        from services.trading_routes import RiskSettingsWrite
+        from services import trading_settings as settings
+        limits = account_policy()
+        for key in limits.model_dump():
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                RiskSettingsWrite(account_id=11, limits=limits.model_dump(exclude={key}))
+        with (patch.object(settings, "trading_write_engine") as engine, patch.object(settings, "require_owned_account"),
+              patch.object(settings, "configured_limits", return_value=limits) as read):
+            result = settings.save_risk_limits(1, 11, limits)
+            self.assertEqual(result["limits"], limits.model_dump())
+            connection = engine.return_value.begin.return_value.__enter__.return_value
+            read.assert_called_once_with(connection, 11)
+            saved = connection.execute.call_args.args[1]
+            self.assertEqual(saved["key"], "agent_risk.11")
+            self.assertEqual(json.loads(saved["value"]), limits.model_dump())
+            read.return_value = account_policy(stop_min=.005)
+            with self.assertRaises(settings.HTTPException) as failure:
+                settings.save_risk_limits(1, 11, limits)
+            self.assertEqual(failure.exception.detail, "ACCOUNT_RISK_SAVE_MISMATCH")
+
+    def test_unconfigured_settings_allow_owner_to_supply_the_missing_values(self):
+        from services import trading_settings as settings
+        with (patch.object(settings, "read_engine"), patch.object(settings, "require_owned_account"),
+              patch.object(settings, "configured_limits",
+                           side_effect=settings.RiskConfigurationError("ACCOUNT_RISK_NOT_CONFIGURED"))):
+            result = settings.read_risk_settings(1, 11, "US_EQUITY")
+            self.assertIsNone(result["limits"])
+            self.assertEqual(result["risk_error"], "ACCOUNT_RISK_NOT_CONFIGURED")
+
+    def test_engine_uses_all_current_fractions_once_and_requires_them_for_new_exposure(self):
+        from types import SimpleNamespace
+        from services.trading_risk_engine import RiskEngine
+        from services.trading_risk_review import RecordedIntent
+        limits = account_policy()
+        state = dict(execution_exchange="binance", min_stop_distance=limits.stop_min,
+                     min_take_profit_distance=limits.take_profit_min,
+                     **limits.model_dump(exclude={"stop_min", "take_profit_min", "max_leverage"}))
+        intent = RecordedIntent(snapshot_id="t", symbol="BTC", operation="buy", direction="long", thesis="test",
+            requested_risk={"target_portion": float(limits.entry_margin_ratio), "leverage": limits.max_leverage},
+            stop_loss={"price": 99.9}, take_profit={"price": 100.5})
+        market = SimpleNamespace(snapshot_id="t", symbol="BTC", data={"data_quality": {"block_new_trade": False}})
+        def assess(policy):
+            return RiskEngine().validate_and_normalize(intent, market, {"total_assets": 1000, "cash": 1000},
+                                                       limits.max_leverage, policy, execution_price=100)
+        result = assess(state)
+        self.assertTrue(result.approved, result.reason)
+        self.assertEqual(result.decision["target_portion_of_balance"], float(limits.entry_margin_ratio))
+        for key in state.keys() - {"execution_exchange"}:
+            with self.subTest(missing=key):
+                self.assertEqual(assess({k:v for k,v in state.items() if k != key}).reason, "account_risk_unavailable")
+        self.assertEqual(assess(dict(state, min_stop_distance=.002)).reason, "stop_loss_boundary")
+        self.assertEqual(assess(dict(state, stop_risk=.002)).reason, "stop_loss_boundary")
+        self.assertEqual(assess(dict(state, min_take_profit_distance=.006)).reason, "take_profit_distance")
+
+
 class Venue:
     _round_price = BinanceTradingClient._round_price
 
@@ -110,7 +284,7 @@ class LiveExecution(unittest.TestCase):
                        balance_observed_at=now, venue_reported_equity="1000", venue_reported_available="850",
                        venue_reported_margin="10", positions=[], orders=[],
                        blockers=["SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED"],
-                       limits=RiskLimits(max_leverage=3, position_portion_tolerance=.1).model_dump())
+                       limits=account_policy().model_dump())
         catalog = {s:dict(id=s, symbol=s, market="CRYPTO", venue="binance", kind="PERPETUAL",
                           settlement="USDT", currency="USDT", multiplier=1) for s in ["BTCUSDT", "ETHUSDT"]}
         items = [dict(product=p, data=dict(bars=[dict(close_at=now, available_at=now, c=100)]),
@@ -120,7 +294,7 @@ class LiveExecution(unittest.TestCase):
                            scope=dict(pool="pool", interval=900, products=list(catalog)))
         self.req = Dispatch(mode="formal", work="work", mandate="mandate", started=now_ms(), revision=1,
                             intent_protocol="position_v2",
-                            targets=[dict(product="BTCUSDT", intent="open", weight="0.1", stop=96, max_risk=.02, exit="跌破")],
+                            targets=[dict(product="BTCUSDT", intent="open", weight="0.1", stop=96, exit="跌破")],
                             expires_at=now+60, snapshot=observation)
         self.account = self.req.snapshot["portfolio"]
         for name, value in dict(read_engine=MagicMock(), _group=dict(id="pool", venue="binance", bound=True),
@@ -160,8 +334,9 @@ class LiveExecution(unittest.TestCase):
     def test_unversioned_dispatch_is_lookup_only_and_does_not_change_history(self):
         self.enable()
         data = self.req.model_dump(exclude={"intent_protocol", "targets"})
-        legacy = Dispatch(**data, targets=[dict(product="BTCUSDT", weight=0.1, stop=96, max_risk=.02, exit="stop")])
+        legacy = Dispatch(**data, targets=[dict(product="BTCUSDT", weight=0.1, stop=96, exit="stop")])
         assessment = ex.assess(legacy.snapshot, legacy)
+        legacy.targets[0].max_risk = .02
         self.assertNotIn("intent_protocol", assessment)
         self.assertEqual(assessment["orders_sent"], 0)
         for version in (None, "position_v1", "position_v3"):
@@ -267,7 +442,7 @@ class LiveExecution(unittest.TestCase):
         ):
             with self.subTest(intent=intent, stop=stop):
                 self.req.targets = [Target(product="BTCUSDT", intent=intent, quantity=quantity, stop=stop,
-                                           max_risk=.02, exit="exit")]
+                                           exit="exit")]
                 self.assertEqual(self.run_order()["reason"], reason)
         self.assertFalse(self.venue.sent)
         self.assertFalse(self.venue.protection)
@@ -299,7 +474,7 @@ class LiveExecution(unittest.TestCase):
         self.enable()
         self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="-1", position_side="BOTH", mark_price=100)]
         self.req.targets = [Target(product="BTCUSDT", intent="reverse", stages=["close", "open"],
-                                   quantity="1", stop=96, max_risk=.02, exit="stop")]
+                                   quantity="1", stop=96, exit="stop")]
         ex.capital.side_effect = [self.account, dict(self.account, positions=[])]
 
     def test_reverse_requires_confirmed_close_before_revaluing_the_open(self):
@@ -418,7 +593,7 @@ class LiveExecution(unittest.TestCase):
                 for intent, size in (("protect", "1"), ("increase", "1.1"), ("reduce", "0.8")):
                     with self.subTest(side=sign, intent=intent, stops=len(orders)):
                         self.req.targets = [Target(product="BTCUSDT", intent=intent, quantity=str(sign * D(size)),
-                                                   stop=100 - 4 * sign, max_risk=.02, exit="exit")]
+                                                   stop=100 - 4 * sign, exit="exit")]
                         self.assertEqual(self.run_order()["reason"], "INTENT_STOP_WIDENED")
         self.assertFalse(self.venue.sent)
         self.assertFalse(self.venue.protection)
@@ -834,6 +1009,7 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(controls(11, Control(action="pause", pool="pool")), {"paused": ["pool"]})
         paused = self.j.grant()
         with (patch.object(auth, "read_engine"), patch.object(auth, "_group", return_value={"id": "pool"}),
+              patch.object(auth, "account_limits", return_value=self.account["limits"]),
               patch.object(auth, "binding", return_value=({}, "binding")),
               patch.object(auth, "permission", return_value={"canTrade": True, "oneWay": True})):
             request = Control(action="save", pool="pool", enabled=True, revision=paused["revision"], confirmed=True)
@@ -1229,7 +1405,7 @@ class LiveExecution(unittest.TestCase):
         old = self.managed_position()
         self.req.targets = [Target(product="BTCUSDT", intent="increase" if increase else "protect",
                                    quantity="1.2" if increase else "1", stop=97, take_profit=111 if pair else None,
-                                   max_risk=.02 if increase else None, exit="stop")]
+                                   exit="stop")]
         read = self.venue._request
         def delayed(method, path, params, signed):
             if path.endswith("/algoOrder") and str(params["algoId"]) == str(old["algoId"]):
@@ -2206,26 +2382,15 @@ class LiveExecution(unittest.TestCase):
             self.assertEqual(close.call_count, 2)
 
     def mixed_market(self):
-        from investment.facts import account_limits
-        group = dict(venue="binance", accounts=[
-            dict(id=1, market="US_EQUITY", leverage=1),
-            dict(id=2, market="CRYPTO", leverage=10),
-            dict(id=3, market="CRYPTO", leverage=20)])
-        with patch("investment.facts.configured_limits", side_effect=[
-                RiskLimits(max_leverage=1, stop_min=.0045),
-                RiskLimits(max_leverage=10, position_portion_tolerance=.1),
-                RiskLimits(max_leverage=20)]):
-            policy = account_limits(None, group)
+        # A saved pooled assessment must still enforce the old aggregate and market caps.
+        policy = account_policy(max_leverage=1, stop_min=.0045, position_portion_tolerance=0).model_dump()
+        policy["market_leverage_caps"] = {"CRYPTO": 10, "US_EQUITY": 1}
         self.account["limits"] = policy
         ex.account_limits.return_value = policy
-        self.assertEqual(policy["market_leverage_caps"], {"CRYPTO": 10, "US_EQUITY": 1})
-        self.assertEqual(policy["max_leverage"], 1)
-        self.assertEqual(policy["position_portion_tolerance"], 0)
-        self.assertEqual(policy["stop_min"], .0045)
         ex.venue_terms.return_value = (5, D(".0004"))
         self.req.snapshot["instruments"][0]["trading_terms"] = dict(
             venue_leverage=5, step_size=".001", min_qty=".001")
-        self.req.targets = [Target(product="BTCUSDT", intent="open", quantity="1.001", stop=96, max_risk=.02, exit="stop")]
+        self.req.targets = [Target(product="BTCUSDT", intent="open", quantity="1.001", stop=96, exit="stop")]
         self.enable()
 
     def test_market_cap_does_not_multiply_the_shared_gross_budget(self):
@@ -2239,7 +2404,7 @@ class LiveExecution(unittest.TestCase):
         self.account["venue_reported_margin"] = "10"
         row = ex.assess(self.req.snapshot, self.req)["adjustments"][0]
         self.assertEqual(row["market_leverage_cap"], 10)
-        self.assertEqual(D(row["estimated_margin_usd"]), D("20.02"))
+        self.assertEqual(D(row["estimated_margin_usd"]), D("1.001") * D("101") / 5)
         self.assertEqual(D(row["estimate_quantity"]), D("1.001"))
         self.assertEqual(self.run_order()["status"], "EXECUTED")
         self.assertEqual(D(self.venue.sent[0]["quantity"]), D("1.001"))
@@ -2248,12 +2413,15 @@ class LiveExecution(unittest.TestCase):
     def test_market_and_lot_constraints_survive_at_the_venue_boundary(self):
         self.mixed_market()
         terms = self.req.snapshot["instruments"][0].pop("trading_terms")
+        # Without the venue leverage, the cap and worst allowed entry price apply first.
+        self.assertEqual(self.run_order()["reason"], "ACCOUNT_STOP_RISK_LIMIT")
+        self.req.targets[0].stop = 98
         self.req.targets[0].quantity = "1.0011"
         self.assertEqual(self.run_order()["reason"], "INTENT_LOT_MISMATCH")
         self.req.targets[0].quantity = "1.001"
         self.req.targets[0].stop = None
         self.assertEqual(self.run_order()["reason"], "LOSS_BOUND_OR_EXIT_MISSING")
-        self.req.targets[0].stop = 96
+        self.req.targets[0].stop = 98
         ex.venue_terms.return_value = (11, D(".0004"))
         self.assertEqual(self.run_order()["reason"], "VENUE_LEVERAGE_LIMIT")
         self.req.snapshot["instruments"][0]["trading_terms"] = terms
@@ -2279,6 +2447,60 @@ class LiveExecution(unittest.TestCase):
         self.assertTrue(self.venue.sent[0]["reduceOnly"])
         self.assertEqual(self.venue.sent[0]["side"], "BUY")
 
+    def test_current_risk_requires_an_unambiguous_selected_account(self):
+        from investment.facts import account_limits, select_account
+        group = dict(venue="binance", bound=True, accounts=[
+            dict(id=1, market="US_EQUITY", leverage=1), dict(id=2, market="CRYPTO", leverage=10)])
+        with patch("investment.facts.configured_limits", return_value=account_policy()) as read:
+            self.assertEqual(account_limits(None, group), account_policy().model_dump())
+            read.assert_called_once_with(None, 2)
+            group["accounts"].append(dict(id=3, market="CRYPTO", leverage=20))
+            with self.assertRaisesRegex(ValueError, "RISK_ACCOUNT_AMBIGUOUS"):
+                account_limits(None, group)
+            selected = select_account(group, 3)
+            self.assertEqual(account_limits(None, selected), account_policy().model_dump())
+            read.assert_called_with(None, 3)
+            group["accounts"].pop()
+            with self.assertRaisesRegex(ValueError, "BINDING_CHANGED"):
+                account_limits(None, selected)
+
+    def test_account_boundary_forbids_model_overrides_except_for_reading_recorded_results(self):
+        self.enable()
+        target = self.req.targets[0]
+        target.weight = "0.32"
+        with patch.dict(self.account["limits"], position_portion_tolerance=0):
+            self.assertEqual(self.run_order()["reason"], "ENTRY_MARGIN_LIMIT")
+        with patch.dict(self.account["limits"], stop_risk=.01):
+            self.assertEqual(self.run_order()["reason"], "ACCOUNT_STOP_RISK_LIMIT")
+        for bound in (0, .001, 1):
+            with patch.object(target, "max_risk", bound):
+                self.assertEqual(self.run_order()["reason"], "ACCOUNT_RISK_OVERRIDE_FORBIDDEN")
+                with self.assertRaisesRegex(ValueError, "ACCOUNT_RISK_OVERRIDE_FORBIDDEN"):
+                    ex.assess(self.req.snapshot, self.req)
+        self.assertFalse(self.venue.sent)
+        first = self.run_order()
+        self.assertEqual(first["status"], "EXECUTED")
+        with patch.object(target, "max_risk", .02):
+            self.assertEqual(self.run_order(), first)
+        self.assertEqual(len(self.venue.sent), 1)
+
+    def test_missing_or_invalid_account_limits_do_not_inherit_any_market_default(self):
+        from services.trading_risk_policy import configured_limits
+        valid = account_policy().model_dump()
+        for missing in valid:
+            partial = dict(valid)
+            partial.pop(missing)
+            with self.subTest(missing=missing), patch("services.trading_risk_policy.row", return_value={
+                    "value": json.dumps(partial), "max_leverage": None}):
+                with self.assertRaisesRegex(ValueError, "ACCOUNT_RISK_INVALID"):
+                    configured_limits(None, 11, "binance", 3)
+        for value in (None, "{}", "{", "null", json.dumps({**valid, "stop_min": True})):
+            with self.subTest(value=value), patch("services.trading_risk_policy.row", return_value={
+                    "value": value, "max_leverage": 3}):
+                with self.assertRaisesRegex(ValueError, "ACCOUNT_RISK_"):
+                    configured_limits(None, 11)
+        self.assertEqual(account_policy().entry_margin_ratio, D("0.11"))
+
     def test_selected_account_is_bound_to_its_own_limits_and_original_ledger(self):
         from investment import authorization as auth
         from investment.facts import account_limits, select_account
@@ -2290,9 +2512,9 @@ class LiveExecution(unittest.TestCase):
         for invalid in (1, 3):
             with self.assertRaisesRegex(ValueError, "BINDING_CHANGED"):
                 select_account(group, invalid)
-        with patch("investment.facts.configured_limits", return_value=RiskLimits(max_leverage=10)) as configured:
+        with patch("investment.facts.configured_limits", return_value=account_policy(max_leverage=10)) as configured:
             self.assertEqual(account_limits(None, selected)["max_leverage"], 10)
-            configured.assert_called_once_with(None, 2, "binance", 10)
+            configured.assert_called_once_with(None, 2)
         with patch.object(auth, "bound_wallet", return_value={}):
             version = auth.binding(None, 11, selected)[1]
             self.assertNotEqual(version, auth.binding(None, 11, group)[1])
@@ -2308,9 +2530,15 @@ class LiveExecution(unittest.TestCase):
         group = dict(id="pool", venue="binance", bound=True, accounts=[
             dict(id=1, market="US_EQUITY", leverage=1), dict(id=2, market="CRYPTO", leverage=10)])
         with (patch.object(auth, "read_engine"), patch.object(auth, "_group", return_value=group),
+              patch.object(auth, "account_limits", return_value=self.account["limits"]) as limits,
               patch.object(auth, "permission", return_value={"canTrade": True, "oneWay": True}) as permission,
               patch.object(auth, "bound_wallet", return_value={}) as wallet):
             request = Control(action="save", pool="pool", enabled=True, revision=0, confirmed=True, account_id=2)
+            limits.side_effect = ValueError("ACCOUNT_RISK_NOT_CONFIGURED")
+            self.assertIn("error", controls(11, request))
+            permission.assert_not_called()
+            self.assertFalse(self.j.grant()["enabled"])
+            limits.side_effect = None
             result = controls(11, request)
             self.assertTrue(result["enabled"])
             self.assertNotIn("binding", result)
@@ -2327,6 +2555,15 @@ class LiveExecution(unittest.TestCase):
             self.assertEqual(auth.grant_status(None, 11, group)["account_id"], 2)
             wallet.return_value = {"revision": 2}
             self.assertFalse(auth.grant_status(None, 11, group)["supported"])
+            controls(11, Control(action="pause"))
+            with patch.object(auth, "account_limits") as risk:
+                with self.assertRaisesRegex(ValueError, "BINDING_CHANGED"):
+                    auth.current_risk(11, self.req.snapshot)
+                with patch.object(auth, "pools", return_value=[group]):
+                    invalid = controls(11, Control(action="list"))["items"][0]
+                    self.assertIsNone(invalid["risk"])
+                    self.assertFalse(invalid["supported"])
+                risk.assert_not_called()
 
     def test_only_verified_account_selection_skips_unrelated_market_reads(self):
         self.enable()
@@ -2355,7 +2592,7 @@ class LiveExecution(unittest.TestCase):
         with self.db:
             self.db.execute("UPDATE grants SET limits=?", (legacy,))
         self.assertNotIn("limits", self.j.public())
-        group = dict(id="pool", bound=True, venue="binance", accounts=[dict(id=11, leverage=1)])
+        group = dict(id="pool", bound=True, venue="binance", accounts=[dict(id=11, market="CRYPTO", leverage=1)])
         from investment import authorization as auth
         with (patch("investment.facts.configured_limits") as read,
               patch.object(auth, "read_engine"), patch.object(auth, "_group", return_value=group),
@@ -2364,7 +2601,7 @@ class LiveExecution(unittest.TestCase):
               patch.object(ex, "account_limits", side_effect=account_limits),
               patch.object(ex, "venue_terms", return_value=(5, D(".0004")))):
             for maximum in (3, 5):
-                read.return_value = RiskLimits(max_leverage=maximum, position_portion_tolerance=.1)
+                read.return_value = account_policy(max_leverage=maximum)
                 fresh, grant = auth.current_risk(11, self.req.snapshot)
                 self.assertTrue(grant["enabled"] and grant["supported"])
                 report = ex.assess(fresh, self.req)
@@ -2382,9 +2619,11 @@ class LiveExecution(unittest.TestCase):
     def test_legacy_daily_cap_is_discarded_without_changing_account_limits(self):
         from services.trading_risk_policy import configured_limits
         for value in ("0", "0.05", "null"):
-            stored = '{"margin_per_day":' + value + ', "margin_per_entry":0.05, "margin_total":0.2}'
-            with patch("services.trading_risk_policy.row", return_value={"value": stored}):
-                limits = configured_limits(None, 11, "binance", 3)
+            stored = account_policy(margin_per_entry=.05, margin_total=.2).model_dump(exclude={"max_leverage"})
+            stored["margin_per_day"] = json.loads(value)
+            with patch("services.trading_risk_policy.row", return_value={"value": json.dumps(stored), "max_leverage": 3}):
+                limits = configured_limits(None, 11, "binance", 99)
+                self.assertEqual(limits, configured_limits(None, 11))
             self.assertNotIn("margin_per_day", limits.model_dump())
             self.assertEqual(limits.margin_per_entry, .05)
             self.assertEqual(limits.margin_total, .2)

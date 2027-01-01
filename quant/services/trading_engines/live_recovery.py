@@ -18,6 +18,7 @@ from services.trading_engines.live_reconciliation import (family,observe_receipt
 from services.trading_engines.live_risk_observation import frozen_context
 from services.trading_plans.position_kernel import decimal
 from services.trading_engines.live_journal import same_quantity
+from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from services.trading_venue_positions import observe_positions,observe_open_orders
 
@@ -179,14 +180,21 @@ def recover_native_family(owner,account,root_id,*,lease,market_type='CRYPTO'):
         new_children=[child for child in children if child['id'] not in root['payload'].get('applied_position_changes',{})]
         previous=next((row for row in all_rows if row['id']==root['payload'].get('protection_revision')),None)
         latest=change or (new_children[-1] if new_children else previous or (children[-1] if children else root))
-        def guard(*,closing):
-            if not closing:
-                raise ValueError('LIVE_RECOVERY_REDUCE_ONLY')
+        def check_recovery_scope():
             with engine.begin() as connection:
-                current_binding,current_wallet,_,_,_,_=gate(connection,owner,account,root['strategy_version_id'],
+                _,current_wallet,_,_,limits,_=gate(connection,owner,account,root['strategy_version_id'],
                     symbol,closing=True,lease=lease,expected_binding=binding,instrument=item)
                 if current_wallet!=wallet:
                     raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
+                if native and quantity:
+                    return limits.exit_slippage(configured_limits(connection,account).entry_deviation)
+        slippage=None
+        def guard(*,closing):
+            if not closing:
+                raise ValueError('LIVE_RECOVERY_REDUCE_ONLY')
+            current_slippage=check_recovery_scope()
+            if slippage is not None and current_slippage<slippage:
+                raise ValueError('LIVE_EXECUTION_CONTEXT_CHANGED')
             fresh=observe_positions(binding['exchange'],wallet,**native_scope)
             positions=[p for p in fresh['items'] if p['symbol']==symbol]
             if (fresh['status']!='available' or len(positions)>1
@@ -197,7 +205,10 @@ def recover_native_family(owner,account,root_id,*,lease,market_type='CRYPTO'):
                                  timeout=context['rules'].exchange_request_timeout_seconds,contract=contract)
         try:
             if quantity:
-                protection_intent={**intent,'protection_slippage':context['settings']['limits']['max_slippage']} if native else intent
+                protection_intent=intent
+                if native:
+                    slippage=check_recovery_scope()
+                    protection_intent={**intent,'protection_slippage':slippage}
                 protection=adapter.protect(symbol,abs(quantity),quantity>0,protection_intent,latest['client_order_id'])
                 if not protection or protection['status']!='protected':
                     reason='LIVE_PROTECTION_NOT_CONFIRMED'

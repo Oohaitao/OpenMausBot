@@ -5,6 +5,7 @@ import { simRequestSchema } from "../routes/nautilus-sim-tool.ts";
 import { NAUTILUS_SIM_TOOL_DEFINITION as simulation } from "../drivers/agents-nautilus-sim.ts";
 import { AnswerIssue } from "./correction.ts";
 import { positionTarget as target } from "./intent.ts";
+import { limitsForAgent } from "./account-risk.ts";
 import { repairAction } from "./repair-action.ts";
 import { assetKey } from "../../shared/investment-scope.ts";
 import { investmentMode } from "../../shared/agency.ts";
@@ -280,12 +281,7 @@ export function factsForAgent(o: Observation) {
     return {venue_symbol,side,position_side,quantity,order_type,price,trigger_price,price_kind,reduce_only,close_position,observed_at};
   });
   if(o.portfolio){
-    const limits=balance.limits as {max_leverage:number;margin_total:number;market_leverage_caps?:Record<string,number>}|undefined;
-    if(limits?.market_leverage_caps){
-      const {max_leverage,...other}=limits;
-      balance.limits={...other,max_gross_exposure_ratio:limits.margin_total*max_leverage,
-        max_symbol_exposure_ratio:limits.margin_total*max_leverage};
-    }
+    balance.limits=limitsForAgent(balance.limits);
     if(o.accountGrant?.account_id && balance.execution_account_id===o.accountGrant.account_id){
       balance.blockers=balance.blockers.filter(code=>code!=="SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED");
       balance.limits_scope="BINANCE_UM";
@@ -547,7 +543,7 @@ export const styleGuide = {
   aggressive:"Favor small probes on clear catalysts, favorable net odds and defined stops. Add on strength. No ritual waits for one more bar. State measurable reasons to pass.",
 };
 export const investmentGuide = `
-Final: kind=${reportKind}, action=${actionChoices}, thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. notify material changes only. Honor liveMode, tradeList and scope. Observation blocks live execution. Propose: expiresAt, targets. Propose/measure: full product ID, intent, stop, take_profit?, max_risk, exit. One signed final quantity or equity weight (decimal string, exact lots). open from flat. increase/reduce keep direction. Omit size for close (zero) or protect (change protection only). Only reverse crosses zero, stages:["close","open"]. Never widen stops. Check orders and caps. No mandatory measure or extra bar. Revisit commitments and open views.
+Final: kind=${reportKind}, action=${actionChoices}, thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind,reason,...}. Notify material changes only. Honor liveMode, tradeList and scope. Observation blocks live execution. Propose: expiresAt, targets. Propose/measure: full product ID, intent, stop, take_profit?, exit. Signed final quantity or equity weight (fraction string, exact lots). Open from flat. Increase/reduce keep direction. Omit size to close or protect. Only reverse crosses zero, stages:["close","open"]. Never widen stops. Use only capital.limits for risk. stop_risk is % of margin. Check orders. No mandatory measure or extra bar. Revisit commitments and open views.
 Only on refuting a held position set assessment.positionInvalidated to its product ID. Cite capital and independent evidence in refs. Risk review rechecks account and protection.
 State researchQuestion. Plan/research topics:[{asset:"CRYPTO/BTC",question,reason,status:active|waiting|paused|closed,refs,hypothesis,counter,invalidation,priority?,condition?,reviewAt?,key?,id?,revision?:progress|changed}]. Update by id. New hypothesis: changed. Reuse, adapt or reject methods and history. memory_read only for access.memory, never directory or question IDs. Verify originals. Skills are references.
 Next: kind,reason plus listed fields. scan, bar(product?,interval?), price(product,price,direction above|below), condition(product,rule:{metric,window,operator,threshold},and?:rules), input, time(at). Metrics: close, return_pct, range_pct, distance_sma_pct, volatility_pct, volume_ratio (previous N bars), taker_buy_ratio (0..1), oi_change_pct, funding_pct. Operators gt|gte|lt|lte. interval in seconds needs same-cutoff data. monitors:[{key?,topic?,condition}] add, [{id,condition}] replace, [{id,cancel:true}] cancel. Use only monitorPolicy.editIds for edits. next:{kind:"monitor",ref,reason} requires monitorPolicy.nextRefs or a new bar/price/condition key. Schedule reviews. Deadlines are not hits. Root reviewBars sets feedback.

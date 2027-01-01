@@ -18,7 +18,7 @@ from .authorization import binding, client_for, grant_group
 from .facts import _group, account_limits, capital, products
 from .live_ledger import INVALID_ORDER_SQL, Journal, client_id, database, historical_result, order_detail
 from .risk import (INTENT_PROTOCOL, PortfolioLimits, assess, executable_contract, intent_error, position_effect,
-                   one_way_positions, protected_stop, remaining_positions)
+                   one_way_positions, protected_stop, remaining_positions, Refused, require, dec, verify_exit_prices)
 
 # Single Home API process. The transaction also rejects an in-flight intent after a restart.
 _locks = {}
@@ -26,21 +26,6 @@ _locks = {}
 
 def pool_lock(key):
     return _locks.setdefault(key, Lock())
-
-
-class Refused(ValueError):
-    pass
-
-
-def require(condition, code):
-    if not condition:
-        raise Refused(code)
-
-
-def dec(value):
-    n = D(str(value))
-    require(n.is_finite(), "NUMERIC_EVIDENCE_INVALID")
-    return n
 
 
 def signed_position(client, symbol):
@@ -107,16 +92,6 @@ def venue_terms(client, symbol):
     return leverage, dec(fee["takerCommissionRate"])
 
 
-def verify_exit_prices(target, stop, take, upper, lower, limits):
-    worst, nearest = (upper, lower) if target > 0 else (lower, upper)
-    require(stop > 0 and (nearest-stop)*target > 0 and abs(nearest-stop) >= nearest*dec(limits.stop_min),
-            "STOP_DIRECTION_OR_DISTANCE_INVALID")
-    if take is not None:
-        require(take > 0 and (take-worst)*target > 0 and abs(take-worst) >= worst*dec(limits.take_profit_min),
-                "TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID")
-    return worst
-
-
 def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversals=()):
     """Validate the whole basket before reserving the first leg. Never scale to a risk limit."""
     require(report.get("intent_protocol") == INTENT_PROTOCOL, "INTENT_PROTOCOL_REQUIRED")
@@ -179,7 +154,7 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
         unit = upper*rate
         # Use the venue leverage for cash; the setting is an upper bound, never a request to change it.
         need = added*unit/leverage
-        require(need <= equity*dec(limits.margin_per_entry), "ENTRY_MARGIN_LIMIT")
+        require(need <= equity*limits.entry_margin_ratio, "ENTRY_MARGIN_LIMIT")
         stop = take = old_take = None
         coverage = protected_stop(position, account["orders"]) if position else None
         old_stop = protected_stop(position, account["orders"], tightest=True) if position else None
@@ -211,10 +186,7 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
             worst = verify_exit_prices(target, stop, take, upper, lower, limits)
             require(not added or not previous or previous*target < 0 or coverage, "POSITION_PROTECTION_UNVERIFIED")
             loss = (abs(worst-stop)+fee*(worst+stop))*rate*abs(target)
-            require(not added or row["max_risk_fraction"] is not None, "LOSS_BOUND_OR_EXIT_MISSING")
-            if row["max_risk_fraction"] is not None:
-                require(loss <= equity*dec(row["max_risk_fraction"]), "AI_OR_ACCOUNT_LOSS_LIMIT")
-            require(loss <= abs(target)*unit/leverage*dec(limits.stop_risk), "AI_OR_ACCOUNT_LOSS_LIMIT")
+            require(loss <= abs(target)*unit/leverage*dec(limits.stop_risk), "ACCOUNT_STOP_RISK_LIMIT")
         reservations.append(dict(symbol=symbol, quantity=target, reference_price=unit, margin=need,
                                  stop_loss=stop*rate if stop else None))
         legs = [(True, reduction, -previous), (False, added, target)]
@@ -944,6 +916,9 @@ def execute(owner, request):
                 return dict(status="REJECTED", reason="PRIOR_ORDER_UNCONFIRMED", orders=[], intent_protocol=INTENT_PROTOCOL)
             if previous:
                 return previous
+            if any(t.max_risk is not None for t in request.targets):
+                return dict(status="REJECTED", reason="ACCOUNT_RISK_OVERRIDE_FORBIDDEN", orders=[],
+                            intent_protocol=INTENT_PROTOCOL)
             grant = j.grant()
             if not grant["enabled"] or request.revision != grant["revision"] or request.started < grant["updated"]:
                 return dict(status="OBSERVATION", orders=[], intent_protocol=INTENT_PROTOCOL)
@@ -995,7 +970,7 @@ def verify_next_leg(j, request, client, snapshot, report, plans, group, wallet):
                 and target.stages == row["stages"], "INTENT_POSITION_MISMATCH")
         require(target.weight == row["weight"] and (target.weight is not None or dec(target.quantity) == dec(p["target_quantity"]))
                 and target.stop == row["stop_price"] and target.take_profit == row["take_profit"]
-                and target.max_risk == row["max_risk_fraction"] and target.exit == row["exit"], "ORDER_TERMS_CHANGED")
+                and target.max_risk is None and target.exit == row["exit"], "ORDER_TERMS_CHANGED")
         if p["intent"] == "reverse":
             symbol = p["symbol"]
             closed = [c for c in j.entries(request.work) if c.get("product") == p["product"]

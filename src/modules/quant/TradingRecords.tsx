@@ -1,3 +1,4 @@
+import { formatLimit } from "./risk-input";
 import { ResearchEvidence } from "./ResearchEvidence";
 import type { QuantStrategyResearchDetail } from "../../../shared/quant-strategy";
 import { cycleSummary, reviewSummary, screeningSummary, selectionOutcome, tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
@@ -534,7 +535,7 @@ function RiskEvidence({attempt,risk}:{attempt:Attempt;risk?:Row["risk"]}) {
       <div>建议止盈<strong>{intent.take_profit?.price??"未记录"}</strong></div>
       <div>请求杠杆<strong>{leveraged?leveraged+"×":"未记录"}</strong></div>
     </div>
-    <p className="qr-muted">止损距离 {percent(distance)} · 最小距离 {percent(limits?.stop_min)} · 杠杆后风险上限 {percent(limits?.stop_risk)}</p>
+    <p className="qr-muted">止损距离 {percent(distance)} · 最小距离 {formatLimit("stop_min",limits?.stop_min)} · 保证金止损风险上限 {formatLimit("stop_risk",limits?.stop_risk)}</p>
     {price==null?<p>缺少裁决时的报价，无法复算边界。</p>:
       <p>报价时间 {risk?.observed_at?clock(risk.observed_at):"未记录"} · 杠杆后距离 {percent(distance!=null&&leverage?distance*leverage:null)}</p>}
     <EvidenceFields title="原始风险约束" data={limits}/>

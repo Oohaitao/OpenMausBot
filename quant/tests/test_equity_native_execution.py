@@ -23,6 +23,11 @@ META={'dexes':[None,{'name':'xyz'}],'meta':{'universe':[
     {'name':'xyz:A'},{'name':'xyz:B'},{'name':'xyz:NVDA','szDecimals':3,'maxLeverage':10}]}}
 
 
+LEGACY_LIMITS={'symbols':[],'max_trade_risk':.004,'max_daily_loss':.015,'max_drawdown':.08,
+               'max_slippage':.002,'max_positions':1,'max_orders_per_hour':3,
+               'max_consecutive_losses':2,'cooldown_seconds':1800}
+
+
 class NativeExecutionTest(TestCase):
     def test_binance_ioc_and_protection_use_exact_native_symbol(self):
         contract=equity_native_contract(BINANCE,BINANCE_ROW)
@@ -582,46 +587,34 @@ class NativeExecutionTest(TestCase):
                 protection_link_id='id-2',_redis=Mock(),_lease=Mock(),_wallet='fixture',allowed_protection_ids={'1','2'})
         self.assertEqual(events,[])
 
-    def test_existing_account_configuration_reuses_equity_venue_without_symbol_grant(self):
-        from unittest.mock import MagicMock
-        from fastapi import HTTPException
+    def test_legacy_mandate_requires_original_risk_fields_and_has_no_writer(self):
         from services.trading_engines import live_mandate as m
-        from services.trading_engines import live_execution_gate as gate
-        import json
-        limits=m.LiveLimits().model_dump(exclude={'symbols'})
-        draft=m.MandateWrite(account_id=1,expected_revision=0,exchange='hyperliquid',
-            enabled=False,authorization='SHADOW_ONLY',limits=limits)
-        state={'execution_mode':'SHADOW','market_type':'US_EQUITY','is_active':'true',
-               'engine_type':'FACTOR_DRIVEN','configured_venue':'hyperliquid','values':None}
+        self.assertFalse(hasattr(m, 'save_mandate'))
+        self.assertTrue(callable(m.emergency_stop))
+        self.assertEqual(m.LiveLimits.model_validate(LEGACY_LIMITS).model_dump(), LEGACY_LIMITS)
+        for field in LEGACY_LIMITS:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                m.LiveLimits.model_validate({k:v for k,v in LEGACY_LIMITS.items() if k!=field})
+        with self.assertRaises(ValueError):
+            m.LiveLimits.model_validate({**LEGACY_LIMITS,'max_slippage':'0.002'})
+
+    def test_legacy_executor_rejects_new_risk_but_preserves_prior_receipts(self):
+        from unittest.mock import MagicMock
+        from services.trading_engines import live_executor as executor
         engine=MagicMock()
-        connection=engine.begin.return_value.__enter__.return_value
-        writes=[]
-        def query(statement,params):
-            sql=str(statement)
-            result=Mock()
-            if 'SELECT * FROM adaptive_live_mandates' in sql:
-                result.mappings.return_value.one_or_none.return_value=None
-            elif 'SELECT id,write_enabled FROM exchange_account_bindings' in sql:
-                result.mappings.return_value.one_or_none.return_value={'id':'binding','write_enabled':False}
-            elif 'INSERT INTO adaptive_live_mandates' in sql:
-                writes.append(params)
-            return result
-        connection.execute.side_effect=query
-        with patch.object(m,'trading_write_engine',return_value=engine),patch.object(
-                m,'_account',return_value=state),patch.object(m,'_wallet',return_value={'fixture':True}),patch.object(
-                m,'canonical_identity',return_value='fixture'),patch.object(m,'_audit'),patch.object(
-                gate,'dispatch_enabled',return_value=True):
-            saved=m.save_mandate(1,draft)
-            self.assertFalse(saved['enabled'])
-            self.assertEqual(json.loads(writes[0]['limits'])['symbols'],[])
-            self.assertFalse(any('UPDATE accounts SET execution_mode' in str(call.args[0]) for call in connection.execute.call_args_list))
-            with self.assertRaises(HTTPException) as exc:
-                m.save_mandate(1,draft.model_copy(update={'enabled':True,'authorization':'AUTO_LIVE'}))
-            self.assertEqual(exc.exception.detail,'EQUITY_LIVE_DISPATCH_NOT_ENABLED')
-            state.update(market_type='CRYPTO')
-            with self.assertRaises(HTTPException) as exc:
-                m.save_mandate(1,draft)
-            self.assertEqual(exc.exception.detail,'LIVE_MANDATE_LIMITS_INCOMPLETE')
+        saved={'state':'UNKNOWN'}
+        with patch.object(executor,'trading_write_engine',return_value=engine), patch.object(
+                executor,'require_owned_account'), patch.object(executor,'existing',return_value=None) as lookup, patch.object(
+                executor,'gate') as gate, patch.object(executor,'exchange_adapter') as adapter:
+            for action,operation in [('OPEN','buy'),('ADD','sell'),('OPEN','close'),('CLOSE','sell')]:
+                intent={'position_action':action,'operation':operation,'symbol':'BTC'}
+                with self.subTest(intent=intent), self.assertRaisesRegex(ValueError,'LEGACY_MANDATE_ENTRY_RETIRED'):
+                    executor.execute_intent(1,1,'v','new',intent,lease=Mock(),deadline=100)
+            lookup.return_value=saved
+            self.assertIs(executor.execute_intent(1,1,'v','old',{'symbol':'BTC','operation':'buy','position_action':'OPEN'},
+                lease=Mock(),deadline=100),saved)
+            gate.assert_not_called()
+            adapter.assert_not_called()
 
     def test_existing_connection_binding_accepts_owned_equity_account(self):
         from unittest.mock import MagicMock
@@ -678,9 +671,9 @@ class NativeExecutionTest(TestCase):
         conn.execute.return_value.rowcount=1
         adapter=Mock();adapter.price.return_value=100
         adapter.submit.return_value={'order_id':'exit','terminal':True,'filled_quantity':'1'}
-        trader=Mock();trader.model_dump.return_value={'max_leverage':1}
+        trader=Mock(entry_deviation=.001);trader.model_dump.return_value={'max_leverage':1,'entry_deviation':.001}
         rules=SimpleNamespace(exchange_request_timeout_seconds=3)
-        gate=(binding,{}, {'max_leverage':1,'revision':None},{'id':'v','definition':{}},LiveLimits(),None)
+        gate=(binding,{}, {'max_leverage':1,'revision':None},{'id':'v','definition':{}},LiveLimits.model_validate(LEGACY_LIMITS),None)
         stored={}
         def persist(connection,owner,record):
             row=journal.persist_before_dispatch(connection,owner,record)
@@ -703,10 +696,49 @@ class NativeExecutionTest(TestCase):
             self.assertIsNone(stored['payload']['equity'])
             self.assertTrue(stored['payload']['native_request']['action']['orders'][0]['r'])
             self.assertEqual(adapter.submit.call_args.args[1:3],('sell',Decimal(1)))
+            self.assertEqual(adapter.submit.call_args.args[6:8],(.001,True))
+            self.assertEqual(Decimal(stored['payload']['native_request']['limit_price']),Decimal('99.9'))
+            self.assertEqual(gate[4].exit_slippage(.005),.002)
             self.assertEqual(adapter.submit.call_args.kwargs['native_request'],stored['payload']['native_request'])
             balance.assert_not_called()
             executor.execute_intent(1,1,'v','close-1',close,lease=Mock(),deadline=time.time()+60)
             adapter.submit.assert_called_once()
+
+    def test_recovery_protection_checks_current_account_before_each_write(self):
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from services.trading_engines import live_recovery as recovery
+        binding={'exchange':'hyperliquid','identity_binding_id':'b','canonical_identity_digest':'wallet-proof'}
+        intent={'symbol':'xyz:NVDA','operation':'buy','stop_loss':90,'take_profit':120}
+        root={'id':'root','account_id':1,'strategy_version_id':'v','client_order_id':'open','state':'PROTECTED',
+              'payload':{'instrument_id':HL['instrument_id'],'intent':intent,'position_action':'OPEN'}}
+        receipt={'order_id':'open','assessment':{'terminal':True,'blockers':[]},'filled_quantity':'1'}
+        observed={'status':'available','items':[{'symbol':'xyz:NVDA','id':'xyz:xyz:NVDA','quantity':'1'}]}
+        gate=(binding,{},None,None,recovery.LiveLimits.model_validate(LEGACY_LIMITS),None)
+        def build_adapter(binding,wallet,guard,**_):
+            def protect(symbol,quantity,is_buy,protection,client_id):
+                self.assertEqual(protection['protection_slippage'],.001)
+                guard(closing=True)
+                return {'status':'protected'}
+            return SimpleNamespace(protect=protect)
+        with ExitStack() as stack:
+            for name,value in {'dispatch_enabled':True,'trading_write_engine':MagicMock(),'scope':(binding,{}),
+                'family':(root,[root]),'gate':gate,'verify':None,'observe_equity_receipt':receipt,
+                'frozen_context':{'rules':SimpleNamespace(exchange_request_timeout_seconds=3),'journals':[root]},
+                'project_equity_family':{'status':'COMPLETE','quantity':'1'},'observe_positions':observed,
+                'observe_open_orders':{'status':'available','items':[]},'load_equity_contract':equity_native_contract(HL,META),
+                'equity_fee_valuation':{'status':'COMPLETE'},'disable_mandate':None,'_write':None}.items():
+                stack.enter_context(patch.object(recovery,name,return_value=value))
+            stack.enter_context(patch('services.canonical_market.source.require_market_instrument',return_value=HL))
+            stack.enter_context(patch.object(recovery,'exchange_adapter',side_effect=build_adapter))
+            limits=stack.enter_context(patch.object(recovery,'configured_limits'))
+            for latest,expected in [(.001,'PROTECTED'),(.0005,'RECONCILIATION_REQUIRED')]:
+                with self.subTest(latest=latest):
+                    limits.side_effect=[Mock(entry_deviation=.001),Mock(entry_deviation=latest)]
+                    result=recovery.recover_native_family(1,1,'root',lease=Mock(),market_type='US_EQUITY')
+                    self.assertEqual(result['state'],expected)
+                    self.assertEqual(limits.call_args.args[1],1)
 
     def test_shared_recovery_native_flat_cleans_only_owned_protection(self):
         from contextlib import ExitStack

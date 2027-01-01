@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { riskInput, riskLimit } from "./risk-input";
+import { riskAccount } from "./risk-input";
+import { AccountRiskEditor, riskPath } from "./AccountRiskEditor";
 import {
   Activity,
   ArrowUpRight,
@@ -26,7 +27,7 @@ import { useStoreDispatch } from "@/state/store-select";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useQuantQuery } from "./query";
 import {
-  readSettingsSection,
+  quantAccountId, readSettingsSection,
   type SettingsSection,
 } from "./location";
 import { ConnectionEditor } from "./TradingWorkspaces";
@@ -294,7 +295,7 @@ function ConnectionBindModal({
                   <option value="">{qtr("Select account to bind…", "选择要绑定的交易账户…")}</option>
                   {unboundAccounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.market_type === "US_EQUITY" ? qtr("US Equity", "美股代币") : qtr("Crypto", "加密市场")})
+                      {acc.name} #{acc.id} ({acc.market_type === "US_EQUITY" ? qtr("US Equity", "美股代币") : qtr("Crypto", "加密市场")})
                     </option>
                   ))}
                 </select>
@@ -337,14 +338,13 @@ export function QuantSettingsWorkspace() {
   const [section, setSection] = useState<SettingsSection>(readSettingsSection);
   const [revision, setRevision] = useState(0);
   useEffect(()=>{live.refresh();},[revision,live.refresh]);
-  const [selectedAccountId, setSelectedAccountId] = useState(()=>new URLSearchParams(location.hash.split("?")[1]).get("account_id")??"");
+  const [selectedAccountId, setSelectedAccountId] = useState(quantAccountId);
   const [selectedConnKey, setSelectedConnKey] = useState("");
   const [connPage, setConnPage] = useState(0);
   const [connPageSize, setConnPageSize] = useState(4);
   const [accPage, setAccPage] = useState(0);
   const [accPageSize, setAccPageSize] = useState(10);
 
-  const [baseDraft, setBaseDraft] = useState<Record<string, number> | null>(null);
   const [selectedAuditTab, setAuditTab] = useState<"journals" | "events" | "identities">("journals");
   const [auditPage, setAuditPage] = useState(0);
   const [auditPageSize, setAuditPageSize] = useState(10);
@@ -371,18 +371,24 @@ export function QuantSettingsWorkspace() {
   const [modalTarget, setModalTarget] = useState<{ connection?: TradingConnection; preferredSource: string } | null>(null);
 
   useEffect(() => {
-    const sync = () => setSection(readSettingsSection());
+    const sync = () => {
+      setSection(readSettingsSection());
+      setSelectedAccountId(quantAccountId());
+      resetDrafts();
+    };
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, []);
 
-  function chooseSection(next: SettingsSection) {
+  function chooseSection(next: SettingsSection, id=selectedAccountId) {
     setSection(next);
-    location.hash = "settings?section=" + next;
+    setSelectedAccountId(id);
+    const params = new URLSearchParams({section:next});
+    if (id) params.set("account_id",id);
+    location.hash = "settings?" + params;
   }
 
   function resetDrafts() {
-    setBaseDraft(null);
     setAuditPage(0);
     setRiskNotice("");
     setRiskError("");
@@ -407,14 +413,15 @@ export function QuantSettingsWorkspace() {
     60_000,
   );
 
-  const allAccounts = [...(cryptoAccounts?.data?.accounts ?? []), ...(equityAccounts?.data?.accounts ?? [])];
+  const allAccounts = [
+    ...(cryptoAccounts?.data?.accounts ?? []).map(a=>({...a,market_type:"CRYPTO" as const})),
+    ...(equityAccounts?.data?.accounts ?? []).map(a=>({...a,market_type:"US_EQUITY" as const})),
+  ];
   const accountsReady = cryptoAccounts && equityAccounts;
   const accountError = cryptoAccounts?.error || equityAccounts?.error;
-  const activeAccount = selectedAccountId ? allAccounts.find((a) => String(a.id) === selectedAccountId)
-    : accountsReady ? allAccounts[0] : undefined;
-  useEffect(() => {
-    if (!selectedAccountId && activeAccount) setSelectedAccountId(String(activeAccount.id));
-  }, [activeAccount, selectedAccountId]);
+  const selectedIds = (live.items??[]).flatMap(p=>p.account_id ? [p.account_id] : []);
+  const activeAccount = selectedAccountId || (accountsReady && !accountError)
+    ? riskAccount(allAccounts,selectedAccountId,selectedIds) : undefined;
   const activeIsEquity = activeAccount?.market_type === "US_EQUITY";
 
   const cryptoRiskQuery = useQuantQuery<TradingRisk>(
@@ -423,8 +430,8 @@ export function QuantSettingsWorkspace() {
     RISK_LISTS,
     30_000,
   );
-  const equityRiskQuery = useQuantQuery<EquityRiskSettings>(
-    activeAccount && activeIsEquity ? `/api/quant/trading/risk-settings?market_type=US_EQUITY&account_id=${activeAccount.id}` : null,
+  const riskQuery = useQuantQuery<EquityRiskSettings>(
+    activeAccount && section==="risk" ? riskPath(activeAccount.id,activeAccount.market_type) : null,
     revision,
     NO_LISTS,
     30_000,
@@ -442,51 +449,7 @@ export function QuantSettingsWorkspace() {
     NO_LISTS,
   );
 
-  const riskQuery = activeIsEquity ? equityRiskQuery : cryptoRiskQuery;
   const currentRisk = riskQuery?.error ? undefined : riskQuery?.data;
-  const serverLimits = currentRisk?.limits;
-
-  const effBase = {
-    max_leverage: serverLimits?.max_leverage ?? 0,
-    stop_risk: riskInput("stop_risk",serverLimits?.stop_risk ?? 0),
-    margin_per_entry: riskInput("margin_per_entry",serverLimits?.margin_per_entry ?? 0),
-    margin_total: riskInput("margin_total",serverLimits?.margin_total ?? 0),
-    entry_deviation: riskInput("entry_deviation",serverLimits?.entry_deviation ?? 0),
-    stop_min: riskInput("stop_min",serverLimits?.stop_min ?? 0),
-    take_profit_min: riskInput("take_profit_min",serverLimits?.take_profit_min ?? 0),
-    position_portion_tolerance: riskInput("position_portion_tolerance",serverLimits?.position_portion_tolerance ?? 0),
-    ...baseDraft,
-  };
-
-  const stopImpact = Number((effBase.max_leverage * effBase.stop_min).toFixed(6));
-  const stopConflict = stopImpact >= effBase.stop_risk;
-  async function saveRiskLimits() {
-    if (!activeAccount || !serverLimits) return;
-    setSavingRisk(true);
-    setRiskNotice("");
-    setRiskError("");
-    try {
-      const limits: Record<string, number> = { ...serverLimits };
-      for (const [key,value] of Object.entries(baseDraft ?? {})) {
-        limits[key] = riskLimit(key, value);
-      }
-      if (limits.margin_per_entry > limits.margin_total) {
-        setRiskError(t("trading.marginBudgetError"));
-        return;
-      }
-      await api("/api/quant/trading/risk-settings", {
-        method: "POST",
-        body: JSON.stringify({account_id: activeAccount.id, market_type: activeAccount.market_type, limits}),
-      });
-      setBaseDraft(null);
-      setRiskNotice(t("trading.riskSaved"));
-      setRevision((r) => r + 1);
-    } catch (failure) {
-      setRiskError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setSavingRisk(false);
-    }
-  }
 
   async function verifyIdentityDirect(accountIdNum: number, exchange: string) {
     setSavingRisk(true);
@@ -730,7 +693,7 @@ export function QuantSettingsWorkspace() {
     journals:{id:string;symbol:string;state:string;stop_loss:string|null;take_profit:string|null;updated_at:number;
       protection_status:string|null;ledger_status:string|null}[];
     events:{id:string;symbol:string;event_type:string;occurred_at:number;reason:string;error_code?:string}[];
-  }>(section==="risk" && pool && !activeIsEquity?"/api/agency/live-audit/"+pool.pool:null,revision,NO_LISTS,30_000);
+  }>(section==="risk" && pool && !activeIsEquity && (!pool.account_id || pool.account_id===activeAccount?.id)?"/api/agency/live-audit/"+pool.pool:null,revision,NO_LISTS,30_000);
   const journals = [...audit?.data?.journals??[],...cryptoRiskQuery?.data?.journals??[]];
   const events = [...audit?.data?.events??[],...cryptoRiskQuery?.data?.events??[]];
   const auditTotal =
@@ -1008,8 +971,7 @@ export function QuantSettingsWorkspace() {
                             key={acc.id}
                             onClick={() => {
                               if (!isSelected) {
-                                setSelectedAccountId(String(acc.id));
-                                resetDrafts();
+                                chooseSection("exchanges",String(acc.id));
                               }
                             }}
                             className={`cursor-pointer transition hover:bg-raised/50 ${
@@ -1046,11 +1008,7 @@ export function QuantSettingsWorkspace() {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  if (!isSelected) {
-                                    setSelectedAccountId(String(acc.id));
-                                    resetDrafts();
-                                  }
-                                  chooseSection("risk");
+                                  chooseSection("risk",String(acc.id));
                                 }}
                                 className="text-xs font-medium text-accent-text hover:underline"
                               >
@@ -1105,15 +1063,12 @@ export function QuantSettingsWorkspace() {
                   className={CONTROL}
                   value={activeAccount?.id ?? ""}
                   disabled={allAccounts.length === 0 || savingRisk}
-                  onChange={(e) => {
-                    setSelectedAccountId(e.target.value);
-                    resetDrafts();
-                  }}
+                  onChange={(e) => chooseSection("risk",e.target.value)}
                 >
                   {!activeAccount && <option value="">{t("quant.account")}</option>}
                   {allAccounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.market_type === "US_EQUITY" ? qtr("US Equity", "美股代币") : qtr("Crypto", "加密市场")})
+                      {acc.name} #{acc.id} ({acc.market_type === "US_EQUITY" ? qtr("US Equity", "美股代币") : qtr("Crypto", "加密市场")})
                     </option>
                   ))}
                 </select>
@@ -1126,64 +1081,20 @@ export function QuantSettingsWorkspace() {
           </div>
 
           {riskNotice && <p role="status" className="shrink-0 text-xs text-success">{riskNotice}</p>}
-          {(riskError || audit?.error) && <p role="alert" className="shrink-0 text-xs text-danger">{riskError||audit?.error}</p>}
+          {(riskError || audit?.error || cryptoRiskQuery?.error) && <p role="alert" className="shrink-0 text-xs text-danger">{riskError||audit?.error||cryptoRiskQuery?.error}</p>}
 
           <div className="grid shrink-0 gap-2.5 lg:grid-cols-[1.15fr_1fr]">
-            {/* Per-account risk limits */}
-            <div className="qx-card flex flex-col gap-2.5 p-3">
-              {/* Base Risk Limits */}
-              <div className="flex items-center justify-between gap-2">
-                <strong className="text-xs font-semibold text-ink sm:text-sm">
-                  {qtr("Position and stop limits for this account", "当前账户的仓位与止损边界")}
-                </strong>
-                <button
-                  type="button"
-                  disabled={!serverLimits || !baseDraft || savingRisk}
-                  onClick={() => void saveRiskLimits()}
-                  className="qx-pill-active min-h-7 rounded-md border px-2.5 text-[11px] font-medium disabled:opacity-50"
-                >
-                  {qtr("Save Base Limits", "保存基础边界")}
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {(
-                  [
-                    ["max_leverage", qtr("Max Leverage", "最大杠杆上限"), "x", 1, 100, 1],
-                    ["stop_risk", qtr("Risk / margin", "风险上限占保证金"), "%", 0.1, 40, 0.1],
-                    ["margin_per_entry", qtr("Entry Margin", "单次开仓保证金"), "%", 1, 100, 0.5],
-                    ["margin_total", qtr("Total Margin Cap", "总保证金上限"), "%", 1, 100, 1],
-                    ["entry_deviation", qtr("Entry Deviation", "最大入场偏离"), "%", 0.01, 1, 0.01],
-                    ["stop_min", qtr("Min stop / price", "止损最小价格距离"), "%", 0.01, 10, 0.01],
-                    ["take_profit_min", qtr("Min TP Distance", "最小止盈距离"), "%", 0.01, 100, 0.01],
-                    ["position_portion_tolerance", qtr("Portion Tolerance", "仓位比例容差"), "%", 0, 100, 0.1],
-                  ] as const
-                ).map(([key, label, unit, min, max, step]) => (
-                  <label key={key} className="rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5">
-                    <span className="block truncate text-[10px] text-ink-tertiary">{label}</span>
-                    <div className="mt-0.5 flex items-center justify-between gap-1 font-mono text-xs font-semibold text-ink">
-                      <input
-                        type="number"
-                        min={min}
-                        max={max}
-                        step={step}
-                        name={key}
-                        disabled={!serverLimits || savingRisk}
-                        value={serverLimits ? effBase[key] : ""}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v)) setBaseDraft({ ...baseDraft, [key]: v });
-                        }}
-                        className="w-full bg-transparent text-xs font-semibold text-ink outline-none tabular-nums"
-                      />
-                      <span className="text-[10px] text-ink-tertiary">{unit}</span>
-                    </div>
-                  </label>
-                ))}
-              </div>
-            </div>
+            {activeAccount && currentRisk ? <AccountRiskEditor key={activeAccount.id} account={activeAccount.id}
+              market={activeAccount.market_type} settings={currentRisk} onSaved={()=>setRevision(r=>r+1)}/> :
+              <p role="status" className="qx-card p-3 text-sm text-ink-secondary">
+                {!accountsReady || activeAccount && !riskQuery ? t("quant.loading") :
+                  accountError || riskQuery?.error || (selectedAccountId
+                    ? qtr("The requested account is unavailable. Select an account.","指定账户不可用，请重新选择。")
+                    : qtr("Choose the account to configure.","请先选择要配置的账户。"))}
+              </p>}
 
             <section className="qx-card flex flex-col gap-3 p-3">
-              <h3 className="text-sm font-semibold text-ink">{qtr("Execution account", "执行账户")} · {activeAccount?.name ?? "—"}</h3>
+              <h3 className="text-sm font-semibold text-ink">{qtr("Current account", "当前账户")} · {activeAccount?.name ?? "—"}</h3>
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg bg-inset p-3">
                   <span className="text-xs text-ink-secondary">{qtr("Venue available balance", "交易所可用余额")}</span>
@@ -1191,16 +1102,11 @@ export function QuantSettingsWorkspace() {
                 </div>
                 <div className="rounded-lg bg-inset p-3">
                   <span className="text-xs text-ink-secondary">{qtr("Leverage limit", "杠杆上限")}</span>
-                  <strong className="mt-1 block tabular-nums">{serverLimits ? effBase.max_leverage+"×" : "—"}</strong>
+                  <strong className="mt-1 block tabular-nums">{currentRisk?.limits ? currentRisk.limits.max_leverage+"×" : "—"}</strong>
                 </div>
               </div>
               <p className="text-xs text-ink-secondary">{qtr("Balance is a snapshot. Orders and available funds are checked again before execution.",
                 "余额来自交易所快照。执行前重新核对可用资金、持仓和挂单。")}</p>
-              {serverLimits && <p role="status" className={stopConflict?"text-sm text-warning":"text-xs text-ink-secondary"}>
-                {qtr("At the leverage cap", "按杠杆上限估算")} {effBase.max_leverage}× × {effBase.stop_min}% ≈ {stopImpact}%
-                {qtr(" of entry margin before fees and slippage. Risk limit ", " 的本单保证金，未计手续费和滑点。风险上限 ")}{effBase.stop_risk}%。
-                {stopConflict && qtr(" The two limits conflict at this leverage.", "该杠杆下，两项限制冲突。")}
-              </p>}
               {pool?.account_id && pool.account_id!==activeAccount?.id && <p role="status">{qtr("Selected execution account", "已选执行账户")} #{pool.account_id}</p>}
             </section>
           </div>

@@ -15,6 +15,7 @@ import type { LivePool, Observation, Catalog, Domain, Mandate, Profile, Report, 
 import type { ModelSelection } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
+import type { SimulationPolicy } from "../routes/nautilus-sim-tool.ts";
 import { accountOwner } from "../routes/quant.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { createSharedMemory } from "../shared-memory.ts";
@@ -183,6 +184,14 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     } catch {console.warn("信号系统暂未取得最新交易名单");}
   }
   const investments=()=>list().filter(m=>m.domain==="investment");
+  async function paperRisk(){
+    const mandates=investments().filter(m=>m.owner && m.status!=="closed" && current(m).profile.market);
+    if(mandates.length!==1)throw new Error("REPLAY_MANDATE_AMBIGUOUS");
+    const m=mandates[0];
+    const {profile}=current(m);
+    if(!profile.market || !m.owner || !authorizedLead(host,profile.agent))throw new Error("REPLAY_ACCOUNT_UNBOUND");
+    return host.tool<SimulationPolicy>(m.owner,"replay-risk",{pool:profile.market.pool});
+  }
   function paperAuthorized(agent:string) {
     return authorizedLead(host,agent) && investments().some(m=>{
       const {profile,version}=current(m);
@@ -972,5 +981,5 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       await reviewWork(list(),ledger,host.experiences,bot,now,ask);
     }
   };
-  return {route,incoming,repair,openWork,paperAuthorized,consumption,originalRequest,decision,business,reflect,start(){syncSignalList(); runtime.start();},stop:runtime.stop};
+  return {route,incoming,repair,openWork,paperAuthorized,paperRisk,consumption,originalRequest,decision,business,reflect,start(){syncSignalList(); runtime.start();},stop:runtime.stop};
 }

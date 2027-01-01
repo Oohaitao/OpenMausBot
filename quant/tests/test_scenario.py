@@ -1,10 +1,15 @@
 """Deterministic branch tests. Deployed replay and Nautilus comparisons use real market events."""
 from decimal import Decimal as D
+import os
+from pathlib import Path
 import unittest
+from unittest.mock import patch
+from dotenv import dotenv_values
 
 from pydantic import ValidationError
 from investment.conditional import Plan, Scope, Trigger
 from investment.scenario import Sample, Replay, TradeStudy, Directive, Funding, replay, compare
+from investment.replay_risk import local_policy, account_policy
 
 SCOPE = Scope(environment="replay", account="normalized", venue="binance", product="BTC")
 
@@ -26,7 +31,80 @@ def study(events, end=600, **changes):
     return TradeStudy(scope=SCOPE, start=95, end=end, events=events, equity="10100", **changes)
 
 
+@unittest.skipUnless(Path("/etc/openmausbot/quant.env").is_file(), "Requires the Home-Intel account settings")
 class TestReplay(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        env = dotenv_values("/etc/openmausbot/quant.env")
+        ctx = patch.dict(os.environ, {k:env[k] for k in ("DATABASE_URL","INVESTMENT_STATE_DIR") if env.get(k)})
+        ctx.start()
+        cls.addClassCleanup(ctx.stop)
+        cls.policy = local_policy()
+
+    def test_account_policy_is_bound_and_cannot_be_supplied_or_changed(self):
+        from investment.api import scenario_review, replay_risk, ReplayRiskRequest
+        from fastapi import HTTPException
+        from dataclasses import replace
+        from services.trading_settings import read_risk_settings
+        from investment.live_ledger import journal_path
+        import sqlite3
+        from contextlib import closing
+        policy = self.policy
+        with closing(sqlite3.connect(journal_path().resolve().as_uri()+"?mode=ro",uri=True)) as db:
+            binding = db.execute("SELECT binding FROM grants WHERE owner=? AND pool=?",
+                                 (policy.owner,policy.pool)).fetchone()[0]
+        settings = read_risk_settings(policy.owner,int(binding.split(":")[1]),"CRYPTO")
+        self.assertEqual(settings["limits"],policy.limits.model_dump())
+        request = ReplayRiskRequest(pool=policy.pool)
+        self.assertEqual(replay_risk(policy.owner,request),dict(limits=settings["limits"],version=policy.version))
+        with self.assertRaises(HTTPException):
+            replay_risk(-1,request)
+        with self.assertRaises(ValidationError):
+            ReplayRiskRequest(pool=policy.pool, limits=settings["limits"])
+        self.assertEqual(account_policy(policy.owner,policy.pool).version,policy.version)
+        with self.assertRaisesRegex(ValueError,"ACCOUNT_RISK_CHANGED"):
+            replace(policy,version="obsolete").check_current()
+        with self.assertRaises(HTTPException):
+            scenario_review(policy.owner,study([sample(120)]))
+        with self.assertRaises(ValidationError):
+            study([sample(120)],limits=settings["limits"])
+
+    def test_read_real_boundary_and_reject_one_unit_over(self):
+        policy = self.policy
+        l = policy.limits
+        equity, price = D(10000), D(100)
+        deviation = D(str(l.entry_deviation))
+        upper, lower = price*(1+deviation), price*(1-deviation)
+        entry = D(str(l.margin_per_entry))*(1+D(str(l.position_portion_tolerance)))
+        total = D(str(l.margin_total))
+        args = dict(equity=equity,held=D(0),reference=price,price=price,fee=D(0),
+                    stop=lower*(1-D(str(l.stop_min))),take=upper*(1+D(str(l.take_profit_min))))
+        quantity = equity*min(entry,total)/(upper/l.max_leverage)
+        self.assertEqual(policy.max_target(equity,D(0),price),quantity)
+        self.assertEqual(policy.max_target(equity,equity*total/(upper/l.max_leverage),price),
+                         equity*total/(upper/l.max_leverage))
+        policy.check_entry(target=quantity,**args)
+        for change,reason in [
+            (dict(target=quantity+D(".001")), "ACCOUNT_MARGIN_LIMIT"),
+            (dict(stop=args["stop"]+D(".000001")),"STOP_DIRECTION_OR_DISTANCE_INVALID"),
+            (dict(take=args["take"]-D(".000001")),"TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID"),
+            (dict(price=upper+D(".000001")),"ENTRY_DEVIATION_LIMIT"),
+            (dict(stop=upper*(1-D(str(l.stop_risk))/l.max_leverage)-D(".000001")),"ACCOUNT_STOP_RISK_LIMIT"),
+        ]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError,reason):
+                policy.check_entry(**{**args,"target":quantity,**change})
+
+    def test_risk_endpoint_refuses_an_extra_loss_budget_before_assessment(self):
+        from fastapi import HTTPException
+        from investment.api import Assessment, feasibility
+        for override in (0, 0.0025):
+            request = Assessment(snapshot={}, targets=[dict(product="BTC", intent="open", quantity="1",
+                                                           max_risk=override, exit="stop")])
+            with self.assertRaises(HTTPException) as error:
+                feasibility(self.policy.owner, request)
+            self.assertEqual((error.exception.status_code,error.exception.detail),
+                             (422,"ACCOUNT_RISK_OVERRIDE_FORBIDDEN"))
+
     def test_batch_matches_step_trace_and_fees(self):
         data=study([terms(),sample(102),sample(105,"50150"),sample(401,"50100"),sample(420,"50150")])
         for name,row in compare(data)["scenarios"].items():
@@ -103,7 +181,8 @@ class TestReplay(unittest.TestCase):
         p=terms()
         out=replay(study([p,p,sample(103),sample(103),sample(404)]),"base")
         self.assertEqual((out["duplicates"],len(out["orders"])),(2,2))
-        for kwargs in [dict(target=".041"),dict(stop="49000"),dict(target=".042",stop="49900")]:
+        excessive = self.policy.max_target(D("10100"),D(0),D("50000.05")).quantize(D(".001"))+D(".001")
+        for kwargs in [dict(target=excessive),dict(stop="45000"),dict(target=".042",stop="49900")]:
             out=replay(study([terms(**kwargs),sample(102)]),"base")
             self.assertFalse(out["orders"])
             self.assertEqual(out["pnl"],"0")
@@ -139,7 +218,8 @@ class TestReplay(unittest.TestCase):
     def test_api_and_in_memory_identical(self):
         from investment.api import scenario_review
         tape=study([terms(),sample(103),sample(410)])
-        self.assertEqual(scenario_review(1,tape),compare(tape))
+        scoped = tape.model_copy(update={"scope":SCOPE.model_copy(update={"account":self.policy.pool})})
+        self.assertEqual(scenario_review(self.policy.owner,scoped),compare(scoped))
 
     def test_missing_book_while_holding_is_not_an_executable_path(self):
         data=study([terms(),sample(102),sample(405,"49990")],require_minutes=True)

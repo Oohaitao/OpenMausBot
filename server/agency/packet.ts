@@ -1,4 +1,5 @@
 import {fieldOrder} from "./field-order.ts";
+import {measurementForAgent} from "./account-risk.ts";
 import { registerTrial } from "./trial-registration.ts";
 import {soulSystemPrompt} from "../bot-folder.ts";
 import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, Receipt, Work } from "../../shared/agency.ts";
@@ -33,7 +34,7 @@ import type {DepartmentReach} from "../../shared/departments.ts";
 type Fields=Record<string,unknown>;
 const paperGuide = `
 Paper study only. Use nautilus_sim. Check state, fills and protection. Read paper review refs for lessons and originals.
-Orders and cancels require capabilities.simulation.access=trade. Leverage 5x-10x. Require fresh mark and valid stop before adding risk.
+With capabilities.simulation.access=trade, only reduce_only exits and safe cancels are supported. No new exposure or template backtests: the simulator cannot enforce current account limits at each fill. Use account-checked historical replay for testing.
 Use unique client_order_id. Reconcile uncertainty. Never resend. No real orders, account memory or standing work changes.
 Finish with kind=report, action=wait|hold|unresolved, thesis, claim, counter, change, invalidation, uses:[{ref,use,reason}], next:{kind:"none",reason}. Distinguish simulated fills from backtests.`;
 // Integration seam for the department policy. A filter can only narrow
@@ -443,6 +444,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       } else {
         // Numeric source tokens are for byte verification only, including on expanded reads.
         let body=item.stage==="fields" && !expanded?compactFields(raw):raw;
+        if(item.stage==="measure")body=measurementForAgent(raw);
         if(expanded && (item.stage==="program" || item.stage==="skill") && Object.hasOwn(raw,"result_float_tokens")){
           body={...raw};
           delete body.result_float_tokens;
@@ -874,7 +876,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     // A change in visibility, authority or frozen evidence starts a fresh conversation.
     // Never replay withdrawn material just to maintain a provider cache hit.
     const boundary=fingerprint([m.id,m.owner,w.id,w.revision,w.snapshot,w.wakeEvidence,obs?.id,agent.id,selection,identity?.version,
-      obs?.scope,obs?.accountGrant,obs?.portfolio?.accounts?.map(a=>a.id),context?.assessmentScope,
+      obs?.scope,obs?.accountGrant,obs?.portfolio?.accounts?.map(a=>a.id),obs?.portfolio?.limits,context?.assessmentScope,
       w.tradeList,w.targetMarkets,w.requestScope,w.observationOnly,w.revisit,w.scenario,
       w.experienceRefs?.map(ref=>memories[ref]),context?.privateCorrection,context?.shown.lastLiveResult,
       context?.liveMode,context?.evidenceDomain,context?.opportunityReview,paper?.packet.capabilities.simulation,context?.capabilities?.experiment,

@@ -131,17 +131,22 @@ it("keeps global coverage in the original while showing the verified execution a
   expect(changedPremise(obs,next,[{product:"BTC",quantity:"0.001"}])).toBe("GRANT_CHANGED");
 });
 
-it("keeps native targets exact and separates each market cap from the shared budget",()=>{
+it("exposes all seven account percentages and leverage without inventing exposure limits",()=>{
   const obs=observed();
   const caps={CRYPTO:10,US_EQUITY:1};
-  obs.portfolio.limits={max_leverage:1,margin_total:0.3,market_leverage_caps:caps,position_portion_tolerance:0};
+  const limits={max_leverage:1,margin_total:0.3,market_leverage_caps:caps,position_portion_tolerance:0,
+    stop_risk:.0315,margin_per_entry:.0025,entry_deviation:.003,stop_min:.0045,take_profit_min:.04};
+  obs.portfolio.limits=limits;
   obs.instruments[0].trading_terms={venue_leverage:5,step_size:"0.001",min_qty:"0.001",min_notional:"50"};
   const shown=factsForAgent(obs);
-  expect(shown.capital).toMatchObject({limits:{market_leverage_caps:caps,max_gross_exposure_ratio:0.3,
-    max_symbol_exposure_ratio:0.3,position_portion_tolerance:0}});
-  expect(shown.capital).not.toHaveProperty("limits.max_leverage");
+  expect(shown.capital).toHaveProperty("limits",{market_leverage_caps:caps,max_leverage:1,margin_total:"30%",
+    position_portion_tolerance:"0%",stop_risk:"3.15%",margin_per_entry:"0.25%",entry_deviation:"0.3%",
+    stop_min:"0.45%",take_profit_min:"4%"});
   expect(shown.product0).toMatchObject({trading_terms:obs.instruments[0].trading_terms});
-  expect(obs.portfolio.limits).toHaveProperty("max_leverage",1);
+  expect(obs.portfolio.limits).toMatchObject({max_leverage:1,stop_min:.0045,margin_total:.3});
+  for(const missing of [null,{...limits,stop_min:undefined},{...limits,margin_total:NaN}]){
+    expect(factsForAgent({...obs,portfolio:{...obs.portfolio,limits:missing}}).capital).toHaveProperty("limits",null);
+  }
   const fresh=structuredClone(obs);
   fresh.instruments[0].trading_terms!.leverage_at=3010;
   expect(changedPremise(obs,fresh,[{product:"BTC",weight:.1}])).toBeUndefined();
@@ -156,6 +161,7 @@ it("keeps native targets exact and separates each market cap from the shared bud
       expect(parse({intent:"reduce",quantity},kind)).toMatchObject({targets:[{quantity}]});
     expect(parse({intent:"close"},kind)).toMatchObject({targets:[{intent:"close"}]});
     expect(parse({intent:"open",weight:"0.1"},kind)).toMatchObject({targets:[{weight:"0.1"}]});
+    expect(()=>parse({intent:"open",quantity:"0.001",max_risk:0.1},kind)).toThrow();
     expect(parse({intent:"protect",stop:5},kind)).toMatchObject({targets:[{intent:"protect"}]});
     expect(parse({intent:"reverse",quantity:"-1",stages:["close","open"]},kind)).toMatchObject({targets:[{intent:"reverse"}]});
     for(const size of [{},{weight:0,quantity:"1"},{quantity:"1"},{intent:"close",quantity:"1"},

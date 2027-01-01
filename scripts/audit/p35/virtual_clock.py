@@ -11,7 +11,7 @@ from investment.conditional import Fixed, Trigger, Plan, Market, close_test
 from investment.research import observe_conditions, rule_bars
 from investment.scenario import (BP, LOT, TICK, Sample, Directive, Withdraw, TradeStudy,
                                  Replay, timestamp, plain)
-from scenario_review import SCOPE, audited, settlement
+from scenario_review import SCOPE, audited, audit_policy, settlement
 
 
 class Terms(Fixed):
@@ -131,10 +131,8 @@ def instructions(terms,kind,clock,expiry,engine,label,version):
     sign=1 if qty>0 else -1
     verify(qty and min(p.limit,p.stop,p.take)>0 and all(x%TICK==0 for x in (p.limit,p.stop,p.take))
            and (p.limit-p.stop)*sign>0 and (p.take-p.limit)*sign>0,"invalid protection")
-    if effect!="reduce":
-        verify(abs(qty)*p.limit<=2000 and abs(qty)*(abs(p.limit-p.stop)+p.limit*D(".0044"))<=25
-               and abs(p.limit-p.stop)*BP>=45*p.limit and abs(p.take-p.limit)*BP>=50*p.limit,
-               "outside research budget")
+    # The account check runs against the event's reference and current simulated equity in Replay.match.
+    # A signed instruction is not an approval to trade.
     until=clock+60*p.life
     verify(until<=expiry and (p.trigger or p.life==3),"invalid lifetime")
     guards={}
@@ -171,7 +169,7 @@ class Episode:
 
     def _base(self):
         tape=self._tape()
-        engine=Replay(tape,"base")
+        engine=Replay(tape,"base",policy=audit_policy())
         for event in tape.events:
             engine.push(event)
         return engine

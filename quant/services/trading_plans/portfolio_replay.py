@@ -1,15 +1,23 @@
 """Causal event replay of frozen policies and decisions; no exchange side effects."""
-from bisect import bisect_right
+from decimal import ROUND_DOWN, localcontext
 from services.evidence_hash import digest
-from .position_kernel import apply_fill, apply_funding, authorize_action, decimal, attribute, HoldingPolicy, exceeds_portion_limit
+from .position_kernel import (apply_fill, apply_funding, authorize_action, decimal, attribute, HoldingPolicy,
+                              exceeds_portion_limit, validate_management_intent)
+from .portfolio_risk import check_limits
 from .simulation_costs import COST_BASIS, checked_leverage, fill_price, fee_amount, funding_amount
 
 KINDS = {'DETERMINISTIC_REPLAY', 'AI_HISTORICAL_SIMULATION', 'FORWARD_SHADOW'}
 
 
+def quantity_for_portion(equity, portion, leverage, upper):
+    """Convert an intended margin fraction at the adverse price without rounding above it."""
+    with localcontext(rounding=ROUND_DOWN):
+        return decimal(equity) * decimal(portion) * decimal(leverage) / upper
+
+
 def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, funding, evidence_kind,
-           signal_provider=None, close_at_end=False, risk_policy=None, portion_tolerance=0, on_fill=None,
-           trader_risk_constraints=None, equity_costs=None, window_seconds=None):
+           trader_risk_constraints, signal_provider=None, close_at_end=False, on_fill=None,
+           equity_costs=None, window_seconds=None):
     """Fill frozen closed-bar decisions on the next minute, protect before AI.
 
     strategies maps immutable version IDs to definition/policy/hash. decisions
@@ -17,6 +25,11 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
     never pretends it has reproduced an unrecorded historical model decision.
     """
     from services.strategy_backtester import verify_minutes, metrics
+    from services.trading_risk_policy import RiskLimits, runtime_policy
+    from investment.risk import Refused, verify_exit_prices
+    limits = RiskLimits.model_validate(trader_risk_constraints)
+    risk_policy = runtime_policy(limits, limits.max_leverage)
+    portion_tolerance = limits.position_portion_tolerance
     if evidence_kind not in KINDS:
         raise ValueError('REPLAY_EVIDENCE_KIND_REQUIRED')
     verify_minutes(bars, allow_session_gaps=equity_costs is not None)
@@ -54,6 +67,17 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
             return equity_costs.fill(at, reference, direction, slip, opening=opening)
         return fill_price(reference, direction, slip, leverage, opening=opening)
 
+    def fee_for(quantity, price, leverage):
+        return fee_amount(quantity, price, fees, 1 if equity_costs is not None else leverage)
+
+    def equity_at(mark):
+        balance = initial + realized
+        if position:
+            balance += ((decimal(mark) - decimal(position['avg_cost'])) * decimal(position['quantity'])
+                        + decimal(position['realized_gross_pnl']) - decimal(position['fees'])
+                        - decimal(position.get('funding_paid', 0)))
+        return balance
+
     def execute(action, at, raw_price, quantity, *, source, event_id, leverage=None,
                 exit_reason=None, signal_evidence=None):
         nonlocal position, realized
@@ -62,11 +86,10 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
         price = price_for(at, raw_price, direction, actual_leverage, opening=action in {'OPEN','ADD'})
         if price <= 0:
             raise ValueError('REPLAY_FILL_PRICE_INVALID')
-        fee_leverage = 1 if equity_costs is not None else actual_leverage
         state = position or {'direction': int(direction), 'leverage': str(actual_leverage)}
         slip_cost = abs(price - decimal(raw_price)) * decimal(quantity)
         position = apply_fill(state, action=action, quantity=quantity, price=price,
-            fee=fee_amount(quantity, price, fees, fee_leverage), at=at, fill_id=event_id, source_id=source,
+            fee=fee_for(quantity, price, actual_leverage), at=at, fill_id=event_id, source_id=source,
             reference_price=raw_price)
         position['fills'][-1].update(leverage=str(actual_leverage), cost_basis=cost_basis,
             margin_basis=str(abs(decimal(quantity))*price/actual_leverage))
@@ -142,13 +165,14 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                 elif action == 'REDUCE':
                     size = decimal(decision['quantity'])
                 if action=='REDUCE':
-                    from .position_kernel import validate_management_intent
                     validate_management_intent(strategies[source]['definition'],action,
                         float(size/abs(decimal(position['quantity']))),entry_ready=False,
                         relative_tolerance=portion_tolerance)
                 if action in {'OPEN','ADD'}:
                     if strategies[source]['definition']['direction']=='observe':
                         raise ValueError('REPLAY_OBSERVATION_ONLY')
+                    if not fee_available:
+                        raise ValueError('REPLAY_ENTRY_FEE_UNAVAILABLE')
                     sign = 1 if strategies[source]['definition']['direction']=='long' else -1
                     stop, take = decimal(decision['stop_loss']), decimal(decision['take_profit'])
                     leverage = checked_leverage(decision['leverage'])
@@ -159,44 +183,47 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                         raise ValueError('REPLAY_FILL_PRICE_INVALID')
                     if (price-stop)*sign <= 0 or (take-price)*sign <= 0:
                         raise ValueError('REPLAY_PROTECTION_INVALID')
-                    if trader_risk_constraints is not None:
-                        distance = abs(price-stop)/price
-                        take_distance = abs(take-price)/price
-                        if distance < decimal(trader_risk_constraints['stop_min']):
-                            raise ValueError('REPLAY_STOP_MIN_DISTANCE')
-                        if take_distance < decimal(trader_risk_constraints['take_profit_min']):
-                            raise ValueError('REPLAY_TAKE_PROFIT_MIN_DISTANCE')
-                        if distance*leverage > decimal(trader_risk_constraints['stop_risk']):
-                            raise ValueError('REPLAY_STOP_RISK_LIMIT')
+                    reference = decimal((decision.get('signal_evidence') or {}).get('protection', {}).get('reference_price'))
+                    delta = reference * decimal(limits.entry_deviation)
+                    upper, lower = reference + delta, reference - delta
+                    if reference <= 0 or not lower <= price <= upper:
+                        raise ValueError('REPLAY_ENTRY_DEVIATION_LIMIT')
+                    try:
+                        worst = verify_exit_prices(sign, stop, take, upper, lower, limits)
+                    except Refused as exc:
+                        reason = {'STOP_DIRECTION_OR_DISTANCE_INVALID': 'REPLAY_STOP_MIN_DISTANCE',
+                                  'TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID': 'REPLAY_TAKE_PROFIT_MIN_DISTANCE'}
+                        raise ValueError(reason.get(str(exc), str(exc))) from exc
                     if position and (stop-decimal(position['stop_loss']))*sign < 0:
                         raise ValueError('REPLAY_STOP_WIDENING')
                     old_size = abs(decimal(position['quantity'])) if position else decimal(0)
-                    balance = initial+realized
-                    if position:
-                        balance += ((price-decimal(position['avg_cost']))*decimal(position['quantity'])
-                            +decimal(position['realized_gross_pnl'])-decimal(position['fees'])
-                            -decimal(position.get('funding_paid',0)))
-                    from .position_kernel import validate_management_intent
+                    balance = equity_at(bar['open'])
                     if balance<=0:
                         raise ValueError('REPLAY_EQUITY_EXHAUSTED')
-                    if equity_costs is not None and signal_provider is not None and 'entry_portion' in decision:
-                        size = balance * decimal(decision['entry_portion']) * leverage / price
+                    if signal_provider is not None and 'entry_portion' in decision:
+                        size = quantity_for_portion(balance, decision['entry_portion'], leverage, upper)
                     else:
                         size = decimal(decision['quantity'])
+                    if size <= 0:
+                        raise ValueError('INVALID_FILL')
+                    increment = size * upper / leverage
+                    target = old_size + size
+                    margin = target * upper / leverage
                     validate_management_intent(strategies[source]['definition'],action,
-                        float(size*price/decimal(leverage)/balance),entry_ready=decision['entry_ready'],
+                        increment/balance,entry_ready=decision['entry_ready'],
                         relative_tolerance=portion_tolerance)
-                    total_portion = (old_size+size)*price/decimal(leverage)/balance
-                    if leverage < 1 or leverage > policy['leverage_cap'] or exceeds_portion_limit(total_portion,policy['max_position_portion'],portion_tolerance):
+                    if (not 1 <= leverage <= min(policy['leverage_cap'], limits.max_leverage)
+                            or exceeds_portion_limit(margin/balance, policy['max_position_portion'], portion_tolerance)
+                            or increment > balance * limits.entry_margin_ratio
+                            or margin > balance * decimal(limits.margin_total)):
                         raise ValueError('REPLAY_POSITION_RISK_EXCEEDED')
-                    if risk_policy is not None:
-                        from services.trading_plans.portfolio_risk import check_limits
-                        held=[{'symbol':strategies[source]['definition']['symbols'][0],
-                            'quantity':position['quantity'],'reference_price':price,'stop_loss':position['stop_loss']}] if position else []
-                        check_limits(risk_policy,equity=balance,
-                            margin_used=old_size*price/leverage,positions=held,reservations=[],
-                            proposed={'symbol':strategies[source]['definition']['symbols'][0],
-                                'quantity':size,'reference_price':price,'stop_loss':stop,'margin':size*price/leverage})
+                    loss = (abs(worst-stop)*target + fee_for(target, worst, leverage)
+                            + fee_for(target, stop, leverage))
+                    if loss > margin * decimal(limits.stop_risk):
+                        raise ValueError('REPLAY_STOP_RISK_LIMIT')
+                    check_limits(risk_policy,equity=balance,margin_used=0,positions=[],reservations=[],
+                        proposed={'symbol':strategies[source]['definition']['symbols'][0],
+                            'quantity':target,'reference_price':upper,'stop_loss':stop,'margin':margin})
                 execute(action, at, bar['open'], size, source=source, event_id=decision['action_id'],
                     leverage=decision.get('leverage'), signal_evidence=decision.get('signal_evidence'),
                     exit_reason='STRATEGY_CLOSE' if action == 'CLOSE' else None)
@@ -219,10 +246,7 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     raw = take if take_hit else decimal(bar['close'])
                 execute('CLOSE', at+60, raw, abs(decimal(position['quantity'])), source=source,
                     event_id=f'protection:{at}', exit_reason='STOP_LOSS' if stop_hit else 'TAKE_PROFIT' if take_hit else 'HOLDING_EXPIRED')
-        value = initial+realized
-        if position:
-            value += (decimal(bar['close'])-decimal(position['avg_cost']))*decimal(position['quantity'])
-            value += decimal(position['realized_gross_pnl'])-decimal(position['fees'])-decimal(position.get('funding_paid',0))
+        value = equity_at(bar['close'])
         curve.append({'timestamp':at+60,'equity':float(value)})
         if signal_provider is not None:
             decision=signal_provider(at+60,position,float(value))
@@ -262,7 +286,8 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                               else 'FROZEN_SETTLEMENT_RATE_TIMES_POSITION_MARGIN_PROXY; NOT_EXCHANGE_INCOME_RECEIPT'),
         'positions':completed+([position] if position else []),
         'attribution':[attribute(p) for p in completed+([position] if position else [])],
-        'freeze_hash':digest({'strategies':strategies,'decisions':ordered,'fee_rate':fee_rate,'slippage':slippage,
+        'freeze_hash':digest({'strategies':strategies,'decisions':ordered,'fee_rate':fee_rate if fee_available else None,
+            'slippage':slippage if slippage_available else None,
             'funding':funding,'initial_equity':initial_equity,'cost_basis':cost_basis,
             **({'equity_costs': equity_costs.evidence(), 'half_spreads': equity_costs.half_spreads,
                 'settlements': equity_costs.settlements, 'window_seconds': window_seconds} if equity_costs is not None else {}),

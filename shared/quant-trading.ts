@@ -193,10 +193,12 @@ export interface EquityRiskSettings {
   engine_type: string;
   risk_source?: QuantSource | null;
   limits: TradingRisk["limits"];
+  risk_error?: "ACCOUNT_RISK_NOT_CONFIGURED" | "ACCOUNT_RISK_INVALID";
   mandate: Pick<NonNullable<TradingRisk["mandate"]>, "exchange" | "revision" | "enabled" | "limits"> | null;
 }
 
 export interface TradingRisk {
+  risk_error?: "ACCOUNT_RISK_NOT_CONFIGURED" | "ACCOUNT_RISK_INVALID";
   live_dispatch_enabled?: boolean;
   configured_symbols?: string[];
   execution_mode?: string;
@@ -213,7 +215,7 @@ export interface TradingRisk {
   limits: {
     max_leverage: number; margin_per_entry: number; margin_total: number; position_portion_tolerance: number;
     entry_deviation: number; stop_min: number; take_profit_min: number; stop_risk: number;
-  };
+  } | null;
   mandate: { enabled: boolean; revision: number; exchange: QuantSource; updated_at: string; limits?: LiveMandateLimits;
     identity_status: string | null; identity_write_enabled: boolean; identity_verified_at: string | null;
     max_positions: number | null; max_daily_loss_ratio: number | null; max_drawdown_ratio: number | null } | null;

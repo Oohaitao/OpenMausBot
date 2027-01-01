@@ -6,7 +6,7 @@ export const NAUTILUS_SIM_TOOL = "nautilus_sim";
 export const NAUTILUS_SIM_TOOL_DEFINITION = {
   name: NAUTILUS_SIM_TOOL,
   description:
-    "Investment Department paper-trading simulator and historical backtester (NautilusTrader v2 sandbox, 5x-10x leverage, zero live capital). Read/research actions (health, state, fills, catalog_sync, backtest) are available to Investment Department members. Write actions (order, cancel) are restricted to the Investment Department Chief and require explicit stop_price on open/increase orders. Use reduce_only for exits. Verify fills and protection. Never count simulation as live.",
+    "Investment Department paper trading. Read health, state, fills or sync the catalog. Only the authorized Investment Chief may cancel or place reduce_only exits. New exposure and template backtests are blocked because the simulator cannot enforce current account limits at each fill. Use account-checked historical replay. Verify fills and protection. Never count simulation as live.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
@@ -24,7 +24,7 @@ export const NAUTILUS_SIM_TOOL_DEFINITION = {
       price: { type: "string", maxLength: 32, description: "Limit order price as decimal string" },
       stop_price: { type: "string", maxLength: 32, description: "Required stop-loss price on open/increase" },
       take_profit_price: { type: "string", maxLength: 32 },
-      leverage: { type: "number", minimum: 5, maximum: 10, description: "Sandbox requires 5.0-10.0 (default 5.0)" },
+      leverage: { type: "number", exclusiveMinimum: 0, description: "Leverage multiple, subject to the current account limit" },
       reduce_only: { type: "boolean" },
       thesis_ref: { type: "string", maxLength: 256 },
       thesis_fact_id: { type: "string", maxLength: 128 },
@@ -34,7 +34,7 @@ export const NAUTILUS_SIM_TOOL_DEFINITION = {
       initial_usdt: { type: "number", exclusiveMinimum: 0 },
       strategy_name: {
         type: "string",
-        description: "Engine templates include ema_cross_atr_stop, breakout_volume_stop and mean_reversion_band. Use program for custom historical studies.",
+        description: "Legacy template name. Engine backtests cannot verify per-fill account limits.",
       },
       params: { type: "object" },
       research_window: { type: "string" },

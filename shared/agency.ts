@@ -82,7 +82,7 @@ export const positionIntentLabels:Record<PositionIntent,string>={
   open:"开仓",increase:"加仓",reduce:"减仓",close:"平仓",protect:"调整保护",reverse:"先平仓，复核后反向开仓",
 };
 /** Legacy reports can carry numeric weights. Only the validated position_v2 representation is writable. */
-export type Holding = { product:string; stop:number|null; take_profit?:number|null; max_risk:number|null; exit:string;
+export type Holding = { product:string; stop:number|null; take_profit?:number|null; max_risk?:number|null; exit:string;
   intent?:PositionIntent; stages?:["close","open"]; quantity?:string; weight?:number|string };
 export type MarketRule = {
   metric: "return_pct" | "range_pct" | "volume_ratio" | "taker_buy_ratio" | "distance_sma_pct" | "volatility_pct" | "close" | "funding_pct" | "oi_change_pct";
@@ -111,8 +111,9 @@ export const riskLabels = {
   OBSERVATION_WITHIN_LIMITS:"观察测算通过",
 } as const;
 export type LivePool = {pool:string; accounts:number[]; account_id?:number|null; eligible_accounts?:number[]; enabled:boolean; supported:boolean; revision:number; updated:number; reason?:string;
-  risk:Record<string,number>; market_leverage_caps?:Record<string,number>; day:string; count:number; used:string};
+  risk:Record<string,number>|null; risk_error?:string; market_leverage_caps?:Record<string,number>; day:string; count:number; used:string};
 export const executionReasons:Record<string,string>={
+  ACCOUNT_RISK_NOT_CONFIGURED:"当前账户尚未设置仓位与止损边界",ACCOUNT_RISK_INVALID:"当前账户的仓位与止损边界无效",
   INTENT_REQUIRED:"缺少明确的仓位意图",INTENT_STAGES_INVALID:"反手必须先平仓再重新核验开仓",
   INTENT_DECIMAL_REQUIRED:"目标必须是精确十进制字符串",INTENT_CLOSE_NONZERO:"平仓的最终数量必须为零",
   INTENT_ONE_SIZE_REQUIRED:"手数和权重只能指定一项",INTENT_PROTECTION_QUANTITY_REQUIRED:"调整保护必须维持原持仓",

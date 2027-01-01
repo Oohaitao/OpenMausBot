@@ -744,6 +744,22 @@ def _cooperative_check(job):
     return check
 
 
+def _check_research_risk(job):
+    """Reject stale queued work and changed policies without rewriting frozen evidence."""
+    saved = job['result']
+    snapshot = saved['configuration_snapshot']
+    equity = saved.get('operation') in {'EQUITY_RESEARCH', 'EQUITY_HOLDOUT'}
+    key = 'risk' if equity else 'trader_risk_constraints'
+    account = job['account_id']
+    with read_engine().connect() as connection:
+        require_owned_account(account, job['owner_id'], connection=connection,
+                              market_type='US_EQUITY' if equity else 'CRYPTO')
+        limits = configured_limits(connection, account)
+    if (job['request'].get('account_id') != account or not equity and snapshot.get('account_id') != account
+            or digest(snapshot.get(key)) != digest(limits.model_dump())):
+        raise ValueError('RISK_POLICY_VERSION_CHANGED_REVALIDATION_REQUIRED')
+
+
 def run_once():
     with strategy_write_engine().begin() as connection:
         job = _recover_and_claim(connection)
@@ -754,17 +770,16 @@ def run_once():
     report, candidates, receipt, error = None, None, None, None
     try:
         saved = job['result']
+        if saved.get('operation') == 'CLASSIC_PROGRAM_REPLAY':
+            raise ValueError('CLASSIC_BACKTEST_RETIRED')
+        _check_research_risk(job)
         if saved.get('operation') in {'EQUITY_RESEARCH', 'EQUITY_HOLDOUT'}:
-            require_owned_account(job['account_id'], job['owner_id'], market_type='US_EQUITY')
             fields = EquityResearchRequest.model_fields
             request = EquityResearchRequest.model_validate({key: value for key, value in job['request'].items() if key in fields})
             with read_engine().connect() as connection:
                 report, receipt = run_equity_research(connection, request, saved['configuration_snapshot'], job,
                     lambda field,evidence: _record_professional(job,field,evidence))
-        elif saved.get('operation') == 'CLASSIC_PROGRAM_REPLAY':
-            raise ValueError('CLASSIC_BACKTEST_RETIRED')
         else:
-            require_owned_account(job['account_id'], job['owner_id'])
             request = ResearchRequest.model_validate(job['request'])
             exposure = register_validation_exposure(job, request, saved['strategy']) if saved.get('formal_validation') else None
             frozen = saved.get('frozen_dataset')
@@ -795,7 +810,9 @@ def run_once():
                         lambda dispatch: _record_professional(job, 'professional_dispatch', dispatch),
                         lambda receipt: _record_professional(job, 'professional_receipt', receipt),
                         lambda field,evidence: _record_professional(job,field,evidence))
+        _check_research_risk(job)
     except (ValueError, TypeError, KeyError, HTTPException, ClickHouseError, SQLAlchemyError) as exc:
+        report, candidates = None, None
         error = str(exc) if isinstance(exc, ValueError) and str(exc).replace('_', '').replace(':', '').isalnum() else type(exc).__name__
         log.warning('Quant research job %s interrupted (%s)', job['id'], error)
     finally:

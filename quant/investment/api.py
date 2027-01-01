@@ -16,6 +16,7 @@ from .authorization import Control, grant_status, controls, current_risk, notice
 from .execution import execute, reconcile
 from .conditional import Trace, project
 from .scenario import TradeStudy, compare
+from .replay_risk import account_policy
 
 router = APIRouter(prefix="/investment")
 Owner = Annotated[int, Header(gt=0)]
@@ -285,14 +286,18 @@ def control(x_quant_user_id: Owner, request: Control):
 
 @router.post("/conditional-review")
 def conditional_review(x_quant_user_id: Owner, request: Trace):
-    """Review an ordered event stream, without reserving, dispatching or acknowledging anything."""
+    """Project supplied state transitions only. Never assess a position or authorize a trade."""
     return project(request)
 
 
 @router.post("/scenario-review")
 def scenario_review(x_quant_user_id: Owner, request: TradeStudy):
-    """Evaluate three cost and liquidity scenarios without access to a venue or account."""
-    return compare(request)
+    """Use the owner's bound pool. Never accept risk limits or fetch a live balance."""
+    try:
+        policy = account_policy(x_quant_user_id, request.scope.account)
+        return compare(request, policy=policy)
+    except ValueError as error:
+        raise HTTPException(422, "SCENARIO_OR_ACCOUNT_RISK_INVALID") from error
 
 
 @router.post("/execute")
@@ -348,13 +353,32 @@ class BalanceRequest(BaseModel):
     pool: str
 
 
+class ReplayRiskRequest(BaseModel, extra="forbid"):
+    pool: str = Field(min_length=1, max_length=192)
+
+
+@router.post("/replay-risk")
+def replay_risk(x_quant_user_id: Owner, request: ReplayRiskRequest):
+    """Scope is the host's mandate pool. No balance, credentials or execution authority."""
+    try:
+        policy = account_policy(x_quant_user_id, request.pool)
+        return dict(limits=policy.limits.model_dump(), version=policy.version)
+    except ValueError as error:
+        raise HTTPException(422, "REPLAY_ACCOUNT_RISK_UNAVAILABLE") from error
+
+
 @router.post("/balance")
 def balance(x_quant_user_id: Owner, request: BalanceRequest):
     with read_engine().connect() as conn:
         for group in pools(conn, x_quant_user_id):
             if group["id"] == request.pool:
                 grant = grant_status(conn, x_quant_user_id, group)
-                return capital(conn, x_quant_user_id, select_account(group, grant.get("account_id")))
+                if grant.get("risk_error"):
+                    raise HTTPException(422, "BINDING_CHANGED")
+                try:
+                    return capital(conn, x_quant_user_id, select_account(group, grant.get("account_id")))
+                except ValueError as error:
+                    raise HTTPException(422, "ACCOUNT_RISK_UNAVAILABLE") from error
     raise HTTPException(404, "Unknown pool")
 
 
@@ -430,6 +454,8 @@ def compute_program(x_quant_user_id: Owner, request: Program):
 
 @router.post("/risk")
 def feasibility(x_quant_user_id: Owner, request: Assessment):
+    if any(target.max_risk is not None for target in request.targets):
+        raise HTTPException(422, "ACCOUNT_RISK_OVERRIDE_FORBIDDEN")
     if not request.snapshot.get("portfolio") or request.snapshot.get("origin"):
         raise HTTPException(422, "EVIDENCE_HAS_NO_ACCOUNT")
     try:

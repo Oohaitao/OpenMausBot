@@ -10,7 +10,7 @@ import { memoryDirectory, resolveSource, sameCutoff, type Access } from "./evide
 import { recordUsage, triggerOf } from "./efficiency.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import type { Job } from "./reasoning.ts";
-import { requestNautilusSim, simRequestSchema, simTrade, sameOrder, type SimulationRequest } from "../routes/nautilus-sim-tool.ts";
+import { requestNautilusSim, simRequestSchema, simTrade, sameOrder, type SimulationPolicy, type SimulationRequest } from "../routes/nautilus-sim-tool.ts";
 import { availableMethod, paperWork } from "./records.ts";
 import { authorizedLead } from "./role-bindings.ts";
 import { isEnglishMemory } from "../memory-language.ts";
@@ -265,6 +265,11 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       (reconcile && parent.trigger!=="paper"?simulationAuthority(m,parent):simulationAccess(m,parent));
     const response=await requestNautilusSim({
       allowed:()=>!!access(),canWrite:()=>access()==="trade",callerId:()=>agent,active:()=>{},
+      accountRisk:async()=>{
+        const pool=current(m).profile.market?.pool;
+        if(!access() || !m.owner || !pool)throw new Error("REPLAY_ACCOUNT_UNBOUND");
+        return host.tool<SimulationPolicy>(m.owner,"replay-risk",{pool});
+      },
       signal:AbortSignal.timeout(request.action==="backtest" || request.action==="catalog_sync"?120_000:20_000),
     },request,reconcile);
     if(request.action==="fills" && response.status===200 && Array.isArray(response.body.orders) && access()){

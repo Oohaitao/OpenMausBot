@@ -10,7 +10,7 @@ export const positionTarget=z.strictObject({
   stages:z.tuple([z.literal("close"),z.literal("open")]).optional(),
   quantity:size.optional(),weight:size.optional(),
   stop:z.number().positive().nullish().default(null),take_profit:z.number().positive().nullish(),
-  max_risk:z.number().min(0).max(1).nullish().default(null),exit:z.string(),
+  exit:z.string(),
 }).superRefine((t,ctx)=>{
   const reject=(field:string,message:string)=>ctx.addIssue({code:"custom",path:[field],message});
   if((t.intent==="reverse")!==!!t.stages)reject("stages","Only reverse requires stages [close, open].");
@@ -24,6 +24,10 @@ export const positionTarget=z.strictObject({
     reject("quantity","Specify exactly one nonzero signed final quantity or weight as a decimal string.");
   }
 });
+
+// Older signed intents may contain this field. Preserve it for exact receipt
+// comparisons without offering another loss budget to the model.
+const recordedTarget=positionTarget.safeExtend({max_risk:z.number().min(0).max(1).nullish()});
 
 // Evidence may use exponents. Convert a bounded decimal to integer units without
 // rounding. 36 places cover native lots, prices and FX. Inputs remain capped at 12.
@@ -137,7 +141,7 @@ export function canonicalTargets(obs:Observation,raw:readonly Holding[]){
   const symbols=new Set<string>();
   return raw.map((input,index)=>{
     try {
-      const t=positionTarget.parse(input);
+      const t=recordedTarget.parse(input);
       const {item,actual,orders}=heldPosition(obs,t.product);
       const symbol=item.product.symbol;
       requireFact(!symbols.has(symbol),"Duplicate target symbol");
@@ -184,7 +188,7 @@ export function assessAgreement(obs:Observation,expected:ReturnType<typeof canon
         (t.weight===undefined?row.weight==null:decimalEqual(t.weight,row.weight) &&
           decimalEqual(row.weight_equity_usd,obs.portfolio.venue_reported_equity)) &&
         (row.stop_price??null)===t.stop && (row.take_profit??null)===(t.take_profit??null) &&
-        (row.max_risk_fraction??null)===t.max_risk;
+        (row.max_risk_fraction??null)===(t.max_risk??null);
     });
   }catch{return false;}
 }

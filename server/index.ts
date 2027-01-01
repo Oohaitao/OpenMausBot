@@ -13636,6 +13636,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         createNautilusSimToolRoute({
           allowed: () => quantMarketForBot(internalSender) && isInvestmentDepartmentBot(internalSender) && !store.groupByThread(internalCapability.threadId) && !outsideWorkStaysHere(internalCapability.threadId) && !cloudGuestDriven(internalCapability.threadId),
           canWrite: () => privateOwner(internalSender.id,internalCapability.threadId) && personal.paperAuthorized(internalSender.id),
+          accountRisk: async () => {
+            if (!privateOwner(internalSender.id,internalCapability.threadId)) throw new Error("REPLAY_ACCOUNT_UNBOUND");
+            return personal.paperRisk();
+          },
           callerId: () => internalSender.id,
           read: readInternalBody,
           active: requireActiveInternalCapability,

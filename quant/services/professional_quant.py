@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+from decimal import Decimal, DecimalException
 from urllib.parse import urlsplit
 
 from requests import Session
@@ -132,6 +133,48 @@ def native_research_receipt(payload):
     return research_terminal_receipt(payload)
 
 
+_LIMIT_RATIOS = frozenset({
+    'margin_per_entry', 'margin_total', 'position_portion_tolerance', 'entry_deviation',
+    'stop_min', 'take_profit_min', 'stop_risk', 'min_stop_distance', 'min_take_profit_distance',
+})
+
+
+def _professional_messages(instructions, facts):
+    """Project only the account settings supplied to this turn, never the stored evidence."""
+    shown = dict(facts)
+    projected = False
+    for key in ('account_risk_constraints', 'risk_state', 'risk', 'account_risk'):
+        limits = facts.get(key)
+        if not isinstance(limits, dict):
+            continue
+        # Verdicts and realized exposure use these names too. Their stop_risk is money.
+        if key in ('risk', 'account_risk') and ('gross_exposure' in limits or 'symbol_exposure' in limits):
+            continue
+        ratios = _LIMIT_RATIOS.intersection(limits)
+        if not ratios:
+            continue
+        projected = True
+        shown[key] = dict(limits)
+        for name in ratios:
+            value = limits[name]
+            if value is None:
+                continue
+            try:
+                percent = (Decimal(value[:-1]) if isinstance(value, str) and value.endswith('%')
+                           else Decimal(str(value)).scaleb(2))
+                if not percent.is_finite():
+                    raise ValueError('ACCOUNT_RISK_INVALID')
+            except DecimalException:
+                raise ValueError('ACCOUNT_RISK_INVALID') from None
+            shown[key][name] = format(percent.normalize(), 'f') + '%'
+    if projected:
+        instructions += ('\nAccount limits marked % are percentages. max_leverage is a multiple. '
+                         'position_portion_tolerance is relative to margin_per_entry only. '
+                         'Keep margin_total fixed and use the response schema units.')
+    return [{'role': 'system', 'content': instructions},
+            {'role': 'user', 'content': canonical_json(shown)}]
+
+
 def run_professional(role, task_id, instructions, facts, schema, token_budget, *, tier='complex',
                      on_dispatch=None, business_ref=None, owner_id=None, account_id=None, instrument_id=None, research_input=None, output_cap=None):
     market_type = 'CRYPTO'
@@ -149,8 +192,7 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
     elif instrument_id is not None:
         raise ValueError('QUANT_PROFESSIONAL_ACCOUNT_REQUIRED')
     url, token = binding(role, market_type)
-    messages = [{'role': 'system', 'content': instructions},
-                {'role': 'user', 'content': canonical_json(facts)}]
+    messages = _professional_messages(instructions, facts)
     with Session() as session:
         session.headers.update(Authorization='Bearer ' + token)
         if research_input:

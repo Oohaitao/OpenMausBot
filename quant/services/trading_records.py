@@ -715,7 +715,7 @@ def latest_inputs(owner,account):
         """),{'account':account}).mappings()
         from services.canonical_market.realtime_cache import read_cache
         from services.trading_account_views import risk_heartbeat, _worker_heartbeat
-        from services.trading_risk_policy import configured_limits, runtime_policy
+        from services.trading_risk_policy import RiskConfigurationError, configured_limits, runtime_policy
         scope = conn.execute(text('''
             SELECT a.execution_mode,a.max_leverage,s.revision,s.values,s.effective_at FROM accounts a
             LEFT JOIN adaptive_account_settings s ON s.account_id=a.id WHERE a.id=:account
@@ -758,8 +758,11 @@ def latest_inputs(owner,account):
         risk_native = os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER')=='openmausbot'
         risk = {}
         if mode == 'SHADOW' and source:
-            limits = configured_limits(conn,account,source,scope.max_leverage)
-            risk = risk_heartbeat(account,runtime_policy(limits,scope.max_leverage),scope,risk_native) or {}
+            try:
+                limits = configured_limits(conn, account)
+                risk = risk_heartbeat(account, runtime_policy(limits, scope.max_leverage), scope, risk_native) or {}
+            except RiskConfigurationError as error:
+                risk = {'reported_ready': False, 'risk_error': str(error)}
         latest_factor = conn.execute(text('''
             SELECT exchange,symbol,period,timestamp FROM factor_values
             WHERE exchange=:source AND symbol=ANY(:symbols) AND period=:period AND value IS NOT NULL

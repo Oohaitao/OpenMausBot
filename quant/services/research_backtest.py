@@ -38,8 +38,7 @@ def configuration(connection, account, exchange, request):
         raise ValueError('LAB_CONFIGURATION_REQUIRED')
     if any(key not in settings for key in REPLAY_SETTING_FIELDS) or not settings['training_initial_equity']:
         raise ValueError('RESEARCH_CONFIGURATION_FIELDS_REQUIRED')
-    limits = configured_limits(connection, account.id, exchange, account.max_leverage)
-    risk = {**limits.model_dump(), 'max_leverage': min(limits.max_leverage, account.max_leverage or limits.max_leverage)}
+    risk = configured_limits(connection, account.id).model_dump()
     budget = {key: settings[key] for key in REPLAY_SETTING_FIELDS}
     for key in ('max_candidates', 'max_trials', 'max_runtime_seconds', 'token_budget'):
         cap = getattr(request, key)
@@ -303,11 +302,7 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
             'method': quote_conversion['method'], 'observation_count': len(observations),
             'observation_hash': digest(observations),
         }}
-    evaluator_version = 'equity_session_replay_v3' if quote_conversion is not None else 'equity_session_replay_v2'
-    if size_at_fill:
-        evaluator_version = 'equity_session_replay_v4'
-    if point_in_time_signals:
-        evaluator_version = 'equity_session_replay_v5'
+    evaluator_version = 'equity_session_replay_v6' if size_at_fill and point_in_time_signals else 'equity_session_replay_v6_legacy_timing'
     dataset_hash = digest(dataset)
     cost_model_hash = digest({'fee_rate': fee_rate, 'slippage': slippage, 'model': cost_evidence,
                               'spread_observations': evidence['spread_observations'], 'settlements': settlements})
@@ -378,11 +373,11 @@ def replay_equity_holdout(connection, instrument, strategy, features, *, reserva
     if prepared['status'] != 'available':
         return {**scope, 'state': 'UNAVAILABLE', 'reason': prepared['reason'],
                 **{key: prepared[key] for key in ('corporate_action_evidence', 'funding_coverage', 'timestamp') if key in prepared}}
-    evaluator = reservation['evaluator_version']
+    if reservation['evaluator_version'] != 'equity_session_replay_v6':
+        raise ValueError('EQUITY_HOLDOUT_EVALUATOR_CHANGED')
     report = equity_backtest(connection, instrument, strategy, features, start=start, end=end, as_of=as_of,
                              initial=initial, fee_rate=fee_rate, slippage=slippage, risk_policy=risk_policy,
-                             prepared=prepared, size_at_fill=evaluator in ('equity_session_replay_v4', 'equity_session_replay_v5'),
-                             point_in_time_signals=evaluator == 'equity_session_replay_v5')
+                             prepared=prepared, size_at_fill=True, point_in_time_signals=True)
     if report['state'] != 'REPLAYED':
         return {**report, **scope}
     if report['evaluator_version'] != reservation['evaluator_version']:

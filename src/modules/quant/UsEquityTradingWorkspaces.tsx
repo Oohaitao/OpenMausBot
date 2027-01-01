@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { RotateCw } from "lucide-react";
 import {
   type QuantAccount, type QuantInstrumentCatalog, type QuantSource,
@@ -9,8 +9,7 @@ import type {
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
-import { ConnectionEditor, LiveMandateEditor } from "./TradingWorkspaces";
-import { riskInput, riskLimit } from "./risk-input";
+import { ConnectionEditor, AccountRiskSummary } from "./TradingWorkspaces";
 import { QuantPagination } from "./quant-ui";
 
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
@@ -143,9 +142,6 @@ export function UsEquityRiskWorkspace() {
   const [globalScope, setGlobalScope] = useState(false);
   const [accountId, setAccountId] = useState("");
   const [revision, refresh] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState("");
 
   const accountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts?market_type=US_EQUITY", revision, ACCOUNTS);
   const accounts = accountsQuery?.data?.accounts ?? [];
@@ -160,44 +156,12 @@ export function UsEquityRiskWorkspace() {
     account && !globalScope ? "/api/quant/trading/risk-settings?market_type=US_EQUITY&account_id=" + account.id : null,
     revision, NO_LISTS,
   );
-  const limits = settings?.data?.limits;
   const [showCapital, setShowCapital] = useState(false);
   const capitalPath = showCapital
     ? "/api/quant/trading/market-capital" + (!globalScope && account ? `?account_id=${account.id}` : "")
     : null;
   const capitalQuery = useQuantQuery<QuantMarketCapitalObservation>(capitalPath, revision, CAPITAL_LISTS);
   const capital = capitalQuery?.data;
-
-  async function saveLimits(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!account) return;
-    const fields = new FormData(event.currentTarget);
-    setBusy(true); setError(""); setSaved("");
-    try {
-      await api("/api/quant/trading/risk-settings", {
-        method: "POST",
-        body: JSON.stringify({
-          account_id: account.id,
-          market_type: "US_EQUITY",
-          limits: {
-            max_leverage: Number(fields.get("max_leverage")),
-            margin_per_entry: riskLimit("margin_per_entry", Number(fields.get("margin_per_entry"))),
-            margin_total: riskLimit("margin_total", Number(fields.get("margin_total"))),
-            entry_deviation: riskLimit("entry_deviation", Number(fields.get("entry_deviation"))),
-            stop_min: riskLimit("stop_min", Number(fields.get("stop_min"))),
-            take_profit_min: riskLimit("take_profit_min", Number(fields.get("take_profit_min"))),
-            stop_risk: riskLimit("stop_risk", Number(fields.get("stop_risk"))),
-          },
-        }),
-      });
-      setSaved(t("quant.settingsSaved"));
-      refresh((n) => n + 1);
-    } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return <section className="w-full space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -222,8 +186,7 @@ export function UsEquityRiskWorkspace() {
         </button>
       </div>
     </div>
-    {(riskQuery?.error || settings?.error || error) && <p role="alert" className="text-sm text-danger">{error || riskQuery?.error || settings?.error}</p>}
-    {saved && <p role="status" className="text-sm text-ink">{saved}</p>}
+    {(riskQuery?.error || settings?.error) && <p role="alert" className="text-sm text-danger">{riskQuery?.error || settings?.error}</p>}
     {risk && <>
       <section className={SECTION}>
         <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
@@ -506,22 +469,8 @@ export function UsEquityRiskWorkspace() {
       </section>
 
     </>}
-    {account && limits && <form key={account.id + ":" + revision} onSubmit={(event) => void saveLimits(event)} className={SECTION}>
-        <h3 className="font-semibold text-ink">{tr("US_EQUITY Account Risk Limits", "美股账户风控参数", "美股帳戶風控參數")}</h3>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">杠杆上限 ×<input name="max_leverage" type="number" min="1" max="100" defaultValue={limits.max_leverage} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">单次开仓保证金 %<input name="margin_per_entry" type="number" step="any" min="1" max="100" defaultValue={riskInput("margin_per_entry", limits.margin_per_entry)} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">总保证金上限 %<input name="margin_total" type="number" step="any" min="1" max="100" defaultValue={riskInput("margin_total", limits.margin_total)} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">入场价格偏差 %<input name="entry_deviation" type="number" step="any" min="0.01" max="1" defaultValue={riskInput("entry_deviation", limits.entry_deviation)} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">最小止损距离（价格） %<input name="stop_min" type="number" step="any" min="0.01" max="10" defaultValue={riskInput("stop_min", limits.stop_min)} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">最小止盈距离（价格） %<input name="take_profit_min" type="number" step="any" min="0.01" max="100" defaultValue={riskInput("take_profit_min", limits.take_profit_min)} className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">单笔风险上限（保证金） %<input name="stop_risk" type="number" step="any" min="0.01" max="40" defaultValue={riskInput("stop_risk", limits.stop_risk)} className={CONTROL} required /></label>
-        </div>
-        <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy}>{t("quant.settingsSave")}</button>
-      </form>}
-    {account && settings?.data?.engine_type === "FACTOR_DRIVEN" && <LiveMandateEditor
-      key={account.id + ":" + (settings.data.mandate?.revision ?? 0)} accountId={account.id} equity
-      data={settings.data} onSaved={() => refresh((n) => n + 1)} />}
+    {account && settings?.data && !globalScope && <AccountRiskSummary key={account.id} accountId={account.id}
+      data={settings.data} onSaved={() => refresh(n=>n+1)}/>}
   </section>;
 }
 

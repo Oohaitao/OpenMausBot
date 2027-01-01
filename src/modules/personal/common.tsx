@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, ChevronDown, FileText, X } from "lucide-react";
 import { reportForWork, riskLabels } from "../../../shared/agency";
+import {displayRiskField} from "../quant/risk-input";
 import { api } from "../../state/api";
 import type { Domain, Mandate, Source, Report } from "../../../shared/agency";
 
@@ -98,7 +99,7 @@ export function PageList<T>({items,size=6,render}:{items:T[];size?:number;render
 export function Raw({value,title="查看原始字段"}:{value:unknown;title?:string}) {
   const [open,set]=useState(false);
   return <details className="om-raw" onToggle={e=>set(e.currentTarget.open)}><summary><FileText/>{title}<ChevronDown/></summary>
-    {open && <pre tabIndex={0}>{JSON.stringify(value,null,2)}</pre>}</details>;
+    {open && <pre tabIndex={0}>{JSON.stringify(value,displayRiskField,2)}</pre>}</details>;
 }
 export function Artifact({mandate,hash,title}:{mandate:string;hash:string;title:string}) {
   const [open,toggle]=useState(false);

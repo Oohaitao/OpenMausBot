@@ -1,4 +1,6 @@
 import { QUANT_MARKET_TYPES, QUANT_SOURCES } from "../../shared/quant-market.ts";
+import { accountRiskFields, riskInput } from "../../shared/account-risk.ts";
+import { limitsForAgent } from "../agency/account-risk.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
@@ -92,10 +94,32 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
   },
 };
 
+// Project only the copy serialized for the model. Saved receipts, hashes and API values stay unchanged.
+const ratioKeys = new Set<string>([
+  ...accountRiskFields.filter(key => key !== "max_leverage" && key !== "stop_risk"),
+  "min_stop_distance", "min_take_profit_distance",
+  "max_gross_exposure_ratio", "max_margin_ratio", "max_symbol_exposure_ratio", "max_stop_risk_ratio",
+  "max_daily_loss_ratio", "max_drawdown_ratio", "max_trade_risk", "max_daily_loss", "max_slippage",
+]);
+function workbenchValue(this: Json, key: string, value: unknown) {
+  if (key === "max_risk_fraction") return undefined;
+  // A portfolio verdict's stop_risk is a currency amount. A performance
+  // measurement's max_drawdown is a result, not an authorization limit.
+  if (typeof value === "number" && (ratioKeys.has(key) ||
+      (key === "stop_risk" && Object.hasOwn(this, "margin_per_entry")) ||
+      (key === "max_drawdown" && Object.hasOwn(this, "max_daily_loss"))))
+    return riskInput(key, value) + "%";
+  return value;
+}
+
 export async function callQuantWorkbenchTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const { ok, body } = await context.client.apiResponse("/api/internal/quant/workbench", {
     method: "POST", body: JSON.stringify(args),
   });
-  return ok ? { text: JSON.stringify(body) }
-    : { text: String(body.error ?? "Quant workbench is unavailable."), isError: true };
+  if (!ok) return { text: String(body.error ?? "Quant workbench is unavailable."), isError: true };
+  const shown = args.action === "risk" ? {
+    ...body, limits: limitsForAgent(body.limits),
+    limits_scope: "Use only limits for the current account's position and stop boundaries. stop_risk is a percentage of margin. Runtime ratios are derived. Mandate terms restrict authorization.",
+  } : body;
+  return { text: JSON.stringify(shown, workbenchValue) };
 }

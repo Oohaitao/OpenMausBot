@@ -1,23 +1,29 @@
 """OpenMausBot Quant trader risk limits and timing policy used by the completed-check heartbeat."""
 import json
 import os
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from services.trading_portfolio import row
 
 
-class RiskLimits(BaseModel):
-    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+class RiskConfigurationError(ValueError):
+    """A missing or invalid account policy is never a trading default."""
 
-    max_leverage: int = Field(default=3, ge=1, le=100)
-    margin_per_entry: float = Field(default=.1, gt=0, le=1)
-    position_portion_tolerance: float = Field(default=0, ge=0, le=1)
-    margin_total: float = Field(default=.3, gt=0, le=1)
-    entry_deviation: float = Field(default=.01, gt=0, le=.01)
-    stop_min: float = Field(default=.001, gt=0, le=.1)
-    take_profit_min: float = Field(default=.005, gt=0, le=1)
-    stop_risk: float = Field(default=.4, gt=0, le=.4)
+
+class RiskLimits(BaseModel):
+    """Stored fractions of equity, reference price or margin. Leverage is a multiple."""
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False, strict=True)
+
+    max_leverage: int = Field(ge=1, le=100)
+    margin_per_entry: float = Field(gt=0, le=1)
+    position_portion_tolerance: float = Field(ge=0, le=1)
+    margin_total: float = Field(gt=0, le=1)
+    entry_deviation: float = Field(gt=0, le=.01)
+    stop_min: float = Field(gt=0, le=.1)
+    take_profit_min: float = Field(gt=0, le=1)
+    stop_risk: float = Field(gt=0, le=.4)
 
     @model_validator(mode='after')
     def check_budget(self):
@@ -25,18 +31,38 @@ class RiskLimits(BaseModel):
             raise ValueError('ENTRY_MARGIN_EXCEEDS_TOTAL_MARGIN')
         return self
 
+    @property
+    def entry_margin_ratio(self) -> Decimal:
+        from services.trading_plans.position_kernel import portion_upper_bound
+        return portion_upper_bound(self.margin_per_entry, self.position_portion_tolerance)
 
-def configured_limits(connection, account_id, source, account_leverage):
-    stored = row(connection, 'SELECT value FROM system_configs WHERE key = :key',
-                 {'key': f'agent_risk.{account_id}'})
-    defaults = {'max_leverage': account_leverage or (10 if source == 'binance' else 3)}
-    if source == 'binance':
-        defaults.update(entry_deviation=.003, stop_min=.0045)
-    if stored:
-        # Older rows omit max_leverage and inherit the account value until the owner saves.
-        defaults.update(json.loads(stored['value']))
-        defaults.pop('margin_per_day', None)
-    return RiskLimits.model_validate(defaults)
+
+def configured_limits(connection, account_id, source=None, account_leverage=None):
+    """Read one current account and its settings in one statement.
+
+    Legacy callers supply venue and leverage. Neither overrides the database.
+    The only inherited field is the same account's own leverage on older rows.
+    """
+    if type(account_id) is not int or account_id <= 0:
+        raise RiskConfigurationError('ACCOUNT_RISK_INVALID')
+    saved = row(connection, """
+        SELECT a.max_leverage, c.value
+        FROM accounts a
+        LEFT JOIN system_configs c ON c.key = :key
+        WHERE a.id = :account AND NOT a.is_deleted AND a.is_active = 'true'
+    """, {'account': account_id, 'key': f'agent_risk.{account_id}'})
+    if not saved or saved['value'] is None:
+        raise RiskConfigurationError('ACCOUNT_RISK_NOT_CONFIGURED')
+    try:
+        values = json.loads(saved['value'])
+        if not isinstance(values, dict):
+            raise ValueError('Invalid account risk object')
+        values.pop('margin_per_day', None)
+        if 'max_leverage' not in values:
+            values['max_leverage'] = saved['max_leverage']
+        return RiskLimits.model_validate(values)
+    except (TypeError, KeyError, ValueError):
+        raise RiskConfigurationError('ACCOUNT_RISK_INVALID') from None
 
 
 class RiskRuntimePolicy(BaseModel):
@@ -74,9 +100,9 @@ def runtime_policy(limits, account_leverage):
         reconcile_interval_seconds=float(os.getenv('ADAPTIVE_RECONCILE_SECONDS', '10')),
         exchange_request_timeout_seconds=float(os.getenv('ADAPTIVE_EXCHANGE_TIMEOUT_SECONDS', '10')),
         recovery_retry_limit=int(os.getenv('ADAPTIVE_RISK_RECOVERY_RETRIES', '1')),
-        max_gross_exposure_ratio=limits.margin_total * leverage, max_margin_ratio=limits.margin_total,
-        max_stop_risk_ratio=limits.margin_total * limits.stop_risk,
-        max_symbol_exposure_ratio=limits.margin_total * leverage, leverage_cap=leverage,
+        max_gross_exposure_ratio=float(Decimal(str(limits.margin_total)) * leverage), max_margin_ratio=limits.margin_total,
+        max_stop_risk_ratio=float(Decimal(str(limits.margin_total)) * Decimal(str(limits.stop_risk))),
+        max_symbol_exposure_ratio=float(Decimal(str(limits.margin_total)) * leverage), leverage_cap=leverage,
     )
 
 def equity_entry_limits(connection, account_id, instrument, *, equity, cash, margin_used,
@@ -121,7 +147,7 @@ def equity_entry_limits(connection, account_id, instrument, *, equity, cash, mar
     if kind=='PERPETUAL' and instrument.get('contract_multiplier')!=1:
         raise ValueError('EQUITY_CONTRACT_UNIT_UNCONFIRMED')
     margin=abs(q)*p*fx/decimal(leverage)
-    if margin>decimal(cash) or margin>decimal(equity)*decimal(limits.margin_per_entry):
+    if margin>decimal(cash) or margin>decimal(equity)*limits.entry_margin_ratio:
         raise ValueError('ACCOUNT_ENTRY_MARGIN_LIMIT')
     if abs(p-sl)/p*decimal(leverage)>decimal(limits.stop_risk):
         raise ValueError('ACCOUNT_ENTRY_STOP_LIMIT')
@@ -173,7 +199,11 @@ def market_risk_overview(owner, market_type=None, account_id=None):
         for a in accounts:
             if (a['market_type']=='CRYPTO' and a['execution_mode']=='SHADOW' and a['source']
                     and os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER')=='openmausbot'):
-                limits = configured_limits(connection, a['id'], a['source'], a['max_leverage'])
+                try:
+                    limits = configured_limits(connection, a['id'])
+                except RiskConfigurationError as error:
+                    a['risk_error'] = str(error)
+                    continue
                 a['assessment'] = current_assessment(a['id'], runtime_policy(limits, a['max_leverage']),
                                                      configuration_revision=a['revision'])
         ids=[a['id'] for a in accounts]

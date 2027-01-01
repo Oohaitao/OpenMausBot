@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { accountRiskFields, formatLimit } from "./risk-input";
 import { pointLabel, roleLabel, selectionSource, type ProfileSnapshot } from "./MarketProfilePanel";
 
 type Fields = Record<string,unknown>;
@@ -32,7 +33,8 @@ const names:Record<string,string> = {
   memory_id:"记忆",finding:"内容",event_key:"原始事件键",event_type:"事件类型",occurred_at:"发生时间",status:"状态",
   open_at:"开盘时间",close_at:"收盘时间",missing_kline_minutes:"缺 K 线 (分钟)",missing_flow_minutes:"缺资金流 (分钟)",
   fee_rate:"手续费率",slippage:"滑点",price_to_usd:"美元换算率",half_spread:"半价差",funding_coverage:"资金费覆盖",
-  stop_min:"最小止损距离",stop_risk:"杠杆后风险上限",entry_deviation:"入场价偏差上限",take_profit_min:"最小止盈距离",
+  stop_min:"最小止损距离",stop_risk:"保证金止损风险上限",position_portion_tolerance:"仓位相对容差",entry_deviation:"入场价偏差上限",take_profit_min:"最小止盈距离",
+  min_stop_distance:"最小止损距离",min_take_profit_distance:"最小止盈距离",
   leverage:"杠杆",margin_per_entry:"单次保证金上限",margin_total:"总保证金上限",max_leverage:"杠杆上限",
   counter_evidence:"反证",lesson:"复盘结论",window_start:"开始时间",window_end:"到期时间",fetched_at:"实际观测时间",sample_count:"样本数",
   funding_change_24h:"24h 费率变化",return_pct:"涨跌幅",range_pct:"振幅",oi_delta_pct:"持仓变化率",
@@ -58,6 +60,9 @@ export function evidenceRows<T = Fields>(data:T[]|FieldTable|undefined):T[] {
 }
 const display = (key:string,value:unknown) => {
   if (value==null||value==="") return "未记录";
+  const riskField = key==="min_stop_distance" ? "stop_min" : key==="min_take_profit_distance" ? "take_profit_min" :
+    accountRiskFields.find(field=>field===key);
+  if (riskField) return typeof value==="string" && value.endsWith("%") ? value : formatLimit(riskField,value);
   if (typeof value==="boolean") return value?"是":"否";
   if (typeof value==="string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value))) {
     return new Date(value).toLocaleString(undefined,{hour12:false});
@@ -74,10 +79,12 @@ function FieldsList({data}:{data:unknown}) {
   const entries = Object.entries(data).filter(([,v])=>v!==undefined);
   if (!entries.length) return <span className="qr-muted">无条目</span>;
   return <div>{entries.slice(0,limit).map(([k,v],index)=>{
-    const key = Array.isArray(data) ? String(index+1) : names[k]??k;
+    // Portfolio exposure reports stop_risk as money. The account setting is a margin ratio.
+    const amount = k==="stop_risk" && ("gross_exposure" in data || "symbol_exposure" in data);
+    const key = Array.isArray(data) ? String(index+1) : amount ? "止损风险金额" : names[k]??k;
     return v!=null && typeof v==="object"
       ? <EvidenceFields key={k} data={v} title={key+(Array.isArray(v)?" · "+v.length:"")}/>
-      : <div key={k} className="qr-pair"><span title={k}>{key}</span><span>{display(k,v)}</span></div>;
+      : <div key={k} className="qr-pair"><span title={k}>{key}</span><span>{display(amount?"":k,v)}</span></div>;
   })}
     {entries.length>limit && <button className="qr-link" onClick={()=>expand(limit+20)}>继续查看 · 还有 {entries.length-limit} 项</button>}
   </div>;
