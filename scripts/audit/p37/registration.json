@@ -1,0 +1,28 @@
+{
+  "phase": "P3.7",
+  "registeredAt": "2027-01-01T23:55:17Z",
+  "startInclusive": "2026-12-02T00:00:00Z",
+  "endExclusive": "2027-01-01T00:00:00Z",
+  "exchange": "binance",
+  "symbol": "BTC",
+  "tradeDay": "UTC",
+  "cadenceSeconds": 900,
+  "source": [
+    "market_klines_1m",
+    "market_flow_1m"
+  ],
+  "exclusions": {
+    "p36/extension-calendar.json": "657e6a0ff5b2de4ee7a70d7f2c588cdc6e0633d532ff5a3f26b3d849a3c9b40b",
+    "p36/calendar.json": "e1a7f397217ed9981d748fc4641ac8e7009adde15d19ab816a4c339cfeedc8b4",
+    "p36/admission-rule.json": "5ca4022511ab6c9d9472067f7c2df048933e096f2275c19fa45e26d675e4f131",
+    "p35/partition.json": "5f12267b9d54800cea878237d06fc1232b55449699d71eb859603831fc8b5018",
+    "p35/prospect-calendar.json": "124d8e0cfc0931c1cc69643e0ed6a5cbbe8b9d655cf84c4e2f6a2e2598e13243"
+  },
+  "keepSealed": [
+    "P3.5 historical reserve",
+    "P3.5 entire prospect grid",
+    "P3.6 all holdout and unselected except approved extensions"
+  ],
+  "keyOnly": "2026-12-26T11:50:00Z",
+  "independent": false
+}
