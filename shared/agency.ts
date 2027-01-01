@@ -398,6 +398,7 @@ export function reviewTiming(link:PositionReview){
     verificationMs:link.verifiedAt==null?undefined:link.verifiedAt-link.discoveredAt,
     confirmationMs:link.confirmedAt==null || link.verifiedAt==null?undefined:link.confirmedAt-link.verifiedAt};
 }
+export type MonitorConflict={topic:string;ref:string;from:number;to:number};
 export type Work = {
   id: string;
   parent?: string;
@@ -465,7 +466,8 @@ export type Work = {
   finished?: number;
   replyTo?:Topic;
   savedReport?: string;
-  correction?: {attempt:number; kind:string; reason:string; read:string[]; original:string};
+  supersededMonitors?:MonitorConflict[];
+  correction?: {monitorConflict?:MonitorConflict;attempt:number; kind:string; reason:string; read:string[]; original:string};
   revisit?: boolean;
   scenario?: { reserve: number };
   context?: MarketContext;

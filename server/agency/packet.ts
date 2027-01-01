@@ -8,7 +8,7 @@ import {soulSystemPrompt} from "../bot-folder.ts";
 import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, Receipt, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
-import { monitorAccess, normalizePlan } from "./planning.ts";
+import { monitorAccess, monitorNotice, monitorOptions, normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
 import {packetSnapshot, previouslyShown, settledPrices, type Turn} from "./review-evidence.ts";
 export {packetSnapshot, previouslyShown} from "./review-evidence.ts";
@@ -622,7 +622,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     // A directory is expandable but is never evidence for an individual question.
     const queue=context.backlog??[];
     const monitorIndex="directory.monitors";
-    const permissions=obs && monitorAccess(m,w,obs,supplements);
+    const permissions=obs && monitorOptions(m.work,monitorAccess(m,w,obs,supplements),w.correction?.monitorConflict);
     // A watch may remain useful context even when this work cannot change it.
     // Only expose an action ID if the model can actually use it here.
     const handle=(id:string)=>!permissions || permissions.editIds.includes(id)?{id}:
@@ -773,7 +773,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       ?opportunityContext(m,w,obs):undefined;
     const packet={...context,evidenceDomain,monitors,access,monitorCount:monitorCount>monitors.length?monitorCount:undefined,
       opportunityReview:ideas&&promptForIdeas(ideas),
-      monitorPolicy:{nextRefs,editIds,maxConditionPerProduct:MAX_CONDITION_MONITORS_PER_PRODUCT,
+      monitorPolicy:{nextRefs,editIds,superseded:monitorNotice(w.supersededMonitors),maxConditionPerProduct:MAX_CONDITION_MONITORS_PER_PRODUCT,
         minComparablePriceDistance:MIN_COMPARABLE_PRICE_DISTANCE,
         cooldownSeconds:MONITOR_COOLDOWN_MS/1000,
         scope:"same mandate, revision, market pool, interval and read-only qualification"},
@@ -785,6 +785,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
           learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}},
       ...(obs && !w.once && !w.revisit && !w.scenario && (w.wake || context.monitors.length) && {
         scheduling:(nextRefs?.length===0?"No existing monitor here can be next.ref. ":"")+
+          (nextRefs?.length?"A changed hypothesis invalidates its prior nextRefs. Check the projected topic version. ":"")+
           "Read-only watches run independently. Leave them intact. A bar or timer costs a full decision even without a signal. Recheck repeated waits against missed opportunities, costs and alternatives. Keep actionable events, concrete commitments and protection. Never trade for a quota."}),
       history:history.length?history:undefined,
       methods:methods.length?methods.slice(0,5):undefined,shown:{...shown,...memories},memory:!p.memory?"disabled":{

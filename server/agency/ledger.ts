@@ -93,20 +93,23 @@ export function operationStatus(m:Mandate,now=Date.now()) {
 
 export const unresolved = (w: Work) => !["done","cancelled"].includes(w.state);
 
-export function receipt(m: Pick<Mandate,"receipts">, w: Work, row: Omit<Receipt,"id"|"at"|"work">) {
-  const item: Receipt = { ...row, id: id(), at: Date.now(), work: w.id };
+export type WorkClock={now:()=>number;id:()=>string};
+export const hostClock:WorkClock={now:()=>Date.now(),id};
+
+export function receipt(m: Pick<Mandate,"receipts">, w: Work, row: Omit<Receipt,"id"|"at"|"work">,clock=hostClock) {
+  const item: Receipt = { ...row, id: clock.id(), at: clock.now(), work: w.id };
   m.receipts.push(item);
   return item;
 }
 
-export function enqueue(m: Mandate, event: string, task: string, options: Partial<Work> = {}) {
+export function enqueue(m: Mandate, event: string, task: string, options: Partial<Work> = {}, clock=hostClock) {
   const old = m.work.find(w => w.event === event);
   if (old) return old;
   const deliveryRepair=options.stage==="repair" && m.status==="paused" && m.work.some(a=>a.id===options.parent && a.state==="done");
   if (!deliveryRepair && !canRun(m,options)) throw new Error("委托已暂停或结束");
-  const w: Work = { id: id(), at: Date.now(), revision: current(m).version, event, task, state: "ready", ...options };
+  const w: Work = { id: clock.id(), at: clock.now(), revision: current(m).version, event, task, state: "ready", ...options };
   m.work.push(w);
-  receipt(m, w, { kind: "event", action: task, status: "accepted", ref: event });
+  receipt(m, w, { kind: "event", action: task, status: "accepted", ref: event },clock);
   return w;
 }
 

@@ -1,4 +1,4 @@
-import type { Mandate, Receipt, Work } from "../../shared/agency.ts";
+import type { Mandate, Receipt, Work, MonitorConflict } from "../../shared/agency.ts";
 import { createHash } from "node:crypto";
 import { receipt, type Ledger } from "./ledger.ts";
 
@@ -19,6 +19,7 @@ export type FailureStage="prepare"|"infer"|"parse"|"reference"|"plan"|"monitor"|
 
 export class AnswerIssue extends Error {
   repeated?:boolean;
+  monitorConflict?:MonitorConflict;
   reviewProgress?:{basis:string;selfCited:boolean};
   readonly kind:IssueKind;
   readonly refs:string[];
@@ -56,6 +57,7 @@ export function diagnose(error:unknown, stage:FailureStage, original?:string){
   const location:FailureStage=category==="protocol"?"parse":category==="monitor"?"monitor":
     category==="reference" || category==="evidence"?"reference":stage;
   return {code,category,stage:location,field:issue?.field,original,remedy:recovery[category],
+    ...(issue?.monitorConflict?{monitorConflict:issue.monitorConflict}:{}),
     ...(issue?.repeated?{repeated:true}:{})};
 }
 

@@ -1,6 +1,6 @@
-import type { Condition, Mandate, MarketContext, Observation, Question, ResearchTopic, Work } from "../../shared/agency.ts";
+import type { Condition, MonitorConflict, Mandate, MarketContext, Observation, Question, ResearchTopic, Work } from "../../shared/agency.ts";
 import { assetKey, listedProduct } from "../../shared/investment-scope.ts";
-import { enqueue, id, receipt } from "./ledger.ts";
+import { enqueue, hostClock, receipt } from "./ledger.ts";
 import { AnswerIssue, checkRefs } from "./correction.ts";
 import { validWake, type Action, type Judgment } from "./reasoning.ts";
 import { evaluateMonitorPolicy, reusableMonitor, type MonitorCandidate } from "./monitor-policy.ts";
@@ -41,24 +41,50 @@ function editableMonitor(m:Mandate,w:Work,prior:Work,obs?:Observation,supplement
 const waitingMonitor=(row:Work)=>row.state==="waiting" && !!row.wake && !row.dependency && !row.dependencies?.length;
 const marketWake=(c:Condition)=>["bar","price","condition"].includes(c.kind);
 
+const conflictReason=(from:number,to:number)=>
+  "next.ref is for v"+from+" but the submitted hypothesis is v"+to+". Old references cannot follow it. "+
+  "Choose a valid nextRefs entry, a new market condition or key, or end the watch with evidence. Preserve independent watches.";
+
+export function monitorNotice(conflicts?:MonitorConflict[]){
+  return conflicts?.length?conflicts.map(c=>({...c,reason:conflictReason(c.from,c.to)})):undefined;
+}
+
+export function monitorVersionIssue(prior:Work,subject:ResearchTopic){
+  const from=prior.topicVersion!,to=subject.version!;
+  const issue=new AnswerIssue("plan",conflictReason(from,to),[],"monitor_condition","next.ref");
+  issue.monitorConflict={ref:prior.id,topic:subject.id,from,to};
+  return issue;
+}
+
+// The prior list was computed before the rejected plan. Never promote a hidden
+// ID or turn read access into editing permission in a correction turn.
+export function monitorOptions(work:Work[],access:{nextRefs:string[];editIds:string[]},conflict?:MonitorConflict){
+  if(!conflict)return access;
+  const nextRefs=access.nextRefs.filter(id=>{
+    const row=work.find(w=>w.id===id);
+    return row && row.id!==conflict.ref && (row.topic!==conflict.topic || row.topicVersion===conflict.to);
+  });
+  return {nextRefs,editIds:access.editIds};
+}
+
 // Seeing an existing commitment does not make it a valid next.ref. The
 // request uses the current topic, the submitted plan uses its projected topic.
-function linkableWatch(w:Work,prior:Work,obs:Observation,subject:ResearchTopic|undefined){
+function linkableWatch(w:Work,prior:Work,obs:Observation,subject:ResearchTopic|undefined,now:number){
   const c=prior.wake,scope=prior.wakeScope;
   return !!c && marketWake(c) && !!scope && scope.pool===obs.scope.pool &&
     (!prior.topic || !!subject && ["active","waiting"].includes(subject.status) &&
       subject.version===prior.topicVersion && subject.questionId===prior.question) &&
-    (!w.topic || w.topic===prior.topic) && (c.deadline==null || c.deadline>Date.now()) &&
+    (!w.topic || w.topic===prior.topic) && (c.deadline==null || c.deadline>now) &&
     (!w.requestScope?.products.length || scope.products.every(p=>w.requestScope!.products.includes(p)));
 }
 
-export function monitorAccess(m:Mandate,w:Work,obs:Observation,supplements:Observation[]=[]){
+export function monitorAccess(m:Mandate,w:Work,obs:Observation,supplements:Observation[]=[],now=Date.now()){
   const nextRefs:string[]=[],editIds:string[]=[];
   if(!w.once && !w.revisit && !w.scenario && !w.riskReview && w.revision===m.revisions.at(-1)?.version){
     for(const row of m.work){
       if(!waitingMonitor(row) || !editableMonitor(m,w,row,obs,supplements))continue;
       if(!outsideBranch(m,w,row,obs,supplements))editIds.push(row.id);
-      if(linkableWatch(w,row,obs,row.topic?m.topics?.find(t=>t.id===row.topic):undefined) &&
+      if(linkableWatch(w,row,obs,row.topic?m.topics?.find(t=>t.id===row.topic):undefined,now) &&
         !m.questions.some(q=>q.id===row.question && disposed(q)))nextRefs.push(row.id);
     }
   }
@@ -79,12 +105,12 @@ function outsideBranch(m:Mandate,w:Work,row:Work,obs?:Observation,supplements:Ob
   return !!row.wake && !editableMonitor(m,w,row,obs,supplements) ||
     m.work.some(child=>child.parent===row.id && outsideBranch(m,w,child,obs,supplements,seen));
 }
-export function stopBranch(m:Mandate,w:Work,reason:string,removed?:Set<Work>) {
+export function stopBranch(m:Mandate,w:Work,reason:string,removed?:Set<Work>,clock=hostClock) {
   if(!activeWork(w) || w.stage==="repair")return;
-  w.state="cancelled"; w.finished=Date.now();
+  w.state="cancelled"; w.finished=clock.now();
   removed?.add(w);
-  receipt(m,w,{kind:"event",action:reason,status:"cancelled"});
-  for(const child of m.work.filter(c=>c.parent===w.id))stopBranch(m,child,reason,removed);
+  receipt(m,w,{kind:"event",action:reason,status:"cancelled"},clock);
+  for(const child of m.work.filter(c=>c.parent===w.id))stopBranch(m,child,reason,removed,clock);
 }
 
 export function topicTransition(old:ResearchTopic|undefined,t:ResearchTopic){
@@ -121,7 +147,7 @@ export { normalizePlan } from "./references.ts";
 // Validate the whole change set first. An unrelated pending question is never
 // implicitly answered just because the model saw it in the same context.
 export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation,available:readonly string[]=[],memory:readonly string[]=[],
-  evidence?:Pick<ReviewProof,"read"|"reviewQuestion"|"shown">) {
+  evidence?:Pick<ReviewProof,"read"|"reviewQuestion"|"shown">,clock=hostClock) {
   if(w.riskReview && (plan.topics.length || plan.changes.some(c=>c.question_id!==w.question || c.state==="merged") ||
     (plan.kind==="plan"?plan.questions.length:plan.followup || plan.retireSkills?.length)))
     throw new AnswerIssue("plan","Position reviews may resolve only their own question. Use next for a read-only check.",[],"denied","changes");
@@ -137,7 +163,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   const questionInputs=new Map<string,string|undefined>();
   const questionVersion=(key:string)=>JSON.stringify(m.questions.find(q=>q.id===key));
   function stop(row:Work,reason:string){
-    stopBranch(m,row,reason,removed);
+    stopBranch(m,row,reason,removed,clock);
   }
   const historical=w.scenario || w.revisit || w.once;
   const dispositionFor=(q:Question)=>{
@@ -176,7 +202,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   if(!historical) {
     const texts=plan.kind==="plan"?plan.questions:plan.followup?[plan.followup]:[];
     for(const text of texts)if(![...m.questions,...additions].some(q=>!q.disposition && q.text.trim()===text.trim()))
-      additions.push({id:id(),event:"plan:"+w.id,at:Date.now(),text,state:"investigating"});
+      additions.push({id:clock.id(),event:"plan:"+w.id,at:clock.now(),text,state:"investigating"});
     for(const [index,item] of plan.topics.entries()) {
       const asset=item.asset.trim().toUpperCase();
       if(!/^(CRYPTO|US_EQUITY)\/[^/\s]+$/.test(asset))throw new AnswerIssue("format","Use MARKET/BASE such as CRYPTO/BTC or US_EQUITY/NVDA.",[],"action_schema","topics.asset");
@@ -194,12 +220,12 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(old && ["paused","closed"].includes(old.status)!==["paused","closed"].includes(item.status) && !item.refs.length)
         throw new AnswerIssue("plan","Cite the evidence for stopping or reopening this topic. Keep other topics separate.",
           [],"plan","topics["+index+"].refs");
-      const now=Date.now();
+      const now=clock.now();
       const {key,reviewAt,revision,...fields}=item;
       if(key && (bindings.has(key) || m.topics?.some(t=>t.id===key)))throw new AnswerIssue("plan","Choose a unique key for each new topic.",[],"plan","topics.key");
       if(reviewAt && (reviewAt<=now || ["paused","closed"].includes(item.status)))
         throw new AnswerIssue("plan","Only active work may schedule a future review.",[],"plan","topics.reviewAt");
-      const topicId=old?.id??id();
+      const topicId=old?.id??clock.id();
       topicInputs.set(topicId,JSON.stringify(old));
       revisions.set(topicId,revision);
       if(key)bindings.set(key,topicId);
@@ -213,7 +239,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(changed && !reviewAt)delete next.reviewAt;
       if(!["paused","closed"].includes(next.status) && (changed || !next.questionId || changes.get(next.questionId)?.disposition ||
         !m.questions.some(q=>q.id===next.questionId && !disposed(q)))){
-        next.questionId=id();
+        next.questionId=clock.id();
         if(old?.questionId)predecessor.set(next.questionId,old.questionId);
       }
       topics.push(next);
@@ -231,7 +257,17 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   }
   const conflicted=(key:string)=>reserved(key) || questionInputs.get(key)!==questionVersion(key);
   const closingQuestion=(key:string)=>!deferred.has(key) && !!changes.get(key)?.disposition;
-  const closing=(row:Work)=>row!==w && (!!row.question && closingQuestion(row.question) && !w.riskReview ||
+  // Retire only a superseded market condition owned by this exact topic.
+  // The independent timer, other permissions and explicitly edited watches remain separate.
+  const superseded=(row:Work,t:ResearchTopic,previous?:ResearchTopic)=>previous && t.id===row.topic &&
+    row!==w && row.topicVersion===previous.version && previous.version!==t.version &&
+    row.question===previous.questionId && waitingMonitor(row) && marketWake(row.wake!) &&
+    !row.anchors?.length && !row.alsoTriggered?.length && !row.parent && !row.linkedViews?.length &&
+    !m.work.some(child=>child.parent===row.id && activeWork(child)) &&
+    !(plan.kind==="report" && plan.monitors.some(item=>item.id===row.id)) && editableMonitor(m,w,row,obs) &&
+    !outsideBranch(m,w,row,obs);
+  const closing=(row:Work)=>row!==w && (topics.some(t=>superseded(row,t,m.topics?.find(old=>old.id===t.id))) ||
+    !!row.question && closingQuestion(row.question) && !w.riskReview ||
     topics.some(t=>t.id===row.topic && ["paused","closed"].includes(t.status)));
   const outside=(row:Work)=>outsideBranch(m,w,row,obs);
   if(m.work.some(row=>closing(row) && outside(row)))
@@ -241,7 +277,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   // investigation or a watch from another authorization scope.
   function priorTimers(topic:ResearchTopic,previous?:ResearchTopic){
     if(!topic.reviewAt || topic.reviewAt===previous?.reviewAt && topic.version===previous?.version)return [];
-    if(topic.reviewAt<=Date.now())return;
+    if(topic.reviewAt<=clock.now())return;
     const timers=m.work.filter(row=>row!==w && row.topic===topic.id && row.question===topic.questionId &&
       row.trigger==="review" && row.wake?.kind==="time" && !["done","cancelled"].includes(row.state));
     if(timers.length>1)return;
@@ -258,25 +294,26 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
     return timers;
   }
   const apply=(view?:string)=>{
+    const before=plan.kind==="plan" && obs && topics.length?monitorAccess(m,w,obs,[],clock.now()).nextRefs:[];
     const timers=new Map(topics.map(t=>[t.id,priorTimers(t,m.topics?.find(old=>old.id===t.id))]));
     const blocked=new Set(topics.filter(t=>!timers.get(t.id)).map(t=>t.questionId));
     for(const [key,q] of changes) {
       const original=m.questions.find(item=>item.id===key);
       if(!original || blocked.has(key) || conflicted(key) || q.mergedInto && (conflicted(q.mergedInto) || blocked.has(q.mergedInto)) || disposed(original)){
-        receipt(m,w,{kind:"event",action:"Question update superseded",status:"deferred",ref:key});
+        receipt(m,w,{kind:"event",action:"Question update superseded",status:"deferred",ref:key},clock);
         continue;
       }
       if(q.disposition) {
         // Preserve late obligations without failing a report after dispatch.
         if(deferred.has(key) || m.work.some(row=>row.question===key && closing(row) && outside(row))){
-          receipt(m,w,{kind:"event",action:"Question still pending",status:"deferred",ref:key});
+          receipt(m,w,{kind:"event",action:"Question still pending",status:"deferred",ref:key},clock);
           continue;
         }
         q.answer=q.state==="answered"?view:undefined;
         if(original.event.startsWith("outcome:")){
           const status=dispositionFor(original);
           if(!status.canClose){
-            receipt(m,w,{kind:"event",action:"Outcome still pending",status:"deferred",ref:key});
+            receipt(m,w,{kind:"event",action:"Outcome still pending",status:"deferred",ref:key},clock);
             continue;
           }
           if(q.state==="answered" && status.review)q.answer=status.review;
@@ -300,12 +337,12 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(!replace || topicInputs.get(topic.id)!==JSON.stringify(previous) || topic.questionId && conflicted(topic.questionId) ||
         !stopping && m.questions.some(q=>q.id===topic.questionId && disposed(q)) ||
         stopping && m.work.some(row=>row!==w && row.topic===topic.id && outside(row))){
-        receipt(m,w,{kind:"event",action:"Topic still pending",status:"deferred",ref:topic.id});
+        receipt(m,w,{kind:"event",action:"Topic still pending",status:"deferred",ref:topic.id},clock);
         continue;
       }
       let q=m.questions.find(q=>q.id===topic.questionId && !disposed(q));
       if(!q && !stopping){
-        q={id:topic.questionId??id(),event:"topic:"+topic.id,at:Date.now(),text:topic.question,view,
+        q={id:topic.questionId??clock.id(),event:"topic:"+topic.id,at:clock.now(),text:topic.question,view,
           state:topic.status==="waiting"?"waiting":"investigating"};
         m.questions.push(q);
         topic.questionId=q.id;
@@ -321,9 +358,18 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
         q.state="abandoned";q.disposition=topic.reason;q.reason=topic.reason;
       }
       rememberTopic(m,topic,revisions.get(topic.id));
+      if(previous && topic.version!==previous.version){
+        for(const row of m.work){
+          if(row.topic===topic.id && row.topicVersion!=null && topic.version!=null && before.includes(row.id)){
+            const conflict={topic:topic.id,ref:row.id,from:row.topicVersion,to:topic.version};
+            (w.supersededMonitors??=[]).push(conflict);
+          }
+          if(superseded(row,topic,previous))stop(row,"原假设已改版，停用旧行情条件");
+        }
+      }
       const status=topicTransition(previous,topic);
       if(status)receipt(m,w,{kind:"event",action:"研究课题变更",status,ref:topic.id,trigger:String(topic.version),
-        result:w.snapshot});
+        result:w.snapshot},clock);
       if(q && topic.reviewAt && (topic.reviewAt!==previous?.reviewAt || topic.version!==previous?.version)){
         // enqueue deduplicates even cancelled events. A return to an earlier
         // time or a new hypothesis at that time needs a distinct commitment.
@@ -331,20 +377,20 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
         const event=["review",topic.id,topic.reviewAt,w.id,topic.version,q.id,last?.id??"first"].join(":");
         const next=enqueue(m,event,topic.question,{trigger:"review",question:q.id,topic:topic.id,topicVersion:topic.version,original:view,
           state:"waiting",observationOnly:true,tradeListRevision:w.tradeListRevision,
-          wake:{kind:"time",at:topic.reviewAt,reason:topic.condition??topic.question}});
+          wake:{kind:"time",at:topic.reviewAt,reason:topic.condition??topic.question}},clock);
         for(const prior of replace)stop(prior,"复审时间已调整");
-        receipt(m,next,{kind:"event",action:"课题复审",status:"waiting",ref:topic.id});
+        receipt(m,next,{kind:"event",action:"课题复审",status:"waiting",ref:topic.id},clock);
       }
       if(["paused","closed"].includes(topic.status))
         for(const row of m.work)if(row!==w && row.topic===topic.id)stop(row,topic.reason);
     }
     if(plan.kind==="plan" && additions.length){
       w.anchors=[...new Set([...w.anchors??[],...additions.map(q=>q.id)])];
-      for(const q of additions)receipt(m,w,{kind:"event",action:"Research in this work",status:"linked",ref:q.id});
+      for(const q of additions)receipt(m,w,{kind:"event",action:"Research in this work",status:"linked",ref:q.id},clock);
     }
     if(changes.size || topics.length || additions.length)
       receipt(m,w,{kind:"event",action:plan.kind==="plan"?plan.reason:"按问题更新进度与关注范围",
-        status:"recorded",ref:view});
+        status:"recorded",ref:view},clock);
   };
   // Resolve implicit closures again at commit. New sibling work may have
   // arrived while the risk check was pending.
@@ -354,7 +400,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
 }
 
 export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,supplements:Observation[]=[],
-  projected?:Pick<ReturnType<typeof preparePlan>,"bindings"|"topics"|"closing"|"closingQuestion"|"removed">) {
+  projected?:Pick<ReturnType<typeof preparePlan>,"bindings"|"topics"|"closing"|"closingQuestion"|"removed">,clock=hostClock) {
   if(w.riskReview && plan.monitors.length)
     throw new AnswerIssue("plan","Position reviews cannot edit monitors. Use next for a read-only check.",[],"denied","monitors");
   const observationOnly=w.riskReview?true:w.observationOnly,tradeListRevision=w.tradeListRevision;
@@ -391,10 +437,10 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
   function scopeFor(c:Condition) {
     const matches=(s:Observation)=>(!c.product || s.scope.products.includes(c.product)) &&
       (c.interval??obs?.scope.interval)===s.scope.interval;
-    const source=obs && (matches(obs)?obs:supplements.find(s=>sameCutoff(obs,s) && matches(s) && validWake(c,s)));
+    const source=obs && (matches(obs)?obs:supplements.find(s=>sameCutoff(obs,s) && matches(s) && validWake(c,s,clock.now())));
     if(c.interval && !source)throw new AnswerIssue("plan","Fetch evidence at the same cutoff for the "+c.interval+" second interval before registering this monitor.",[],"unavailable_period","interval");
     if(c.kind==="scan")throw new AnswerIssue("plan","Use next.kind=scan instead of a scan monitor.",[],"monitor_shape","monitors");
-    if(!validWake(c,source))throw new AnswerIssue("plan","Check the monitor product, interval, source and time.",[],"monitor_condition","condition");
+    if(!validWake(c,source,clock.now()))throw new AnswerIssue("plan","Check the monitor product, interval, source and time.",[],"monitor_condition","condition");
     if(!source)return;
     const allowed=allowedProducts(m,w,source);
     if(c.product && !allowed.includes(c.product) || c.kind==="bar" && !allowed.length)
@@ -430,10 +476,14 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
     const {ref,reason}=plan.next;
     primary=keys.get(ref)??watches.find(a=>a.id===ref);
     if(!primary)link=currentWatch(ref,"next.ref",false);
+    const prior=link??(primary?.id?m.work.find(a=>a.id===primary!.id):undefined);
+    const subject=prior?.topic?subjectFor(prior.topic):undefined;
+    if(prior?.topicVersion!=null && subject?.version!=null && prior.topicVersion!==subject.version)
+      throw monitorVersionIssue(prior,subject);
     checkQuestion(link?.question,"next.ref");
     const c=primary?.condition??link?.wake;
     if(!obs || w.riskReview || primary?.cancel || !c || !marketWake(c) ||
-      link && (projected?.closing(link) || !linkableWatch(w,link,obs,subjectFor(link.topic))))
+      link && (projected?.closing(link) || !linkableWatch(w,link,obs,subjectFor(link.topic),clock.now())))
       throw new AnswerIssue("plan","Use monitorPolicy.nextRefs or a new market watch key. Timers run independently.",[],"monitor_condition","next.ref");
     next={...c,reason};
   }else next=plan.next;
@@ -482,7 +532,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
     if(link){
       currentWatch(link.id,"next.ref",false);
       checkSubject(link.topic,link.topicVersion,link.question,"next.ref");
-      if(link.wake?.deadline!=null && link.wake.deadline<=Date.now())
+      if(link.wake?.deadline!=null && link.wake.deadline<=clock.now())
         throw new AnswerIssue("plan","Select a current monitor.",[],"monitor_condition","next.ref");
     }
     const implicit=!committing && projected?m.work.flatMap(a=>a.state==="waiting" && a.wake && a.revision===w.revision &&
@@ -497,10 +547,10 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
     validate(at,true);
     // Project all removals first, just as in evaluateMonitorPolicy. A later cancellation
     // must not remove a watch already reused by another row of this same report.
-    for(const item of watches)if(item.id && !removedHere(item))stopBranch(m,m.work.find(a=>a.id===item.id)!,"负责人调整了关注条件");
+    for(const item of watches)if(item.id && !removedHere(item))stopBranch(m,m.work.find(a=>a.id===item.id)!,"负责人调整了关注条件",undefined,clock);
     function reuse(existing:Work,main:boolean) {
       if(main && existing.original!==view && !existing.linkedViews?.includes(view))(existing.linkedViews??=[]).push(view);
-      receipt(m,w,{kind:"event",action:"沿用已登记的关注条件",status:"reused",ref:existing.id});
+      receipt(m,w,{kind:"event",action:"沿用已登记的关注条件",status:"reused",ref:existing.id},clock);
     }
     if(link)reuse(link,true);
     for(const [index,item] of watches.entries()) {
@@ -513,10 +563,10 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
       }
       const watch=enqueue(m,"follow:"+view+":"+index,(c.kind==="input"?"等待补充 · ":"")+c.reason,
         {state:"waiting",wake:c,original:view,wakeScope:item.scope,wakeAfter:at,topic:item.topic,observationOnly,
-          question,topicVersion,tradeListRevision:w.tradeListRevision});
+          question,topicVersion,tradeListRevision:w.tradeListRevision},clock);
       const window=item.scope && ["bar","price","condition"].includes(c.kind)?
         (c.product??item.scope.products.join("、"))+" · "+item.scope.interval+" 秒收盘 · ":"";
-      receipt(m,watch,{kind:"event",action:window+c.reason,status:"waiting",ref:view});
+      receipt(m,watch,{kind:"event",action:window+c.reason,status:"waiting",ref:view},clock);
     }
   }
   return Object.assign(apply,{validate,next});

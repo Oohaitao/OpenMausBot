@@ -1,4 +1,12 @@
-import type { Condition, Mandate, MarketContext, Work } from "../../shared/agency.ts";
+import type { Condition, Mandate, MarketContext, ResearchTopic, Work } from "../../shared/agency.ts";
+
+// A version-bound market watch cannot wake a replacement hypothesis. Timers and
+// independent protection work retain their separate review obligations.
+export function currentMarketWatch(topics:ResearchTopic[]|undefined,w:Work){
+  if(!w.topic || !w.wake || w.riskReview || w.trigger==="risk" || !["price","condition","bar"].includes(w.wake.kind))return true;
+  const t=topics?.find(t=>t.id===w.topic);
+  return !!t && ["active","waiting"].includes(t.status) && t.version===w.topicVersion && t.questionId===w.question;
+}
 
 /** The policy is deliberately independent of model output. It receives the
  * normalized conditions that the host would otherwise persist. */
@@ -142,7 +150,7 @@ export function evaluateMonitorPolicy({mandate, work, candidates, canReuse, nowM
   const existing = history.filter(row => row.work.state === "waiting" && !row.work.dependency && !row.work.dependencies?.length);
   const byId = new Map(existing.map(row => [row.id!, row]));
   const replaced = new Set(candidates.flatMap(c => c.id ? [c.id] : []));
-  const retained = existing.filter(row => !replaced.has(row.id!));
+  const retained = existing.filter(row => !replaced.has(row.id!) && currentMarketWatch(mandate.topics,row.work));
   const all = [...retained];
   const reasons = new Set<string>();
   let cooldown=false, equivalent=false, otherFailure=false;

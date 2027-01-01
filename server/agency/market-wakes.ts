@@ -3,7 +3,7 @@ import { assetKey } from "../../shared/investment-scope.ts";
 import type { Condition, Mandate, MarketHit, Observation, Work } from "../../shared/agency.ts";
 import type { Host } from "./host.ts";
 import {current, receipt, type Ledger} from "./ledger.ts";
-import { authorizationDomain, monitorKey } from "./monitor-policy.ts";
+import { authorizationDomain, currentMarketWatch, monitorKey } from "./monitor-policy.ts";
 
 export const CLOSE_RETRY_MS=30_000;
 
@@ -11,7 +11,7 @@ type Result = {changed:boolean; hit?:MarketHit & {inputs?:unknown[]}; through?:n
   revision?:string; gaps?:string[]; unchanged?:boolean};
 
 const available=(m:Mandate,w:Work)=>m.status==="active" && w.revision===current(m).version && !w.stage &&
-  w.state==="waiting" && !w.dependency && !w.dependencies?.length && !!w.wake;
+  w.state==="waiting" && !w.dependency && !w.dependencies?.length && !!w.wake && currentMarketWatch(m.topics,w);
 
 export function validMarketHit(w:Work,context:Observation["scope"],hit:MarketHit,now:number){
   const width=context.interval;

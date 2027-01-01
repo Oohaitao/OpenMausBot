@@ -25,6 +25,7 @@ import { AnswerIssue, checkRefs, conflictingExample, diagnose, queueCorrection, 
 import { checkReportReferences } from "./references.ts";
 import { readDirectory, sameCutoff } from "./evidence-access.ts";
 import { executeProposal, formalWork, liveReceipts, recoverDispatch } from "./live.ts";
+import {currentMarketWatch} from "./monitor-policy.ts";
 import { marketWakes } from "./market-wakes.ts";
 import { signalWindow } from "./outcome.ts";
 import { observationService } from "./observation.ts";
@@ -492,6 +493,12 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
 
   async function step(m:Mandate,w:Work) {
     if(w.revision!==current(m).version){stopBranch(m,w,"委托已修订");ledger.save(m);return;}
+    if(w.wakeCause && !w.stage && !currentMarketWatch(m.topics,w) && !w.savedReport && !w.dependencies?.length &&
+      !m.receipts.some(r=>r.work===w.id && r.kind==="model")){
+      w.state="cancelled";w.finished=Date.now();
+      receipt(m,w,{kind:"event",status:"cancelled",action:"原条件对应的课题版本已失效",ref:w.topic});
+      ledger.save(m);return;
+    }
     if(w.topic && !w.stage && w.event.startsWith("research-feedback:") &&
        !m.topics?.some(t=>t.id===w.topic && t.version===w.topicVersion)){
       stopBranch(m,w,"原假设已更新，旧版本不再另行复审");ledger.save(m);return;

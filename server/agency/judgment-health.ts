@@ -1,8 +1,9 @@
+import {currentMarketWatch} from "./monitor-policy.ts";
 import {createHash} from "node:crypto";
 import {uncertainInference,isReserveReview,judgmentText,type Mandate,type Work,type Receipt,type JudgmentHealth} from "../../shared/agency.ts";
 import type {ModelSelection} from "../../shared/wire.ts";
 
-type Evidence=Pick<Mandate,"work"|"views"|"receipts">;
+type Evidence=Pick<Mandate,"work"|"views"|"receipts"|"topics">;
 type Event=Omit<Receipt,"id"|"at">;
 const isLead=(r:Receipt)=>r.kind==="model" && r.source!=="cli" &&
   !["intake","triage","scout","delegate","repair"].includes(r.trigger??"");
@@ -66,7 +67,7 @@ function project(input:Evidence,version:number,now:number){
       }
       continue;
     }
-    if(w.state==="done" && merged.has(w.id))continue;
+    if(w.state==="done" && merged.has(w.id) || w.state==="waiting" && !currentMarketWatch(input.topics,w))continue;
     const due=Math.min(w.wake?.kind==="time"?w.wake.at??Infinity:Infinity,w.wake?.deadline??Infinity);
     const inference:JudgmentHealth["inference"]=!model?"idle":
       model.status==="received"?invalid.has(model.id)?"invalid":"received":
