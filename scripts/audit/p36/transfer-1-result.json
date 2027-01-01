@@ -1,0 +1,286 @@
+{
+  "row": "P3.6-09",
+  "registration": "58296ba71426137bcc60cbb2a43390a7d5bf6dc6dd4c60c1412d6f60bb543f7d",
+  "attempts": [
+    {
+      "request": "c4394d7d9e57268e3b2734392de09b91fa19a83956a6ed4cc7f3252a0af78d24",
+      "receipt": "25f07a5cf538598c1d92844b31009147246d3599fab6eea333d241b26bfaf373",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "4a946b6f88d1ad606f8beb66bc51c1c9c59c31bb9da2f49252b7ba368fc06c63",
+      "usage": {
+        "input": 3438,
+        "output": 277
+      },
+      "costUsd": null,
+      "elapsedMs": 8094,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "program"
+      ]
+    },
+    {
+      "request": "91a945695e119af34e02ed377411b7cfdfd51ae7dcb61ce5c8904cca180b2976",
+      "receipt": "fa65b79203a248c0293c0856a6af2728bc736e94262a99e789b91bd28a5da1e4",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "859d3de7493049833d51d567c8a0d9ab3fbb3a18a12bab59290f0614828267b4",
+      "usage": {
+        "input": 4066,
+        "output": 541,
+        "cachedInput": 3435
+      },
+      "costUsd": null,
+      "elapsedMs": 13070,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "db3f6f7a1b85c9e6079e7108106e6dcb0fa5d873a665a5185c0d9700fa6fc6d6",
+      "receipt": "1cb05b3921b7ca926a702d9cb32fa54633dcc030f4a44a2531b5c70a8d68e032",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "a5c8f3e941722a4ab45cb1d3377e475a2388cce9663ebdc6bbadad4a29d28fa2",
+      "usage": {
+        "input": 2863,
+        "output": 61
+      },
+      "costUsd": null,
+      "elapsedMs": 4567,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "skill"
+      ]
+    },
+    {
+      "request": "7ac1479245f70bccc21fc4cc6e5bba7872538b904f99a4a3d86bc28f40671185",
+      "receipt": "d7f4cbd01d1cf7bdcdbfc886decd31b9eec3d651057c4de4c3e3a7b392cebeca",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "029ec3d272fe526c4a79fe0f5ddb9f994d734ed9255e6c2e2f016da50114e730",
+      "usage": {
+        "input": 3279,
+        "output": 270,
+        "cachedInput": 2860
+      },
+      "costUsd": null,
+      "elapsedMs": 7610,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "c21fad3e5cf1adba61fbf2ec77f82ac1787eacbf4531243f821ec6a21bd6a847",
+      "receipt": "3974c7270028d2f5379b1afa868c2c5d37a90ea324c71646b02e5bb486824d70",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "d1669d176fdf708fb97b264d819ba004449c1963eaba6274d37bbdb96bfc6093",
+      "usage": {
+        "input": 3014,
+        "output": 73
+      },
+      "costUsd": null,
+      "elapsedMs": 3405,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "skill"
+      ]
+    },
+    {
+      "request": "986d997b0ea2962357989a4396e7a71d811a104204fb28b6faf4f9fabc80288d",
+      "receipt": "358d0bdf931f78b3163d1953292e29befcd60e2b757841d4cbfa6346830df46e",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "2c0b287a59736977adbf0fbb33ca2dc5bdfba91f0a706b10a0ff8429b438b194",
+      "usage": {
+        "input": 3437,
+        "output": 292,
+        "cachedInput": 3011
+      },
+      "costUsd": null,
+      "elapsedMs": 7754,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "cc0ba5370720a1a2b91bce2afd0a638fa6ad148866eef84e72c3860f67a13b27",
+      "receipt": "bb861e7bc3742c530194a6f1249818c75c5c859e3e881d5dfa0d58dc15809081",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "a48a00a79d40236a7356481ce086d59f75745b8ff5944e43426c0bcd4bb2389c",
+      "usage": {
+        "input": 3605,
+        "output": 99
+      },
+      "costUsd": null,
+      "elapsedMs": 5998,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "skill"
+      ]
+    },
+    {
+      "request": "cd899b881e607c67d0220ac6ff01a5d74dccc63ab40fe97b1260d2486f84c345",
+      "receipt": "afb95ab8c86f091225b0c4a66db58ea5f96c654961af3068e2eaddc1fdeb6593",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "2dc5519cfd668fe1590ecc871a50aaf5fc2732a21258919167249b4426c3c5b2",
+      "usage": {
+        "input": 4251,
+        "output": 378,
+        "reasoning": 10,
+        "cachedInput": 3602
+      },
+      "costUsd": null,
+      "elapsedMs": 10301,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    }
+  ],
+  "spent": {
+    "calls": 8,
+    "tokens": 29944
+  },
+  "trace": [
+    {
+      "tag": "open",
+      "stage": "open",
+      "n": 60,
+      "window": 5,
+      "asOf": 1796274000,
+      "input": "fec1fc86f02ad794d1ea9d2921e0f1dafb186391231e4446460b9dee6056656c",
+      "action": "test",
+      "receipt": "fa65b79203a248c0293c0856a6af2728bc736e94262a99e789b91bd28a5da1e4",
+      "answer": "1d0ecf199f5bf853259fe08c3b53d6de527ccbe28b67e6c804dc4df690264b3a",
+      "output": "17ebc659547ea0134fe0d768143d3232e2a874f972e845f531613aabd7399dc8"
+    },
+    {
+      "tag": "original-4",
+      "stage": "decide",
+      "n": 60,
+      "window": 5,
+      "asOf": 1796274000,
+      "input": "fec1fc86f02ad794d1ea9d2921e0f1dafb186391231e4446460b9dee6056656c",
+      "action": "observe",
+      "receipt": "d7f4cbd01d1cf7bdcdbfc886decd31b9eec3d651057c4de4c3e3a7b392cebeca",
+      "answer": "b17427b1927469b44087ca9a45d7cf655bec673f3ede57d9a6f594794744732a",
+      "output": "17ebc659547ea0134fe0d768143d3232e2a874f972e845f531613aabd7399dc8"
+    },
+    {
+      "tag": "revised-4",
+      "stage": "decide",
+      "n": 60,
+      "window": 5,
+      "asOf": 1796274000,
+      "input": "fec1fc86f02ad794d1ea9d2921e0f1dafb186391231e4446460b9dee6056656c",
+      "action": "observe",
+      "receipt": "358d0bdf931f78b3163d1953292e29befcd60e2b757841d4cbfa6346830df46e",
+      "answer": "125bdec15db0bd2eec9f481ee5f975776f2c64128a4d75432415774c5120b6d4",
+      "output": "17ebc659547ea0134fe0d768143d3232e2a874f972e845f531613aabd7399dc8"
+    },
+    {
+      "tag": "review",
+      "stage": "review",
+      "n": 240,
+      "window": 5,
+      "asOf": 1796284800,
+      "input": "62b98eb4ff58583d5104d37a716f36426a9ea5b8922ebf68c49cf57c1ccf3d56",
+      "action": "retire",
+      "receipt": "afb95ab8c86f091225b0c4a66db58ea5f96c654961af3068e2eaddc1fdeb6593",
+      "answer": "61a62f520412271cee55a262c505753cbb5308910d799a262b3bf63a07390fb6",
+      "output": "752443e2d307de5d338103b13caf3efe8b0f23cef16e5084c9dbe23c6241adbe"
+    }
+  ],
+  "fixes": [],
+  "tools": [
+    {
+      "ref": "15a7ee6ca1683c47a894f9939fc705d8210e6765113cbda56fbd6ccd723ce58b",
+      "stage": "open",
+      "tag": "open",
+      "at": 1796274000,
+      "origin": "15a7ee6ca1683c47a894f9939fc705d8210e6765113cbda56fbd6ccd723ce58b",
+      "result": "17ebc659547ea0134fe0d768143d3232e2a874f972e845f531613aabd7399dc8",
+      "receipt": "e069abb898a11fc99c8eecdc9873fc69fe3c056e67e93f55d0220c2191daf2ae",
+      "definition": "1ff72b7b552129727e7062fa3be01c502e1fe089ceab6038c72a38ea9fc85da1",
+      "input": "2ef789ff2baba38a16a9db90dd8302063ba33e49bf4b3dd7b61388d2bf1cda53",
+      "reply": "25f07a5cf538598c1d92844b31009147246d3599fab6eea333d241b26bfaf373",
+      "tool": "program",
+      "events": 2
+    },
+    {
+      "ref": "cb3606f90832fbe4790feda7c04ae6de66cbec6ab06cbe4e8c2ca6eaf9ca3552",
+      "stage": "decide",
+      "tag": "original-4",
+      "at": 1796274000,
+      "origin": "15a7ee6ca1683c47a894f9939fc705d8210e6765113cbda56fbd6ccd723ce58b",
+      "result": "17ebc659547ea0134fe0d768143d3232e2a874f972e845f531613aabd7399dc8",
+      "receipt": "60a6b22896d779ee0756668bbb7711039eb8d3a426ed7b2426bc4a8882277229",
+      "definition": "1ff72b7b552129727e7062fa3be01c502e1fe089ceab6038c72a38ea9fc85da1",
+      "input": "2ef789ff2baba38a16a9db90dd8302063ba33e49bf4b3dd7b61388d2bf1cda53",
+      "reply": "1cb05b3921b7ca926a702d9cb32fa54633dcc030f4a44a2531b5c70a8d68e032",
+      "tool": "skill",
+      "events": 2
+    },
+    {
+      "ref": "e1fe62de35e2b3bc8bdf681311aa950cd530448069596aba430c7a9a5a128467",
+      "stage": "decide",
+      "tag": "revised-4",
+      "at": 1796274000,
+      "origin": "15a7ee6ca1683c47a894f9939fc705d8210e6765113cbda56fbd6ccd723ce58b",
+      "result": "17ebc659547ea0134fe0d768143d3232e2a874f972e845f531613aabd7399dc8",
+      "receipt": "5c9dd746d67b71f501eae869bf7e870c15296f0f10eaa8fe890abc046621553b",
+      "definition": "1ff72b7b552129727e7062fa3be01c502e1fe089ceab6038c72a38ea9fc85da1",
+      "input": "2ef789ff2baba38a16a9db90dd8302063ba33e49bf4b3dd7b61388d2bf1cda53",
+      "reply": "3974c7270028d2f5379b1afa868c2c5d37a90ea324c71646b02e5bb486824d70",
+      "tool": "skill",
+      "events": 2
+    },
+    {
+      "ref": "279dec082d239f25768767c3a3d532c39f130a21af985e59757446fdf2e2e2e4",
+      "stage": "review",
+      "tag": "review",
+      "at": 1796284800,
+      "origin": "15a7ee6ca1683c47a894f9939fc705d8210e6765113cbda56fbd6ccd723ce58b",
+      "result": "752443e2d307de5d338103b13caf3efe8b0f23cef16e5084c9dbe23c6241adbe",
+      "receipt": "d8af4e56d4f15b22e45eb636688388a131539a364dfe7e6e52eb12f214526a94",
+      "definition": "1ff72b7b552129727e7062fa3be01c502e1fe089ceab6038c72a38ea9fc85da1",
+      "input": "714c8db144673f7b87f2100cf3af9721d43bf25c98734956512f9e3ad8e4539b",
+      "reply": "bb861e7bc3742c530194a6f1249818c75c5c859e3e881d5dfa0d58dc15809081",
+      "tool": "skill",
+      "events": 6
+    }
+  ],
+  "checks": [
+    {
+      "at": 1796274000,
+      "blocked": 2,
+      "visible": 0
+    },
+    {
+      "at": 1796284800,
+      "blocked": 2,
+      "visible": 0
+    }
+  ],
+  "comparisons": [
+    {
+      "window": 5,
+      "changed": false,
+      "decisions": [
+        {
+          "action": "observe"
+        },
+        {
+          "action": "observe"
+        }
+      ],
+      "original": "d7f4cbd01d1cf7bdcdbfc886decd31b9eec3d651057c4de4c3e3a7b392cebeca",
+      "revised": "358d0bdf931f78b3163d1953292e29befcd60e2b757841d4cbfa6346830df46e"
+    }
+  ],
+  "status": "retired",
+  "source": "fae6595f4424dcde70b0459e064abb129cd79506afaa18f4c58c17093300a6e7",
+  "method": "f35d0c49afb7410f9bc136a876836a6c775c61ac5b04f074f2f20e0dbe816f2d",
+  "definition": "1ff72b7b552129727e7062fa3be01c502e1fe089ceab6038c72a38ea9fc85da1",
+  "usage": 3,
+  "skill": "suspended"
+}

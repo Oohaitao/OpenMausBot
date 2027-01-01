@@ -1,0 +1,23 @@
+{
+  "origin": "fa65b79203a248c0293c0856a6af2728bc736e94262a99e789b91bd28a5da1e4",
+  "method": "f35d0c49afb7410f9bc136a876836a6c775c61ac5b04f074f2f20e0dbe816f2d",
+  "criterion": "4dce29d6fca5796ea4d1eb9e2c9b4458c3d9af472d030670e4283bd1f3ee7f7b",
+  "source": "1ff72b7b552129727e7062fa3be01c502e1fe089ceab6038c72a38ea9fc85da1",
+  "studies": [
+    {
+      "window": 5,
+      "at": 1796284800,
+      "role": "development",
+      "count": 6,
+      "positive": 3,
+      "netBpsMean": "-12647879771586137577372237385754947/358088859243596353138185408606000",
+      "decision": "retire",
+      "answer": "61a62f520412271cee55a262c505753cbb5308910d799a262b3bf63a07390fb6",
+      "result": "752443e2d307de5d338103b13caf3efe8b0f23cef16e5084c9dbe23c6241adbe"
+    }
+  ],
+  "validation": "withdrawn_before_validation",
+  "candidate": false,
+  "decisionChanges": [],
+  "receipt": "8f2c18a4456ca4a58a3ac7d791909b394648706a3363266291ccbcfdf6a1f902"
+}

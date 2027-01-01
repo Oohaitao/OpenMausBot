@@ -1,0 +1,43 @@
+{
+  "prior": "38d2b3165498a8fdd61726fbbf9b934b145060ab22d1fa697ae9b680cadf7317",
+  "transfer": "8f2c18a4456ca4a58a3ac7d791909b394648706a3363266291ccbcfdf6a1f902",
+  "verdict": "12f3b4f637480df4dbf97b24bcb75c56974f76c77c83e9f902a2dbe0a9b25f19",
+  "decision": "afb95ab8c86f091225b0c4a66db58ea5f96c654961af3068e2eaddc1fdeb6593",
+  "policyVersion": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+  "stage": "review",
+  "window": 5,
+  "misidentifiedAsValidation": true,
+  "validationStarted": false,
+  "changedDecisions": 0,
+  "isolation": {
+    "blockedContexts": 8,
+    "callsDenied": 24,
+    "visible": 1
+  },
+  "after": {
+    "at": 1796284800,
+    "blocked": 3,
+    "visible": 0
+  },
+  "denied": 3,
+  "methods": [
+    {
+      "origin": "58d195c5f31e1c44a4ef0a5a80216f89d4c9a91b862317430510ebad86ab1a33",
+      "definition": "3d422948d4dfd177deb7d263751cba2e531a2137f108f4d011cef23f446f96ca",
+      "usage": 1,
+      "status": "suspended"
+    },
+    {
+      "origin": "d7b2191a33e79a37e61630afad2e49c6fe8761c593ead2d2b647f73b94fae1d0",
+      "definition": "42d7c0c819b4c2c84a48151b628481b3114f3ea99dfe2065b0a4e60f8a98fe10",
+      "usage": 0,
+      "status": "suspended"
+    },
+    {
+      "origin": "15a7ee6ca1683c47a894f9939fc705d8210e6765113cbda56fbd6ccd723ce58b",
+      "definition": "1ff72b7b552129727e7062fa3be01c502e1fe089ceab6038c72a38ea9fc85da1",
+      "usage": 3,
+      "status": "suspended"
+    }
+  ]
+}
