@@ -26,9 +26,14 @@ class Learning(unittest.TestCase):
             x = self.tape.rows[59].close
             worst = str(x+sign*300)
             stop = str(x-sign*round(x*D(str(self.policy.limits.stop_min))*D("1.3")/self.policy.limits.max_leverage))
+            commands=[]
             def act(kind,**more):
+                from guard import digest
+                at=b.now
                 b.decide(b.event["id"],dict(action=kind,claim="测试",thesis="Test",counter="Control",
                          signed=True,**more),kind)
+                commands.append(dict(at=at,action=kind,signed=True,receipt=digest(kind.encode()),
+                                     **(dict(version=1)|more)))
             q=TERMS['step_size']*3
             act("submit",plan=dict(trigger="next_open",side="long" if sign>0 else "short",
                 quantity=str(q),stop=stop,worst=worst,expires=iso(b.now+300),exit=iso(b.now+900)))
@@ -48,6 +53,12 @@ class Learning(unittest.TestCase):
             self.assertEqual(b.position["qty"],sign*q)
             act("exit",version=3)
             self.assertFalse(b.position)
+            from settlement import reconcile
+            for slip in (D(".0004"),D(".0017")):
+                result,=reconcile(self.tape,self.policy,commands,slip=slip)
+                if slip==b.slip:
+                    self.assertEqual(result.equity,b.cash)
+                    self.assertEqual(result.fees,sum(e.get("fee",0) for e in b.events))
             added,reduced,closed=[e["price"] for e in b.events[-3:]]
             self.assertEqual(b.cash,10000+sign*q*(reduced+closed-cost-added)-FEE*q*(cost+added+reduced+closed))
 

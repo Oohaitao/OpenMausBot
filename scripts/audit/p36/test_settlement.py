@@ -14,7 +14,7 @@ from execution_cases import examples
 class SettlementTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        scope=replay_guard()
+        scope=replay_guard(learning=True)
         cls.policy=scope.__enter__()
         cls.addClassCleanup(scope.__exit__,None,None,None)
         cls.tape=load_window(DEV[0])
@@ -35,6 +35,8 @@ class SettlementTest(unittest.TestCase):
 
     def test_terminal_states_and_brackets(self):
         cases=run_cases(self.tape,self.policy)
+        self.assertEqual(cases["tight"]["fills"],0)
+        self.assertEqual(cases["tight"]["events"][0]["reason"],"STOP_DISTANCE_TOO_SMALL")
         self.assertEqual(cases["both"]["ambiguous"],1)
         self.assertLess(D(cases["both"]["lowerPct"]),D(cases["both"]["upperPct"]))
         self.assertEqual(cases["gap"]["events"][-1]["reason"],"gap_stop")

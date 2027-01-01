@@ -9,7 +9,7 @@ from plans import Session, TERMS, FEE, adverse, check_plan, number
 class Plans(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        context=replay_guard()
+        context=replay_guard(learning=True)
         cls.policy=context.__enter__()
         cls.addClassCleanup(context.__exit__,None,None,None)
         cls.tape=load_window(DEV[0])
@@ -27,7 +27,7 @@ class Plans(unittest.TestCase):
     def order(self,**updates):
         p=self.price
         return self.action(signed=True,plan=dict(dict(side="long",quantity=str(self.qty),worst=str(p+100),
-            stop=str(p-300),take=str(p+500),expires=iso(self.now+600),exit=iso(self.now+3600),
+            stop=str(p-1550),take=str(p+1050),expires=iso(self.now+600),exit=iso(self.now+3600),
             trigger=dict(field="close",op="gte",value=str(p-500))),**updates))
 
     def test_observation_wait_and_unsigned_cannot_create_orders(self):
@@ -58,11 +58,11 @@ class Plans(unittest.TestCase):
         self.assertEqual(book.position["entry"],self.rows[61].open*(1+D("0.0004")))
         self.assertEqual(book.cash,D(10000)-book.position["entry"]*self.qty*FEE)
         self.assertEqual(book.event["at"],self.now+120)
-        self.assertEqual(book.position["stop"],self.price-300)
-        self.assertEqual(book.position["take"],self.price+500)
+        self.assertEqual(book.position["stop"],self.price-1550)
+        self.assertEqual(book.position["take"],self.price+1050)
         self.assertEqual(len(book.checks),3)
         with self.assertRaisesRegex(ValueError,"WIDEN"):
-            book.decide(book.event["id"],self.action("protect",signed=True,version=1,stop=str(self.price-310)),"p")
+            book.decide(book.event["id"],self.action("protect",signed=True,version=1,stop=str(self.price-1560)),"p")
         book.decide(book.event["id"],self.action("exit",signed=True,version=1),"close")
         self.assertIsNone(book.position)
         self.assertEqual(book.events[-1]["reason"],"exit")
@@ -110,7 +110,7 @@ class Plans(unittest.TestCase):
 
     def test_precise_product_and_short_position(self):
         self.assertEqual(adverse(self.price,-1,D("0.0004")),self.price*D("0.9996"))
-        a=self.order(side="short",stop=str(self.price+300),take=str(self.price-500),
+        a=self.order(side="short",stop=str(self.price+1550),take=str(self.price-1050),
                      worst=str(self.price-100),trigger="next_open")
         plan=check_plan(a["plan"],self.now,self.tape.start+14400)
         self.assertEqual(plan["direction"],-1)
@@ -133,11 +133,25 @@ class Plans(unittest.TestCase):
                      next=dict(at=iso(bar.t))),"wait")
             a=self.order(trigger="next_open",stop=str(bar.low),worst=str(bar.high-1),take=str(bar.high),
                          expires=iso(bar.t+60),exit=iso(bar.t+120))
-            b.decide(b.event["id"],a,"entry")
+            # A historical tight bracket cannot be signed under this account version.
+            with self.assertRaisesRegex(ValueError,"STOP_DISTANCE_TOO_SMALL"):
+                b.decide(b.event["id"],a,"entry")
+            self.assertFalse(b.position or b.events)
+
+    def test_ratchet_permits_dual_touch_without_relaxing_the_account(self):
+        from execution_cases import examples
+        entry,tighten=examples(self.tape)["both"]
+        bar=self.rows[131]
+        for favorable in (False,True):
+            b=Session(self.tape,self.policy,favorable=favorable)
+            b.decide(b.event["id"],self.action(signed=True,plan=entry["plan"]),"entry")
+            b.decide(b.event["id"],self.action("hold",signed=True,version=1,
+                     next=dict(at=iso(tighten["at"]))),"hold")
+            b.decide(b.event["id"],self.action("protect",version=1,signed=True,stop=tighten["stop"]),"tighten")
             self.assertIsNone(b.position)
-            self.assertEqual(b.events[-1]["ambiguous"],True)
+            self.assertTrue(b.events[-1]["ambiguous"])
             self.assertEqual(b.events[-1]["reason"],"take" if favorable else "stop")
-            self.assertEqual(b.events[-1]["price"],(bar.high if favorable else bar.low)*D("0.9996"))
+            self.assertEqual(b.events[-1]["price"],(bar.low if favorable else bar.high)*D("1.0004"))
 
     def test_boundary_close_no_overnight_or_reactivation(self):
         b=self.new()
@@ -176,8 +190,8 @@ class Plans(unittest.TestCase):
         worst=self.price-1000
         amount=self.policy.max_target(D(10000),D(0),worst)//TERMS["step_size"]*TERMS["step_size"]
         self.assertGreater(amount,self.policy.max_target(D(10000),D(0),self.rows[60].open*D("0.9996")))
-        a=self.order(side="short",quantity=str(amount),worst=str(worst),stop=str(self.price+100),
-                     take=str(worst-200),trigger="next_open")
+        a=self.order(side="short",quantity=str(amount),worst=str(worst),stop=str(worst+1500),
+                     take=str(worst-1050),trigger="next_open")
         b=self.new()
         b.decide(b.event["id"],a,"signed")
         self.assertEqual(b.events[-1]["reason"],"ACCOUNT_MARGIN_LIMIT")

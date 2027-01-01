@@ -34,7 +34,7 @@ def calculate(tape,policy,commands,equity,slip,favorable):
     trigger_at=None
     version=None
 
-    def risk(plan,p):
+    def risk(plan,p,held=0):
         qty=Q(plan["quantity"])
         direction={"long":1,"short":-1}[plan["side"]]
         if qty<filters["min_qty"] or qty%filters["step_size"]:
@@ -44,8 +44,13 @@ def calculate(tape,policy,commands,equity,slip,favorable):
         if p*qty<filters["min_notional"]:
             return "BELOW_MIN_NOTIONAL"
         margin=p*qty/limits.max_leverage
-        if margin>cash or any(margin>cash*Q(101,100)*Q(str(getattr(limits,k))) for k in ("margin_per_entry","margin_total")):
+        equity=cash+(p-entry)*held
+        total=margin+p*abs(held)/limits.max_leverage
+        if (total>equity or margin>equity*Q(101,100)*Q(str(limits.margin_per_entry))
+                or total>equity*Q(101,100)*Q(str(limits.margin_total))):
             return "ACCOUNT_MARGIN_LIMIT"
+        if held and total+p*qty*fee>equity:
+            return "INSUFFICIENT_MARGIN"
         loss_price=Q(plan["stop"])
         diff=direction*(p-loss_price)
         if diff<=0:
@@ -71,7 +76,7 @@ def calculate(tape,policy,commands,equity,slip,favorable):
                 continue
             applicable={"submit":working is None,"cancel":bool(working and not amount),
                         "replace":bool(working and not amount),"protect":bool(amount),
-                        "hold":bool(working),"exit":bool(amount)}
+                        "hold":bool(working),"exit":bool(amount),"add":bool(amount),"reduce":bool(amount)}
             if not applicable[action] or (action!="submit" and c.get("replaces",n)!=version):
                 changes.append(Event("inactive",n,t,"stale"))
                 continue
@@ -93,6 +98,43 @@ def calculate(tape,policy,commands,equity,slip,favorable):
                 working=None
             if action=="exit":
                 request_exit=True
+            if action in ("add","reduce"):
+                require(t<utc(working["exit"]),"ORACLE_TIME")
+                side=1 if amount>0 else -1
+                size=Q(c["quantity"])
+                require(size>=filters["min_qty"] and not size%filters["step_size"],"ORACLE_QUANTITY")
+                opening=Q(r.open)
+                increase=action=="add"
+                delta=size*side*(1 if increase else -1)
+                executed=opening*(1+(1 if delta>0 else -1)*Q(slip))
+                if increase:
+                    addition={**working,"quantity":c["quantity"],"stop":c["stop"],"worst":c["worst"]}
+                    require((Q(c["stop"])-stop)*side>=0,"ORACLE_WIDENING")
+                    limit=Q(c["worst"])
+                    error=risk(addition,limit,amount)
+                    if error:
+                        changes.append(Event("blocked",n,t,error))
+                        continue
+                else:
+                    require(abs(amount)-size>=filters["min_qty"],"ORACLE_REDUCTION")
+                if side*(opening-stop)<=0 or target is not None and side*(opening-target)>=0:
+                    changes.append(Event("not_filled",n,t,"gap_protection"))
+                    continue
+                if increase:
+                    error="worst_price" if side*(executed-limit)>0 else risk(addition,executed,amount)
+                    if error:
+                        changes.append(Event("not_filled",n,t,error))
+                        continue
+                    entry=(amount*entry+delta*executed)/(amount+delta)
+                    stop=Q(c["stop"])
+                else:
+                    cash+=delta*(entry-executed)
+                charge=size*executed*fee
+                fees+=charge
+                cash-=charge
+                amount+=delta
+                version+=1
+                changes.append(Event("added" if increase else "reduced",version,t,"",delta,executed,charge))
             if action=="protect":
                 new=Q(c["stop"])
                 require(new%filters["tick_size"]==0 and amount*(new-stop)>0 and

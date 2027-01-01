@@ -1,0 +1,117 @@
+{
+  "base": {
+    "netPct": "-0.032082481848",
+    "drawdownPct": "0.098355911189419431377856250893745234732",
+    "feePct": "0.023801377848",
+    "lowerPct": "-0.032082481848",
+    "upperPct": "-0.032082481848",
+    "ambiguous": 0,
+    "fills": 1,
+    "paths": 1,
+    "minutes": 240,
+    "equityAndInventory": "3f1ba9593dba058357cb76daaca7d25703dfbde0a5ffe3e71ca1ff4de2fc033b",
+    "events": [
+      {
+        "type": "submitted",
+        "at": 1796220480,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "f12b29b49ca33494e7fc80ac0a2e46316b40ebefa0436878b9c2414d19f022d1"
+      },
+      {
+        "type": "entered",
+        "at": 1796220480,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "262ebfdf57235c28279debe33c9ed688921fe5b0cd18d887a553344973faff4c"
+      },
+      {
+        "type": "protected",
+        "at": 1796220900,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "63f7d094ae3dafeb0ae783e50efcb6f8f3e0edb5f26bda1d45cb2c6815415336"
+      },
+      {
+        "type": "protected",
+        "at": 1796221500,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "211e3f458bc7be85c2a36160ffcd7cf089945ef6a8dcf471da2c4bc327c48606"
+      },
+      {
+        "type": "exited",
+        "at": 1796221860,
+        "version": 1,
+        "reason": "stop",
+        "ambiguous": false,
+        "proof": "4e563ed263220ebbf198b88193c8399a460e13b07df94e94d25818e2cdd586ea"
+      }
+    ]
+  },
+  "conservative": {
+    "netPct": "-0.093966062854",
+    "drawdownPct": "0.12932563838731213553010316646858273438",
+    "feePct": "0.023801370854",
+    "lowerPct": "-0.093966062854",
+    "upperPct": "-0.093966062854",
+    "ambiguous": 0,
+    "fills": 1,
+    "paths": 1,
+    "minutes": 240,
+    "equityAndInventory": "3a405f4011e1ff15b268b1c096aac1687426ea45384310d1d07961cf89ee1a50",
+    "events": [
+      {
+        "type": "submitted",
+        "at": 1796220480,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "f12b29b49ca33494e7fc80ac0a2e46316b40ebefa0436878b9c2414d19f022d1"
+      },
+      {
+        "type": "entered",
+        "at": 1796220480,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "3d26daac1b5584f67d21b078333e2cb7351fac32f2f5151c6151df13d023ebcf"
+      },
+      {
+        "type": "protected",
+        "at": 1796220900,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "63f7d094ae3dafeb0ae783e50efcb6f8f3e0edb5f26bda1d45cb2c6815415336"
+      },
+      {
+        "type": "protected",
+        "at": 1796221500,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "211e3f458bc7be85c2a36160ffcd7cf089945ef6a8dcf471da2c4bc327c48606"
+      },
+      {
+        "type": "exited",
+        "at": 1796221860,
+        "version": 1,
+        "reason": "stop",
+        "ambiguous": false,
+        "proof": "4549a2764ed267bf781a5d97f460dab57312dd1a9b98e454d95651cebdad6e02"
+      }
+    ]
+  },
+  "calls": 22,
+  "tokens": 143598,
+  "ms": 266959,
+  "tools": 8,
+  "proof": "dd6f5cd75697cb0b09a964bf434cd13eecaab0fed9b113299c5d98c4924a527c",
+  "signed": 6,
+  "decisions": 15
+}

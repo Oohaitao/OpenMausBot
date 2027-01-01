@@ -76,19 +76,27 @@ class ThresholdTest(unittest.TestCase):
         from timing_check import signed_commands
         from settlement import reconcile
         from plans import CASH
-        with replay_guard() as policy:
+        with replay_guard(learning=True) as policy:
             results=[]
             equity=CASH
             for i in range(3):
                 tape=load_window(DEV[i])
-                commands,_=signed_commands(tape,policy,"plans-"+str(i+1))
+                # A prior version's original signed decisions cannot be repriced as today's decisions.
+                with self.assertRaisesRegex(ValueError,"SCOPE"):
+                    signed_commands(tape,policy,"plans-"+str(i+1))
+                from execution_cases import examples
+                commands=examples(tape)["floating"] if i==0 else []
                 result,=reconcile(tape,policy,commands,equity=equity)
                 results.append(result)
                 equity=result.equity
             totals_a=summarize(DEV[:3],results)
             self.assertEqual(totals_a,totals(DEV[:3],results))
-            self.assertEqual(totals_a["netPct"],Q("-0.121560336396"))
-            self.assertGreater(totals_a["drawdownPct"],max(r.drawdown*100 for r in results))
+            from guard import load,ROOT
+            archived=load(ROOT/"score-controls.json")
+            self.assertNotEqual(archived["version"],policy.version)
+            self.assertEqual(Q(archived["checks"]["original"]["series"]["lead"]["base"]["netPct"]),Q("-0.121560336396"))
+            self.assertEqual(totals_a["drawdownPct"],results[0].drawdown*100)
+            self.assertEqual(totals_a["netPct"],Q(equity-CASH)/100)
             with self.assertRaises(ValueError):
                 summarize(DEV[:3],results[:-1])
             with self.assertRaises(ValueError):

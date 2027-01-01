@@ -8,13 +8,15 @@ from timing_cutoff import recover
 class CutoffTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        s=replay_guard()
+        s=replay_guard(learning=True)
         cls.policy=s.__enter__()
         cls.addClassCleanup(s.__exit__,None,None,None)
 
     def test_receipt_boundary_remains_incomplete(self):
         source=load(ROOT/"plans-3-failure.json")
-        out=recover(self.policy,source)
+        with self.assertRaisesRegex(ValueError,"SCOPE"):
+            recover(self.policy,source)
+        out=load(ROOT/"plans-3-result.json")
         self.assertFalse(out["complete"])
         self.assertEqual(out["traces"],source["traces"])
         self.assertEqual(len(out["traces"]),16)

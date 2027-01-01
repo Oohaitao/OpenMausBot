@@ -32,7 +32,7 @@ def settle(tape,policy,commands,equity,slip,favorable):
                 continue
             if ((kind=="submit" and active) or (kind!="submit" and
                     (not active or active["version"]!=cmd.get("replaces",version))) or
-                    (kind in ("exit","protect") and not book.position) or
+                    (kind in ("exit","protect","add","reduce") and not book.position) or
                     (kind in ("cancel","replace") and not book.pending)):
                 events.append(Event("inactive",version,at,"stale"))
                 continue
@@ -55,6 +55,24 @@ def settle(tape,policy,commands,equity,slip,favorable):
                 events.append(Event("cancelled",version,at))
             elif kind=="exit":
                 manual=key
+            elif kind in ("add","reduce"):
+                require(at<active["exit"],"RESIZE_UNAVAILABLE")
+                book.version=version
+                before=active["qty"]
+                try:
+                    book.resize(cmd,key)
+                except ValueError as err:
+                    if str(err) not in ("ACCOUNT_MARGIN_LIMIT","INSUFFICIENT_MARGIN","ACCOUNT_STOP_RISK_LIMIT"):
+                        raise
+                    events.append(Event("blocked",version,at,str(err)))
+                    continue
+                change=book.events[-1]
+                if change["type"]=="not_filled":
+                    events.append(Event("not_filled",version,at,change["reason"]))
+                else:
+                    fees+=change["fee"]
+                    events.append(Event(change["type"],book.version,at,"",active["qty"]-before,
+                                        change["price"],change["fee"]))
             elif kind=="protect":
                 new=price(cmd["stop"])
                 direction=active["direction"]
