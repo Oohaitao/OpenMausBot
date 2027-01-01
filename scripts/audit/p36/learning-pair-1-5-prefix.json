@@ -1,0 +1,146 @@
+{
+  "index": 4,
+  "v0": {
+    "calls": 36,
+    "tokens": 203627,
+    "elapsedMs": 552429,
+    "tools": 9,
+    "unfinishedTools": 0,
+    "unknown": null,
+    "corrections": [],
+    "receipts": "d958e7ce576c38f93a3dc83c436705b06cd3f01826d97a4cdaf731eaa266f1e8",
+    "proof": "9d09b8655d325a02b25e8ba2ae086777a94b87b90c2c38f8d6dfaa86829f2666",
+    "decisions": 31,
+    "actions": {
+      "submit": 4,
+      "hold": 5,
+      "protect": 11,
+      "wait": 9,
+      "exit": 2
+    },
+    "events": {
+      "submitted": 4,
+      "triggered": 1,
+      "entered": 4,
+      "protected": 11,
+      "exited": 4
+    },
+    "active": false,
+    "closedBaseTrades": [
+      {
+        "entryMinute": 63,
+        "minutes": 61,
+        "exit": "stop",
+        "resizes": 0,
+        "grossPct": "1.273507808",
+        "feePct": "0.046214977904",
+        "netPct": "1.227292830096"
+      },
+      {
+        "entryMinute": 130,
+        "minutes": 11,
+        "exit": "stop",
+        "resizes": 0,
+        "grossPct": "-0.133937664",
+        "feePct": "0.022622103168",
+        "netPct": "-0.156559767168"
+      },
+      {
+        "entryMinute": 157,
+        "minutes": 5,
+        "exit": "exit",
+        "resizes": 0,
+        "grossPct": "-0.074586324",
+        "feePct": "0.017220417162",
+        "netPct": "-0.091806741162"
+      },
+      {
+        "entryMinute": 165,
+        "minutes": 11,
+        "exit": "exit",
+        "resizes": 0,
+        "grossPct": "0.00169879",
+        "feePct": "0.014282759875",
+        "netPct": "-0.012583969875"
+      }
+    ],
+    "lastFlatMinute": 184,
+    "baseExitChecks": [
+      {
+        "exitMinute": 162,
+        "closedByCheckpoint": true,
+        "protectedExit": "stop",
+        "holdMinusExitPp": "-0.044959509"
+      },
+      {
+        "exitMinute": 176,
+        "closedByCheckpoint": false,
+        "protectedExit": null,
+        "holdMinusExitPp": null
+      }
+    ],
+    "nextMinute": 184,
+    "reason": "condition",
+    "markedNetPct": "0.966342351891",
+    "complete": false
+  },
+  "v2": {
+    "calls": 35,
+    "tokens": 206363,
+    "elapsedMs": 551993,
+    "tools": 11,
+    "unfinishedTools": 0,
+    "unknown": {
+      "request": "24f6694b4180908ce66d908c963cd3f8c0254104fdfc87197276918c03571b10",
+      "response": false
+    },
+    "corrections": [],
+    "receipts": "53713157116f036112e3fe0be6e6eedfbe28e70e2ea3f3e45c52b7c02a04d9c2",
+    "proof": "c643d5d6a0d7d92e8b3c8e751cf44207c491f039a7392c776c65a07648390503",
+    "decisions": 29,
+    "actions": {
+      "wait": 13,
+      "submit": 1,
+      "hold": 4,
+      "protect": 11
+    },
+    "events": {
+      "submitted": 1,
+      "entered": 1,
+      "protected": 11,
+      "exited": 1
+    },
+    "active": false,
+    "closedBaseTrades": [
+      {
+        "entryMinute": 85,
+        "minutes": 54,
+        "exit": "stop",
+        "resizes": 0,
+        "grossPct": "0.63291712",
+        "feePct": "0.02285346976",
+        "netPct": "0.61006365024"
+      }
+    ],
+    "lastFlatMinute": 184,
+    "baseExitChecks": [],
+    "nextMinute": 184,
+    "reason": "deadline",
+    "markedNetPct": "0.610063650240",
+    "complete": false
+  },
+  "first": {
+    "minute": 60,
+    "original": "submit",
+    "revised": "wait"
+  },
+  "firstTradeDelta": {
+    "entryPp": "-0.255937584",
+    "exitPp": "0.2521008",
+    "sizePp": "-0.636753904",
+    "feeEffectPp": "0.023361508144",
+    "netPp": "-0.617229179856"
+  },
+  "holdoutAuthorized": false,
+  "independentScore": null
+}

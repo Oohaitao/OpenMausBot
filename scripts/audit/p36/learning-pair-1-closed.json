@@ -1,0 +1,52 @@
+{
+  "row": "P3.6-10",
+  "registration": "98f258d167ee6337f89d4dbfbe8ee60cc244edeb9de06133a308de4ad31c30fc",
+  "controls": "00254557f61617f02d8f8c46302e4eb36ecb214f7f13625a620b6be70417ae69",
+  "source": 15,
+  "version": "74c2b903a70167aa367ab072f7114e222e0770071f155ecc8fde8677b6ea51ea",
+  "pairs": [
+    {
+      "window": 4,
+      "first": {
+        "minute": 60,
+        "original": "wait",
+        "revised": "wait"
+      },
+      "verdict": {
+        "decision": "insufficient",
+        "applied": false,
+        "counterexample": false,
+        "minute": null,
+        "matched": false
+      },
+      "evidence": {
+        "result": "5935ef9a31ec29aa382c3919f3ae0c6e2d3c5731057a1968042c7b5e5ee1862d",
+        "check": "54278cfb96c04b1c02eaa6e898d90472ca9fae31feda5e14676b0e254237f109",
+        "exits": "6c55efc7338ce09cd24357b7fa5f38eb0955513bbdbcc3547b5023fde44aaeda",
+        "attribution": "9120e39d7bdac1a94b72aab02a4847055e8d9fe94e9b6c3f15f9c85b61fab04c"
+      }
+    },
+    {
+      "window": 5,
+      "first": {
+        "minute": 60,
+        "original": "submit",
+        "revised": "wait"
+      },
+      "verdict": null,
+      "prefix": "c2430db3e6585f773b6892c780514abbaa0d9100d067672df884af6f6123845d"
+    }
+  ],
+  "confirmedIncludingFormation": {
+    "calls": 149,
+    "tokens": 893213,
+    "tools": 49,
+    "ms": 2113480
+  },
+  "unconfirmedRequests": 1,
+  "matchedWindows": 0,
+  "stop": "CALL_LIMIT",
+  "independentSampleSize": 12,
+  "holdoutAuthorized": false,
+  "independentScore": null
+}

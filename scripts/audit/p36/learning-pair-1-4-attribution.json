@@ -1,0 +1,59 @@
+{
+  "index": 3,
+  "check": "54278cfb96c04b1c02eaa6e898d90472ca9fae31feda5e14676b0e254237f109",
+  "scope": "Development only. V2 minus V0 on the first same-direction unresized pair if present. Adverse path, common size for price effects, no causal credit.",
+  "base": {
+    "v0": [
+      {
+        "entryMinute": 63,
+        "minutes": 12,
+        "exit": "exit",
+        "resizes": 0,
+        "grossPct": "-0.11994534",
+        "feePct": "0.02961919425",
+        "netPct": "-0.14956453425"
+      },
+      {
+        "entryMinute": 94,
+        "minutes": 1,
+        "exit": "exit",
+        "resizes": 0,
+        "grossPct": "-0.0236938248",
+        "feePct": "0.0106947840276",
+        "netPct": "-0.0343886088276"
+      },
+      {
+        "entryMinute": 105,
+        "minutes": 30,
+        "exit": "exit",
+        "resizes": 0,
+        "grossPct": "-0.014475678",
+        "feePct": "0.008925848967",
+        "netPct": "-0.023401526967"
+      }
+    ],
+    "v2": [
+      {
+        "entryMinute": 63,
+        "minutes": 9,
+        "exit": "exit",
+        "resizes": 0,
+        "grossPct": "-0.08495934",
+        "feePct": "0.02963668725",
+        "netPct": "-0.11459602725"
+      }
+    ],
+    "firstTradeDelta": {
+      "entryPp": "0",
+      "exitPp": "0.034986",
+      "sizePp": "0",
+      "feeEffectPp": "-0.000017493",
+      "netPp": "0.034968507"
+    }
+  },
+  "conservative": {
+    "v0": [],
+    "v2": [],
+    "firstTradeDelta": null
+  }
+}
