@@ -30,6 +30,7 @@ def verify_inputs(name,policy,tape,plan,proof):
     directory=PRIVATE/name
     requests=sorted(directory.glob("*.request"),key=lambda f:load(f)["started"])
     responses={}
+    references=set()
     totals=[0,0,0]
     for f,attempt in zip(requests,proof["attempts"],strict=True):
         req=load(f)
@@ -37,6 +38,10 @@ def verify_inputs(name,policy,tape,plan,proof):
         body,r=req["body"],raw["reply"]
         m=json.loads(body["messages"][1]["content"])
         at=m["observedAt"]
+        require(r.get("requestId") and r["requestId"] not in references,"DUPLICATE_RESPONSE")
+        references.add(r["requestId"])
+        require(r["usage"]==attempt["usage"] and raw["elapsed"]==attempt["elapsedMs"]
+                and r.get("costUsd")==attempt["costUsd"],"USAGE_DRIFT")
         require(req["lock"]==plan["lock"] and req["hash"]==wire_hash(body)==attempt["request"]
                 and attempt["receipt"]==wire_hash(r) and attempt["ref"]==digest(r["requestId"].encode())
                 and body["model"]==r["actualModel"]==plan["route"]["model"]
@@ -111,6 +116,9 @@ def audit_mode(tape,policy,responses,proof,mode,record):
             require(chain[i+1][0]["asOf"]==actual,"MISSED_CONDITION")
         if a["action"] not in ("observe","pass","wait"):
             require(mode=="projection" and a["signed"] is True,"UNSIGNED")
+        if a["action"] in ("cancel","replace","exit","protect","hold"):
+            live=m["replay"]["pending"] or m["replay"]["position"]
+            require(live and live["version"]==a["version"],"STALE_VERSION")
         if a["action"] not in ("submit","replace"):
             continue
         orders+=1
@@ -152,7 +160,23 @@ def audit_mode(tape,policy,responses,proof,mode,record):
         opened+=1
         qty=D(order["quantity"])
         stop,take=D(order["stop"]),D(order["take"])
-        manual={e["asOf"]:a1 for e,_,a1 in chain if a1.get("version")==v[0]["version"]}
+        version=v[0]["version"]
+        manual={e["asOf"]:a1 for e,_,a1 in chain if a1.get("version")==version}
+        if at!=when:
+            require(any(x["type"]=="triggered" and x["at"]==when for x in v),"MISSING_TRIGGER")
+        for j,(wake,packet,change) in enumerate(chain[i+1:],i+1):
+            held=packet["replay"]["position"]
+            if not held or held["version"]!=version:
+                continue
+            require(D(held["qty"])==sign*qty and D(held["entry"])==value and D(held["take"])==take
+                    and held["opened"]==when and D(packet["replay"]["cash"])==cash-qty*value/2000,"ENTRY_CASH")
+            if "next" in change:
+                next_review=change["next"]
+                due=stamp(next_review["at"])
+                expected=first(tape,wake["asOf"],due,next_review) if "field" in next_review else due
+                following=chain[j+1][0]
+                require(following["asOf"]<=expected and
+                        (following["asOf"]==expected or following["kind"]=="exited"),"MISSED_REVIEW")
         for r in tape.rows[(when-tape.start)//60:]:
             change=manual.get(r.t,{})
             if change.get("action")=="protect":

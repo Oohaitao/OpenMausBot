@@ -1,0 +1,408 @@
+{
+  "row": "P3.6-07",
+  "registration": "85914709ebbf01ce32c08248f3c21a4dcd34b55f8daa7102b41d70951cbce10b",
+  "attempts": [
+    {
+      "request": "21f0d8b8482320c6f349c970cbdf4a968397f4a57c275bd4537c77fc0c654854",
+      "receipt": "b17baa4c1e95fe6da284f614bb46a19c080d472eb8b6b0c4c525593c36cda39d",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "489f66f095b104ced7689dbc7715e1e40f71134116abec0f8b4e37e385fd368e",
+      "usage": {
+        "input": 3249,
+        "output": 357
+      },
+      "costUsd": null,
+      "elapsedMs": 9531,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "a2d0b8959d3e472a86133c8226a5619f14e4df366c9c110a83d98a1aaea0218b",
+      "receipt": "741bc3b68f65ba84abd299f575d7826a269c87e0f13cb20116b17ddbfec3ffc4",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "ec4febdb86132a2e32265d70f0fe9df34c0a6a9e5dece185cb301c796b6a6386",
+      "usage": {
+        "input": 3528,
+        "output": 415,
+        "reasoning": 12
+      },
+      "costUsd": null,
+      "elapsedMs": 10262,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "79097d1ec9a9d9558fd9b97d0b5f139fc6d682dd379106c2d10cc18068121e46",
+      "receipt": "0205a0c3f7ec39e5fac62c80e1bdb6c5daf4ad2050e1e5c9d88ca20dfb77c55c",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "3a96d4cbca9566fb6b5549947101c911fb6446e940c4bdcf2454f0ad60b1fe73",
+      "usage": {
+        "input": 3836,
+        "output": 534,
+        "reasoning": 41
+      },
+      "costUsd": null,
+      "elapsedMs": 12669,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "ab71e52736a19efc810efcbb05d8c99832bd48f4d4bf6a20ed0b6d415a0eeed3",
+      "receipt": "fae3d38dd085af46f27a7937b0e7f5c0394d787dd7d17b69375789c15812c995",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "acd4f688f0d9a59b75aec63d05c81b6be49b4d9fbaf58f321ad24279df062a4e",
+      "usage": {
+        "input": 4317,
+        "output": 422,
+        "reasoning": 32
+      },
+      "costUsd": null,
+      "elapsedMs": 10210,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "2a8fc9abb1334000e3ee362ab484c560e6b148d73a0203269f7671ab44e92eb0",
+      "receipt": "de3109d38424b41a1adedfa1b1ffc0445eecec2fb163a3cc58359c7b6e6e46bc",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "68b98350b05c25e36c9d9466ce0ae6fb0915b65312e385044f7124c526a8115a",
+      "usage": {
+        "input": 4298,
+        "output": 382
+      },
+      "costUsd": null,
+      "elapsedMs": 9751,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "23b105797f88e09cd2396fbfabf319aab966937b3daee71c20e5982395b8a00d",
+      "receipt": "fe74c2f8abec4cd1e8c148b59b21fb5f832784ec12d79b1156eccd96d1c63753",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "062ef0a9012c24e75b8bd432a50df0b77c7cdf5387a2e3717637b3ca910e3873",
+      "usage": {
+        "input": 4260,
+        "output": 460
+      },
+      "costUsd": null,
+      "elapsedMs": 10963,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "4a416bfe9f5fa34e5ef330512d57f2bab797ff9e51688f0509bda6bbb43caa9c",
+      "receipt": "f4915f5553bfa64f5e7ca559b89f006eedbf1055cbd423c4f95a4d5b68b8ba16",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "5f66022997690308da9a59a4f102865514ce9d01d2b26a6a24cad4c264c1aede",
+      "usage": {
+        "input": 4201,
+        "output": 464
+      },
+      "costUsd": null,
+      "elapsedMs": 10964,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "a31152d910cca3ec72b02f770d9e05a648784fdd085e5454637151a2f04f9f1d",
+      "receipt": "37fff3478f8e7a01963eea08e18ca52622d9cba74ea981b6398532de3eb4d678",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "6787155bd7def3ac5e5e3281394dfeae2a091f350e80724a57bd0bd19f45570b",
+      "usage": {
+        "input": 4240,
+        "output": 605
+      },
+      "costUsd": null,
+      "elapsedMs": 14201,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "4b923332f223d6d2acc794124e8447773881834c608bca3ec3ca8c3a2da2c9e5",
+      "receipt": "a60064623ee5206a106a02f3088a2384cb0318c45847b2aa47dd0459997eb451",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "6b3f49b2315c492c1f6bf58e9c84e2574da21d9e0a2c9600a4c569d6d02e5b4b",
+      "usage": {
+        "input": 4402,
+        "output": 662,
+        "reasoning": 17
+      },
+      "costUsd": null,
+      "elapsedMs": 15802,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "f293ee544284f1ac65e58606e5ce2f3a49f42dbb3beb9ec2a18285aee97b93e2",
+      "receipt": "70fdb73bfe39afd0a24edb8a8a670541539a141f252effafff0507920e06fc88",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "ff194ba7948c1d4e3c803290b8958fe44a1be7e5358b71e2eaedd4342d3f0090",
+      "usage": {
+        "input": 4542,
+        "output": 581
+      },
+      "costUsd": null,
+      "elapsedMs": 13708,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "d18704936efeba9abaeba51a42850fa75e31c7ccae19cd2e3a3c5378d05af94a",
+      "receipt": "98d819694f1d0b156be6f3aa75f9fb747703461c7d90902f8dccfab001ac2a9d",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "a52f1158968bb51846357b3fe51e795bd4a65dcdb3fb69d3720433e71cfd27e4",
+      "usage": {
+        "input": 4827,
+        "output": 656,
+        "reasoning": 27
+      },
+      "costUsd": null,
+      "elapsedMs": 15143,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "875c0f3425608fbca1fefdf4f8ac05db3a7331536247a74acb231fc3a54e8709",
+      "receipt": "baafbcf29ba0f94b6760b057bbf5c79ca34411880357e9091f477af3e451904b",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "30ed1d83b8b992754b5724afbb1597c30483b5b20104849fb1899349c381281d",
+      "usage": {
+        "input": 4889,
+        "output": 565,
+        "reasoning": 18
+      },
+      "costUsd": null,
+      "elapsedMs": 12887,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    }
+  ],
+  "tools": [],
+  "spent": {
+    "calls": 12,
+    "tokens": 56692
+  },
+  "traces": [
+    {
+      "mode": "projection",
+      "n": 60,
+      "event": "69c27bda97307d061ee6463d2550ec4ad1ffef1a5f7c58599e47a82840b6d916",
+      "kind": "warmup",
+      "asOf": 1796230800,
+      "market": "2568aaa0a137ec35677f2b13abce63d660c1e980ea6ea648fc3f68ff6aa61ebd",
+      "request": "21f0d8b8482320c6f349c970cbdf4a968397f4a57c275bd4537c77fc0c654854",
+      "receipt": "b17baa4c1e95fe6da284f614bb46a19c080d472eb8b6b0c4c525593c36cda39d",
+      "action": "wait",
+      "signed": false,
+      "proof": "973e9485fcc5d94e66dbca58663df6e414d09eec50e6054454eb28c3ae313b3e"
+    },
+    {
+      "mode": "projection",
+      "n": 70,
+      "event": "f3f26ca600da509d70f380e417799e3bad0091df9f77ed7c2a07a63542a1c216",
+      "kind": "deadline",
+      "asOf": 1796231400,
+      "market": "3402cbf0800abc0709e9cb8b3f6ed6ad97c18b995813c96ea00f104b80704d33",
+      "request": "a2d0b8959d3e472a86133c8226a5619f14e4df366c9c110a83d98a1aaea0218b",
+      "receipt": "741bc3b68f65ba84abd299f575d7826a269c87e0f13cb20116b17ddbfec3ffc4",
+      "action": "wait",
+      "signed": false,
+      "proof": "0ed6fd262bdbd8b6b693c2a560a519c017c3ab2b607472cf084610dfcddff47a"
+    },
+    {
+      "mode": "projection",
+      "n": 73,
+      "event": "d0ead76f2077cf11a4a182300d02573f71bb5fa12562bf441ca9dd2009b216c8",
+      "kind": "condition",
+      "asOf": 1796231580,
+      "market": "b4f77f05a70bfab9c22c0a93efa5158a9b5046513eef9adef39885afaacf4376",
+      "request": "79097d1ec9a9d9558fd9b97d0b5f139fc6d682dd379106c2d10cc18068121e46",
+      "receipt": "0205a0c3f7ec39e5fac62c80e1bdb6c5daf4ad2050e1e5c9d88ca20dfb77c55c",
+      "action": "submit",
+      "signed": true,
+      "proof": "63e4626a0146876a96505044b837f3f4785873fa292a88a0f07a14a11952becf"
+    },
+    {
+      "mode": "projection",
+      "n": 74,
+      "event": "72ab988acfd6685999e332daf7a985f77cbfdca26d06ef3ca5da7a7a9f22f167",
+      "kind": "entered",
+      "asOf": 1796231640,
+      "market": "a6540756fb4f47dc46dcf1d0485e4b6197531c7d36058e0793b6361c1cef87c6",
+      "request": "ab71e52736a19efc810efcbb05d8c99832bd48f4d4bf6a20ed0b6d415a0eeed3",
+      "receipt": "fae3d38dd085af46f27a7937b0e7f5c0394d787dd7d17b69375789c15812c995",
+      "action": "hold",
+      "signed": true,
+      "proof": "191d97a450149fade5cdd015e2bd1affcfa3d971f12a1fda8de6a1499f6a6c83"
+    },
+    {
+      "mode": "projection",
+      "n": 80,
+      "event": "a953352f2000aa379e48c4ccb2570fde8990a3e22fb5deea789d7fa531520d09",
+      "kind": "deadline",
+      "asOf": 1796232000,
+      "market": "98787191f401f1a84233156e97fbcdd33b4fe8531d14f53e31aa31a0726ba7ce",
+      "request": "2a8fc9abb1334000e3ee362ab484c560e6b148d73a0203269f7671ab44e92eb0",
+      "receipt": "de3109d38424b41a1adedfa1b1ffc0445eecec2fb163a3cc58359c7b6e6e46bc",
+      "action": "hold",
+      "signed": true,
+      "proof": "c622299581ac20c20d14fe11d76c80f5e8eb0bd58edd1f7ea57464e77b2de35f"
+    },
+    {
+      "mode": "projection",
+      "n": 85,
+      "event": "3921e6c60a5a3f5cb13ca89763502840f98c5df2cbd3ebc2aebc03a88e9229e5",
+      "kind": "deadline",
+      "asOf": 1796232300,
+      "market": "0392a62b457e1073989993170eecad5d0fedcb1aad11ebfa3599ec0615a1782f",
+      "request": "23b105797f88e09cd2396fbfabf319aab966937b3daee71c20e5982395b8a00d",
+      "receipt": "fe74c2f8abec4cd1e8c148b59b21fb5f832784ec12d79b1156eccd96d1c63753",
+      "action": "hold",
+      "signed": true,
+      "proof": "473d843946b0b98a97a6f0d10ebbb024efa586ccd108b273b9564d1b7540cc35"
+    },
+    {
+      "mode": "projection",
+      "n": 91,
+      "event": "3ea8e6f2c0b8843f5a0edecb639ddc328557ccccdd12157c5fd6552fe725f8d9",
+      "kind": "condition",
+      "asOf": 1796232660,
+      "market": "2c043729d7c96f470c5641141737d29ef00eb30ea1f79e245b37b5a9174f7877",
+      "request": "4a416bfe9f5fa34e5ef330512d57f2bab797ff9e51688f0509bda6bbb43caa9c",
+      "receipt": "f4915f5553bfa64f5e7ca559b89f006eedbf1055cbd423c4f95a4d5b68b8ba16",
+      "action": "exit",
+      "signed": true,
+      "proof": "ebe583dff510a74cb345a1839f227f2542d606fe3a63f955fdf8a836a9c062f0"
+    },
+    {
+      "mode": "projection",
+      "n": 92,
+      "event": "82a1b90cb74b84b7ac40cf8867fb2f958a2f070b1a88edb7ca2d95384343bb4f",
+      "kind": "exited",
+      "asOf": 1796232720,
+      "market": "611d12da8a81e5f735235d75f03445d482f122064d96accd4ad034a287338a34",
+      "request": "a31152d910cca3ec72b02f770d9e05a648784fdd085e5454637151a2f04f9f1d",
+      "receipt": "37fff3478f8e7a01963eea08e18ca52622d9cba74ea981b6398532de3eb4d678",
+      "action": "wait",
+      "signed": false,
+      "proof": "b7e50722fd1685e8b63393548d31c5e5a84fdd3a6775809e0987bc90ddc0296a"
+    },
+    {
+      "mode": "projection",
+      "n": 100,
+      "event": "59fffe566dd651e006ead292dc4e4450ee3d392c484267992351ce0bdc894c1a",
+      "kind": "deadline",
+      "asOf": 1796233200,
+      "market": "5b41755deab713ae55b322cd23540e684a1e71108fab6db0171c96f13fb6057c",
+      "request": "4b923332f223d6d2acc794124e8447773881834c608bca3ec3ca8c3a2da2c9e5",
+      "receipt": "a60064623ee5206a106a02f3088a2384cb0318c45847b2aa47dd0459997eb451",
+      "action": "wait",
+      "signed": false,
+      "proof": "843349d6e59542ec64e76bfb0d4acc6274bebfc057b47867ea8ad85f7663a7b2"
+    },
+    {
+      "mode": "projection",
+      "n": 115,
+      "event": "bf38c4cae52fcc20423ad87f2c7d0edbd3db36bd86b97e3d9eaf4abcd32f2fe5",
+      "kind": "deadline",
+      "asOf": 1796234100,
+      "market": "d5e0e2d342f12f28acd542c59f5f6eabcf3916d28e20abc9e14198475c8ac04a",
+      "request": "f293ee544284f1ac65e58606e5ce2f3a49f42dbb3beb9ec2a18285aee97b93e2",
+      "receipt": "70fdb73bfe39afd0a24edb8a8a670541539a141f252effafff0507920e06fc88",
+      "action": "wait",
+      "signed": false,
+      "proof": "812fc34da8d4d16fb39f4833a06926432bb7d9862aa0cc1b3ec442a62f6a9c7b"
+    },
+    {
+      "mode": "projection",
+      "n": 130,
+      "event": "a6fd73be8d5b543333ed8dd8f764eba0d089229c06f97ef67cf2062bc1df3188",
+      "kind": "deadline",
+      "asOf": 1796235000,
+      "market": "226b48b404fd6d9ff01a357401de5718a8c425f4bbd17f159bae2e2a60076e05",
+      "request": "d18704936efeba9abaeba51a42850fa75e31c7ccae19cd2e3a3c5378d05af94a",
+      "receipt": "98d819694f1d0b156be6f3aa75f9fb747703461c7d90902f8dccfab001ac2a9d",
+      "action": "wait",
+      "signed": false,
+      "proof": "96f8aacb4b6122e81d9b378cd33c2d4841d3ae8936dea76fd6fa0383ad4c4317"
+    },
+    {
+      "mode": "projection",
+      "n": 145,
+      "event": "39a4d17e6e2ac97c4865495207adc399f8a6c201dd39c6f2a97b2c1cc81ada88",
+      "kind": "deadline",
+      "asOf": 1796235900,
+      "market": "8a13e715debbeca1b6651d7e2cdb0e8923bf840f38bf8542cb7aeefe09515dc7",
+      "request": "875c0f3425608fbca1fefdf4f8ac05db3a7331536247a74acb231fc3a54e8709",
+      "receipt": "baafbcf29ba0f94b6760b057bbf5c79ca34411880357e9091f477af3e451904b",
+      "action": "pass",
+      "signed": false,
+      "proof": "04469c4d1da3403abea7e7ac715fa93718db29d87fd38357b678df640510b83d"
+    }
+  ],
+  "fixes": [],
+  "results": [
+    {
+      "mode": "projection",
+      "record": {
+        "proof": "04469c4d1da3403abea7e7ac715fa93718db29d87fd38357b678df640510b83d",
+        "decisions": 12,
+        "at": 1796235900,
+        "active": false,
+        "marks": 85,
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796231580,
+            "version": 1,
+            "signedBy": "0205a0c3f7ec39e5fac62c80e1bdb6c5daf4ad2050e1e5c9d88ca20dfb77c55c",
+            "digest": "dddf429cf79637f33202dfaef63d174f05ec3aa19f0ec97136ced6dde63f28c9"
+          },
+          {
+            "type": "entered",
+            "at": 1796231580,
+            "version": 1,
+            "signedBy": "0205a0c3f7ec39e5fac62c80e1bdb6c5daf4ad2050e1e5c9d88ca20dfb77c55c",
+            "digest": "7aaedc7469269ca77ff94c431eab457f6b846d70c741e87d686dcb177ad8c52b"
+          },
+          {
+            "type": "exited",
+            "at": 1796232660,
+            "version": 1,
+            "signedBy": "0205a0c3f7ec39e5fac62c80e1bdb6c5daf4ad2050e1e5c9d88ca20dfb77c55c",
+            "reason": "exit",
+            "ambiguous": false,
+            "by": "f4915f5553bfa64f5e7ca559b89f006eedbf1055cbd423c4f95a4d5b68b8ba16",
+            "digest": "9316fd2fd2660c313ac3d6ee785672ae5b8786f1deadebe11075dc215b291f9d"
+          }
+        ],
+        "checks": [
+          {
+            "phase": "submit",
+            "version": 1,
+            "at": 1796231580,
+            "digest": "5673755ddd5882df3c3a8b9238f636a37d3f29a189d82cd83f5f8e5bd17d461f"
+          },
+          {
+            "phase": "fill",
+            "version": 1,
+            "at": 1796231580,
+            "digest": "c835e41bfe5eb177a9db0e04713119e4f512272d08f4f7adabe89d597d3c859d"
+          }
+        ]
+      }
+    }
+  ]
+}
