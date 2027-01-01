@@ -1,3 +1,5 @@
+import { canUseSkills,registeredSkills,resolveSkill } from "./research-scope.ts";
+import { pairedPrefix,runPairedProgram,type ProgramRequest } from "./paired-research.ts";
 import { createHash } from "node:crypto";
 import { canRun } from "../../shared/agency.ts";
 import type { Discovery, Holding, Intelligence, Mandate, Observation, Report, ResearchSkill, Risk, Study, Work } from "../../shared/agency.ts";
@@ -62,7 +64,10 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       ref:prior?.status==="interrupted"?prior.id:undefined});
     ledger.save(m);
     try {
-      const result=await host.tool<T>(m.owner,name,snapshot?{...args,snapshot:ledger.read(snapshot)}:args);
+      const values=args as ProgramRequest;
+      const result=name==="program" && values.code?.startsWith(pairedPrefix) && snapshot
+        ?runPairedProgram(ledger.read<Observation>(snapshot),values) as T
+        :await host.tool<T>(m.owner,name,snapshot?{...args,snapshot:ledger.read(snapshot)}:args);
       row.result=ledger.artifact(result);row.status="returned";
       return result;
     } catch(e) {
@@ -107,18 +112,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
   }
 
   function skills(m:Mandate) {
-    const pool=current(m).profile.market?.pool;
-    return ledger.all().filter(a=>a.owner===m.owner && a.domain===m.domain && current(a).profile.market?.pool===pool)
-      .flatMap(a=>(a.skills??[]).filter(s=>{
-        const source=a.work.find(w=>w.id===s.work);
-        if(!source)return !s.params?.candidate;
-        const origin=a.revisions.find(r=>r.version===source.revision);
-        if(origin?.profile.agent!==current(m).profile.agent || origin.profile.market?.pool!==pool)return false;
-        if(!source.parent)return true;
-        const parent=a.work.find(w=>w.id===source.parent);
-        return parent && (parent.state==="done"?availableMethod(a,source):
-          parent.state!=="blocked" && parent.state!=="cancelled" && !parent.revisit && !parent.scenario);
-      }).map(skill=>({skill,owner:a})));
+    return registeredSkills(m,ledger.all());
   }
   function registerMethod(m:Mandate,parent:Work,job:Extract<Job,{kind:"remember_method"}>,shown:Record<string,unknown>) {
     const sample=m.work.find(a=>a.id===job.ref && a.state==="done" && a.artifact);
@@ -126,7 +120,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     const profile=current(m).profile;
     if(!profile.memory || parent.scenario || parent.revisit || parent.once || !sample?.artifact || !sample.snapshot || !from ||
       !Object.hasOwn(shown,job.ref) || from.id!==parent.id && !availableMethod(m,sample) ||
-      from.scenario || from.revisit || from.once || !["fields","research","program","evidence","intelligence"].includes(sample.stage??"") ||
+      from.scenario || from.revisit || from.once || paperWork(m,from.id) || sample.inputs?.sourceMode==="later" || !["fields","research","program","evidence","intelligence"].includes(sample.stage??"") ||
       !m.revisions.some(r=>r.version===sample.revision && r.profile.agent===profile.agent &&
         r.profile.market?.pool===profile.market?.pool))
       throw new AnswerIssue("reference","Select a visible successful research result in this mandate.",[job.ref],"unread_original","ref");
@@ -149,6 +143,8 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       params:{applies:job.applies,invalidIf:job.invalidIf,method:job.method,kind:sample.stage,
         origin:from.observationOnly || from.trigger==="attention"?"recovery":"research",candidate:true},
       ...(code?{code,format,outputFields:Object.keys(output.result as object).sort(),
+        ...(code.startsWith(pairedPrefix)?{inputs:(sample.inputs?.saveAs as {inputs?:ResearchSkill["inputs"]})?.inputs,
+          signature:output.signature as ResearchSkill["signature"]}:{}),
         dependsOn:String(output.version),runtime:fingerprint(output.runtime)}:{})};
     return skill;
   }
@@ -312,6 +308,10 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
     const readyJobs=jobs.map((job,index)=>{
       const path=jobs.length===1?"":"jobs["+index+"].";
       const stage:Work["stage"]=job.kind==="study"?"research":job.kind;
+      if(job.kind==="skill"){
+        resolveSkill(canUseSkills(current(m).profile.memory,parent),skills(m).map(row=>row.skill),job.name,job.version);
+        if(job.sourceMode==="later")throw new AnswerIssue("reference","Use a same-cutoff source for a skill.");
+      }
       if(job.kind==="measure")canonicalTargets(ledger.read<Observation>(riskInput(parent,job.targets)),job.targets);
       if(job.kind==="nautilus_sim"){
         const role=simulationAccess(m,parent);
@@ -460,8 +460,10 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
         throw new AnswerIssue("reference","The method source is no longer valid.",[job.fromMethod],"revoked","fromMethod");
     }
     const registry=skills(m);
-    const prior=job.kind==="skill"?registry.find(({skill:s})=>s.name===job.name && s.version===job.version && s.status==="available"):undefined;
-    if(prior && !prior.skill.code)throw new Error("该方法是研究指南，请按其适用条件选用工具");
+    const bound=job.kind==="skill"?resolveSkill(canUseSkills(current(m).profile.memory,parent),
+      registry.map(row=>row.skill),job.name,job.version):undefined;
+    const prior=bound?registry.find(row=>row.skill===bound):undefined;
+    if(job.kind==="skill" && (job.sourceMode==="later" || !prior))throw new Error("技能需要同一时点的可核对来源");
     const code=job.kind==="program"?job.code:prior?.skill.code;
     if(!code)throw new Error("此版本尚无成功样本或已停用，请重新取得可复算方法");
     const inputs=job.kind==="program"?job.saveAs?.inputs:prior?.skill.inputs;
@@ -490,7 +492,10 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       m,w,"program",{code,question:job.question,inputs,product:job.product,expected:prior?.skill.signature},w.snapshot);
     w.artifact=ledger.artifact(result);
     if(!ready(m,w))return;
-    if(prior && prior.skill.status!=="available")throw new Error("计算期间技能版本已停用，请核对新版本");
+    if(prior && (prior.skill.status!=="available" ||
+      resolveSkill(canUseSkills(current(m).profile.memory,parent),skills(m).map(row=>row.skill),
+        prior.skill.name,prior.skill.version)!==prior.skill))
+      throw new Error("计算期间技能版本已停用，请核对新版本");
     if(result.products)w.context={...observation.scope,products:result.products};
     // 不兼容的本次输入不代表已验证的方法失效。
     if(result.error?.startsWith("SKILL_") || result.error==="NO_VISIBLE_MARKET_INPUT") {
@@ -508,7 +513,7 @@ export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
       (!prior?.skill.runtime || signature===prior.skill.runtime);
     const ok=result.status==="COMPLETED" && fields.length>0 && matches && !result.nonfinite_values;
     const method=job.kind==="program"?job.saveAs:job;
-    const learn=current(m).profile.memory && !parent.revisit && !parent.scenario;
+    const learn=canUseSkills(current(m).profile.memory,parent) && !parent.once && job.sourceMode!=="later";
     if(method && learn) {
       host.recordSkill?.({agent:current(m).profile.agent,work:w.id,start:w.at,hash:result.code_hash,input:result.dataset_hash,
         name:method.name+"@"+method.version,error:ok?undefined:result.error??"输出口径或运行环境需要重新核对"});

@@ -1,0 +1,19 @@
+{
+  "source": "e8585bd7747fb9865597b4f9796c724f4e1e737d232f74017e9cffd1d61d1a05",
+  "input": "35aacbbeef50e47cbb2139073708cf89794fc961c88d975b9e6ad693e90867b1",
+  "definition": "f20cf14e7126428c192b46b6db47c997744a077e1e8eb749c2764386dede3ee9",
+  "result": "7fedf6218e7e2d27437d729ec39cdc42e64e68d04430928c426b4399be2773f0",
+  "asOf": 1796259600,
+  "samples": 29,
+  "tools": [
+    "skill",
+    "program"
+  ],
+  "isolation": {
+    "blockedContexts": 8,
+    "callsDenied": 8,
+    "visible": 1
+  },
+  "rejects": 14,
+  "usage": 1
+}

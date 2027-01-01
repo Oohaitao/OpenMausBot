@@ -18,7 +18,7 @@ function requireEvidence(condition:unknown):asserts condition {
 
 // Mirrors encoded() for values read from JSON.stringify artifacts. An integral
 // float may only be restored from its original token, never by trying guesses.
-function encoded(value:unknown,tokens:unknown={}){
+export function encoded(value:unknown,tokens:unknown={}){
   requireEvidence(object(tokens));
   const entries=tokens;
   let index=0,used=0;

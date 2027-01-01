@@ -1,3 +1,4 @@
+import {canUseSkills,skillDirectory} from "./research-scope.ts";
 import {waitContext} from "./wait-investigation.ts";
 import {requestBarrier,requestSignature} from "./judgment-health.ts";
 import {effectiveStyle} from "../../shared/agency.ts";
@@ -714,10 +715,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(independent)directory("components",componentServices);
     const collaborators=independent?collaboratorsFor(host,p.agent,hooks):[];
     const cli=independent?host.cli?.(p.agent)??[]:[];
-    const skills=obs?jobs.skills(m).filter(({skill:s})=>s.status==="available").map(({skill:s})=>({
-      name:s.name,version:s.version,question:s.question,applies:s.params?.applies,invalidIf:s.params?.invalidIf,
-      method:s.params?.method,source:s.work,origin:s.params?.origin,executable:!!s.code,inputs:s.inputs,signature:s.signature,format:s.format,
-    })):[];
+    const skillAccess=!!obs && canUseSkills(p.memory,w);
+    const skills=skillAccess?skillDirectory(skillAccess,jobs.skills(m).map(row=>row.skill)):[];
     if(independent && (recall.status==="unavailable" || recall.status==="degraded"))
       shown.memory={status:recall.status,configured:memory.state()!=="unavailable"};
     if(w.signalHistory?.length)shown.signalHistory={items:w.signalHistory,
@@ -761,7 +760,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     // Keep tool schemas byte-identical across turns within the same work so provider prompt caching stays warm.
     // Runtime reference and source scope enforcement remains in evidence-access.ts (checkAccess/resolveSource).
     const tools=obs?judgmentTools({canReadMemory,news:obs.scope.include.includes("news"),cli:!!cli.length,
-      collaborators:!!collaborators.length,remember:independent && !w.once && p.memory,skills:independent && p.memory}):undefined;
+      collaborators:!!collaborators.length,remember:independent && !w.once && p.memory,skills:skillAccess}):undefined;
     const correcting=w.correction;
     const lastSearch=recall.calls?.at(-1);
     const monitors=routine && monitorCount>3?context.monitors

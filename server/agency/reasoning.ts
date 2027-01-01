@@ -1,3 +1,4 @@
+import { pairedHelp } from "./paired-research.ts";
 import { timedBars, visibleBars } from "./bar-evidence.ts";
 import { CLI_ENGINES } from "../../shared/agent-cli-config.ts";
 import { z } from "zod";
@@ -218,7 +219,7 @@ export const researchTools = methods.map(schema=>{
     intelligence:"Search feeds locally. Set official for Fed, BLS or ECB originals. Keep query, official and source for paging.",
     study:"Run a reproducible holdout study. source can be an evidence ref.",
     fields:"Frozen columns. Omit source for this snapshot or pick a listed source. Inclusive times, availableAfter for increments. Use name for factor or signal. Latest 20 by default. Bars: close_at,available_at,o,h,l,c,v,q,taker_buy_ratio. News: t,available_at,title,source_domain,source_url.",
-    program:"Run Python with qtmath. Use code or fromMethod with an original ref opened via read. Use Python dict keys: dataset['instruments'][i]['data']['bars']. Return result as JSON object. Declare saveAs.inputs, e.g. bars.c. Set product for single.",
+    program:"Run Python with qtmath. Use code or fromMethod with an original ref opened via read. Use Python dict keys: dataset['instruments'][i]['data']['bars']. Return result as JSON object. Declare saveAs.inputs, e.g. bars.c. Set product for single. "+pairedHelp,
     delegate:"Assign a listed agent a specific question. Require original sources. Only pass refs in shown or already read. Never copy the available directory.",
     cli:"Use a research CLI for public sources, code or skill repair. Specify deliverables.",
     remember_method:"After success, save a candidate from a visible result ref. Give the reusable method, scope and counterexample. Programs retain their original code. Other methods are guidance.",
