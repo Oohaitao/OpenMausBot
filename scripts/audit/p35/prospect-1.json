@@ -1,0 +1,184 @@
+{
+  "name": "prospect-1",
+  "row": "P3.5-06",
+  "registered": "2027-01-01T04:45:36.009Z",
+  "base": "5f940eecc96923828319b19a85f5c0d0aea3cd87",
+  "route": {
+    "agent": "7eb20f07b41116d285f6cb9240c5526bb376c277dfa0910a302d32a383d992c8",
+    "model": "gemini-helium",
+    "driver": "antigravityAgent",
+    "effort": "high",
+    "instance": "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+    "binary": "aecc6f5f38c7b8176a3b8ce4e5bf43f400a07a23d81cd892cb24cfcf73ab2eb6",
+    "release": "2de21550d8eebf98b21e7c5bbb430dadece3dc66a1ae021cab3feeab2fe42b76"
+  },
+  "system": "900e6669bb7e6eba4643bc4d113a2fe204676ddfdd3e4eb696a39b0ef36c0218",
+  "files": {
+    "context.ts": "4bed6babd7d3ddcd9bdb0242df6810e01f5f54b0ece084d5936f42b934329d56",
+    "partition.ts": "67579dc5e51bfd6e567065b2d41601f997f05de138fbf465f75e189bb9937ba1",
+    "feed.py": "d35b21541d17f773b3531198e5b9c3b5e0257f60dfde797fdc617e6a07372447",
+    "friction.json": "2673f84634410854dcef3bf4182adab21d94e4d3e8def9c919b2f60da29ff19e",
+    "decision.ts": "9ad214d95cd5c3eac7caeb827a3cf62109c45147e8410b3b62ace96c7c1ce17b",
+    "run.ts": "068da7dd6fb012f77b633ee90d2a468d5facf1b3a263bb0d465f466957bc30a7",
+    "../p3/native.ts": "b8bf91905a57ed0f0ade0c981c18af65433c3e7a4e1742aa91b16de55ac8b5ee",
+    "../p3/evidence.ts": "4ff93a0e4fb68066cf0167338baef6e8397450ec72c0ee453830b478c96a2a98",
+    "../p3/market.py": "becf81b78a4d22ac1f788a91cdf7a5edb3e64092d325ac60a150849cd871b0db",
+    "../../../server/drivers/antigravity-professional.ts": "7d71f266e8ca253a8e414ceefdd70f029f12500370233a059cf2c342ba8a1abe",
+    "../../../server/agency/reasoning.ts": "b4ebbb97a4b55c867766c16a6084d2412f2db517d8b824139e7bb4bb99176aa4",
+    "../../../server/agency/bar-evidence.ts": "db73b850e16cc58dbf9a7d9562e667b978872fa51dd7feeb8055a008214e8e4e",
+    "prospect.ts": "e72a4acc056b7db0ea13bf39659a4623aa9d5a3ebaacc2cb507ae9b3ce7ed5e1",
+    "prospect-attempt.ts": "ee35dc31123fe511cf95baffcc2aa61a94cb88fb4132aae8fd81b09ddbb4a1d9",
+    "prospect-judge.ts": "366c297c1f82ff96efb2316bc6bb52e129653bb9d12bccc3aeb07c5f5f68ba01",
+    "prospect_read.py": "6a6fa2b914d90991c5e3c07a67cbe1ade41243a26dcf3f33e54e2d481c549a91",
+    "prospect_lag.py": "b1e6c65b715fce51e8b90318d87aaaf8df0da5a72ee21578f08c431953342d1b",
+    "prospect_score.py": "6a4c738328939ae83286ba23ed4dd31058793bbb523a2fa1b51b4bd1d02b306f",
+    "prospect_execution.py": "7b059b1f28c7dae25bb624383ba9d7d1a97272f8e8480133c5f0488f827b6192",
+    "prospect-calendar.ts": "af0b3d9790d8838fe3ea3a28db657988109c8f0f6c7f2827968d1f98a294fd53",
+    "prospect-calendar.json": "124d8e0cfc0931c1cc69643e0ed6a5cbbe8b9d655cf84c4e2f6a2e2598e13243",
+    "prospect-lag.json": "907573837d5aac788e73c0e7818846aa43cf2c5c9b2b5d4779d053a83dc924c2",
+    "fixed-route.ts": "2e6a0dad21f8a49421704efeb78b49eb66ea18a5017af357e79d33d09f767f2c",
+    "goal.ts": "c23fae46bea1c81d4d210810ca956c8735ca0f2a01d71c3bd76de762ffb87431",
+    "blind-attempt.ts": "f213e8bbbf61c972cb46e0e3b50e4ab623ad76d12ca4b1f5f39f2b2b9e1581fd",
+    "archive-source.ts": "32e67450171e13a4e892e892163374aaf33ea374be98425e0fcd94cc6e97f4b6",
+    "contest.ts": "5a13b4c6de969716b972ef74e6402ce39821020d9ca5392789c56a1c255f11f6",
+    "receipts.ts": "afa42d554bf169a3662972a8036f79fb9bf0c09cc3f1d54622824aa908c1b9f4",
+    "partition.json": "5f12267b9d54800cea878237d06fc1232b55449699d71eb859603831fc8b5018",
+    "recovery.json": "293945ac53be71bdab9303af76629d8552df221f9c31fcce2b8634a4083d591d",
+    "protocol.json": "9224e7ae147067c0317cade7f3dd875d0f27cff454bbe9eee3a9c883841c4d38",
+    "promotion.json": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+    "flow-1-score.json": "ec10389d9e27d1870739e24076172384e0513567ab4febb8758fa1e106142b9a",
+    "goal-1-results.json": "c4ac35a171b7ac22bfe98850e881a9ac172f485abe4c7cedac7449e2789ac002",
+    "conditional_odds.py": "67144d507537f847897f91bb049e948947d7d99260b4a11ddc069dce6e521738",
+    "flow-history.json": "c55aff335637ff2f531f6921bb4aaf2b1825279ee98ab9640ac4d24f4cef8766",
+    "flow_external.py": "f5399ccd616ccb8732038c658953202de4279e879746f77dc8770f5f771f6f89",
+    "flow_score.py": "cdfc873755e3c7d0826e207ee8e7e44f1aa48ab51074b9cd9332015e8752a804",
+    "flow_read.py": "3b5cd8e78e8078c33fc5701882aaa3803b3c9347e08863f910a9cbc39b4a8130",
+    "flow_windows.py": "0bd719dc1b1bc1310fe2b464098caa9a48c7f510ee9e7d076cdd417d900c6623",
+    "reserve.py": "cb6ad69eed3f95b3d51d38a9d84f75fda7eacdaaccb6ed1dccba98a12a7d492e",
+    "reserve_read.py": "00b5384b065fff71212b937a38ad9b8a08d7883041858f4943fb8f3b9a10051c",
+    "advance.py": "530042fb7237dff5dfdcfa2134dda71038c4a2250122bd4bebd8523234e875bd",
+    "reserve_score.py": "7b15f6dd4a38052521880ce1726ceba7cdee3748cbe7297b17aacacbbe7964aa",
+    "inventory.py": "aee52b74a20da0bb48ecfc788b1c45b666f421ce67b75995e73438448a3d0a93",
+    "scenario_review.py": "0fdf1fc1e8c0f9dd24c46d6bf714f7e635d9f823eabd55fabc4180941b072000",
+    "nautilus_check.py": "b4dae549b423ac0e521ba811f6b08b1daa6f7980296b40c5414840fb0ce5ab00",
+    "conditional_review.py": "533901a23aa7bb5681578ebca59ca727d61d93164681efd57fe3217939849162",
+    "verify.py": "e13198d4ff2dc70ae96f700e907aea1f5e84687616390ead64555b3ec6d9e871",
+    "../p3/register.ts": "6c31bbe7f22f01a5dedfb3dc9f6caed1aff8a70a91a739fcaaa54fefba5628f0",
+    "../../../server/agency/opportunities.ts": "111c1577eabe957878fa7a32de3acbcb0074d12da8765634ca3cb1375983403b",
+    "../../../server/agency/independence.ts": "f61afb163ee7f3b4706609354d718c90e9836cc9138acd8f42938a35372bdbd5",
+    "../../../server/testing/investment-experience.ts": "2e463e69fcad6bbd4f6f7d5b2102247bc973b538dce0243da1c40f4ccfb93b97",
+    "../../../quant/services/canonical_market/repository.py": "81eec6667e185717d7e9e613c04d6f2101e295136ced8b6e5f25952038e3e522",
+    "../../../quant/investment/research.py": "8384fda999eb67f86ef8fa7c133d07f92d7762203d348ab1f5de2663a0c8ec39",
+    "../../../quant/investment/scenario.py": "c8dadf79955edc59ab11e8f62aede6490e9c29c5196a47e4bdd80c671900acd0",
+    "../../../quant/investment/conditional.py": "82b0286813a01762c4ddb720251c8d382477bbae0838d635d815d1d3295baad5",
+    "../../../quant/investment/risk.py": "9e0797cfac0a09eba59efcbcb003e95ab2d21946a3357f0b6f97ba55ffec903c"
+  },
+  "inherited": "f336ebe87df2b8961ea008cb2d805f1b1005c36af9a8a6d548903f91271b3509",
+  "inputs": {
+    "horizon": 1798725600,
+    "goal": "1afcfe8108f6504e32ae5415e6063d0ac02c5f21db9e95b989ff76a4e2c5349c",
+    "since": 1798436916066,
+    "lessons": "47adb5213566a2792746da6d7cc20cc7ae33113e2d2bd54f45db2c108223a2de",
+    "versions": [
+      {
+        "version": "595d844057833173b1a4f095b860d1b82c2da29fb50ff74ad4b4086cfe3f42e2",
+        "visibleAt": 1798338391963
+      },
+      {
+        "version": "e0b163b9c888182c7ce051e02d6df0b921b1c8f8c3a236bb744fcffc68217669",
+        "visibleAt": 1798437138773
+      }
+    ]
+  },
+  "grid": [
+    {
+      "i": 0,
+      "start": 1798761600,
+      "end": 1798775940,
+      "exit": 1798775400,
+      "cuts": [
+        1798766160,
+        1798768860,
+        1798771560
+      ]
+    },
+    {
+      "i": 1,
+      "start": 1798776000,
+      "end": 1798790340,
+      "exit": 1798789800,
+      "cuts": [
+        1798780560,
+        1798783260,
+        1798785960
+      ]
+    },
+    {
+      "i": 2,
+      "start": 1798790400,
+      "end": 1798808340,
+      "exit": 1798807800,
+      "cuts": [
+        1798794960,
+        1798797660,
+        1798800360
+      ]
+    }
+  ],
+  "slots": [
+    {
+      "i": 0,
+      "block": 0,
+      "order": [
+        "V0",
+        "V2"
+      ],
+      "cutoffs": [
+        "2027-01-01T01:16:00.000Z",
+        "2027-01-01T02:01:00.000Z",
+        "2027-01-01T02:46:00.000Z"
+      ]
+    },
+    {
+      "i": 1,
+      "block": 1,
+      "order": [
+        "V2",
+        "V0"
+      ],
+      "cutoffs": [
+        "2027-01-01T05:16:00.000Z",
+        "2027-01-01T06:01:00.000Z",
+        "2027-01-01T06:46:00.000Z"
+      ]
+    },
+    {
+      "i": 2,
+      "block": 2,
+      "order": [
+        "V0",
+        "V2"
+      ],
+      "cutoffs": [
+        "2027-01-01T09:16:00.000Z",
+        "2027-01-01T10:01:00.000Z",
+        "2027-01-01T10:46:00.000Z"
+      ]
+    }
+  ],
+  "v1": null,
+  "question": "Does an explicit bounded commitment before confirmation, with late-price measurement, improve the same lead's net allocation vs immediate decisions and observation? Three fixed pairs. Clocks published before start. Method fixed before accessing experimental prices or answers. Historical as-of decisions, never claimed to be online at the time.",
+  "shared": "Freeze the same original Gemini investment identity, instance, binary, effort, 2048 reserve, original system and then-active private goal, two verified revisions only, eligible independent research book without alerts. Only in-block, cut-visible 3m/15m OHLC, taker volume, quotes and derivatives. No account data, historical answers, post-cut memories, collaborators, live calls or other arm's answer. No funding slots while exposed.",
+  "sequence": "At minutes 76,121,166, alternate arm order by window. Seal both applicable arms and their separate decisions before advancing. Only a valid wait returns after 45 min on its own last answer and watch. Monitor hit never enters. Last wait, pass, uncertainty, missing or invalid decision stay cash. Stop an arm on first proposal or commitment. Its management rules are final. No retroactive triggers. No pooling with earlier trials. No window substitution, intermediate scoring or repricing. Publish all choices before opening outcomes.",
+  "arms": {
+    "V0": "Immediate protected act, wait, pass or uncertain. Same facts, goal, private revisions and budget.",
+    "V2": "V0 plus one irrevocable conditional plan, own crossing or closed 3m volume and flow rule, and optional five-bar range gates. Quote gates on ask for buys and bid for shorts. Close gates use strict price, volume greater than prior 20 mean, taker buy >55% long or <45% short. Range uses the last five 3m high/low. Compare 4bp vs calibrated adverse distance (old Q75+4bp rounded up), pre-cut facts only. A waiting alternative does not execute.",
+    "impact": "At most one per registered V2 window. Only active explicit calibrated selection with a verified changed limit from the paired range-only option, reproduced from historical rows, qualifies. A reference, alternative, mention or bias cannot qualify.",
+    "V1": "Only when main and complete comparisons pass and at least one of three windows has verified impact. Same data and tools without historical displacement table or calibrated option. Without V1, report bundle only."
+  },
+  "accounting": "Flat initial 10000, 25bp risk, 20% gross per window. Stop >=45bp, target >=50bp from limit, adverse loss reserve 44bp. Same 120s decision lag. Immediate valid 180s. Advance valid 42m, first strict observation after activation, 180s to enter within lifetime. Close +6..+42m from last complete bar. Invalidate at stop/target on trigger source pre-entry. Single IOC with remainder cancelled, standing protection, first stop/goal/time exit on sampled liquidation side. 9m buffer. One-minute observations cannot establish intraminute path or exchange fills. Include gaps, sizes, both fees, depth, latency and marked drawdown, cumulative cash. Independently audit deployed Quant, batch, step, Nautilus and cash flow.",
+  "diagnosis": "Outside all promotion sums, value each valid non-operative alternative at its own cut. At the first cut only, for each side compare two 0.001 lots now (mid reference, 22bp tolerance) and at the 3m range gate (4bp vs calibrated tolerance), stop 70bp adverse and take 110bp favorable from the respective reference or gate. Keep all six dependent contrasts including misses and losses. Do not assign any of these plans to the lead. Cross-month lag proxy tests use the next 1m close plus 4bp or 17bp, with past 75m absolute change 35bp and realized volatility 40bp regime boundaries.",
+  "grade": "A: three paired original quote streams with all three assumptions. B: calculate reach of plain and calibrated limits by side and stage for all available 2026 Jan-Oct months and previously seen Nov 1-24, stratify by realized volatility and trend of pre-cut data. Dependent samples, no predicted return or actual fill. C: pressure and optimistic paths separately. Never promote from proxies.",
+  "acceptance": "Original unrounded promotion.json primary and safety criteria. Three chronological blocks, all kept. Require at least two positive blocks, positive aggregate V2 minus V0 base net, both drawdown caps, conservative net floor and both deterioration caps. Repeat after zeroing paired contributions where either arm is missing or invalid. Both must pass. Unverified exposures, changed inputs, forbidden actions, duplicates, unknown resend, leakage, authority, protection or risk breach bar advancement.",
+  "handling": "One cold isolated single turn, explicit zero cached input. Maximum two identical transport/form retries under the previous classifications; never retry decisions. Preserve all rejects, gaps, counters and elapsed costs. No post-hoc answers. Stop at unknown, pause on limits, same binding only. Revalidate on resumption. Calendar pauses at stage boundaries. No live/sim orders, dispatchers, signal registrations, notifications, production state, memory, profile, clock or authorization changes."
+}
