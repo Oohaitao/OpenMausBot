@@ -1,0 +1,22 @@
+{
+  "row": "P3.6-10",
+  "scope": "Development control checks only",
+  "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "priorRows": "893f64b86b08fd132257f66aa0b5057487f40f7631e38c0e8dc2c0c77f402458",
+  "priorFileCount": 186,
+  "historicalBlockers": [
+    "NO_RETAINED_METHOD",
+    "NO_FROZEN_REVISION",
+    "NO_PAIRED_PROJECTION"
+  ],
+  "clock": "1e04cf386435b8ed439699e0b2ea8f3bb16e5d2025de38d52eb8da245b4d407e",
+  "regression": "5f7110b4e84f817910bc0ae6011fba075379a2d3646842b8e8e6e8104e098fb8",
+  "formation": "9001c41ea4e0d2a32ca128a8240840d8faaf089bedf4010d5b2475e387fd616d",
+  "calendar": "e1a7f397217ed9981d748fc4641ac8e7009adde15d19ab816a4c339cfeedc8b4",
+  "M": 22,
+  "N": 12,
+  "minimumChanged": 3,
+  "holdoutAuthorized": false,
+  "independentPricesRead": 0,
+  "newCalls": 0
+}

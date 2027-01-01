@@ -15,6 +15,28 @@ import {receipt} from "../../../server/agency/ledger.ts";
 import {modelAction} from "../../../server/agency/reasoning.ts";
 import type {Observation,Work} from "../../../shared/agency.ts";
 
+const learning=process.argv[2]==="--learning";
+const registration=read(join(root,"learning-1.json")).plan;
+const legacy=read(join(root,"preflight-requests.json"));
+const original=execFileSync("git",["show","ab37bdaf46:scripts/audit/p36/site.ts"],{cwd:repo,encoding:"utf8"});
+const previousGuide=original.match(/export const replayRules=\x60([^\x60]+)\x60;/)![1];
+// Never execute historical limits. Project only the new guide and account fields
+// onto verified historical envelopes to check unrelated content for drift.
+const migrateGuide=(text:string)=>learning?text.replace(previousGuide,replayRules)
+  .replace("entry price after slippage), stop, take, trigger,",
+    "entry price after slippage), stop (required), take (optional, omit or null for no fixed target), trigger,"):text;
+function projectBody(source:any,expected:any){
+  if(!learning)return source;
+  const body=structuredClone(source);
+  body.messages[0].content=migrateGuide(body.messages[0].content);
+  const packet=JSON.parse(body.messages[1].content);
+  const current=JSON.parse(expected.messages[1].content);
+  ensure(Object.keys(current.capital.limits).length===7,"Incomplete account");
+  packet.capital=current.capital;
+  body.messages[1].content=JSON.stringify(packet);
+  return body;
+}
+
 const names=["preferences-1","health-1","monitors-1","waits-1","plans-1","plans-2","timing-1","plans-3","research-1","transfer-1"];
 const dev=read(join(root,"calendar.json")).development.map((t:string)=>Date.parse(t)/1000);
 const site=config();
@@ -49,7 +71,7 @@ const batches=names.map(name=>{
   return {name,plan,proof,rows};
 });
 const keys=[...inputs.keys()];
-const responses=JSON.parse(execFileSync("/opt/openmausbot/quant/.venv/bin/python",[join(root,"preflight_frames.py")],{
+const responses=JSON.parse(execFileSync("/opt/openmausbot/quant/.venv/bin/python",[join(root,"preflight_frames.py"),...learning?["--learning"]:[]],{
   cwd:repo,env:{...process.env,PYTHONDONTWRITEBYTECODE:"1",PYTHONPATH:"quant"},timeout:180000,maxBuffer:16*1024*1024,
   input:JSON.stringify([...inputs.values()]),encoding:"utf8",stdio:["pipe","pipe","pipe"]}));
 ensure(responses.length===keys.length,"Incomplete prefix reconstruction");
@@ -57,7 +79,7 @@ const value=(k:string)=>responses[keys.indexOf(k)];
 function point(k:string):Setup{
   const q=inputs.get(k);
   ensure(q && !q.request && value(k).profile.agent===site.identity.botId,"Not bound");
-  return {...q,site,frame:value(k)};
+  return {...q,site,frame:value(k),learning};
 }
 const first=point(batches[0].rows[0].k),version=first.frame.version;
 const ids=new Set<string>();
@@ -66,11 +88,13 @@ const reconstructed=batches.map(({name,plan,proof,rows})=>{
   const signatures:string[]=[];
   for(const [i,{body,m,reply,summary,k}] of rows.entries()){
     const s=point(k);
-    ensure(plan.lock===lock(s) && version===plan.policyVersion && !ids.has(summary.ref) &&
+    ensure((learning?plan.lock===legacy.lock && legacy.policyVersion===plan.policyVersion &&
+        lock(s)===registration.lock && version===registration.policyVersion:
+        plan.lock===lock(s) && version===plan.policyVersion) && !ids.has(summary.ref) &&
       m.observedAt===s.frame.market.asOf && Date.parse(m.now)===m.observedAt*1000 &&
       same(m.market,s.frame.market) && m.liveMode.authority==="none" && !m.liveMode.enabled,"Binding or market drift: "+name);
     ids.add(summary.ref);
-    const guide=body.messages[0].content.split("\nStyle: ")[0];
+    const guide=migrateGuide(body.messages[0].content.split("\nStyle: ")[0]);
     ensure(guide.startsWith(replayRules),"Unexpected instruction");
     const tools=body.tools.map(({function:fn}:{function:{name:string}})=>{
       const entry=[minuteTool,...paired].find(t=>t.name===fn.name);
@@ -78,9 +102,10 @@ const reconstructed=batches.map(({name,plan,proof,rows})=>{
       return entry;
     });
     const options={guide,tools,output:(plan.budgetPerMode??plan.budget).output};
-    const current=prepare(s,{...options,previous:body.messages});
     const envelope=prepare(s,{...options,packet:m});
-    ensure(same(current.body,body) && same(JSON.parse(envelope.body.messages[1].content),m),"Current request drift: "+name);
+    const projected=projectBody(body,envelope.body);
+    const current=prepare(s,{...options,previous:projected.messages});
+    ensure(same(current.body,projected) && same(envelope.body.messages.slice(0,2),projected.messages.slice(0,2)),"Current request drift: "+name);
     const calls=reply.toolCalls??[];
     if(calls.length){
       const turns=rows[i+1]?.body.messages;
@@ -145,7 +170,7 @@ function preferences(){
     ensure(b.messages.length===4 && b.messages[2].role==="assistant","Lost continuation");
     for(const [j,r] of [a,b].entries()){
       check(r,style);
-      const prior=raw[j];
+      const prior=projectBody(raw[j],r.body);
       ensure((!replay || same(prior,r.body)) && same(prior.messages.slice(1),r.body.messages.slice(1)) &&
         same(prior.tools.map((t:any)=>t.function.name),r.body.tools.map((t:any)=>t.function.name)),"Changed scope or old style");
       const invalid=structuredClone(r.input);
@@ -180,8 +205,13 @@ function recovery(){
       ["accepted","idle","rejected","rejected","invalid","received","accepted"]),"Bad health sequence");
   return hash(proof.result);
 }
+// The historical monitor sequence hashes its event IDs using the old namespace.
+// No portfolio or risk assessment is performed by these two state-machine checks.
+function eventSource(s:Setup):Setup{
+  return learning?{...s,frame:{...s.frame,version:legacy.policyVersion}}:s;
+}
 function monitors(){
-  const {rows,proof}=batches[2],s=point(rows[0].k),next=point(rows[1].k);
+  const {rows,proof}=batches[2],s=eventSource(point(rows[0].k)),next=eventSource(point(rows[1].k));
   const [open,update,close]=rows.map(r=>r.reply.text);
   const a=planningSession(s);
   a.project(a.w,report(open))(hash(open));
@@ -197,10 +227,10 @@ function monitors(){
   return {cases:Object.keys(proof.cases).length,final:hash(a.m)};
 }
 function investigation(){
-  const {rows,proof}=batches[3],a=planningSession(first),history=new Map<string,Observation>();
+  const {rows,proof}=batches[3],a=planningSession(eventSource(first)),history=new Map<string,Observation>();
   let w:Work=a.w;
   for(const [i,row] of rows.entries()){
-    const s=point(row.k);
+    const s=eventSource(point(row.k));
     if(i>0 && !w.investigation){a.advance(s);marketReview(a,w);}
     w.state="running";w.context=a.visible().scope;w.tradeList=a.w.tradeList;w.targetMarkets=a.w.targetMarkets;
     const context=visibleReview(a,w,history);
@@ -221,12 +251,12 @@ function investigation(){
       ensure(next,"Missing review");w=next;
     }
   }
-  ensure(same(waitCases(first,point(rows[1].k)),proof.cases),"Missing case");
+  ensure(same(waitCases(eventSource(first),eventSource(point(rows[1].k))),proof.cases),"Missing case");
   return {waits:proof.admitted,investigations:proof.investigations,closed:proof.closed,trace:hash(proof.trace)};
 }
 function templates(){
   // Extract the public guide literal, without executing its inference entry point.
-  const source=readFileSync(join(root,"plan_run.ts"),"utf8");
+  const source=readFileSync(join(root,"projection_guide.ts"),"utf8");
   const suffix=source.match(/const guide=replayRules\+\x60([^\x60]+)\x60;/)?.[1];
   ensure(suffix && !suffix.includes("${"),"No frozen projection guide");
   const guide=replayRules+suffix;
@@ -237,7 +267,7 @@ function templates(){
     const options={guide,packet:{instrument,replay},output:4400};
     const a=prepare(point(opening.k),options).body;
     const b=prepare(point(opening.k),structuredClone(options)).body;
-    ensure(a!==b && a.messages!==b.messages && same(a,b) && same(a,opening.body) && replay.event==="warmup" &&
+    ensure(a!==b && a.messages!==b.messages && same(a,b) && same(a,projectBody(opening.body,a)) && replay.event==="warmup" &&
       replay.previous.length===0 && replay.events.length===0 && !replay.pending && !replay.position &&
       Number(replay.cash)===10000 && a.tools.length===1 && a.tools[0].function.name==="read_minutes",
       "Unequal development inputs");
@@ -276,5 +306,5 @@ ensure(inputs.size===keys.length && ids.size===70,"Receipt count drift");
 recheck(first);
 const results={policyVersion:version,route:site.route,lock:lock(first),prefixes:keys.length,
   batches:reconstructed,controls,newCalls:0};
-store(join(root,"preflight-requests.json"),results);
+store(join(root,learning?"learning-regression.json":"preflight-requests.json"),results);
 console.log("Reconstructed",ids.size,"unique replies",keys.length,"prefixes and tool queries",hash(controls));

@@ -84,8 +84,13 @@ class ThresholdTest(unittest.TestCase):
                 # A prior version's original signed decisions cannot be repriced as today's decisions.
                 with self.assertRaisesRegex(ValueError,"SCOPE"):
                     signed_commands(tape,policy,"plans-"+str(i+1))
-                from execution_cases import examples
-                commands=examples(tape)["floating"] if i==0 else []
+                from guard import digest, iso
+                t=tape.start+3600
+                px=tape.rows[59].close
+                # Three separate engineering round trips to exercise running peak carry.
+                commands=[dict(at=t,action="submit",version=1,receipt=digest([i,"roundtrip"]),signed=True,
+                    plan=dict(side="long",quantity="0.002",worst=str(px+160),stop=str(px-1700),
+                              trigger="next_open",expires=iso(t+60),exit=iso(t+60)))]
                 result,=reconcile(tape,policy,commands,equity=equity)
                 results.append(result)
                 equity=result.equity
@@ -95,7 +100,7 @@ class ThresholdTest(unittest.TestCase):
             archived=load(ROOT/"score-controls.json")
             self.assertNotEqual(archived["version"],policy.version)
             self.assertEqual(Q(archived["checks"]["original"]["series"]["lead"]["base"]["netPct"]),Q("-0.121560336396"))
-            self.assertEqual(totals_a["drawdownPct"],results[0].drawdown*100)
+            self.assertGreater(totals_a["drawdownPct"],max(r.drawdown*100 for r in results))
             self.assertEqual(totals_a["netPct"],Q(equity-CASH)/100)
             with self.assertRaises(ValueError):
                 summarize(DEV[:3],results[:-1])
