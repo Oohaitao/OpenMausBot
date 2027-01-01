@@ -1,0 +1,208 @@
+{
+  "throughExclusive": "2026-12-31T14:00:00.000Z",
+  "views": 454,
+  "scope": "Historical diagnosis only. No new inference, execution or promotion.",
+  "topics": {
+    "entries": 354,
+    "distinct": 3,
+    "withHypothesisAndCounter": 354
+  },
+  "programs": {
+    "jobs": 254,
+    "completed": 239,
+    "failed": 8,
+    "errors": {
+      "PYTHON_PROCESS_FAILED": 5,
+      "PYTHON_CODE_INVALID": 3
+    },
+    "withoutResult": 7,
+    "codes": 234,
+    "maxBars": 320,
+    "parentTriggers": {
+      "resume": 1,
+      "time": 16,
+      "price": 60,
+      "scan": 68,
+      "revise": 5,
+      "signal": 17,
+      "condition": 43,
+      "review": 5,
+      "attention": 3,
+      "ask": 7,
+      "bar": 11,
+      "risk": 3
+    },
+    "withSnapshotCosts": 0,
+    "verifiedIndependent": 0,
+    "invoked": 239,
+    "linkedToReport": 229,
+    "invokedAndLinked": 229,
+    "adopted": 220,
+    "fromMethod": 5
+  },
+  "freezes": {
+    "total": 43,
+    "bound": 43,
+    "datasets": 43,
+    "results": 41,
+    "verified": 41,
+    "digest": "908b837b22cfe99f307dc12626b34b11e5017f7d924162fc0478dea7a306c437",
+    "criteria": [
+      "recomputable_output_only_v1"
+    ]
+  },
+  "skills": {
+    "recorded": 1,
+    "runs": 0,
+    "sourceVersion": 362,
+    "code": "b31832244fb7ab34f8755322da8b231c12f38947dd54113c3d27d3f10c0ba90c",
+    "toolInputMatches": true,
+    "legacyResultMatchesCurrentVerifier": false,
+    "laterReportReferences": 0
+  },
+  "studies": [
+    {
+      "version": 362,
+      "trigger": "ask",
+      "method": "momentum",
+      "train": 11,
+      "test": 4,
+      "overlapping": false,
+      "costKnown": false,
+      "independent": false,
+      "outOfTime": false,
+      "unknowns": [
+        "FEE_OR_SLIPPAGE_UNKNOWN",
+        "FUNDING_SETTLEMENT_NOT_INCLUDED",
+        "SHORT_HOLDOUT"
+      ]
+    },
+    {
+      "version": 362,
+      "trigger": "ask",
+      "method": "reversal",
+      "train": 11,
+      "test": 4,
+      "overlapping": true,
+      "costKnown": false,
+      "independent": false,
+      "outOfTime": false,
+      "unknowns": [
+        "FEE_OR_SLIPPAGE_UNKNOWN",
+        "FUNDING_SETTLEMENT_NOT_INCLUDED",
+        "SHORT_HOLDOUT"
+      ]
+    },
+    {
+      "version": 362,
+      "trigger": "ask",
+      "method": "drift",
+      "train": 27,
+      "test": 11,
+      "overlapping": true,
+      "costKnown": false,
+      "independent": false,
+      "outOfTime": false,
+      "unknowns": [
+        "FEE_OR_SLIPPAGE_UNKNOWN",
+        "FUNDING_SETTLEMENT_NOT_INCLUDED"
+      ]
+    }
+  ],
+  "simulation": {
+    "state/done": 59,
+    "fills/done": 57,
+    "health/done": 4,
+    "backtest/done": 4,
+    "catalog_sync/cancelled": 1,
+    "state/cancelled": 1
+  },
+  "backtests": [
+    {
+      "version": 350,
+      "trigger": "revise",
+      "window": "research_window",
+      "minutes": 10080,
+      "priorOverlapMinutes": 0,
+      "priorResearchMinutes": 0,
+      "templateOffered": true,
+      "customParameters": false,
+      "returnedToLead": true,
+      "use": "adopt",
+      "trades": 40,
+      "reportedNetSign": 1,
+      "separateSlip": true,
+      "netMatchesGrossLessCommissionAndFunding": true
+    },
+    {
+      "version": 351,
+      "trigger": "ask",
+      "window": "research_window",
+      "minutes": 10080,
+      "priorOverlapMinutes": 9120,
+      "priorResearchMinutes": 9120,
+      "templateOffered": true,
+      "customParameters": false,
+      "returnedToLead": true,
+      "use": "cite",
+      "trades": 45,
+      "reportedNetSign": 1,
+      "separateSlip": true,
+      "netMatchesGrossLessCommissionAndFunding": true
+    },
+    {
+      "version": 351,
+      "trigger": "ask",
+      "window": "holdout_window",
+      "minutes": 975,
+      "priorOverlapMinutes": 960,
+      "priorResearchMinutes": 960,
+      "templateOffered": true,
+      "customParameters": false,
+      "returnedToLead": true,
+      "use": "cite",
+      "trades": 0,
+      "reportedNetSign": 0,
+      "separateSlip": false,
+      "netMatchesGrossLessCommissionAndFunding": true
+    },
+    {
+      "version": 351,
+      "trigger": "ask",
+      "window": "holdout_window",
+      "minutes": 972,
+      "priorOverlapMinutes": 972,
+      "priorResearchMinutes": 960,
+      "templateOffered": true,
+      "customParameters": false,
+      "returnedToLead": true,
+      "use": "cite",
+      "trades": 0,
+      "reportedNetSign": 0,
+      "separateSlip": false,
+      "netMatchesGrossLessCommissionAndFunding": true
+    }
+  ],
+  "route": {
+    "model": "gemini-helium",
+    "driver": "antigravityAgent",
+    "effort": "high",
+    "independentModelReports": 0,
+    "requests": 70,
+    "jobs": 27,
+    "withProgramAndStudy": 70,
+    "directSimulation": 0,
+    "programOrStudy": 0,
+    "actions": {
+      "read": 25,
+      "report": 42,
+      "fields": 1
+    },
+    "received": 68,
+    "receivedWithCache": 32,
+    "failures": 2,
+    "missingUsage": 1,
+    "usage": 5215730,
+    "cachedPart": 1594159
+  }
+}
