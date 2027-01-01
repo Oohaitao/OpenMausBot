@@ -1,0 +1,258 @@
+{
+  "row": "P3.6-10",
+  "scope": "Base costs, after sealing. Compare each manual exit with then standing orders, each tightened stop exit with the opening plan. No later instructions, combinations or model feedback.",
+  "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "source": "c336377175d13d26e6829d4abc67b2f6ff750646e86f5d440a8d226f0ee10ea8",
+  "rejected": [
+    {
+      "path": "learning-pair-1-4-v0",
+      "minute": 94,
+      "action": "submit",
+      "receipt": "da9113bdb4c557067b8b5823360616daf71dc3cf87b7e1c2dcbbcced34120655",
+      "error": "TAKE_PROFIT_DISTANCE_TOO_SMALL"
+    }
+  ],
+  "counts": {
+    "standing_before_exit": {
+      "better": 4,
+      "worse": 3,
+      "unknown": 1
+    },
+    "original_at_entry": {
+      "better": 2,
+      "worse": 2,
+      "unknown": 1
+    }
+  },
+  "trades": [
+    {
+      "path": "learning-1",
+      "minutes": 23,
+      "closedAt": 151,
+      "exit": "stop",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [
+        135,
+        145
+      ],
+      "wake": null,
+      "comparison": "original_at_entry",
+      "priorExit": "time",
+      "priorMinute": 239,
+      "chosenMinusPriorPp": "0.066059413200",
+      "effect": "better"
+    },
+    {
+      "path": "formation-2",
+      "minutes": 19,
+      "closedAt": 90,
+      "exit": "exit",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [],
+      "wake": "deadline",
+      "comparison": "standing_before_exit",
+      "priorExit": "time",
+      "priorMinute": 225,
+      "chosenMinusPriorPp": "0.152737370520",
+      "effect": "better"
+    },
+    {
+      "path": "learning-pair-1-4-v0",
+      "minutes": 12,
+      "closedAt": 75,
+      "exit": "exit",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [],
+      "wake": "condition",
+      "comparison": "standing_before_exit",
+      "priorExit": "time",
+      "priorMinute": 235,
+      "chosenMinusPriorPp": "-0.051503615310",
+      "effect": "worse"
+    },
+    {
+      "path": "learning-pair-1-4-v0",
+      "minutes": 1,
+      "closedAt": 95,
+      "exit": "exit",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [],
+      "wake": "entered",
+      "comparison": "standing_before_exit",
+      "priorExit": "time",
+      "priorMinute": 235,
+      "chosenMinusPriorPp": "0.0230552362152",
+      "effect": "better"
+    },
+    {
+      "path": "learning-pair-1-4-v0",
+      "minutes": 30,
+      "closedAt": 135,
+      "exit": "exit",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [],
+      "wake": "condition",
+      "comparison": "standing_before_exit",
+      "priorExit": "time",
+      "priorMinute": 235,
+      "chosenMinusPriorPp": "0.035368147080",
+      "effect": "better"
+    },
+    {
+      "path": "learning-pair-1-4-v2",
+      "minutes": 9,
+      "closedAt": 72,
+      "exit": "exit",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [],
+      "wake": "condition",
+      "comparison": "standing_before_exit",
+      "priorExit": "time",
+      "priorMinute": 239,
+      "chosenMinusPriorPp": "-0.052153030440",
+      "effect": "worse"
+    },
+    {
+      "path": "learning-pair-1-5-v0",
+      "minutes": 61,
+      "closedAt": 124,
+      "exit": "stop",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [
+        90,
+        100,
+        105,
+        110,
+        115,
+        120
+      ],
+      "wake": null,
+      "comparison": "original_at_entry",
+      "priorExit": "take",
+      "priorMinute": 130,
+      "chosenMinusPriorPp": "-0.360324072000",
+      "effect": "worse"
+    },
+    {
+      "path": "learning-pair-1-5-v0",
+      "minutes": 11,
+      "closedAt": 141,
+      "exit": "stop",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [
+        140
+      ],
+      "wake": null,
+      "comparison": "original_at_entry",
+      "priorExit": "stop",
+      "priorMinute": 159,
+      "chosenMinusPriorPp": "0.360324072000",
+      "effect": "better"
+    },
+    {
+      "path": "learning-pair-1-5-v0",
+      "minutes": 5,
+      "closedAt": 162,
+      "exit": "exit",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [
+        158
+      ],
+      "wake": "condition",
+      "comparison": "standing_before_exit",
+      "priorExit": "stop",
+      "priorMinute": 165,
+      "chosenMinusPriorPp": "0.044959509000",
+      "effect": "better"
+    },
+    {
+      "path": "learning-pair-1-5-v0",
+      "minutes": 11,
+      "closedAt": 176,
+      "exit": "exit",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [
+        166,
+        168,
+        172
+      ],
+      "wake": "deadline",
+      "comparison": "standing_before_exit",
+      "priorExit": null,
+      "priorMinute": null,
+      "chosenMinusPriorPp": null,
+      "effect": "unknown"
+    },
+    {
+      "path": "learning-pair-1-5-v2",
+      "minutes": 54,
+      "closedAt": 139,
+      "exit": "stop",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [
+        90,
+        95,
+        105,
+        110,
+        111,
+        115,
+        120,
+        125,
+        128,
+        135,
+        138
+      ],
+      "wake": null,
+      "comparison": "original_at_entry",
+      "priorExit": null,
+      "priorMinute": null,
+      "chosenMinusPriorPp": null,
+      "effect": "unknown"
+    },
+    {
+      "path": "paired-2-6-v2",
+      "minutes": 23,
+      "closedAt": 108,
+      "exit": "stop",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [
+        105
+      ],
+      "wake": null,
+      "comparison": "original_at_entry",
+      "priorExit": "take",
+      "priorMinute": 112,
+      "chosenMinusPriorPp": "-0.550495110000",
+      "effect": "worse"
+    },
+    {
+      "path": "paired-2-6-v2",
+      "minutes": 6,
+      "closedAt": 129,
+      "exit": "exit",
+      "entryChecks": 2,
+      "fixedTake": true,
+      "tightenings": [],
+      "wake": "condition",
+      "comparison": "standing_before_exit",
+      "priorExit": "time",
+      "priorMinute": 210,
+      "chosenMinusPriorPp": "-0.498998794710",
+      "effect": "worse"
+    }
+  ],
+  "holdoutAuthorized": false,
+  "independentScore": null
+}
