@@ -1,0 +1,782 @@
+{
+  "protocol": "0f53284d26766d797f21910730bdfe8aa05b2b74336cc7446ce4e28861b6b6cd",
+  "reports": {
+    "older": {
+      "sessions": 4381,
+      "long": {
+        "base": {
+          "now": {
+            "hits": 4381,
+            "invalid": 0,
+            "entries": 4161,
+            "wins": 1467,
+            "grossWins": 2054,
+            "erased": 587,
+            "stop": 995,
+            "take": 413,
+            "time": 2753,
+            "allMean": -15.918475,
+            "gross": 1.241001,
+            "slip": 8.000496,
+            "fees": 10.00062,
+            "net": -16.760116
+          },
+          "range": {
+            "hits": 1810,
+            "invalid": 598,
+            "entries": 329,
+            "wins": 106,
+            "grossWins": 178,
+            "erased": 72,
+            "stop": 62,
+            "take": 29,
+            "time": 238,
+            "allMean": -0.999913,
+            "gross": 4.689274,
+            "slip": 8.001876,
+            "fees": 10.002344,
+            "net": -13.314945
+          },
+          "calibrated": {
+            "hits": 1810,
+            "invalid": 598,
+            "entries": 1465,
+            "wins": 461,
+            "grossWins": 716,
+            "erased": 255,
+            "stop": 226,
+            "take": 133,
+            "time": 1106,
+            "allMean": -6.179983,
+            "gross": -0.481324,
+            "slip": 7.999807,
+            "fees": 9.999759,
+            "net": -18.480891
+          },
+          "added": {
+            "n": 1136,
+            "wins": 360,
+            "losses": 776,
+            "meanDelta": -19.25776
+          },
+          "repriced": {
+            "n": 120,
+            "wins": 0,
+            "losses": 120,
+            "meanDelta": -6.808941
+          },
+          "deltaAll": -5.18007
+        },
+        "pressure": {
+          "now": {
+            "hits": 4381,
+            "invalid": 0,
+            "entries": 3279,
+            "wins": 647,
+            "grossWins": 1624,
+            "erased": 977,
+            "stop": 818,
+            "take": 298,
+            "time": 2163,
+            "allMean": -31.469126,
+            "gross": 1.9591,
+            "slip": 34.00333,
+            "fees": 10.000978,
+            "net": -42.045209
+          },
+          "range": {
+            "hits": 1810,
+            "invalid": 598,
+            "entries": 19,
+            "wins": 10,
+            "grossWins": 13,
+            "erased": 3,
+            "stop": 6,
+            "take": 6,
+            "time": 7,
+            "allMean": -0.009085,
+            "gross": 41.997659,
+            "slip": 34.071396,
+            "fees": 10.020963,
+            "net": -2.0947
+          },
+          "calibrated": {
+            "hits": 1810,
+            "invalid": 598,
+            "entries": 766,
+            "wins": 127,
+            "grossWins": 386,
+            "erased": 259,
+            "stop": 124,
+            "take": 55,
+            "time": 587,
+            "allMean": -7.518871,
+            "gross": 0.999362,
+            "slip": 34.001699,
+            "fees": 10.000499,
+            "net": -43.002836
+          },
+          "added": {
+            "n": 747,
+            "wins": 117,
+            "losses": 630,
+            "meanDelta": -43.79749
+          },
+          "repriced": {
+            "n": 15,
+            "wins": 0,
+            "losses": 15,
+            "meanDelta": -12.243192
+          },
+          "deltaAll": -7.509786
+        }
+      },
+      "short": {
+        "base": {
+          "now": {
+            "hits": 4381,
+            "invalid": 0,
+            "entries": 4160,
+            "wins": 1338,
+            "grossWins": 1895,
+            "erased": 557,
+            "stop": 1037,
+            "take": 452,
+            "time": 2671,
+            "allMean": -18.220897,
+            "gross": -1.187813,
+            "slip": 8.000475,
+            "fees": 10.000594,
+            "net": -19.188882
+          },
+          "range": {
+            "hits": 1813,
+            "invalid": 621,
+            "entries": 359,
+            "wins": 122,
+            "grossWins": 163,
+            "erased": 41,
+            "stop": 97,
+            "take": 49,
+            "time": 213,
+            "allMean": -1.39711,
+            "gross": 0.949732,
+            "slip": 7.99962,
+            "fees": 9.999525,
+            "net": -17.049413
+          },
+          "calibrated": {
+            "hits": 1813,
+            "invalid": 621,
+            "entries": 1469,
+            "wins": 464,
+            "grossWins": 654,
+            "erased": 190,
+            "stop": 288,
+            "take": 168,
+            "time": 1013,
+            "allMean": -6.93083,
+            "gross": -2.667421,
+            "slip": 8.001067,
+            "fees": 10.001334,
+            "net": -20.669822
+          },
+          "added": {
+            "n": 1110,
+            "wins": 351,
+            "losses": 759,
+            "meanDelta": -20.754822
+          },
+          "repriced": {
+            "n": 135,
+            "wins": 0,
+            "losses": 135,
+            "meanDelta": -8.928716
+          },
+          "deltaAll": -5.53372
+        },
+        "pressure": {
+          "now": {
+            "hits": 4381,
+            "invalid": 0,
+            "entries": 3263,
+            "wins": 616,
+            "grossWins": 1466,
+            "erased": 850,
+            "stop": 841,
+            "take": 316,
+            "time": 2106,
+            "allMean": -33.310336,
+            "gross": -0.72185,
+            "slip": 34.001227,
+            "fees": 10.000362,
+            "net": -44.723439
+          },
+          "range": {
+            "hits": 1813,
+            "invalid": 621,
+            "entries": 38,
+            "wins": 13,
+            "grossWins": 16,
+            "erased": 3,
+            "stop": 19,
+            "take": 9,
+            "time": 10,
+            "allMean": -0.308949,
+            "gross": 8.363024,
+            "slip": 33.985783,
+            "fees": 9.995811,
+            "net": -35.61857
+          },
+          "calibrated": {
+            "hits": 1813,
+            "invalid": 621,
+            "entries": 696,
+            "wins": 130,
+            "grossWins": 300,
+            "erased": 170,
+            "stop": 151,
+            "take": 72,
+            "time": 473,
+            "allMean": -7.265532,
+            "gross": -1.729376,
+            "slip": 34.00294,
+            "fees": 10.000866,
+            "net": -45.733183
+          },
+          "added": {
+            "n": 658,
+            "wins": 118,
+            "losses": 540,
+            "meanDelta": -45.860001
+          },
+          "repriced": {
+            "n": 21,
+            "wins": 0,
+            "losses": 21,
+            "meanDelta": -14.328981
+          },
+          "deltaAll": -6.956583
+        }
+      }
+    },
+    "recent": {
+      "sessions": 1824,
+      "long": {
+        "base": {
+          "now": {
+            "hits": 1824,
+            "invalid": 0,
+            "entries": 1752,
+            "wins": 535,
+            "grossWins": 818,
+            "erased": 283,
+            "stop": 400,
+            "take": 132,
+            "time": 1220,
+            "allMean": -19.426544,
+            "gross": -2.226899,
+            "slip": 7.999109,
+            "fees": 9.998887,
+            "net": -20.224895
+          },
+          "range": {
+            "hits": 711,
+            "invalid": 216,
+            "entries": 118,
+            "wins": 29,
+            "grossWins": 52,
+            "erased": 23,
+            "stop": 28,
+            "take": 8,
+            "time": 82,
+            "allMean": -1.598831,
+            "gross": -6.720173,
+            "slip": 7.997312,
+            "fees": 9.996641,
+            "net": -24.714126
+          },
+          "calibrated": {
+            "hits": 711,
+            "invalid": 216,
+            "entries": 605,
+            "wins": 182,
+            "grossWins": 287,
+            "erased": 105,
+            "stop": 92,
+            "take": 56,
+            "time": 457,
+            "allMean": -6.425414,
+            "gross": -1.373062,
+            "slip": 7.999451,
+            "fees": 9.999314,
+            "net": -19.371827
+          },
+          "added": {
+            "n": 487,
+            "wins": 153,
+            "losses": 334,
+            "meanDelta": -17.517295
+          },
+          "repriced": {
+            "n": 40,
+            "wins": 0,
+            "losses": 40,
+            "meanDelta": -6.819139
+          },
+          "deltaAll": -4.826583
+        },
+        "pressure": {
+          "now": {
+            "hits": 1824,
+            "invalid": 0,
+            "entries": 1448,
+            "wins": 225,
+            "grossWins": 673,
+            "erased": 448,
+            "stop": 336,
+            "take": 91,
+            "time": 1021,
+            "allMean": -36.897697,
+            "gross": -2.48433,
+            "slip": 33.995777,
+            "fees": 9.99876,
+            "net": -46.478867
+          },
+          "range": {
+            "hits": 711,
+            "invalid": 216,
+            "entries": 6,
+            "wins": 1,
+            "grossWins": 2,
+            "erased": 1,
+            "stop": 2,
+            "take": 0,
+            "time": 4,
+            "allMean": -0.18142,
+            "gross": -11.176332,
+            "slip": 33.981,
+            "fees": 9.994421,
+            "net": -55.151754
+          },
+          "calibrated": {
+            "hits": 711,
+            "invalid": 216,
+            "entries": 312,
+            "wins": 46,
+            "grossWins": 144,
+            "erased": 98,
+            "stop": 50,
+            "take": 18,
+            "time": 244,
+            "allMean": -7.966695,
+            "gross": -2.580197,
+            "slip": 33.995614,
+            "fees": 9.998712,
+            "net": -46.574522
+          },
+          "added": {
+            "n": 306,
+            "wins": 45,
+            "losses": 261,
+            "meanDelta": -46.312511
+          },
+          "repriced": {
+            "n": 3,
+            "wins": 0,
+            "losses": 3,
+            "meanDelta": -9.57075
+          },
+          "deltaAll": -7.785274
+        }
+      },
+      "short": {
+        "base": {
+          "now": {
+            "hits": 1824,
+            "invalid": 0,
+            "entries": 1739,
+            "wins": 572,
+            "grossWins": 856,
+            "erased": 284,
+            "stop": 320,
+            "take": 155,
+            "time": 1264,
+            "allMean": -15.591537,
+            "gross": 1.644889,
+            "slip": 7.999342,
+            "fees": 9.999177,
+            "net": -16.353631
+          },
+          "range": {
+            "hits": 801,
+            "invalid": 186,
+            "entries": 122,
+            "wins": 33,
+            "grossWins": 54,
+            "erased": 21,
+            "stop": 29,
+            "take": 5,
+            "time": 88,
+            "allMean": -1.753112,
+            "gross": -8.203082,
+            "slip": 8.003281,
+            "fees": 10.004103,
+            "net": -26.210467
+          },
+          "calibrated": {
+            "hits": 801,
+            "invalid": 186,
+            "entries": 636,
+            "wins": 189,
+            "grossWins": 293,
+            "erased": 104,
+            "stop": 89,
+            "take": 56,
+            "time": 491,
+            "allMean": -6.549403,
+            "gross": -0.782488,
+            "slip": 8.000313,
+            "fees": 10.000391,
+            "net": -18.783193
+          },
+          "added": {
+            "n": 514,
+            "wins": 159,
+            "losses": 355,
+            "meanDelta": -16.425315
+          },
+          "repriced": {
+            "n": 48,
+            "wins": 0,
+            "losses": 48,
+            "meanDelta": -6.371283
+          },
+          "deltaAll": -4.79629
+        },
+        "pressure": {
+          "now": {
+            "hits": 1824,
+            "invalid": 0,
+            "entries": 1400,
+            "wins": 246,
+            "grossWins": 693,
+            "erased": 447,
+            "stop": 257,
+            "take": 109,
+            "time": 1034,
+            "allMean": -31.809967,
+            "gross": 2.550544,
+            "slip": 33.995664,
+            "fees": 9.998723,
+            "net": -41.443843
+          },
+          "range": {
+            "hits": 801,
+            "invalid": 186,
+            "entries": 6,
+            "wins": 1,
+            "grossWins": 2,
+            "erased": 1,
+            "stop": 3,
+            "take": 0,
+            "time": 3,
+            "allMean": -0.210054,
+            "gross": -19.812675,
+            "slip": 34.033682,
+            "fees": 10.009923,
+            "net": -63.856279
+          },
+          "calibrated": {
+            "hits": 801,
+            "invalid": 186,
+            "entries": 313,
+            "wins": 47,
+            "grossWins": 153,
+            "erased": 106,
+            "stop": 45,
+            "take": 20,
+            "time": 248,
+            "allMean": -7.598404,
+            "gross": -0.278903,
+            "slip": 34.000474,
+            "fees": 10.00014,
+            "net": -44.279516
+          },
+          "added": {
+            "n": 307,
+            "wins": 46,
+            "losses": 261,
+            "meanDelta": -43.813926
+          },
+          "repriced": {
+            "n": 3,
+            "wins": 0,
+            "losses": 3,
+            "meanDelta": -8.491884
+          },
+          "deltaAll": -7.38835
+        }
+      }
+    },
+    "november": {
+      "sessions": 144,
+      "long": {
+        "base": {
+          "now": {
+            "hits": 144,
+            "invalid": 0,
+            "entries": 134,
+            "wins": 43,
+            "grossWins": 65,
+            "erased": 22,
+            "stop": 40,
+            "take": 11,
+            "time": 83,
+            "allMean": -20.233524,
+            "gross": -3.74686,
+            "slip": 7.998501,
+            "fees": 9.998127,
+            "net": -21.743488
+          },
+          "range": {
+            "hits": 52,
+            "invalid": 26,
+            "entries": 9,
+            "wins": 3,
+            "grossWins": 5,
+            "erased": 2,
+            "stop": 2,
+            "take": 1,
+            "time": 6,
+            "allMean": -1.068494,
+            "gross": 0.904918,
+            "slip": 8.000362,
+            "fees": 10.000452,
+            "net": -17.095896
+          },
+          "calibrated": {
+            "hits": 52,
+            "invalid": 26,
+            "entries": 38,
+            "wins": 10,
+            "grossWins": 20,
+            "erased": 10,
+            "stop": 5,
+            "take": 3,
+            "time": 30,
+            "allMean": -4.589001,
+            "gross": 0.61065,
+            "slip": 8.000244,
+            "fees": 10.000305,
+            "net": -17.3899
+          },
+          "added": {
+            "n": 29,
+            "wins": 7,
+            "losses": 22,
+            "meanDelta": -16.815548
+          },
+          "repriced": {
+            "n": 3,
+            "wins": 0,
+            "losses": 3,
+            "meanDelta": -6.434084
+          },
+          "deltaAll": -3.520508
+        },
+        "pressure": {
+          "now": {
+            "hits": 144,
+            "invalid": 0,
+            "entries": 103,
+            "wins": 21,
+            "grossWins": 51,
+            "erased": 30,
+            "stop": 30,
+            "take": 7,
+            "time": 66,
+            "allMean": -32.771718,
+            "gross": -1.820775,
+            "slip": 33.996905,
+            "fees": 9.999091,
+            "net": -45.816771
+          },
+          "range": {
+            "hits": 52,
+            "invalid": 26,
+            "entries": 1,
+            "wins": 1,
+            "grossWins": 1,
+            "erased": 0,
+            "stop": 0,
+            "take": 1,
+            "time": 0,
+            "allMean": 0.757413,
+            "gross": 153.404902,
+            "slip": 34.260788,
+            "fees": 10.076572,
+            "net": 109.067542
+          },
+          "calibrated": {
+            "hits": 52,
+            "invalid": 26,
+            "entries": 22,
+            "wins": 3,
+            "grossWins": 13,
+            "erased": 10,
+            "stop": 3,
+            "take": 1,
+            "time": 18,
+            "allMean": -6.329846,
+            "gross": 2.573942,
+            "slip": 34.004376,
+            "fees": 10.001285,
+            "net": -41.431719
+          },
+          "added": {
+            "n": 21,
+            "wins": 2,
+            "losses": 19,
+            "meanDelta": -48.59835
+          },
+          "repriced": {
+            "n": 0,
+            "wins": 0,
+            "losses": 0,
+            "meanDelta": null
+          },
+          "deltaAll": -7.087259
+        }
+      },
+      "short": {
+        "base": {
+          "now": {
+            "hits": 144,
+            "invalid": 0,
+            "entries": 138,
+            "wins": 52,
+            "grossWins": 64,
+            "erased": 12,
+            "stop": 29,
+            "take": 26,
+            "time": 83,
+            "allMean": -10.621288,
+            "gross": 6.910696,
+            "slip": 7.997236,
+            "fees": 9.996543,
+            "net": -11.083083
+          },
+          "range": {
+            "hits": 65,
+            "invalid": 22,
+            "entries": 14,
+            "wins": 7,
+            "grossWins": 7,
+            "erased": 0,
+            "stop": 4,
+            "take": 2,
+            "time": 8,
+            "allMean": 0.101357,
+            "gross": 19.025399,
+            "slip": 7.99239,
+            "fees": 9.990483,
+            "net": 1.042526
+          },
+          "calibrated": {
+            "hits": 65,
+            "invalid": 22,
+            "entries": 49,
+            "wins": 20,
+            "grossWins": 22,
+            "erased": 2,
+            "stop": 11,
+            "take": 10,
+            "time": 28,
+            "allMean": -4.13649,
+            "gross": 5.838528,
+            "slip": 7.997665,
+            "fees": 9.99708,
+            "net": -12.156216
+          },
+          "added": {
+            "n": 35,
+            "wins": 13,
+            "losses": 22,
+            "meanDelta": -17.06285
+          },
+          "repriced": {
+            "n": 2,
+            "wins": 0,
+            "losses": 2,
+            "meanDelta": -6.525099
+          },
+          "deltaAll": -4.237847
+        },
+        "pressure": {
+          "now": {
+            "hits": 144,
+            "invalid": 0,
+            "entries": 104,
+            "wins": 23,
+            "grossWins": 50,
+            "erased": 27,
+            "stop": 23,
+            "take": 19,
+            "time": 62,
+            "allMean": -24.757814,
+            "gross": 9.698605,
+            "slip": 33.983512,
+            "fees": 9.995142,
+            "net": -34.28005
+          },
+          "range": {
+            "hits": 65,
+            "invalid": 22,
+            "entries": 0,
+            "wins": 0,
+            "grossWins": 0,
+            "erased": 0,
+            "stop": 0,
+            "take": 0,
+            "time": 0,
+            "allMean": 0.0,
+            "gross": null,
+            "slip": null,
+            "fees": null,
+            "net": null
+          },
+          "calibrated": {
+            "hits": 65,
+            "invalid": 22,
+            "entries": 24,
+            "wins": 6,
+            "grossWins": 10,
+            "erased": 4,
+            "stop": 7,
+            "take": 2,
+            "time": 15,
+            "allMean": -7.280977,
+            "gross": 0.31345,
+            "slip": 33.999467,
+            "fees": 9.999843,
+            "net": -43.68586
+          },
+          "added": {
+            "n": 24,
+            "wins": 6,
+            "losses": 18,
+            "meanDelta": -43.68586
+          },
+          "repriced": {
+            "n": 0,
+            "wins": 0,
+            "losses": 0,
+            "meanDelta": null
+          },
+          "deltaAll": -7.280977
+        }
+      }
+    }
+  }
+}
