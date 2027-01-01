@@ -1,3 +1,4 @@
+import {requestBarrier} from "./judgment-health.ts";
 import { manualDrills } from "./drill-controller.ts";
 import { assertModelAllowed, modelAllowed } from "./model-policy.ts";
 import { consumeDrillPermit, drillCommand } from "./runtime-drill.ts";
@@ -8,7 +9,7 @@ import {soulSystemPrompt} from "../bot-folder.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { decisionNumber, numberedDecision, reportForWork, investmentMode, nextLabels, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, isReserveReview, liveReadOnlyConflicts, riskLabel } from "../../shared/agency.ts";
+import { judgmentText, decisionNumber, numberedDecision, reportForWork, investmentMode, nextLabels, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, isReserveReview, liveReadOnlyConflicts, riskLabel } from "../../shared/agency.ts";
 import { assetKey, listedAssets, listedProduct, researchScope } from "../../shared/investment-scope.ts";
 import { conditionDetail } from "../../shared/agency-condition.ts";
 import type { LivePool, Observation, Catalog, Domain, Mandate, Profile, Report, Topic, Work } from "../../shared/agency.ts";
@@ -438,6 +439,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const w=m.work.find(w=>w.id===cmd.work && w.state==="blocked" && w.revision===current(m).version);
       if(!w || w.stage==="repair" || !canRun(m,w))throw new Error("未找到需要续做的工作");
       if(cmd.override)validateSelection(cmd.override);
+      if(m.domain==="investment" && !w.stage && requestBarrier(m.receipts,w)==="unknown")
+        throw new Error("原推理结果未知，已阻止重送，请按原回执核实");
       if(w.parent && cmd.replay)throw new Error("仅负责人答复能沿用推理回执");
       if(w.parent){
         const parent=m.work.find(row=>row.id===w.parent);
@@ -669,6 +672,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         return ["/case "+entry.id.slice(0,8)+" · "+operation!.tracking,
           modeText(mode),mode.restricted && channel.chat>0 && "自第 "+restrictionSince(entry.revisions)+" 版起 · "+liveReadOnlyConflicts(p).join("")+
             " 可在原委托修订，或"+(only?"回复「":"发送「/case "+entry.id.slice(0,8)+" ")+"按账户边界执行 第"+current(entry).version+"版」。",
+          operation?.judgment && judgmentText(operation.judgment),
           entry.scan?.at && "最近巡查 · "+decisionClock.format(entry.scan.at),
           personal && operation && "保护 · "+operation.protection+"\n最近判断投递 · "+operation.delivery+
             (operation.unknown?" · "+operation.unknown+" 条送达未知，未自动重发":""),

@@ -1,0 +1,66 @@
+{
+  "registered": "2027-01-01T11:21:21.165Z",
+  "plan": {
+    "name": "health-1",
+    "row": "P3.6-04",
+    "route": {
+      "driver": "openai-compat",
+      "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+      "model": "gpt-6.3-astra",
+      "effort": "provider_default",
+      "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+      "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+      "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+    },
+    "lock": "3e9c04e72eae967a5fe3d417c7dbdaea2ae60ed51378c06580e9751d9619a779",
+    "policyVersion": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+    "window": 1796212800,
+    "cutoff": 1796216400,
+    "method": "Observation only. First decision at warmup. Resume at the lead's own next timestamp and question. No competing arm.",
+    "cases": [
+      "wait",
+      "due despite scanning",
+      "two HTTP 400 refusals",
+      "duplicate",
+      "timeout",
+      "unresolved handover",
+      "invalid answer",
+      "corrected contract",
+      "verified report",
+      "restart"
+    ],
+    "sources": [
+      "market_klines_1m",
+      "market_flow_1m"
+    ],
+    "tools": [
+      "read_minutes"
+    ],
+    "budget": {
+      "calls": 6,
+      "tokens": 180000,
+      "output": 4200,
+      "timeoutMs": 180000
+    },
+    "handling": "Process-only faults, never transmit. Continue requested tools up to 4 per response. No replacement, retry or correction of real replies. Stop at any provider, content, budget or scope failure.",
+    "initial": "c865516b404a9a52cc0677163e6c412fbded57c73a7e017abf31f541a26c8b11",
+    "files": {
+      "site.ts": "8809b6d323d06f52c1be91ad11120731db9308f86ec5f600c98688a0052798e9",
+      "frame.py": "973ae9a7ada3098cb521e1501b2dda39f5f6ebacc1b437486d5eb44298ccecd4",
+      "receipt.ts": "f5bf1bfc0388c8adc5419f41e5942e9a08c3cd098233e93325f44dd9d72d83bf",
+      "health_check.ts": "947b12b75c3d03aa704708740d3c870f97702beecfe9255fcb3753c1e93b5add",
+      "replay.py": "848bf44e7297cfb8737b549a1f5b8a218723d0382d58c2db5da4f93457269fb2",
+      "quality.json": "d4abd299f04d3122cf0740a523d1a2ea0deac3a8aad10f3a6ac12bf1c8fc38a5",
+      "../../../shared/agency.ts": "cf6549414f10ce446125b9c58ce274a8abba537d8f03a2312804d46caf8ee746",
+      "../../../server/agency/judgment-health.ts": "e3bba44c95fadc84a1484b5a8b8bdc817288bdce1405809a919dbddb8da2b012",
+      "../../../server/agency/judgment-request.ts": "1e0dce9e41bdc01b40724a002f28015f06840af7115023ab86f66510d30d6665",
+      "../../../server/agency/inference-breaker.ts": "54327e1da2ff0117ca77ddeea8340692d71138d98443c9e6e77e5b233ab8df3f",
+      "../../../server/agency/ledger.ts": "49485110aaaa6eff28d5a705b60b5d75fe91a1abaf2f39cb8f5905d617558377",
+      "../../../server/agency/packet.ts": "08cb1949457bdf18342486d3b62d41a9ca8ba2deda9044aefa111a18ca6eeaa4",
+      "../../../server/agency/runner.ts": "096f549b880e684ae0c88588abff35d63c189941bf5ac44264c8c97faa125494",
+      "../../../server/agency/reasoning.ts": "ae5f496957ae80289088445e7452a40c1d8d066a889974a9d9b24804b09a68b5",
+      "../../../server/agency/references.ts": "7c3261b20cec39f1be8b1a3ede3a15fa8e799117145437f1614f41fd86166252",
+      "../../../server/drivers/openai-professional.ts": "79be27f5f38ea6f1efca25ce051b581f87ffdd721357f486138e5e91bfaecac6"
+    }
+  }
+}

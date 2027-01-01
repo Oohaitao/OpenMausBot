@@ -490,6 +490,9 @@ export type Receipt = {
   actualModel?: string;
   /** Safety boundary of a resumable, append-only investment conversation. */
   promptBoundary?:string;
+  signature?:string;
+  requestContract?:string;
+  judgment?:JudgmentHealth;
   /** Exact memory dependencies of this model exchange. Absent on legacy requests. */
   recallSources?:RecallSource[];
   recallSuppressed?:true;
@@ -617,7 +620,24 @@ export type Mandate = {
   delivery?: Delivery;
   pendingDeliveries?: Delivery[];
 };
-export type OperationStatus = { tracking:string; healthy:boolean; protection:string; delivery:string; unknown:number;
+export function uncertainInference(status:string){
+  return ["requested","unknown","unavailable","professional_deadline_exceeded","professional_provider_timeout",
+    "professional_provider_unknown","professional_provider_stream_interrupted","professional_provider_connection",
+    "professional_provider_http_408","professional_provider_http_504"].includes(status);
+}
+
+export type JudgmentHealth={
+  state:"pending"|"current"|"waiting"|"blocked";
+  inference:"idle"|"requested"|"received"|"rejected"|"failed"|"unknown"|"invalid"|"accepted";
+  work?:string; due?:number; accepted?:number;
+};
+export function judgmentText(j:JudgmentHealth) {
+  const status={pending:"判断待完成",current:"判断已形成",waiting:"等待下次条件",blocked:"判断受阻"}[j.state];
+  const detail={idle:"未发起推理",requested:"推理中",received:"已收答，待有效判断",rejected:"HTTP 400 拒收，需修正请求",
+    failed:"推理失败",unknown:"推理结果未知，禁止重送",invalid:"答复校验未通过",accepted:"已核验判断"}[j.inference];
+  return status+" · "+detail;
+}
+export type OperationStatus = { judgment?:JudgmentHealth; tracking:string; healthy:boolean; protection:string; delivery:string; unknown:number;
   uncertainWork?:string; pendingCommit?:boolean };
 // Only a filtered owner response needs this map. Never write it to the ledger.
 export type MandateHistory = Mandate & {viewNumbers?:Record<string,number>};

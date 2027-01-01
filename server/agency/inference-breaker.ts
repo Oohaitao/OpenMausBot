@@ -21,7 +21,7 @@ export type BreakerDecision =
   | { allowed: true }
   | { allowed: false; reason: "backoff" | "circuit_open"; retryAfter?: number; failures: number; lastError: string; trippedAt?: number; shouldNotify: boolean };
 
-const RETRYABLE_PROVIDER_HTTP = /^professional_provider_(?:http_(?:408|429|500|502|503|504)|dns|connection|timeout|stream_interrupted)$/;
+const RETRYABLE_PROVIDER_HTTP = /^professional_provider_(?:http_(?:429|500|502|503)|dns)$/;
 
 export function isRetryableInferenceError(error?: string): boolean {
   return typeof error === "string" && RETRYABLE_PROVIDER_HTTP.test(error);

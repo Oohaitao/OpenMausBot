@@ -1,3 +1,4 @@
+import {judgmentAvailable,judgmentHealth} from "./judgment-health.ts";
 import {assetKey} from "../../shared/investment-scope.ts";
 import type {Observation} from "../../shared/agency.ts";
 import { randomUUID, createHash } from "node:crypto";
@@ -85,7 +86,9 @@ export function operationStatus(m:Mandate,now=Date.now()) {
     orders?.status==="STOPPED"?"最近回执为止损成交":
     orders?.status==="TAKE_PROFIT"?"最近回执为止盈成交":
     orders?.orders.some(o=>o.state==="PROTECTED" && o.stopOrder)?"最近回执含止损单":"暂无保护确认回执";
-  return {tracking,healthy:tracking==="持续巡查中",delivery,protection,unknown:uncertain.length,uncertainWork:uncertain.at(-1)?.work};
+  const judgment=tracking==="已暂停" || tracking==="已结束"?undefined:judgmentHealth(m,current(m).version,now);
+  const healthy=judgmentAvailable(tracking,judgment);
+  return {tracking,judgment,healthy,delivery,protection,unknown:uncertain.length,uncertainWork:uncertain.at(-1)?.work};
 }
 
 export const unresolved = (w: Work) => !["done","cancelled"].includes(w.state);
@@ -165,19 +168,21 @@ export function summarizeMandate(source: Mandate,related?:readonly Mandate[]): S
   const view=latest(m);
   const latestScope=view && (m.work.find(w=>w.id===view.work)?.context ??
     m.revisions.find(c=>c.version===view.revision)?.profile.market);
-  const judged=(r:Receipt)=>r.kind==="model" && r.source!=="cli" && !["intake","delegate","repair"].includes(r.trigger??"");
-  const success=m.receipts.findLast(r=>judged(r) && r.status==="received");
+  const judged=(r:Receipt)=>r.kind==="model" && r.source!=="cli" && !["intake","triage","scout","delegate","repair"].includes(r.trigger??"");
+  const operation=m.domain==="investment"?operationStatus(source):undefined;
+  const success=operation?(operation.judgment??judgmentHealth(source,current(source).version,Date.now())).accepted:
+    m.receipts.findLast(r=>judged(r) && r.status==="received")?.at;
   const failure=m.receipts.findLast(r=>judged(r) && !["requested","received","done"].includes(r.status));
   const pending=m.work.filter(w=>unresolved(w) && !w.stage && w.revision===current(m).version);
   const retry=pending.filter(w=>w.retryAfter).sort((a,b)=>a.retryAfter!-b.retryAfter!)[0];
   return { id: m.id, domain: m.domain, status: m.status, created: m.created, updated: m.updated,
-    operation:m.domain==="investment"?operationStatus(source):undefined,
+    operation,
     history:m.domain==="investment"?resultVersions(source,related):undefined,
-    inference:{success:success?.at,failure:failure?.at,error:failure?.status,retry:retry?.retryAfter,
+    inference:{success,failure:failure?.at,error:failure?.status,retry:retry?.retryAfter,
       pending:pending.filter(w=>w.problem || w.state==="blocked" || w.state==="unknown").length},
     pendingRepairs:m.work.filter(w=>w.repair?.status==="pending").map(w=>({id:w.id,problem:w.repair!.problem})),
     onceCompleted:m.status==="paused" && m.work.some(w=>w.once && w.state==="done" && w.id===view?.work),
-    topics:m.topics, scan:m.scan, current: current(m), active: pending.at(-1), latest:view, latestScope,
+    topics:m.topics, scan:m.scan, current: current(m), active: pending.find(w=>w.id===operation?.judgment?.work)??pending.at(-1), latest:view, latestScope,
     tasks: m.work.length, questions: m.questions.filter(q=>!q.disposition).length };
 }
 

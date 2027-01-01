@@ -82,3 +82,11 @@ it("only promotes an unexpired waiting commitment for the current mandate revisi
     expect(html).not.toContain("More information.");
   }
 });
+
+it("shows a missed decision independently of scanning and links the original work",()=>{
+  for(const [inference,message] of [["rejected","HTTP 400"],["unknown","禁止重送"],["invalid","答复校验未通过"]] as const){
+    const html=renderToStaticMarkup(createElement(OverviewStatus,{summary:{...summary,status:"active",operation:{
+      ...summary.operation!,healthy:false,tracking:"持续巡查中",judgment:{state:"blocked",inference,work:"original"}}}}));
+    for(const value of ["判断受阻",message,"持续巡查中","work=original","最近回执含止损单"])expect(html).toContain(value);
+  }
+});

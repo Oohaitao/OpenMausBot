@@ -1,3 +1,4 @@
+import {requestBarrier,requestSignature} from "./judgment-health.ts";
 import {effectiveStyle} from "../../shared/agency.ts";
 import {judgmentGuide,judgmentRequest,verifyJudgment,judgmentSelection} from "./judgment-request.ts";
 import {fieldOrder} from "./field-order.ts";
@@ -859,21 +860,6 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const selection=judgmentSelection(agent,saved,w.override);
     if(!selection)throw new Error("请为负责人配置推理 API，执行工具不提供推理");
     assertModelAllowed(selection.model);
-    const manualProbe=Boolean(w.manualRetry);
-    const gate=breaker?.canAttempt(selection,manualProbe);
-    if(gate && !gate.allowed){
-      throw new InferenceBreakerError({
-        reason:gate.reason,
-        model:selection.model,
-        lastError:gate.lastError,
-        failures:gate.failures,
-        retryAfter:gate.retryAfter,
-        trippedAt:gate.trippedAt,
-        shouldNotify:gate.shouldNotify,
-      });
-    }
-    delete w.manualRetry;
-    delete w.retryAfter;
     w.override??=structuredClone(selection);
     const identity=host.identity?.(agent.id);
     const handover=[context?.prior,context?.cited].flatMap(entry=>{
@@ -917,6 +903,25 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       if(host.identity && !identity)throw new Error("无法核对投资负责人身份。");
       verifyJudgment(request,{profile:p,saved,identity,selection,tools,scope:obs.scope,tradeList:w.tradeList});
     }
+    const signature=obs && !paper?requestSignature(selection,request):undefined;
+    const requestContract=signature && requestSignature(selection,{...request,messages:request.messages.slice(0,1)});
+    const guard=signature && requestBarrier(m.receipts,w,signature,requestContract);
+    if(guard)throw new Error(guard==="unknown"?"原推理结果未知，已阻止重送":"原推理请求未修正，已阻止重复发送");
+    const manualProbe=Boolean(w.manualRetry);
+    const gate=breaker?.canAttempt(selection,manualProbe);
+    if(gate && !gate.allowed){
+      throw new InferenceBreakerError({
+        reason:gate.reason,
+        model:selection.model,
+        lastError:gate.lastError,
+        failures:gate.failures,
+        retryAfter:gate.retryAfter,
+        trippedAt:gate.trippedAt,
+        shouldNotify:gate.shouldNotify,
+      });
+    }
+    delete w.manualRetry;
+    delete w.retryAfter;
     const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value??null));
     const sections={guide:bytes(guide),tools:bytes(tools),facts:bytes(facts),results:bytes(packet.results),
       recall:bytes({items:memories,memory:context?.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
@@ -925,7 +930,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     // Commit the plan and the first request together, before the provider can return a result.
     if(obs && !paper)registerTrial(ledger,m,w,obs,route,request);
     const r=receipt(m,w,{kind:"model",...route,action:w.correction?"负责人自纠 "+w.correction.attempt:"负责人判断",
-      ref:w.correction?.original,status:"requested",sections,promptBoundary:boundary,recallSources:ordinary?.sourcesSent});
+      ref:w.correction?.original,status:"requested",sections,signature,requestContract,promptBoundary:boundary,recallSources:ordinary?.sourcesSent});
     if(Object.keys(originals).length)Object.assign(r,{originals});
     delete w.activeRead;
     delete w.correction;

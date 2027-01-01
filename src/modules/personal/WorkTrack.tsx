@@ -1,5 +1,5 @@
 import { repairScope } from "../../../shared/telegram";
-import { canRun } from "../../../shared/agency";
+import { canRun, uncertainInference } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import { Clock3 } from "lucide-react";
 import type { Efficiency, EfficiencyWindow, Mandate, Work } from "../../../shared/agency";
@@ -115,7 +115,8 @@ export function Progress({m,work:w,act,busy}:{m:Mandate;work:Work;act:(data:Reco
   const parent=w.parent?m.work.find(row=>row.id===w.parent):undefined;
   const openParent=!w.parent || (parent && parent.revision===w.revision &&
     ["waiting","ready","blocked"].includes(parent.state) && !parent.dependency && !parent.repair && parent.stage!=="repair");
-  const uncertain=w.native?.status==="unknown" || receipts.some(r=>r.status==="unknown" && (r.kind==="model" || r.kind==="tool"));
+  const uncertain=w.native?.status==="unknown" || receipts.some(r=>
+    r.kind==="model" && r.trigger!=="intake" && uncertainInference(r.status) || r.kind==="tool" && r.status==="unknown");
   const retry=w.state==="blocked" && canRun(m,w) && w.revision===m.revisions.at(-1)?.version &&
     openParent && !report && !w.repair && w.stage!=="repair" && !uncertain &&
     !w.native;
@@ -136,7 +137,7 @@ export function Progress({m,work:w,act,busy}:{m:Mandate;work:Work;act:(data:Reco
     </div>
     {w.anchors?.map(id=>m.questions.find(q=>q.id===id)).map(q=>q && <p key={q.id}>回复原问题 · {q.text}</p>)}
     {!!w.tradeList?.length && <p>当时名单 · {w.tradeList.map(assetName).join("、")}</p>}
-    {w.wake && <p>等待条件 · {w.wake.reason}{check && " · "+check}</p>}
+    {w.wake && <p>{w.state==="waiting"?"等待条件":"原定条件"} · {w.wake.reason}{check && " · "+check}</p>}
     {w.hit && <p>已触发 · {hitDetail(w)}</p>}
     {w.probeGap && <p>行情缺口 · {w.probeGap}{w.checkedThrough?" · 上次连续核实至 "+stamp(w.checkedThrough*1000):""}</p>}
     {w.alsoTriggered?.map(item=><p key={item.work}>同窗命中 · {item.reason}</p>)}

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronRight, Clock3, ShieldCheck } from "lucide-react";
-import { investmentMode, nextLabels, riskLabel, type DecisionTimeline, type Summary } from "../../../shared/agency";
+import { judgmentText, investmentMode, nextLabels, riskLabel, type DecisionTimeline, type Summary } from "../../../shared/agency";
 import { get, PageList, Pages, stamp, startRead, state, subject, useDeadline, verdicts } from "./common";
 import { triggerDetail } from "./Evidence";
 import { useLive } from "./LiveControls";
@@ -48,6 +48,10 @@ export function OverviewStatus({summary:m,settingsError,children}:{summary:Summa
       {settingsError && <p role="alert">{settingsError}</p>}
       {op?.pendingCommit && <p className="om-alert" role="alert">尚有未确认保存的变化。判断和历史记录仅显示最近一次提交，请核对保护与通知回执。</p>}
       <p>待处理工作 {m.inference?.pending??0} 项 · 未结问题 {m.questions} 个 · 送达未知 {op?.unknown??0} 条</p>
+      {op?.judgment && <p role={op.judgment.state==="blocked"?"alert":"status"}>
+        {judgmentText(op.judgment)}{op.judgment.due && " · 原定 "+stamp(op.judgment.due)}
+        {op.judgment.work && <> · <a href={href+"?tab=work&work="+encodeURIComponent(op.judgment.work)}>核对原问题</a></>}
+      </p>}
       {work?.problem && <p role="alert">{work.problem}</p>}
       {next?.kind==="input" && <a className="tx-request" href={href+(work?.original?"/"+work.original:"")+"?tab=report"}>等待本人补充资料，打开原判断回复</a>}
       {!!op?.unknown && <a href={href+"?tab=work"+(op.uncertainWork?"&work="+encodeURIComponent(op.uncertainWork):"")}>核对未确认的原投递记录</a>}

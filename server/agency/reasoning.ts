@@ -253,13 +253,13 @@ export function modelAction(result:{text:string;toolCalls?:{name:string;argument
   }
 }
 
-export function validWake(next: Condition, observation?: Observation) {
+export function validWake(next: Condition, observation?: Observation, now=Date.now()) {
   if(next.kind!=="condition" && (next.rule || next.and?.length) ||
      next.kind!=="price" && (next.price!=null || next.direction) ||
      next.kind!=="time" && next.at!=null)return false;
   if(next.interval!=null && (!["bar","price","condition"].includes(next.kind) || next.interval!==observation?.scope.interval))return false;
-  if (next.kind === "time" && (!next.at || next.at <= Date.now())) return false;
-  if (next.deadline && next.deadline <= Date.now()) return false;
+  if (next.kind === "time" && (!next.at || next.at <= now)) return false;
+  if (next.deadline && next.deadline <= now) return false;
   if (next.kind === "price" && !(next.price && next.direction && next.product && observation?.scope.products.includes(next.product))) return false;
   if(next.kind==="condition" && [next.rule,...next.and??[]].some(r=>r && (
     (r.metric==="taker_buy_ratio" && (r.threshold<0 || r.threshold>1)) ||

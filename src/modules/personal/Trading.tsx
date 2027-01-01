@@ -255,7 +255,7 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
   const health=active?.inference, operation=active?.operation;
   const liveConflicts=active?liveReadOnlyConflicts(active.current.profile):[];
   const status=<section className="tx-status" data-active={!expired && operation?.healthy}>
-      <div><strong>{!active?"待启动":expired?"委托已到期":operation?.tracking??"巡查待核实"}</strong>
+      <div><strong>{!active?"待启动":expired?"委托已到期":operation?.judgment?.state==="blocked"?"判断受阻":operation?.tracking??"巡查待核实"}</strong>
         <small>{styleNames[effectiveStyle(active?.current.profile.style,desk.defaults?.style)]} · {market.interval/60} 分钟 · {poolName(pool)}</small></div>
       {info?<LiveMode key={info.pool} item={info} restriction={liveConflicts[0]}/>:<span>{live.error??"确认实盘状态…"}</span>}
       <div className="om-actions">{active?<button disabled={controls.busy || expired} className={active.status==="paused"?"om-primary":""}
@@ -276,7 +276,7 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
     <NewsStatus compact revision={refresh}/>
     {active && <div className="tx-line" role="status" aria-atomic="true">
       <small>巡查 {active.active?.probeGap??active.scan?.error??(active.scan?stamp(active.scan.at):"待首次检查")}</small>
-      <small>推理成功 {health?.success?stamp(health.success):"暂无记录"}</small>
+      <small>最近有效判断 {health?.success?stamp(health.success):"暂无记录"}</small>
       {health?.failure && health.failure>(health.success??0) && <small className="tx-unknown">最近异常 {health.error} · {stamp(health.failure)}</small>}
       {health?.retry && <small>原模型重试 {stamp(health.retry)}</small>}
     </div>}

@@ -1,3 +1,4 @@
+import {judgmentTransitions} from "./judgment-health.ts";
 import {recordComparison} from "./quality-comparison.ts";
 import {paperWork} from "./records.ts";
 import {reportEvidenceDomain} from "./evidence-domain.ts";
@@ -482,6 +483,13 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     receipt(m,w,{kind:"event",action:"Cash reserve check",status:"silent",ref:view.id,result:w.artifact});
   }
 
+  function recordJudgments(m:Mandate,now:number){
+    if(m.domain!=="investment" || m.status!=="active")return false;
+    const events=judgmentTransitions(m,current(m).version,now);
+    for(const event of events)m.receipts.push({...event,id:id(),at:now});
+    return events.length>0;
+  }
+
   async function step(m:Mandate,w:Work) {
     if(w.revision!==current(m).version){stopBranch(m,w,"委托已修订");ledger.save(m);return;}
     if(w.topic && !w.stage && w.event.startsWith("research-feedback:") &&
@@ -615,6 +623,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       }
     } finally {
       if(w.stage && !["ready","running","waiting"].includes(w.state))jobs.settle(m,w);
+      if(!w.stage)recordJudgments(m,Date.now());
       ledger.save(m);
     }
   }
@@ -755,10 +764,12 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       if(m.work.some(w=>w.state==="ready" && canRun(m,w)))await pump(m);
       return;
     }
+    if(recordJudgments(m,now))ledger.save(m);
     if (active.has(m.id))return observations.scan(m,now,true);
     for(const w of m.work)if(w.stage!=="repair" && w.state==="waiting" && w.native &&
       !w.dependency && !w.dependencies?.length && ["accepted","running"].includes(w.native.status))w.state="ready";
     await checkWakes(m,now);
+    if(recordJudgments(m,now))ledger.save(m);
     if(m.status!=="active" || current(m).profile!==p || p.until && p.until<=Date.now())return;
     if(reviewDue(m,now))ledger.save(m);
     await jobs.checkPaper(m).catch(()=>console.warn("Paper state unavailable",m.id));
