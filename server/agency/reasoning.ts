@@ -78,6 +78,8 @@ const monitors=z.array(monitorSchema).superRefine((rows,ctx)=>{
 const monitorReference = z.object({kind:z.literal("monitor"), ref:code, reason:code}).strict();
 const nextStep = z.discriminatedUnion("kind",[conditionSchema,monitorReference]);
 const judgment = z.object({
+  waitReview:z.object({basis:code,reason:code,disposition:z.enum(["retain","revise","retire","defer"]),
+    cost:code.optional(),eligibility:code.optional(),system:code.optional()}).strict().optional(),
   kind: z.literal("report"), action: z.enum(["wait","hold","propose","deliver","learn","unresolved"]),
   thesis:code.optional(), claim: z.string().trim().min(1), counter: z.string().default(""), change: z.string().default(""),
   invalidation: z.string().default(""), uses: z.array(use).default([]), next: nextStep,

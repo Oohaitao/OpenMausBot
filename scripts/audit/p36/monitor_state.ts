@@ -80,8 +80,8 @@ export function planningSession(s:Setup){
     const schedule=prepareMonitors(m,job,p,obs,[],apply,clock);
     schedule.validate(at);
     return (key:string)=>{
-      const {action,thesis,counter,change,invalidation,claim,uses}=p;
-      const view:Report={id:key,work:job.id,at,revision:job.revision,action,thesis,counter,change,invalidation,claim,uses,next:schedule.next};
+      const {action,thesis,counter,change,invalidation,claim,uses,waitReview}=p;
+      const view:Report={id:key,work:job.id,at,revision:job.revision,action,thesis,counter,change,invalidation,claim,uses,...waitReview && {waitReview},next:schedule.next};
       apply(key);m.views.push(view);job.state="done";job.finished=at;
       receipt(m,job,{kind:"event",action:"Read-only review",status:"recorded",ref:key},clock);
       schedule(key,at);
@@ -93,7 +93,7 @@ export function planningSession(s:Setup){
     Object.assign(timer,{state:"running",wakeCause:"time",targetMarkets:w.targetMarkets,tradeList:w.tradeList,context:obs.scope});
     receipt(m,timer,{kind:"event",action:"Timed review",status:"triggered",ref:timer.original},clock);
   }
-  return {m,w,advance,clock,policy,opening,describe,amend,project,review};
+  return {m,w,advance,clock,policy,opening,describe,amend,project,review,visible:()=>obs};
 }
 export function report(text:string){
   const p=modelAction({text},"investment");

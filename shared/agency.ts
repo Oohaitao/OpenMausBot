@@ -244,7 +244,16 @@ export type SignalReview = {
   evidence?:string;lesson?:string;lessonPending?:boolean;retryAt?:number;gap?:string;
   lessonFailures?:number;lessonError?:string;
 };
+export type WaitReview={
+  basis:string;reason:string;disposition:"retain"|"revise"|"retire"|"defer";
+  cost?:string;eligibility?:string;system?:string;
+};
+export type WaitInvestigation={
+  reason:"four_waits"|"unsupported_wait"|"counterevidence";
+  views:string[];previous?:string;followUp?:string;result?:string;
+};
 export type Report = {
+  waitReview?:WaitReview;
   id: string;
   opportunities?: import("./investment-opportunity.ts").Opportunity[];
   opportunityIssues?: string[];
@@ -466,6 +475,8 @@ export type Work = {
   finished?: number;
   replyTo?:Topic;
   savedReport?: string;
+  investigation?:WaitInvestigation;
+  checkInvestigations?:string[];
   supersededMonitors?:MonitorConflict[];
   correction?: {monitorConflict?:MonitorConflict;attempt:number; kind:string; reason:string; read:string[]; original:string};
   revisit?: boolean;
@@ -503,6 +514,7 @@ export type Receipt = {
   retry?:{failures:number;after:number;trippedAt?:number};
   usageStatus?: string;
   reflectionReason?:string;
+  priorReflectionReason?:string;
   trigger?:string; elapsedMs?:number; source?:"api"|"cli"; sections?:Record<string,number>;
   request?: string;
   input?: string;

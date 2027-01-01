@@ -1005,7 +1005,14 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
       :{subject_id:subject(bot),domain:"agent_private" as const,visibility:"private" as const,source_id:"default" as const};
     return fn({scope,peerRole:opts.peerRole,staleOnly:opts.staleOnly}).catch(()=>null);
   }
+  function sourceReceipt(bot:string,source:string){
+    if(!enabled(bot))return;
+    const row=book(bot).find(e=>e.source===source);
+    if(!row || row.withdrawn || row.retiredBy || !sourceValid(bot,row))return;
+    const status:"committed"|"failed"|"pending"=visible(bot,row.ref)?"committed":row.failed?"failed":"pending";
+    return {source,status};
+  }
   const hasSource=(bot:string,source:string)=>!enabled(bot) || book(bot).some(e=>e.source===source);
-  return {add,read,restore,project,history,views,workGuidance,visible,withdraw,flush,review,consolidate,hasSource,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod,reportShown,reportCited,dialectic,getPeerProfile,listPeerProfiles};
+  return {add,read,restore,project,history,views,workGuidance,visible,withdraw,flush,review,consolidate,hasSource,sourceReceipt,scheduleReview,correctionVersion,validateMethod,revokeValidation,retireMethod,reportShown,reportCited,dialectic,getPeerProfile,listPeerProfiles};
 }
 export type AgentExperience=ReturnType<typeof agentExperience>;

@@ -77,7 +77,7 @@ export const domains:Record<Domain,string>={investment:"投资",life:"生活",wo
 export const labels:Record<Source,string>={bars:"价格与成交",derivatives:"衍生品",book:"盘口",factors:"因子",signals:"信号",strategies:"策略记录",news:"新闻"};
 export const verdicts:Record<Report["action"],string>={hold:"维持",wait:"主动等待",propose:"提出目标",deliver:"交付成果",learn:"学习反馈",unresolved:"证据不足"};
 export const states:Record<string,string>={
-  COMPLETED:"已完成",PARTIAL:"部分可用",rejected:"已拒绝",available:"可用",suspended:"暂停使用",superseded:"已替换",investigating:"查证中",answered:"已解答",merged:"已合并",abandoned:"已停止",approved:"已批准",deferred:"已暂缓",restored:"已恢复",expired:"已过期",
+  COMPLETED:"已完成",PARTIAL:"部分可用",rejected:"已拒绝",available:"可用",suspended:"暂停使用",superseded:"已替换",investigating:"查证中",reflection_available:"待回顾",reflection_pending:"回顾待确认",reflection_unconfirmed:"回顾未确认",reflection_reviewed:"回顾已核实",reflection_rejected:"回顾未采纳",reflection_skipped:"回顾无新增",reflection_failed:"回顾失败",reflection_stale:"回顾依据已过期",answered:"已解答",merged:"已合并",abandoned:"已停止",approved:"已批准",deferred:"已暂缓",restored:"已恢复",expired:"已过期",
   observed:"已核实",degraded:"部分来源不可用",unverified:"原文未核实",budget:"本次预算不足",ignored:"已停止采用",
   changed:"版本已变化",searching:"检索中",too_large:"完整窗口超出余额",already_read:"已读取",no_next_window:"没有后续段落",
   reused:"已复用",unresolved:"证据不足",complete:"已完整报告",partial:"仅部分用量",discovery:"自主选题",list:"交易名单",specific:"本次指定",

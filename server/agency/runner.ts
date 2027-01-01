@@ -1,3 +1,4 @@
+import {validateWait,trackWait,type waitContext} from "./wait-investigation.ts";
 import {judgmentTransitions} from "./judgment-health.ts";
 import {recordComparison} from "./quality-comparison.ts";
 import {paperWork} from "./records.ts";
@@ -166,6 +167,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     const action=decision.action;
     checkReportReferences(m,w,decision,known,directory,memoryRefs);
     if(w.trigger==="paper")return finishPaper(m,w,decision);
+    if(obs)validateWait(m,w,decision,shown.waitReview as ReturnType<typeof waitContext>);
     if(obs)checkReviewWindows(m,decision.assessments,obs,reviewQuestion,shown);
     if(w.scanEvents?.some(e=>e.kind==="signal" && e.trigger_value?.wake) &&
       !decision.uses.some(u=>u.ref==="trigger" && u.use!=="cite" && u.reason.trim()))
@@ -195,7 +197,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     const view:Report={
       id:id(),previous:latest(m)?.id,reviewed:w.original,scenario:w.scenario,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
       thesis:decision.thesis,claim:decision.claim,counter:decision.counter,change:decision.change,invalidation:decision.invalidation,
-      uses:decision.uses,action,next,learning:decision.learning,finding:decision.finding,notify:decision.notify,assessments:decision.assessments,
+      uses:decision.uses,action,next,waitReview:decision.waitReview,learning:decision.learning,finding:decision.finding,notify:decision.notify,assessments:decision.assessments,
       ...(ideas?.errors.length?{opportunityIssues:ideas.errors}:{}),
     };
     if(ideas?.rows.length)view.opportunities=ideas.rows.map(row=>atDecision(row,view.at));
@@ -361,6 +363,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       if(channel && (assigned || notify))schedule(m,{view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel});
       else if(m.domain==="investment" && channel)receipt(m,w,{kind:"event",action:"保留在决策记录",status:"silent",ref:view.id});
     }
+    if(obs && !simulation)trackWait(m,w,view);
     ledger.save(m);
     if(view.execution)void checkLive().catch(()=>{});
     const change=decision.experience,correction=decision.ownerCorrection;

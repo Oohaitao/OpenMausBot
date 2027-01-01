@@ -1,3 +1,4 @@
+import {waitContext} from "./wait-investigation.ts";
 import {requestBarrier,requestSignature} from "./judgment-health.ts";
 import {effectiveStyle} from "../../shared/agency.ts";
 import {judgmentGuide,judgmentRequest,verifyJudgment,judgmentSelection} from "./judgment-request.ts";
@@ -554,6 +555,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     }
     const context=workContext(m,w,obs,host.settingsError?.());
     const routine=!!obs && routineWork(m,w);
+    const wait=obs && waitContext(m,w,obs,ledger.read,host.settingsError?.());
+    if(wait)shown.waitReview=wait;
     const attention=obs && workAttention(m,w,obs);
     if(attention){
       if(routine){

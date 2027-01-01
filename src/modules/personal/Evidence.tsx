@@ -473,10 +473,17 @@ export function Research({study:s,id}:{study:Study & {experiment?:Record<string,
     {s.review && <Artifact mandate={id} hash={s.review} title="历史复核原件"/>}
     <Raw value={s} title="方法版本、样本和未知项"/></article>;
 }
+const reviewReasons:Record<string,string>={memory_disabled:"记忆未启用",invalid_time:"时点不符",invalid_source:"来源未核实",
+  invalid_language:"记忆语言不符",invalid_length:"内容长度不符",sensitive_content:"含敏感内容",parent_unavailable:"原始记录不可用",
+  invalid_metadata:"元数据不符",replacement_unavailable:"替换对象不可用",replacement_conflict:"替换范围冲突",withdrawn:"原记录已撤回",
+  write_failed:"写入失败",no_receipt:"无写入回执",no_response:"推理未返回",invalid_response:"回复未通过校验",
+  pending:"待确认",committed:"已核实写入",failed:"未写入",source_changed:"来源已变化",unavailable:"服务不可用"};
 export function Receipts({m,rows,chronological=false}:{m:Mandate;rows:Receipt[];chronological?:boolean}) {
   return <PageList items={chronological?rows:[...rows].reverse()} render={r=><article className="om-mini" key={r.id}>
     <small>{stamp(r.at)} · {state(r.status)}</small>
     <strong>{r.kind==="tool"?toolName[r.action]??r.action:r.action}</strong>
+    {r.reflectionReason && <p>回顾 · {reviewReasons[r.reflectionReason]??"结果待核实"}
+      {r.priorReflectionReason && " · 原因记录 "+(reviewReasons[r.priorReflectionReason]??"原回执待核实")}</p>}
     {r.status==="triggered" && m.work.find(w=>w.id===r.work && w.hit) &&
       <p>{hitDetail(m.work.find(w=>w.id===r.work)!)}</p>}
     {r.kind==="model" && <>

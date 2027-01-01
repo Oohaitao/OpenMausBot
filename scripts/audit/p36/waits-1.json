@@ -1,0 +1,63 @@
+{
+  "registered": "2027-01-01T11:45:39.946Z",
+  "plan": {
+    "name": "waits-1",
+    "row": "P3.6-06",
+    "route": {
+      "driver": "openai-compat",
+      "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+      "model": "gpt-6.3-astra",
+      "effort": "provider_default",
+      "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+      "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+      "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+    },
+    "lock": "3e9c04e72eae967a5fe3d417c7dbdaea2ae60ed51378c06580e9751d9619a779",
+    "policyVersion": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+    "window": 1796212800,
+    "cutoff": 1796216400,
+    "method": "One lead, no comparison arm. Independently choose to stop, finish, or recheck at next 15m close. Investigation is driven solely by recorded events. Never count invalid or scripted waits.",
+    "timing": "Start minute 60. Up to seven scheduled 15m closes and two event investigations. End on resolution or stop.",
+    "sources": [
+      "market_klines_1m",
+      "market_flow_1m"
+    ],
+    "tools": [
+      "read_minutes"
+    ],
+    "budget": {
+      "calls": 18,
+      "tokens": 480000,
+      "output": 4600,
+      "timeoutMs": 180000
+    },
+    "handling": "Up to four reads per reply. One correction in the trial. No replacement. Stop on actual refusal, ambiguous outcome, repeated error, boundary or budget failure. Keep incomplete sequence as such. Fault branches separate.",
+    "initial": "57388c0cf320a18444a878513ffb07336306fc8df7a5aac0b3d60b63a3bcdaf1",
+    "files": {
+      "site.ts": "8809b6d323d06f52c1be91ad11120731db9308f86ec5f600c98688a0052798e9",
+      "frame.py": "973ae9a7ada3098cb521e1501b2dda39f5f6ebacc1b437486d5eb44298ccecd4",
+      "receipt.ts": "f5bf1bfc0388c8adc5419f41e5942e9a08c3cd098233e93325f44dd9d72d83bf",
+      "dialog.ts": "d4fc0c0ee7e61cf1f94b8df73f4c1cf3896c56c1b4bf112d2b3100f2114508e6",
+      "monitor_state.ts": "dab8c8ea9d0d02dab4786b4a2a185385ab299bf4048cc940f882afa03be18ae6",
+      "wait_cases.ts": "599b0dd438f7a38accb95defdeb505d4825d2fbd99b74d4769c8da552701b083",
+      "wait_run.ts": "fb5f17b3e846df5a17d23a5c70216abd095a77364c05698c40e75d097be87218",
+      "replay.py": "848bf44e7297cfb8737b549a1f5b8a218723d0382d58c2db5da4f93457269fb2",
+      "quality.json": "d4abd299f04d3122cf0740a523d1a2ea0deac3a8aad10f3a6ac12bf1c8fc38a5",
+      "../../../shared/agency.ts": "51d815e07c6a670b5e5183e171812c137fe05e3afa3810b447ed882ebce8b625",
+      "../../../server/agency/ledger.ts": "267c6433c8cac5ecf8e531b282b17324e07158e45194e4a2a405152d52c777e3",
+      "../../../server/agency/planning.ts": "d1d93ce314efb44b3966134d5eb5ec3e4907a8402fbf55b140ec604e2ddc6506",
+      "../../../server/agency/monitor-policy.ts": "32b2401d235cd808a0fdf542dbea69682e0ce86ad71f8d0548cc563e731822f5",
+      "../../../server/agency/market-wakes.ts": "091899ca994accc22255e5c2c2b5582f4c409c8cdbc0e949bb98b955ea8511bc",
+      "../../../server/agency/correction.ts": "3429ee696ff2723c0dcb559b103f98984367b9f5693e92f37badcb136a50e5e5",
+      "../../../server/agency/reasoning.ts": "55ed316b69c8ccc9f64f32d87ea4dd88b9848fdfeecc8c4d5aa3e19a10b7db38",
+      "../../../server/agency/packet.ts": "410f5a97095c990db2f4a9102cbcc1c43b1e3f878c81f20c117e15e628840931",
+      "../../../server/agency/judgment-request.ts": "1e0dce9e41bdc01b40724a002f28015f06840af7115023ab86f66510d30d6665",
+      "../../../server/agency/runner.ts": "8cc52bc0f41f52e55c1f473eeda315be4ace463151ef8b315c4c2e0929b8ee83",
+      "../../../server/agency/wait-investigation.ts": "72a28762b8d578b0d70396477df63d5651ad59b636354314d05bb1d0f08bd596",
+      "../../../server/agency/reflection-status.ts": "df62b33e9af5d4def9c31cecd23347fad1ab7b2871dce67d8303dda77d1c4f40",
+      "../../../server/agency/work-review.ts": "947f72803cfbadb418f18245c22db5626bb2074158646111ffe5f47621723869",
+      "../../../server/agent-experience.ts": "b16efa4afef2964177bb5d6fc8dda29ec057362bce8d0cd658ecf612eb0133ee",
+      "../../../server/drivers/openai-professional.ts": "79be27f5f38ea6f1efca25ce051b581f87ffdd721357f486138e5e91bfaecac6"
+    }
+  }
+}
