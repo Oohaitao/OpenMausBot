@@ -8,7 +8,7 @@ import {soulSystemPrompt} from "../bot-folder.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { decisionNumber, numberedDecision, reportForWork, investmentMode, nextLabels, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, isReserveReview, liveReadOnlyConflicts, riskLabel, styles } from "../../shared/agency.ts";
+import { decisionNumber, numberedDecision, reportForWork, investmentMode, nextLabels, modeText, revisionPolicy, restrictionSince, withoutObservationClauses, canRun, investmentDestination, investmentHistory, isOneOffQuestion, isReserveReview, liveReadOnlyConflicts, riskLabel } from "../../shared/agency.ts";
 import { assetKey, listedAssets, listedProduct, researchScope } from "../../shared/investment-scope.ts";
 import { conditionDetail } from "../../shared/agency-condition.ts";
 import type { LivePool, Observation, Catalog, Domain, Mandate, Profile, Report, Topic, Work } from "../../shared/agency.ts";
@@ -23,7 +23,7 @@ import { investmentAgenda, macroConsumption, ownerRequest, personalDecision } fr
 import type { Host } from "./host.ts";
 import { knowledgeBase } from "./knowledge.ts";
 import { attach, stopMandate, creation, current, enqueue, id, latest, market, newLedger, operationStatus,
-  profileSchema, question, receipt, revise, selection, topic } from "./ledger.ts";
+  defaultsSchema, profileSchema, question, receipt, revise, selection, topic } from "./ledger.ts";
 import { request, understand, resolveInvestmentScope, type StartReceipt } from "./intake.ts";
 import { runner, type InvestmentHooks } from "./runner.ts";
 import { efficiency } from "./efficiency.ts";
@@ -41,8 +41,6 @@ export type Incoming = {
   channel: Topic; event: string; text: string; pauseLive?:boolean; reference?: string; quoted?: number;
   file?: {name: string; body: string; original?:string};
 };
-const defaultsSchema=z.object({style:z.enum(styles).optional(),agent:z.string(),model:selection.optional(),tradeListRevision:z.number().int().nonnegative().optional(),
-  tradeList:z.array(z.string().min(1)).transform(ids=>[...new Set(ids)]).optional()});
 const command=z.object({scopeProof:z.string().optional(),event:z.string().min(1),decision:z.enum(["approve","defer","reject"]).optional(),action:z.enum(["repair","ask","revise","pause","resume","close","retry","recall","ignore","publish","withdraw","correct","notify"]),
   once:z.boolean().optional(), assessmentScope:profileSchema.shape.assessmentScope, replay:z.string().optional(),channel:topic.optional(),revisit:z.boolean().optional(),
   scenario:z.object({reserve:z.number().min(0).max(1)}).optional(),

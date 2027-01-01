@@ -1,4 +1,4 @@
-import { executionSummary, liveReadOnlyConflicts, riskLabel, styleNames } from "../../../shared/agency";
+import { executionSummary, liveReadOnlyConflicts, riskLabel, effectiveStyle, styleNames } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, RefreshCw } from "lucide-react";
 import type { Catalog, Desk, MarketContext, Observation, Pool, Product, Summary } from "../../../shared/agency";
@@ -256,7 +256,7 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
   const liveConflicts=active?liveReadOnlyConflicts(active.current.profile):[];
   const status=<section className="tx-status" data-active={!expired && operation?.healthy}>
       <div><strong>{!active?"待启动":expired?"委托已到期":operation?.tracking??"巡查待核实"}</strong>
-        <small>{styleNames[active?.current.profile.style??desk.defaults?.style??"aggressive"]} · {market.interval/60} 分钟 · {poolName(pool)}</small></div>
+        <small>{styleNames[effectiveStyle(active?.current.profile.style,desk.defaults?.style)]} · {market.interval/60} 分钟 · {poolName(pool)}</small></div>
       {info?<LiveMode key={info.pool} item={info} restriction={liveConflicts[0]}/>:<span>{live.error??"确认实盘状态…"}</span>}
       <div className="om-actions">{active?<button disabled={controls.busy || expired} className={active.status==="paused"?"om-primary":""}
         onClick={()=>controls.change(active.id,active.current.version,active.status==="paused"?"resume":"pause")}>

@@ -53,6 +53,9 @@ export function investmentHistory(destination:Topic|undefined,channel:Topic) {
 }
 export const styles = ["steady","balanced","aggressive"] as const;
 export type InvestmentStyle = typeof styles[number];
+export function effectiveStyle(explicit?: InvestmentStyle | null, fallback?: InvestmentStyle | null): InvestmentStyle {
+  return explicit ?? fallback ?? "aggressive";
+}
 export const styleNames = {steady:"稳健", balanced:"平衡", aggressive:"激进"} as const;
 export type Profile = {
   /** Derived when the owner creates or revises a mandate. Never accepted from a model. */

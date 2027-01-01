@@ -242,7 +242,7 @@ it("preserves the exact prefix and ordered tool IDs through restart, and resets 
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
-it("keeps capabilities stable across patrol and planning without defaulting to a trading style",async()=>{
+it("keeps capabilities stable across patrol and planning with the page default when no preference is saved",async()=>{
   const root=mkdtempSync(join(tmpdir(),"omb-routine-"));
   try{
     const ledger=newLedger(root),at=Date.now();
@@ -289,7 +289,7 @@ it("keeps capabilities stable across patrol and planning without defaulting to a
     const packet=packets(ledger,host,kb,researchJobs(ledger,host,kb));
     await packet.ask(m,w,obs);
     expect(inputs[0].tools?.map(t=>t.name)).toEqual(expect.arrayContaining(["evidence","fields","intelligence","memory_search","memory_read","program","measure","study","cli","delegate","discover"]));
-    expect(inputs[0].messages[0].content).not.toContain("Style:");
+    expect(inputs[0].messages[0].content).toContain("Style: "+styleGuide.aggressive);
     expect(inputs[0].tools?.some(t=>t.name==="nautilus_sim")).toBe(false);
     expect(modelAction({text:"",toolCalls:[{name:"nautilus_sim",arguments:'{"action":"state"}'}]},"investment"))
       .toEqual({kind:"nautilus_sim",request:{action:"state"}});

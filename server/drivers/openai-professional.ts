@@ -31,13 +31,10 @@ function retryAt(value:string|null){
   return Number.isSafeInteger(time) && time>Date.now()?time:undefined;
 }
 
-export function openAIProfessionalInference(apiUrl: string, apiKey: string, timeoutMs: number, reasoningBody?: (model: string, variant: string | undefined) => Record<string, unknown>) {
-  return async (input: ProfessionalInferenceInput): Promise<ProfessionalInferenceResult> => {
-    if (!modelAllowed(input.model)) return { text: "", error: "forbidden_model" };
-    const effort = reasoningBody?.(input.model, input.reasoningEffort) ?? {};
-    if (input.reasoningEffort !== undefined && !Object.keys(effort).length) return { text: "", error: "professional_effort_unavailable" };
+/** The exact non-streaming JSON body, before credentials and transport. */
+export function professionalBody(input: ProfessionalInferenceInput, effort: Record<string, unknown>) {
     const functions = input.actionStep && input.tools?.length ? input.tools : undefined;
-    const request = {
+    return {
       ...effort,
       model: input.model, stream: false, [input.outputTokenParameter]: input.outputReserveTokens,
       tools: functions?.map(fn => ({ type:"function", function:fn })),
@@ -47,6 +44,15 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
       ],
       response_format: input.actionStep ? undefined : { type: "json_schema", json_schema: { name: "professional_result", schema: input.responseSchema, strict: true } },
     };
+}
+
+export function openAIProfessionalInference(apiUrl: string, apiKey: string, timeoutMs: number, reasoningBody?: (model: string, variant: string | undefined) => Record<string, unknown>) {
+  return async (input: ProfessionalInferenceInput): Promise<ProfessionalInferenceResult> => {
+    if (!modelAllowed(input.model)) return { text: "", error: "forbidden_model" };
+    const effort = reasoningBody?.(input.model, input.reasoningEffort) ?? {};
+    if (input.reasoningEffort !== undefined && !Object.keys(effort).length) return { text: "", error: "professional_effort_unavailable" };
+    const functions = input.actionStep && input.tools?.length ? input.tools : undefined;
+    const request = professionalBody(input,effort);
     const remaining = Math.min(timeoutMs, (input.timing?.deadlineAt ?? Infinity) - Date.now());
     if (remaining <= 0) return { text: "", error: "professional_deadline_exceeded" };
     const signal = AbortSignal.timeout(remaining);

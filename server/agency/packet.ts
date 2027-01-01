@@ -1,9 +1,11 @@
+import {effectiveStyle} from "../../shared/agency.ts";
+import {judgmentGuide,judgmentRequest,verifyJudgment,judgmentSelection} from "./judgment-request.ts";
 import {fieldOrder} from "./field-order.ts";
 import {measurementForAgent} from "./account-risk.ts";
 import { registerTrial } from "./trial-registration.ts";
 import {soulSystemPrompt} from "../bot-folder.ts";
 import type { AgentChoice, Condition, DiscoveryEvent, Mandate, Observation, Receipt, Work } from "../../shared/agency.ts";
-import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
+import type { ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
 import { monitorAccess, normalizePlan } from "./planning.ts";
 import { macroSources } from "./observation.ts";
@@ -23,7 +25,7 @@ import { question } from "./recall.ts";
 import { deniedExchange, recallSources } from "./recall-visibility.ts";
 import { englishCue, paperDomain } from "../shared-memory.ts";
 import { assertModelAllowed, assertModelRoute } from "./model-policy.ts";
-import { toolJob, briefing, shortWindow, factsForAgent, focusEvidence, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, scheduleCondition, scheduleTime, workContext } from "./reasoning.ts";
+import { toolJob, briefing, shortWindow, factsForAgent, focusEvidence, instructions, lifeGuide, modelAction, researchTools, scheduleCondition, scheduleTime, workContext } from "./reasoning.ts";
 import { MAX_CONDITION_MONITORS_PER_PRODUCT, MIN_COMPARABLE_PRICE_DISTANCE, MONITOR_COOLDOWN_MS } from "./monitor-policy.ts";
 import { evidenceDomainForWork } from "./evidence-domain.ts";
 import { opportunityContext, promptForIdeas, readIdeas, reviewIdeas } from "./opportunities.ts";
@@ -89,13 +91,24 @@ function tail(data:Fields){
     ...rest,observedAt,shown,triggeredBy,now});
 }
 
+export function startJudgment(guide:string,packet:Fields):Turn[]{
+  return [{role:"system",content:guide},{role:"user",content:tail(packet)}];
+}
+
 export function conversation(ledger:Ledger,m:Mandate,w:Work,guide:string,packet:Fields,boundary:string):Turn[]{
-  const start=():Turn[]=>[{role:"system",content:guide},{role:"user",content:tail(packet)}];
+  const start=()=>startJudgment(guide,packet);
   const prior=m.receipts.findLast(r=>r.work===w.id && r.kind==="model" && r.status==="received" && r.trigger!=="intake");
   if(!prior?.input || !prior.result || prior.recallSuppressed || prior.promptBoundary!==boundary)return start();
   const {messages}=ledger.read<{messages:Turn[]}>(prior.input);
   if(messages[0]?.content!==guide)return start();
   const reply=ledger.read<ProfessionalInferenceResult>(prior.result);
+  return continueJudgment(guide,packet,messages,reply,w,(call,rows,added)=>toolOutput(m,w,call,rows,added));
+}
+
+export function continueJudgment(guide:string,packet:Fields,messages:Turn[],reply:ProfessionalInferenceResult,
+  w:Pick<Work,"expanded"|"activeRead">,output:(call:Call,rows:Fields[],added:Set<string>)=>unknown):Turn[]{
+  const start=()=>startJudgment(guide,packet);
+  if(messages[0]?.role!=="system" || messages[0].content!==guide)return start();
   const previous=packetSnapshot(messages);
   const priorMemory=previous.memory,nextMemory=packet.memory;
   // A delta can remove a directory entry from the snapshot, but never
@@ -119,7 +132,7 @@ export function conversation(ledger:Ledger,m:Mandate,w:Work,guide:string,packet:
   const turns:Turn[]=[...messages,assistant];
   const rows=packet.results as Fields[];
   for(const call of calls)turns.push({role:"tool",tool_call_id:call.id,
-    content:JSON.stringify(toolOutput(m,w,call,rows,added))});
+    content:JSON.stringify(output(call,rows,added))});
   const delta:Fields={delta:true};
   const clear=Object.keys(previous).filter(k=>k!=="shown" && k!=="results" && packet[k]===undefined);
   if(clear.length)delta.clear=clear;
@@ -384,6 +397,19 @@ export function executionFeedback(m:Mandate,w:Work,obs:Observation) {
       return [{symbol:o.symbol,side:exit?o.stopSide:o.side,stop:!!o.stopFill,takeProfit:!!o.takeFill,quantity:fill.quantity,
         average:fill.average,realized:fill.realized,fees:fill.fees,feePending:!exit && o.feePending || undefined}];
     })};
+}
+
+export function judgmentTools(access:{canReadMemory:boolean;news:boolean;cli:boolean;collaborators:boolean;remember:boolean;skills:boolean}){
+  return researchTools.filter(fn=>{
+    if(fn.name==="nautilus_sim")return false;
+    if(fn.name==="memory_read" || fn.name==="memory_search")return access.canReadMemory;
+    if(fn.name==="intelligence")return access.news;
+    if(fn.name==="cli")return access.cli;
+    if(fn.name==="delegate")return access.collaborators;
+    if(fn.name==="remember_method")return access.remember;
+    if(fn.name==="skill")return access.skills;
+    return true;
+  });
 }
 
 export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,breaker?:InferenceBreaker,hooks:DepartmentHooks={}) {
@@ -730,16 +756,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const access=obs?evidenceAccess(w,obs,canReadMemory?directoryMemory.refs:[],sources,lateSources):undefined;
     // Keep tool schemas byte-identical across turns within the same work so provider prompt caching stays warm.
     // Runtime reference and source scope enforcement remains in evidence-access.ts (checkAccess/resolveSource).
-    const tools=obs?researchTools.filter(fn=>{
-      if(fn.name==="nautilus_sim")return false;
-      if(fn.name==="memory_read" || fn.name==="memory_search")return canReadMemory;
-      if(fn.name==="intelligence")return obs.scope.include.includes("news");
-      if(fn.name==="cli")return !!cli.length;
-      if(fn.name==="delegate")return !!collaborators.length;
-      if(fn.name==="remember_method")return independent && !w.once && p.memory;
-      if(fn.name==="skill")return independent && p.memory;
-      return true;
-    }):undefined;
+    const tools=obs?judgmentTools({canReadMemory,news:obs.scope.include.includes("news"),cli:!!cli.length,
+      collaborators:!!collaborators.length,remember:independent && !w.once && p.memory,skills:independent && p.memory}):undefined;
     const correcting=w.correction;
     const lastSearch=recall.calls?.at(-1);
     const monitors=routine && monitorCount>3?context.monitors
@@ -838,7 +856,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const p=current(m).profile, agent=host.agents().find(a=>a.id===p.agent);
     if(!agent)throw new Error("请先选择当前可用的负责人");
     const saved=host.defaults();
-    const selection=w.override ?? (saved?.agent===agent.id?saved.model:undefined) ?? agent.model;
+    const selection=judgmentSelection(agent,saved,w.override);
     if(!selection)throw new Error("请为负责人配置推理 API，执行工具不提供推理");
     assertModelAllowed(selection.model);
     const manualProbe=Boolean(w.manualRetry);
@@ -870,9 +888,9 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       handover:handover.length?{sources:handover,selected:selection.model,
         boundary:"Continue the recorded work. Attribute prior evidence to its author. Recheck capability on this route."}:undefined,
       efficiency:obs && !paper?efficiencyAdvice(m,w):undefined};
-    const style=p.style;
-    const guide=instructions+(paper?paperGuide:obs?investmentGuide+(style?"\nStyle: "+styleGuide[style]:""):lifeGuide)+
-      soulSystemPrompt(identity?.soul??"");
+    const style=obs && !paper ? effectiveStyle(p.style,saved?.style) : undefined;
+    const guide=style?judgmentGuide(p,saved,identity):
+      instructions+(paper?paperGuide:lifeGuide)+soulSystemPrompt(identity?.soul??"");
     // A change in visibility, authority or frozen evidence starts a fresh conversation.
     // Never replay withdrawn material just to maintain a provider cache hit.
     const boundary=fingerprint([m.id,m.owner,w.id,w.revision,w.snapshot,w.wakeEvidence,obs?.id,agent.id,selection,identity?.version,
@@ -880,7 +898,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       w.tradeList,w.targetMarkets,w.requestScope,w.observationOnly,w.revisit,w.scenario,
       w.experienceRefs?.map(ref=>memories[ref]),context?.privateCorrection,context?.shown.lastLiveResult,
       context?.liveMode,context?.evidenceDomain,context?.opportunityReview,paper?.packet.capabilities.simulation,context?.capabilities?.experiment,
-      context?.goal,context?.limits,context?.tradeListRevision,context?.reserve,
+      style,context?.goal,context?.limits,context?.tradeListRevision,context?.reserve,
       w.correctionVersion,w.experienceRefs,w.feedbackRef,w.replyTo??p.delivery,p.memory,
       w.recall?.items.filter(i=>i.invalid).map(i=>i.ref),w.recall?.referenceSkill?.revision,w.recallVersion,
       m.ignoredMemory, m.knowledge.filter(k=>k.withdrawn || k.reviewRequired).map(k=>k.id),
@@ -891,13 +909,14 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     const prior=(previous as {originals?:Record<string,string>}|undefined)?.originals;
     const replaced=prior && Object.entries(prior).some(([key,hash])=>originals[key]!==hash);
     const denied=ordinary && previous && !reusable(m,w,previous);
-    const turns=obs && !replaced && !denied?conversation(ledger,m,w,guide,packet,boundary):[
-      {role:"system" as const,content:guide},{role:"user" as const,content:tail(packet)}];
+    const turns=obs && !replaced && !denied?conversation(ledger,m,w,guide,packet,boundary):startJudgment(guide,packet);
     // The shared professional schema describes non-interactive tasks. The actionStep
     // OpenAI transport forwards the complete, typed tool conversation verbatim.
-    const request:ProfessionalInferenceInput={model:selection.model,actionStep:true,responseSchema:{},outputReserveTokens:6000,tools,
-      outputTokenParameter:"max_completion_tokens",reasoningEffort:selection.effort??selection.variant,
-      messages:turns as ProfessionalInferenceInput["messages"]};
+    const request=judgmentRequest(selection,tools,turns);
+    if(obs && !paper){
+      if(host.identity && !identity)throw new Error("无法核对投资负责人身份。");
+      verifyJudgment(request,{profile:p,saved,identity,selection,tools,scope:obs.scope,tradeList:w.tradeList});
+    }
     const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value??null));
     const sections={guide:bytes(guide),tools:bytes(tools),facts:bytes(facts),results:bytes(packet.results),
       recall:bytes({items:memories,memory:context?.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
@@ -916,6 +935,19 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
       r.status="revoked";
       ledger.save(m);
       throw new AnswerIssue("reference","Recall scope changed before dispatch.",[],"revoked","memory");
+    }
+    if(obs && !paper){
+      // The defaults can change without a mandate revision, including while a turn is being sealed.
+      try{
+        const currentDefaults=host.defaults();
+        if(host.settingsError?.())throw new Error("交易配置读取失败，已停止发送。");
+        verifyJudgment(request,{profile:current(m).profile,saved:currentDefaults,identity:host.identity?.(agent.id),
+          selection,tools,scope:obs.scope,tradeList:w.tradeList});
+      }catch(error){
+        r.status="revoked";
+        ledger.save(m);
+        throw error;
+      }
     }
     let result;
     try {

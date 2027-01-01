@@ -17,6 +17,9 @@ export const id = () => randomUUID();
 export const selection = z.object({
   instanceId: z.string().min(1), model: z.string().min(1), effort: z.enum(EFFORT_LEVELS).optional(), variant: z.string().optional(),
 });
+const optionalStyle=z.enum(styles).nullish().transform(value=>value??undefined);
+export const defaultsSchema=z.object({style:optionalStyle,agent:z.string(),model:selection.optional(),tradeListRevision:z.number().int().nonnegative().optional(),
+  tradeList:z.array(z.string().min(1)).transform(ids=>[...new Set(ids)]).optional()});
 const timestamp = z.number().int().positive();
 export const market = z.object({
   pool: z.string().min(1), products: z.array(z.string().min(1)).transform(a => [...new Set(a)]),
@@ -27,7 +30,7 @@ export const market = z.object({
 export const topic = z.object({account:z.number(),chat:z.number(),topic:z.number().optional(),title:z.string()});
 export const profileSchema = z.object({
   goal: z.string().trim().min(1), agent: z.string().min(1), constraints: z.string().default(""),
-  style:z.enum(styles).optional(),
+  style:optionalStyle,
   assessmentScope:z.enum(["ACCOUNT","BINANCE_UM"]).optional(),
   timezone: z.string().default("Asia/Singapore"), due: timestamp.optional(), until: timestamp.optional(),
   quietUntil: timestamp.optional(), reserve: z.number().min(0).max(1).optional(),

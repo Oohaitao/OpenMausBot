@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Plus, X } from "lucide-react";
 import type { Catalog, Desk, Domain, Mandate, MarketContext, Profile, Source, Summary } from "../../../shared/agency";
-import { findReadOnlyRestriction, investmentDestination, liveReadOnlyConflicts, observationMandate, revisionPolicy, restrictionSince, restrictionText, withoutObservationClauses, sources, styles, styleNames, type InvestmentStyle } from "../../../shared/agency";
+import { findReadOnlyRestriction, investmentDestination, liveReadOnlyConflicts, observationMandate, revisionPolicy, restrictionSince, restrictionText, withoutObservationClauses, sources, styles, effectiveStyle, styleNames, type InvestmentStyle } from "../../../shared/agency";
 import { assetKey, listedProducts } from "../../../shared/investment-scope";
 import type { ModelSelection } from "../../../shared/wire";
 import { get, labels, PageList } from "./common";
@@ -39,7 +39,7 @@ function Collaborators({desk}:{desk:Desk}) {
 export function Defaults({desk,busy,save}:{desk:Desk;busy:boolean;save:(v:object)=>Promise<void>}) {
   const [original]=useState(desk.defaults);
   const [agent,setAgent]=useState(investmentAgent(desk));
-  const [style,setStyle]=useState<InvestmentStyle>(original?.style??"aggressive");
+  const [style,setStyle]=useState<InvestmentStyle>(effectiveStyle(undefined,original?.style));
   const [model,setModel]=useState(original?.model);
   const [tradeList,setList]=useState(original?.tradeList??[]);
   const tradeListRevision=original?.tradeListRevision??0;
@@ -184,7 +184,7 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
       <label>你的投资目标<textarea required rows={3} autoFocus value={profile.goal} onChange={e=>patch({goal:e.target.value})}
         placeholder="写下想达成的目标、关心的问题或需要核实的风险"/></label>}
     {!once && <label>委托投资风格<select value={profile.style??""} onChange={e=>patch({style:e.target.value as InvestmentStyle||undefined})}>
-      <option value="">沿用交易配置 · {styleNames[desk.defaults?.style??"aggressive"]}</option>
+      <option value="">沿用交易配置 · {styleNames[effectiveStyle(undefined,desk.defaults?.style)]}</option>
       {styles.map(s=><option key={s} value={s}>{styleNames[s]}</option>)}</select></label>}
     {once && !evidence && assessment}
     {!m && !once && <label>观察方式<select value={single?"once":"ongoing"} onChange={e=>setSingle(e.target.value==="once")}>
