@@ -49,6 +49,10 @@ def main():
             return json.load(response)
 
     settings = read(f"/trading/risk-settings?market_type=CRYPTO&account_id={account}")
+    # Test the same read path as the editor. Never forward the Quant credential to the host.
+    url = f"http://127.0.0.1:8799/api/quant/trading/risk-settings?market_type=CRYPTO&account_id={account}"
+    with build_opener(ProxyHandler({}), LocalOnly()).open(url, timeout=10) as response:
+        verify(json.load(response)["limits"] == local)
     replay = read("/investment/replay-risk", {"pool": policy.pool})
     verify(settings["limits"] == local == replay["limits"] and replay["version"] == policy.version)
     # No intent, balance, quote or pre-supplied limits. The API must resolve the owner and account.
@@ -85,7 +89,7 @@ process.stdout.write(JSON.stringify(projected));
         verify(shown[key] == Decimal(str(value)) * (1 if key == "max_leverage" else 100))
     policy.check_current()
     verify(verify_paused(policy) == account)
-    print("Matched settings, preflight, replay, UI conversion and agent projection. "
+    print("Matched host and Quant settings, preflight, replay, UI conversion and agent projection. "
           "7 percentages and 1 leverage multiple. Paused, no intent or order.")
 
 

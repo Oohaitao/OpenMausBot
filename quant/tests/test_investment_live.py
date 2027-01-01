@@ -27,6 +27,16 @@ def account_policy(**fields):
 
 
 class AccountPolicy(unittest.TestCase):
+    def test_explicit_account_leverage_is_not_recapped_by_an_older_column(self):
+        from services.trading_risk_policy import configured_limits, runtime_policy
+        current = account_policy(max_leverage=7)
+        with patch("services.trading_risk_policy.row", return_value={
+                "value": current.model_dump_json(), "max_leverage": 3}):
+            saved = configured_limits(None, 11)
+        self.assertEqual(saved, current)
+        for previous in (3, 15, None):
+            self.assertEqual(runtime_policy(saved, previous).leverage_cap, current.max_leverage)
+
     def test_research_jobs_recheck_the_original_account_and_complete_policy(self):
         from services import research_jobs as jobs
         with (patch.object(jobs, 'require_owned_account') as owned,

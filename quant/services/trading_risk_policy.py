@@ -91,8 +91,10 @@ class RiskRuntimePolicy(BaseModel):
         return self
 
 
-def runtime_policy(limits, account_leverage):
-    leverage = min(limits.max_leverage, account_leverage or limits.max_leverage)
+def runtime_policy(limits, account_leverage=None):
+    # Legacy callers still pass accounts.max_leverage. configured_limits already
+    # resolved this field. Only the venue can further restrict actual execution.
+    leverage = limits.max_leverage
     return RiskRuntimePolicy(
         risk_tick_interval_seconds=float(os.getenv('ADAPTIVE_RISK_TICK_SECONDS', '1')),
         risk_max_delay_seconds=float(os.getenv('ADAPTIVE_RISK_MAX_DELAY_SECONDS', '30')),
