@@ -1,0 +1,194 @@
+{
+  "row": "P3.6-09",
+  "registration": "035175b0bb3f43e23cbae94f562cfa97ce7f2a5c988bd7c1ad189801618565d1",
+  "attempts": [
+    {
+      "request": "2a17048e2d880e66f836e399512742231c9a3e14c3ac527977594ee87f27bbaf",
+      "receipt": "947e56071e0ef54e4e48810a81202330752c12d62f3a6ae8817e3ee0d20f1d3a",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "979695ed0489fd245ba5a2c8a55efcaf46436bb5d50c9de654268d0004740d7c",
+      "usage": {
+        "input": 3354,
+        "output": 289
+      },
+      "costUsd": null,
+      "elapsedMs": 9150,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "program"
+      ]
+    },
+    {
+      "request": "ae887e12b46ced9722cb9257503cdce003b435099dab26eaff7e19c251f4246b",
+      "receipt": "50e889912f0097258d10fd6c8622ad09e69dbf34771fc9308f37a286ba6259a5",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "534c99411c07daa96244a60247092f9b5ced7b76b0380f6c759649f11334ee82",
+      "usage": {
+        "input": 3912,
+        "output": 445,
+        "cachedInput": 3351
+      },
+      "costUsd": null,
+      "elapsedMs": 10722,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "6bdf1a6202cbdaa1a0a31cfc63e3476ec575465601c7cc1d6a3b4a5fa0894238",
+      "receipt": "35d7b779108ef689906a77b7c3464f1e30cf24e6aaa5915517f663f8ad8ce088",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "f765095b16155a7696835996673f0340c8cc5dbc7395e2ae2950b1458275a04e",
+      "usage": {
+        "input": 4426,
+        "output": 67
+      },
+      "costUsd": null,
+      "elapsedMs": 4695,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "skill"
+      ]
+    },
+    {
+      "request": "dd1c06c033eb68db97c6c926922b09a610a26779a7aa146a1886ad1321b1230e",
+      "receipt": "7ff787d582b3b99018975f6d1cb726d95cdfd0d9d9648452481c57f7a93abcf0",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "c3dca28103052397df35425123f040c5f864f20791de67421bce8e51adf5f036",
+      "usage": {
+        "input": 4902,
+        "output": 286,
+        "cachedInput": 4423
+      },
+      "costUsd": null,
+      "elapsedMs": 7840,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "program"
+      ]
+    },
+    {
+      "request": "aae3b8afbadcc4a66ac9b82154e8138d58a34dfaff38127a21f8814fef3c0500",
+      "receipt": "a04108425af8a1c189a2c7074a072bb793b392d6d0498b95fec9e6d58a862255",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "60fdb44d215c79feeebe34d196f355ef7b735818c5e6164c380b3d8f725870b1",
+      "usage": {
+        "input": 5554,
+        "output": 682,
+        "cachedInput": 4899
+      },
+      "costUsd": null,
+      "elapsedMs": 15949,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    }
+  ],
+  "spent": {
+    "calls": 5,
+    "tokens": 23917
+  },
+  "tools": [
+    {
+      "stage": "hypothesis",
+      "window": 4,
+      "n": 60,
+      "tool": "program",
+      "ref": "58d195c5f31e1c44a4ef0a5a80216f89d4c9a91b862317430510ebad86ab1a33",
+      "origin": "58d195c5f31e1c44a4ef0a5a80216f89d4c9a91b862317430510ebad86ab1a33",
+      "input": "35aacbbeef50e47cbb2139073708cf89794fc961c88d975b9e6ad693e90867b1",
+      "definition": "3d422948d4dfd177deb7d263751cba2e531a2137f108f4d011cef23f446f96ca",
+      "result": "f072bb73375771be4be092fcb8be195ee8c5232b387aafc1cbcda8ee89ffc80a",
+      "reply": "947e56071e0ef54e4e48810a81202330752c12d62f3a6ae8817e3ee0d20f1d3a",
+      "at": 1796259600,
+      "receipt": "0bdb5cdb646c47c20bfb672f4ed30245da407b882cda3ce958771f0eeaeb21c1",
+      "events": 0,
+      "latest": "long"
+    },
+    {
+      "stage": "revision",
+      "window": 4,
+      "n": 240,
+      "tool": "skill",
+      "ref": "2076e978eadbdacbc72287a7912fb3e3abd20e28e6b0d4f8d34f2b10833b51e5",
+      "origin": "58d195c5f31e1c44a4ef0a5a80216f89d4c9a91b862317430510ebad86ab1a33",
+      "input": "801ffd46f5340fe40aadac105c9b0daab429b7e26f72fd032a5165789e08e82f",
+      "definition": "3d422948d4dfd177deb7d263751cba2e531a2137f108f4d011cef23f446f96ca",
+      "result": "f7028ee2845ede6aef32880b1b0d728c970e47bc85be173245b2cde8b9777c27",
+      "reply": "35d7b779108ef689906a77b7c3464f1e30cf24e6aaa5915517f663f8ad8ce088",
+      "at": 1796270400,
+      "receipt": "c520e4dd609a5f5a94ef65fb335f35df021aaa79e98d10535606940f94e2d806",
+      "events": 3,
+      "latest": "none"
+    },
+    {
+      "stage": "revision",
+      "window": 4,
+      "n": 240,
+      "tool": "program",
+      "ref": "d7b2191a33e79a37e61630afad2e49c6fe8761c593ead2d2b647f73b94fae1d0",
+      "origin": "d7b2191a33e79a37e61630afad2e49c6fe8761c593ead2d2b647f73b94fae1d0",
+      "input": "801ffd46f5340fe40aadac105c9b0daab429b7e26f72fd032a5165789e08e82f",
+      "definition": "42d7c0c819b4c2c84a48151b628481b3114f3ea99dfe2065b0a4e60f8a98fe10",
+      "result": "c7cc309d13615e3d60a0908b3d06933035e11d1b1e9e4df1fdc64e8df4cce3ab",
+      "reply": "7ff787d582b3b99018975f6d1cb726d95cdfd0d9d9648452481c57f7a93abcf0",
+      "at": 1796270400,
+      "receipt": "ce48f2353a5ff58c1eddac9d1369e15a0c8cc4c273ca8d64c4f0b82244e5c8bb",
+      "events": 2,
+      "latest": "none"
+    }
+  ],
+  "fixes": [],
+  "trace": [
+    {
+      "stage": "hypothesis",
+      "window": 4,
+      "n": 60,
+      "asOf": 1796259600,
+      "input": "958cd6642376a35e8c1045acb4a1d9b0db33ac169fe92198f1be3d28f2853a30",
+      "receipt": "50e889912f0097258d10fd6c8622ad09e69dbf34771fc9308f37a286ba6259a5",
+      "action": "review",
+      "finding": "f3fbb7bcc4068f3f60422c6b6e1f17c095236888b19091f64fe44e2441af4f1c",
+      "outputs": [
+        "f072bb73375771be4be092fcb8be195ee8c5232b387aafc1cbcda8ee89ffc80a"
+      ]
+    },
+    {
+      "stage": "revision",
+      "window": 4,
+      "n": 240,
+      "asOf": 1796270400,
+      "input": "6c6c1224d1fc2fbc81a46d7c7cb542a257ae8ba4857dc358b5a68546ef5181a7",
+      "receipt": "a04108425af8a1c189a2c7074a072bb793b392d6d0498b95fec9e6d58a862255",
+      "action": "retire",
+      "finding": "ac9baf99ac20123783a4d3b5c16b289defde077c8f23bbdf6be9d3d78ea5587a",
+      "outputs": [
+        "f7028ee2845ede6aef32880b1b0d728c970e47bc85be173245b2cde8b9777c27",
+        "c7cc309d13615e3d60a0908b3d06933035e11d1b1e9e4df1fdc64e8df4cce3ab"
+      ]
+    }
+  ],
+  "observations": [],
+  "status": "retired",
+  "methods": [
+    {
+      "source": "3d422948d4dfd177deb7d263751cba2e531a2137f108f4d011cef23f446f96ca",
+      "work": "58d195c5f31e1c44a4ef0a5a80216f89d4c9a91b862317430510ebad86ab1a33",
+      "method": "292d8fe27dffded63ee3aeaea190f93d23bb5907be35a74a5cf457122be84ccf",
+      "status": "available",
+      "usage": 1,
+      "created": 1796259600000
+    },
+    {
+      "source": "42d7c0c819b4c2c84a48151b628481b3114f3ea99dfe2065b0a4e60f8a98fe10",
+      "work": "d7b2191a33e79a37e61630afad2e49c6fe8761c593ead2d2b647f73b94fae1d0",
+      "method": "6edbdad3895f1700bda051d26329a6ab1def8a871c8d1b8ba783190962cb9bb3",
+      "status": "suspended",
+      "usage": 0,
+      "created": 1796270400000
+    }
+  ]
+}
