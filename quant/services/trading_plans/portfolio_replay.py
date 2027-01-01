@@ -9,10 +9,10 @@ from .simulation_costs import COST_BASIS, checked_leverage, fill_price, fee_amou
 KINDS = {'DETERMINISTIC_REPLAY', 'AI_HISTORICAL_SIMULATION', 'FORWARD_SHADOW'}
 
 
-def quantity_for_portion(equity, portion, leverage, upper):
-    """Convert an intended margin fraction at the adverse price without rounding above it."""
+def quantity_for_portion(equity, portion, leverage, price):
+    """Convert an intended margin fraction at the applicable price without rounding above it."""
     with localcontext(rounding=ROUND_DOWN):
-        return decimal(equity) * decimal(portion) * decimal(leverage) / upper
+        return decimal(equity) * decimal(portion) * decimal(leverage) / price
 
 
 def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, funding, evidence_kind,
@@ -26,10 +26,9 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
     """
     from services.strategy_backtester import verify_minutes, metrics
     from services.trading_risk_policy import RiskLimits, runtime_policy
-    from investment.risk import Refused, verify_exit_prices
+    from investment.risk import verify_exit_prices
     limits = RiskLimits.model_validate(trader_risk_constraints)
     risk_policy = runtime_policy(limits, limits.max_leverage)
-    portion_tolerance = limits.position_portion_tolerance
     if evidence_kind not in KINDS:
         raise ValueError('REPLAY_EVIDENCE_KIND_REQUIRED')
     verify_minutes(bars, allow_session_gaps=equity_costs is not None)
@@ -166,8 +165,7 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     size = decimal(decision['quantity'])
                 if action=='REDUCE':
                     validate_management_intent(strategies[source]['definition'],action,
-                        float(size/abs(decimal(position['quantity']))),entry_ready=False,
-                        relative_tolerance=portion_tolerance)
+                        size/abs(decimal(position['quantity'])),entry_ready=False)
                 if action in {'OPEN','ADD'}:
                     if strategies[source]['definition']['direction']=='observe':
                         raise ValueError('REPLAY_OBSERVATION_ONLY')
@@ -181,19 +179,7 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     price = price_for(at, bar['open'], sign, leverage, opening=True)
                     if price <= 0:
                         raise ValueError('REPLAY_FILL_PRICE_INVALID')
-                    if (price-stop)*sign <= 0 or (take-price)*sign <= 0:
-                        raise ValueError('REPLAY_PROTECTION_INVALID')
-                    reference = decimal((decision.get('signal_evidence') or {}).get('protection', {}).get('reference_price'))
-                    delta = reference * decimal(limits.entry_deviation)
-                    upper, lower = reference + delta, reference - delta
-                    if reference <= 0 or not lower <= price <= upper:
-                        raise ValueError('REPLAY_ENTRY_DEVIATION_LIMIT')
-                    try:
-                        worst = verify_exit_prices(sign, stop, take, upper, lower, limits)
-                    except Refused as exc:
-                        reason = {'STOP_DIRECTION_OR_DISTANCE_INVALID': 'REPLAY_STOP_MIN_DISTANCE',
-                                  'TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID': 'REPLAY_TAKE_PROFIT_MIN_DISTANCE'}
-                        raise ValueError(reason.get(str(exc), str(exc))) from exc
+                    verify_exit_prices(sign, stop, take, price)
                     if position and (stop-decimal(position['stop_loss']))*sign < 0:
                         raise ValueError('REPLAY_STOP_WIDENING')
                     old_size = abs(decimal(position['quantity'])) if position else decimal(0)
@@ -201,29 +187,28 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     if balance<=0:
                         raise ValueError('REPLAY_EQUITY_EXHAUSTED')
                     if signal_provider is not None and 'entry_portion' in decision:
-                        size = quantity_for_portion(balance, decision['entry_portion'], leverage, upper)
+                        size = quantity_for_portion(balance, decision['entry_portion'], leverage, price)
                     else:
                         size = decimal(decision['quantity'])
                     if size <= 0:
                         raise ValueError('INVALID_FILL')
-                    increment = size * upper / leverage
+                    increment = size * price / leverage
                     target = old_size + size
-                    margin = target * upper / leverage
+                    margin = target * price / leverage
                     validate_management_intent(strategies[source]['definition'],action,
-                        increment/balance,entry_ready=decision['entry_ready'],
-                        relative_tolerance=portion_tolerance)
+                        increment/balance,entry_ready=decision['entry_ready'])
                     if (not 1 <= leverage <= min(policy['leverage_cap'], limits.max_leverage)
-                            or exceeds_portion_limit(margin/balance, policy['max_position_portion'], portion_tolerance)
+                            or exceeds_portion_limit(margin/balance, policy['max_position_portion'])
                             or increment > balance * limits.entry_margin_ratio
                             or margin > balance * decimal(limits.margin_total)):
                         raise ValueError('REPLAY_POSITION_RISK_EXCEEDED')
-                    loss = (abs(worst-stop)*target + fee_for(target, worst, leverage)
+                    loss = (abs(price-stop)*target + fee_for(target, price, leverage)
                             + fee_for(target, stop, leverage))
                     if loss > margin * decimal(limits.stop_risk):
                         raise ValueError('REPLAY_STOP_RISK_LIMIT')
                     check_limits(risk_policy,equity=balance,margin_used=0,positions=[],reservations=[],
                         proposed={'symbol':strategies[source]['definition']['symbols'][0],
-                            'quantity':target,'reference_price':upper,'stop_loss':stop,'margin':margin})
+                            'quantity':target,'reference_price':price,'stop_loss':stop,'margin':margin})
                 execute(action, at, bar['open'], size, source=source, event_id=decision['action_id'],
                     leverage=decision.get('leverage'), signal_evidence=decision.get('signal_evidence'),
                     exit_reason='STRATEGY_CLOSE' if action == 'CLOSE' else None)
@@ -268,7 +253,7 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
     fee_total = sum(row['fees'] for row in trades)
     funding_total = sum(row['funding'] for row in trades)
     net_pnl = sum(row['net_pnl'] for row in trades)
-    return {'evidence_kind':evidence_kind,'cost_basis':cost_basis,'position_portion_tolerance':portion_tolerance,
+    return {'evidence_kind':evidence_kind,'cost_basis':cost_basis,
         'metrics':metrics(curve,trades,float(initial),window_seconds if window_seconds is not None else len(bars)*60),
         'curve':curve,'trades':trades,'actions':events,'rejected_actions':rejected,'pending_decisions':ordered[cursor:],
         'ambiguous_bars':ambiguous,
@@ -291,8 +276,7 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
             'funding':funding,'initial_equity':initial_equity,'cost_basis':cost_basis,
             **({'equity_costs': equity_costs.evidence(), 'half_spreads': equity_costs.half_spreads,
                 'settlements': equity_costs.settlements, 'window_seconds': window_seconds} if equity_costs is not None else {}),
-            'trader_risk_constraints':trader_risk_constraints,
-            'position_portion_tolerance':portion_tolerance}),
+            'trader_risk_constraints':trader_risk_constraints}),
         'limitations':['Minute OHLC cannot establish real liquidity or partial fills.',
             'AI historical simulation does not remove model future knowledge.',
             'Forward Shadow decisions still use simulated fills.'], 'orders_submitted':0}

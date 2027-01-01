@@ -1,3 +1,4 @@
+import { displayRiskField } from "./risk-input";
 import { HistoryPane, ResearchNextAction, ResearchRows, useResearchPage, type ResearchPage } from "./ResearchRows";
 import { useRecordPage } from "./record-navigation";
 import { useState, type FormEvent } from "react";
@@ -553,7 +554,7 @@ export function UsEquityFactorWorkspace() {
       </div>}
       {evidence && <details className="text-xs">
         <summary className="cursor-pointer text-ink-secondary">{t("strategy.evidence")}</summary>
-        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2">{JSON.stringify(evidence, null, 2)}</pre>
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2">{JSON.stringify(evidence, displayRiskField, 2)}</pre>
       </details>}
     </form>
   </section>;
@@ -1109,7 +1110,7 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
               {tr("Submit Formal Admission Review", "提交正式准入评审", "提交正式准入評審")}
             </button>}
         </div>}
-        {review && discussionQuery?.data && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(discussionQuery.data, null, 2)}</pre>}
+        {review && discussionQuery?.data && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(discussionQuery.data, displayRiskField, 2)}</pre>}
 
         {holdout && activeHoldout?.state === "PENDING" && <p className="text-sm text-ink-secondary">
           {tr("Next verification after", "最早可验证时间")} · {fmtTime(activeHoldout.end)}

@@ -28,27 +28,23 @@ class ReplayRisk:
         if current.version != self.version or current.limits != self.limits:
             raise ValueError("ACCOUNT_RISK_CHANGED")
 
-    def max_target(self, equity, held, reference):
-        """Single-product replay. Tolerance applies once to the increment, never to the total."""
-        l = self.limits
-        unit = reference * (1 + D(str(l.entry_deviation))) / l.max_leverage
-        return min(abs(held) + equity * l.entry_margin_ratio / unit,
-                   equity * D(str(l.margin_total)) / unit)
+    def max_target(self, equity, held, price):
+        """Strict caps on added margin and total margin at the estimated fill."""
+        limits = self.limits
+        unit = price / limits.max_leverage
+        return min(abs(held) + equity * limits.entry_margin_ratio / unit,
+                   equity * D(str(limits.margin_total)) / unit)
 
-    def check_entry(self, *, equity, held, target, reference, price, stop, take, fee):
-        if min(equity, reference, price) <= 0 or not target or held * target < 0 or abs(target) <= abs(held):
+    def check_entry(self, *, equity, held, target, price, stop, take, fee):
+        if (min(equity, price) <= 0 or fee < 0 or not target
+                or held * target < 0 or abs(target) <= abs(held)):
             raise ValueError("INVALID_ENTRY")
-        l = self.limits
-        delta = reference * D(str(l.entry_deviation))
-        upper, lower = reference + delta, reference - delta
-        if not lower <= price <= upper:
-            raise ValueError("ENTRY_DEVIATION_LIMIT")
-        if abs(target) > self.max_target(equity, held, reference):
+        if abs(target) > self.max_target(equity, held, price):
             raise ValueError("ACCOUNT_MARGIN_LIMIT")
-        worst = verify_exit_prices(target, stop, take, upper, lower, l)
-        loss = (abs(worst - stop) + fee * (worst + stop)) * abs(target)
-        margin = abs(target) * upper / l.max_leverage
-        if loss > margin * D(str(l.stop_risk)):
+        verify_exit_prices(target, stop, take, price)
+        loss = (abs(price - stop) + fee * (price + stop)) * abs(target)
+        margin = abs(target) * price / self.limits.max_leverage
+        if loss > margin * D(str(self.limits.stop_risk)):
             raise ValueError("ACCOUNT_STOP_RISK_LIMIT")
 
 

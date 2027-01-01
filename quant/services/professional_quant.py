@@ -133,14 +133,12 @@ def native_research_receipt(payload):
     return research_terminal_receipt(payload)
 
 
-_LIMIT_RATIOS = frozenset({
-    'margin_per_entry', 'margin_total', 'position_portion_tolerance', 'entry_deviation',
-    'stop_min', 'take_profit_min', 'stop_risk', 'min_stop_distance', 'min_take_profit_distance',
-})
+_LIMIT_RATIOS = frozenset({'margin_per_entry', 'margin_total', 'stop_risk'})
 
 
 def _professional_messages(instructions, facts):
     """Project only the account settings supplied to this turn, never the stored evidence."""
+    from services.trading_risk_policy import RETIRED_RISK_FIELDS
     shown = dict(facts)
     projected = False
     for key in ('account_risk_constraints', 'risk_state', 'risk', 'account_risk'):
@@ -150,11 +148,11 @@ def _professional_messages(instructions, facts):
         # Verdicts and realized exposure use these names too. Their stop_risk is money.
         if key in ('risk', 'account_risk') and ('gross_exposure' in limits or 'symbol_exposure' in limits):
             continue
+        shown[key] = {k: v for k, v in limits.items() if k not in RETIRED_RISK_FIELDS}
         ratios = _LIMIT_RATIOS.intersection(limits)
         if not ratios:
             continue
         projected = True
-        shown[key] = dict(limits)
         for name in ratios:
             value = limits[name]
             if value is None:
@@ -169,8 +167,8 @@ def _professional_messages(instructions, facts):
             shown[key][name] = format(percent.normalize(), 'f') + '%'
     if projected:
         instructions += ('\nAccount limits marked % are percentages. max_leverage is a multiple. '
-                         'position_portion_tolerance is relative to margin_per_entry only. '
-                         'Keep margin_total fixed and use the response schema units.')
+                         'Margin caps are percentages of equity. stop_risk is a percentage of position margin. '
+                         'Use the response schema units.')
     return [{'role': 'system', 'content': instructions},
             {'role': 'user', 'content': canonical_json(shown)}]
 

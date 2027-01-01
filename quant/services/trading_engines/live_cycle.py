@@ -209,10 +209,7 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
                 raise ValueError('LIVE_MARKET_REFERENCE_UNAVAILABLE')
             risk=RiskEngine().validate_and_normalize(intent,SimpleNamespace(snapshot_id=market['snapshot_id'],
                 symbol=symbol,data=market),assets,trader.max_leverage,
-                {'execution_exchange':binding['exchange'],'margin_per_entry':trader.margin_per_entry,
-                 'margin_total':trader.margin_total,'stop_risk':trader.stop_risk,'entry_deviation':trader.entry_deviation,
-                 'min_stop_distance':trader.stop_min,'min_take_profit_distance':trader.take_profit_min,
-                 'position_portion_tolerance':trader.position_portion_tolerance},execution_price=quote['trade']['price'])
+                {**trader.model_dump(),'execution_exchange':binding['exchange']},execution_price=quote['trade']['price'])
             result['risk']={'approved':risk.approved,'reason':risk.reason,'reference_price':quote['trade']['price'],
                             'observed_at':quote['trade'].get('observed_at')}
             if not risk.approved:

@@ -671,7 +671,7 @@ class NativeExecutionTest(TestCase):
         conn.execute.return_value.rowcount=1
         adapter=Mock();adapter.price.return_value=100
         adapter.submit.return_value={'order_id':'exit','terminal':True,'filled_quantity':'1'}
-        trader=Mock(entry_deviation=.001);trader.model_dump.return_value={'max_leverage':1,'entry_deviation':.001}
+        trader=Mock();trader.model_dump.return_value={'max_leverage':1}
         rules=SimpleNamespace(exchange_request_timeout_seconds=3)
         gate=(binding,{}, {'max_leverage':1,'revision':None},{'id':'v','definition':{}},LiveLimits.model_validate(LEGACY_LIMITS),None)
         stored={}
@@ -696,9 +696,8 @@ class NativeExecutionTest(TestCase):
             self.assertIsNone(stored['payload']['equity'])
             self.assertTrue(stored['payload']['native_request']['action']['orders'][0]['r'])
             self.assertEqual(adapter.submit.call_args.args[1:3],('sell',Decimal(1)))
-            self.assertEqual(adapter.submit.call_args.args[6:8],(.001,True))
-            self.assertEqual(Decimal(stored['payload']['native_request']['limit_price']),Decimal('99.9'))
-            self.assertEqual(gate[4].exit_slippage(.005),.002)
+            self.assertEqual(adapter.submit.call_args.args[6:8],(LEGACY_LIMITS['max_slippage'],True))
+            self.assertEqual(Decimal(stored['payload']['native_request']['limit_price']),Decimal('99.8'))
             self.assertEqual(adapter.submit.call_args.kwargs['native_request'],stored['payload']['native_request'])
             balance.assert_not_called()
             executor.execute_intent(1,1,'v','close-1',close,lease=Mock(),deadline=time.time()+60)
@@ -718,7 +717,7 @@ class NativeExecutionTest(TestCase):
         gate=(binding,{},None,None,recovery.LiveLimits.model_validate(LEGACY_LIMITS),None)
         def build_adapter(binding,wallet,guard,**_):
             def protect(symbol,quantity,is_buy,protection,client_id):
-                self.assertEqual(protection['protection_slippage'],.001)
+                self.assertEqual(protection['protection_slippage'],LEGACY_LIMITS['max_slippage'])
                 guard(closing=True)
                 return {'status':'protected'}
             return SimpleNamespace(protect=protect)
@@ -733,9 +732,10 @@ class NativeExecutionTest(TestCase):
             stack.enter_context(patch('services.canonical_market.source.require_market_instrument',return_value=HL))
             stack.enter_context(patch.object(recovery,'exchange_adapter',side_effect=build_adapter))
             limits=stack.enter_context(patch.object(recovery,'configured_limits'))
-            for latest,expected in [(.001,'PROTECTED'),(.0005,'RECONCILIATION_REQUIRED')]:
+            for latest,expected in [(.002,'PROTECTED'),(.0005,'RECONCILIATION_REQUIRED')]:
                 with self.subTest(latest=latest):
-                    limits.side_effect=[Mock(entry_deviation=.001),Mock(entry_deviation=latest)]
+                    revised=recovery.LiveLimits.model_validate({**LEGACY_LIMITS,'max_slippage':latest})
+                    recovery.gate.side_effect=[gate,gate,(*gate[:4],revised,None)]
                     result=recovery.recover_native_family(1,1,'root',lease=Mock(),market_type='US_EQUITY')
                     self.assertEqual(result['state'],expected)
                     self.assertEqual(limits.call_args.args[1],1)

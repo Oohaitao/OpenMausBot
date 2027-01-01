@@ -4,7 +4,7 @@ from bisect import bisect_right
 from .strategy_schema import StrategyDSL, TIMEFRAMES, digest, satisfied
 from .research_budget import check_budget
 
-EVALUATOR_VERSION = 'adaptive_minute_v12_account_entry_bounds'
+EVALUATOR_VERSION = 'adaptive_minute_v13_strict_margin'
 VALIDATION_COST_POLICY = {'policy': 'REQUIRE_ENTRY_FEE_V2',
     'fee_rate_source': 'FROZEN_ACCOUNT_RESEARCH_CONFIGURATION',
     'slippage_source': 'FROZEN_ACCOUNT_RESEARCH_CONFIGURATION',

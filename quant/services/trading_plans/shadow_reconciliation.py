@@ -14,9 +14,9 @@ from services.entry_candidate_service import build_entry_pool,reserve_signal
 from services.strategy_backtester import verify_minutes
 from services.trading_risk_policy import configured_limits,runtime_policy
 from .plan_state import transition
-from .shadow_fills import entry_fill,protection_exit,close_fill
+from .shadow_fills import entry_fill,protection_exit,close_fill,check_fill_limits
 from .shadow_funding import funding_evidence
-from .position_kernel import apply_fill,authorize_action,validate_management_intent,exceeds_portion_limit,policy_identity
+from .position_kernel import apply_fill,decimal,authorize_action,validate_management_intent,exceeds_portion_limit,policy_identity
 from .shadow_portfolio import plans_for_account,portfolio,check_new_risk
 from .simulation_costs import fee_amount,fill_price
 
@@ -62,8 +62,7 @@ def apply_pending_action(connection,owner,account,plan,bar,rules,initial_capital
     portion=float(intent['requested_risk']['target_portion'])
     if not 0<portion<=1:
         raise ValueError('SHADOW_POSITION_PORTION_INVALID')
-    tolerance=action.get('position_portion_tolerance',0)
-    validate_management_intent(definition,kind,portion,entry_ready=kind=='ADD',relative_tolerance=tolerance)
+    validate_management_intent(definition,kind,portion,entry_ready=kind=='ADD')
     sign=1 if position['quantity']>0 else -1
     leverage=position['leverage']
     price=float(fill_price(bar['open'],sign,payload.get('slippage') or 0,leverage,opening=kind=='ADD'))
@@ -83,15 +82,19 @@ def apply_pending_action(connection,owner,account,plan,bar,rules,initial_capital
         quantity=assets['total_assets']*portion*leverage/price
         total_margin=(abs(position['quantity'])+quantity)*price/leverage
         if (quantity*price/leverage>assets['cash']
-                or exceeds_portion_limit(total_margin/assets['total_assets'],action['policy']['max_position_portion'],tolerance)):
+                or exceeds_portion_limit(total_margin/assets['total_assets'],action['policy']['max_position_portion'])):
             raise ValueError('SHADOW_ADD_TOTAL_RISK_EXCEEDED')
         new_stop=intent['stop_loss']['price']
         new_take=intent['take_profit']['price']
-        if new_stop is None or new_take is None or (price-new_stop)*sign<=0 or (new_take-price)*sign<=0:
+        if (new_stop is None or new_take is None or min(price,new_stop,new_take)<=0
+                or (price-new_stop)*sign<=0 or (new_take-price)*sign<=0):
             raise ValueError('SHADOW_ADD_PROTECTION_INVALID')
         if (new_stop-stop)*sign<0:
             raise ValueError('SHADOW_ADD_WIDENS_STOP')
         stop,take=new_stop,new_take
+        equity=decimal(assets['total_assets'])
+        check_fill_limits(connection,account,payload,margin=equity*decimal(portion),equity=equity,
+                          price=price,stop=stop,leverage=leverage)
         check_new_risk(plans,initial_capital,rules,symbol=plan['symbol'],quantity=quantity,
                        price=price,stop=stop,leverage=leverage)
         reserve_signal(connection,owner,account,plan['symbol'],payload['market_source'],source,pool=pool)

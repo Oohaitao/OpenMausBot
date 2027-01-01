@@ -185,8 +185,8 @@ def independent(tape,result,limits):
             raw_exit=q.bid if amount>0 else q.ask
             prior_funding=sum((charge for at,charge in charges.items() if at<=q.visible_ms),D(0))
             equity=tape.equity+cash+before*q.mid-fees-prior_funding
-            margin_unit=q.mid*(1+D(str(limits.entry_deviation)))/limits.max_leverage
-            incremental=D(str(limits.margin_per_entry))*(1+D(str(limits.position_portion_tolerance)))
+            margin_unit=px/limits.max_leverage
+            incremental=D(str(limits.margin_per_entry))
             verify((raw_exit-D(f["stop"]))*position>0 and
                    abs(amount)*margin_unit<=equity*incremental and
                    abs(position)*margin_unit<=equity*D(str(limits.margin_total)),"raw price admission")

@@ -519,15 +519,11 @@ function RuleComparison({rules}:{rules:NonNullable<Detail["rules"]>}) {
 }
 
 function RiskEvidence({attempt,risk}:{attempt:Attempt;risk?:Row["risk"]}) {
-  const intent=attempt.output?.intent as {operation?:string;requested_risk?:{leverage?:number};stop_loss?:{price?:number};take_profit?:{price?:number}};
-  const limits=attempt.input.account_risk_constraints as {stop_min?:number;stop_risk?:number;max_leverage?:number}|undefined;
+  const intent=attempt.output?.intent as {requested_risk?:{leverage?:number};stop_loss?:{price?:number};take_profit?:{price?:number}};
+  const limits=attempt.input.account_risk_constraints as {stop_risk?:number}|undefined;
   const price=risk?.reference_price;
   const stop=intent.stop_loss?.price;
   const leveraged=intent.requested_risk?.leverage;
-  const leverage=leveraged && limits?.max_leverage ? Math.min(leveraged,limits.max_leverage) : null;
-  const distance=price && stop!=null && (intent.operation==="buy"||intent.operation==="sell")
-    ? (intent.operation==="buy"?price-stop:stop-price)/price : null;
-  const percent=(v?:number|null)=>v==null?"未记录":(v*100).toLocaleString(undefined,{maximumFractionDigits:4})+"%";
   return <>
     <div className="qr-facts">
       <div>裁决参考价<strong>{price??"未记录"}</strong></div>
@@ -535,9 +531,9 @@ function RiskEvidence({attempt,risk}:{attempt:Attempt;risk?:Row["risk"]}) {
       <div>建议止盈<strong>{intent.take_profit?.price??"未记录"}</strong></div>
       <div>请求杠杆<strong>{leveraged?leveraged+"×":"未记录"}</strong></div>
     </div>
-    <p className="qr-muted">止损距离 {percent(distance)} · 最小距离 {formatLimit("stop_min",limits?.stop_min)} · 保证金止损风险上限 {formatLimit("stop_risk",limits?.stop_risk)}</p>
+    <p className="qr-muted">保证金止损风险上限 {formatLimit("stop_risk",limits?.stop_risk)}</p>
     {price==null?<p>缺少裁决时的报价，无法复算边界。</p>:
-      <p>报价时间 {risk?.observed_at?clock(risk.observed_at):"未记录"} · 杠杆后距离 {percent(distance!=null&&leverage?distance*leverage:null)}</p>}
+      <p>报价时间 {risk?.observed_at?clock(risk.observed_at):"未记录"}</p>}
     <EvidenceFields title="原始风险约束" data={limits}/>
   </>;
 }

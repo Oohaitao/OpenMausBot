@@ -28,9 +28,6 @@ class LiveLimits(Strict):
     max_consecutive_losses: int = Field(ge=1, le=20)
     cooldown_seconds: int = Field(ge=0, le=86400)
 
-    def exit_slippage(self, entry_deviation):
-        return min(self.max_slippage, entry_deviation)
-
     @field_validator('symbols')
     @classmethod
     def validate_symbols(cls, values):

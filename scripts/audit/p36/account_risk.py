@@ -84,13 +84,13 @@ process.stdout.write(JSON.stringify(projected));
                             input=json.dumps({"limits": local, "risk": {"risk_parameters": assessment["risk_parameters"],
                                 "market_leverage_caps": assessment["market_leverage_caps"]}}), text=True, check=True)
     shown = json.loads(result.stdout, parse_float=Decimal)
-    verify(len(shown) == len(local) == 8)
+    verify(set(shown) == set(local) == {"margin_per_entry", "margin_total", "stop_risk", "max_leverage"})
     for key, value in local.items():
         verify(shown[key] == Decimal(str(value)) * (1 if key == "max_leverage" else 100))
     policy.check_current()
     verify(verify_paused(policy) == account)
     print("Matched host and Quant settings, preflight, replay, UI conversion and agent projection. "
-          "7 percentages and 1 leverage multiple. Paused, no intent or order.")
+          "3 percentages and 1 leverage multiple. Paused, no intent or order.")
 
 
 if __name__ == "__main__":

@@ -31,12 +31,18 @@ class EquityShadowTest(unittest.TestCase):
             'market_cost':(Decimal(1),Decimal('.1'),BOOK),'plans_for_account':[],
             'equity_marks':{},'risk_check':{'checks_passed':True,'budget_equity_usd':'1000'},
             'approved':({'evaluation_id':'e','definition':{'management_rules':{'initial_position_portion':.3}}},'r',{}),
-            'configured_limits':MagicMock(entry_deviation=.01),
         }
         for name,value in patches.items():
             p=patch.object(s,name,return_value=value);p.start();self.addCleanup(p.stop)
         for name,fn in [('transition',transition),('_update_payload',update)]:
             p=patch.object(s,name,side_effect=fn);p.start();self.addCleanup(p.stop)
+
+    def test_changed_entry_price_uses_the_fill_and_current_risk(self):
+        self.repo.bars.return_value=[{'timestamp':60,'open':105,'high':106,'low':104,'close':105}]
+        opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
+        self.assertEqual(opened['state'],'POSITION_OPEN')
+        self.assertEqual(Decimal(opened['payload']['fill_ledger']['avg_cost']),Decimal('105.1'))
+        self.assertEqual(s.risk_check.call_args.args[5],Decimal('105.1'))
 
     def test_entry_and_exit_with_shared_ledger(self):
         opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
@@ -158,16 +164,17 @@ class EquityShadowTest(unittest.TestCase):
     def test_protection_tightens_and_uses_blended_usd_cost(self):
         pos={'stop_loss':90,'take_profit':120}
         ledger={'quantity':'2','avg_cost':'100'}
-        self.assertEqual(s.protection_values(pos,ledger,'MOVE_STOP',95,100,1,.005),
+        self.assertEqual(s.protection_values(pos,ledger,'MOVE_STOP',95,100,1),
                          {'stop_loss':95.,'take_profit':120.})
         with self.assertRaisesRegex(ValueError,'STOP_MUST_REDUCE_RISK'):
-            s.protection_values(pos,ledger,'MOVE_STOP',85,100,1,.005)
-        self.assertEqual(s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',110,100,1,.005)['take_profit'],110)
+            s.protection_values(pos,ledger,'MOVE_STOP',85,100,1)
+        self.assertEqual(s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',110,100,1)['take_profit'],110)
         short={'quantity':'-2','avg_cost':'100'}
         self.assertEqual(s.protection_values({'stop_loss':110,'take_profit':80},short,
-                         'MOVE_STOP',105,100,1,.005)['stop_loss'],105)
+                         'MOVE_STOP',105,100,1)['stop_loss'],105)
+        self.assertEqual(s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',100.0001,99,1)['take_profit'],100.0001)
         with self.assertRaises(ValueError):
-            s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',100.1,99,1,.005)
+            s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',100,99,1)
 
     def test_protection_activation_preserves_old_gap_and_new_stop(self):
         opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
@@ -237,7 +244,6 @@ class EquityShadowTest(unittest.TestCase):
         s.approved.return_value=({'evaluation_id':'e','definition_hash':'d','definition':{
             'holding_policy':p['holding_policy'],'management_rules':{
                 'add_on_new_signal':True,'addition_portion':.1}}},'r',{})
-        s.configured_limits.return_value.take_profit_min=.005
         with patch.object(s,'auto_enabled',return_value=True):
             added=s.reconcile_plan(None,1,ACCOUNT,opened,self.repo,240)
         self.assertEqual(Decimal(added['payload']['fill_ledger']['quantity']),Decimal('2.5'))

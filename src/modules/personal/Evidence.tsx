@@ -443,7 +443,7 @@ const riskReason:Record<string,string>={
   ACCOUNT_STOP_RISK_LIMIT:"止损风险合计超过账户上限。",ACCOUNT_SYMBOL_CONCENTRATION_LIMIT:"单一标的敞口超过账户上限。",
   TARGET_OUTSIDE_OWNER_LIST:"目标超出本人指定范围，只允许降低已有敞口。",
   ENTRY_MARGIN_LIMIT:"本次新增保证金超过可用额度。",CASH_AFTER_COSTS:"计入交易成本后将动用预留资金。",INTENT_EXPIRED:"本次意图已过有效期。",
-  LOSS_BOUND_OR_EXIT_MISSING:"没有给出可核对的止损或退出条件。",STOP_DIRECTION_OR_DISTANCE_INVALID:"止损方向或距离不符合约束。",AI_OR_ACCOUNT_LOSS_LIMIT:"预估止损损失超过上限。",
+  LOSS_BOUND_OR_EXIT_MISSING:"没有给出可核对的止损或退出条件。",AI_OR_ACCOUNT_LOSS_LIMIT:"预估止损损失超过上限。",
   NO_SUPPORTED_READ_CONNECTION:"该资金池尚无可核实的实账户读数。",CAPITAL_MISSING:"缺少账户资金，不能据此估算可用额度。",
   CAPITAL_STALE:"余额已过有效期，无法确认当前可用资金。",COSTS_INCOMPLETE:"手续费或滑点未核实，本次未计入调仓成本。",SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED:"现货和币本位敞口未核对，不能认定整个组合的风险。",
   OBSERVATION_ONLY_CONTRACT:"该合约仅支持观察估算，不能执行。",CROSS_MARKET_UNVERIFIED:"跨市场敞口未核实，当前估算仅覆盖已知持仓。",

@@ -4,7 +4,6 @@ No exchange, database or model dependency. Quantities are signed Decimal strings
 at the boundary; fills, rather than model intentions, change the ledger.
 """
 from decimal import Decimal, InvalidOperation
-from math import isfinite, ulp
 from typing import Literal
 from pydantic import Field, model_validator
 from services.strategy_schema import Strict, TIMEFRAMES, digest
@@ -100,40 +99,19 @@ def authorize_action(position, action, source_id, policy, at, *, entry_ready=Fal
         raise ValueError('HOLDING_ACTION_COOLDOWN')
 
 
-def portion_upper_bound(limit, relative_tolerance=0):
-    """Expand the nominal ratio once by the account's relative tolerance."""
-    tolerance = decimal(relative_tolerance)
-    if tolerance < 0 or tolerance > 1:
-        raise ValueError('INVALID_POSITION_PORTION_TOLERANCE')
-    return decimal(limit) * (1 + tolerance)
+def exceeds_portion_limit(portion, limit):
+    """The nominal limit is inclusive. Never expand it."""
+    return decimal(portion) > decimal(limit)
 
 
-def exceeds_portion_limit(portion, limit, relative_tolerance=0):
-    """Inclusive configured cap plus the explicit relative tolerance.
-
-    Quantity/notional conversions cross float boundaries in replay and exchange
-    adapters. Four representable float steps at the configured cap cover that
-    arithmetic noise at the final boundary. Business tolerance comes only from
-    the account risk configuration, not a hard-coded percentage here.
-    """
-    actual, maximum = decimal(portion), portion_upper_bound(limit, relative_tolerance)
-    if actual <= maximum:
-        return False
-    boundary = float(maximum)
-    if maximum <= 0 or not isfinite(boundary):
-        return True
-    rounding_error = decimal(ulp(boundary)) * 4
-    return actual - maximum > rounding_error
-
-
-def validate_management_intent(definition,action,portion,*,entry_ready,relative_tolerance=0):
+def validate_management_intent(definition,action,portion,*,entry_ready):
     rules=definition.get('management_rules')
     if not rules:return
-    if action=='OPEN' and exceeds_portion_limit(portion,rules['initial_position_portion'],relative_tolerance):
+    if action=='OPEN' and exceeds_portion_limit(portion,rules['initial_position_portion']):
         raise ValueError('INITIAL_ENTRY_EXCEEDS_VALIDATED_POLICY')
-    if action=='ADD' and (not rules['add_on_new_signal'] or exceeds_portion_limit(portion,rules['addition_portion'],relative_tolerance) or not entry_ready):
+    if action=='ADD' and (not rules['add_on_new_signal'] or exceeds_portion_limit(portion,rules['addition_portion']) or not entry_ready):
         raise ValueError('ADD_OUTSIDE_VALIDATED_POLICY')
-    if action=='REDUCE' and exceeds_portion_limit(portion,rules['reduction_fraction'],relative_tolerance):
+    if action=='REDUCE' and exceeds_portion_limit(portion,rules['reduction_fraction']):
         raise ValueError('REDUCE_OUTSIDE_VALIDATED_POLICY')
 
 

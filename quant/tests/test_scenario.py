@@ -73,23 +73,20 @@ class TestReplay(unittest.TestCase):
         policy = self.policy
         l = policy.limits
         equity, price = D(10000), D(100)
-        deviation = D(str(l.entry_deviation))
-        upper, lower = price*(1+deviation), price*(1-deviation)
-        entry = D(str(l.margin_per_entry))*(1+D(str(l.position_portion_tolerance)))
-        total = D(str(l.margin_total))
-        args = dict(equity=equity,held=D(0),reference=price,price=price,fee=D(0),
-                    stop=lower*(1-D(str(l.stop_min))),take=upper*(1+D(str(l.take_profit_min))))
-        quantity = equity*min(entry,total)/(upper/l.max_leverage)
+        entry, total = D(str(l.margin_per_entry)), D(str(l.margin_total))
+        self.assertEqual(set(l.model_dump()), {"max_leverage","margin_per_entry","margin_total","stop_risk"})
+        args = dict(equity=equity,held=D(0),price=price,fee=D(0),
+                    stop=price-D(".000001"),take=price+D(".000001"))
+        quantity = equity*min(entry,total)/(price/l.max_leverage)
         self.assertEqual(policy.max_target(equity,D(0),price),quantity)
-        self.assertEqual(policy.max_target(equity,equity*total/(upper/l.max_leverage),price),
-                         equity*total/(upper/l.max_leverage))
+        full = equity*total/(price/l.max_leverage)
+        self.assertEqual(policy.max_target(equity,full,price),full)
         policy.check_entry(target=quantity,**args)
         for change,reason in [
             (dict(target=quantity+D(".001")), "ACCOUNT_MARGIN_LIMIT"),
-            (dict(stop=args["stop"]+D(".000001")),"STOP_DIRECTION_OR_DISTANCE_INVALID"),
-            (dict(take=args["take"]-D(".000001")),"TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID"),
-            (dict(price=upper+D(".000001")),"ENTRY_DEVIATION_LIMIT"),
-            (dict(stop=upper*(1-D(str(l.stop_risk))/l.max_leverage)-D(".000001")),"ACCOUNT_STOP_RISK_LIMIT"),
+            (dict(stop=price),"STOP_DIRECTION_INVALID"),
+            (dict(take=price),"TAKE_PROFIT_DIRECTION_INVALID"),
+            (dict(stop=price*(1-D(str(l.stop_risk))/l.max_leverage)-D(".000001")),"ACCOUNT_STOP_RISK_LIMIT"),
         ]:
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError,reason):
                 policy.check_entry(**{**args,"target":quantity,**change})
@@ -182,7 +179,7 @@ class TestReplay(unittest.TestCase):
         out=replay(study([p,p,sample(103),sample(103),sample(404)]),"base")
         self.assertEqual((out["duplicates"],len(out["orders"])),(2,2))
         excessive = self.policy.max_target(D("10100"),D(0),D("50000.05")).quantize(D(".001"))+D(".001")
-        for kwargs in [dict(target=excessive),dict(stop="45000"),dict(target=".042",stop="49900")]:
+        for kwargs in [dict(target=excessive),dict(stop="45000"),dict(target=".042",stop="50000")]:
             out=replay(study([terms(**kwargs),sample(102)]),"base")
             self.assertFalse(out["orders"])
             self.assertEqual(out["pnl"],"0")
@@ -236,7 +233,9 @@ class TestReplay(unittest.TestCase):
 
     def test_nontradable_size_and_tiny_equity_do_not_become_one_lot(self):
         data=study([terms(target=".001",stop="50090"),sample(105,"50091"),sample(404)])
-        result=replay(data.model_copy(update={"equity":D("220")}),"optimistic")
+        limits = self.policy.limits
+        required = D(".001") * D("50091.1") / limits.max_leverage / limits.entry_margin_ratio
+        result=replay(data.model_copy(update={"equity":required/2}),"optimistic")
         self.assertFalse(result["orders"])
 
     def test_no_automatic_reversal_or_downgrade_to_real_execution(self):
@@ -250,7 +249,11 @@ class TestReplay(unittest.TestCase):
         for bid,stop,limit in [("48298","48270","48050"),("48278","48270","48050"),
                                ("48269.9","48270","48050"),("48809.1","48860","48620")]:
             with self.subTest(bid=bid):
-                decision=terms(target="-.041",limit=limit,stop=stop,take="47715")
+                target = D(".041")
+                if bid == "48809.1":
+                    cap = self.policy.max_target(D(10000),D(0),D(bid)+D(".05"))
+                    target = (cap // D(".001") + 1)*D(".001")
+                decision=terms(target=-target,limit=limit,stop=stop,take="47715")
                 tape=TradeStudy(scope=SCOPE,start=95,end=500,events=[decision,sample(105,bid)])
                 for name,r in compare(tape)["scenarios"].items():
                     self.assertFalse(r["orders"],name)

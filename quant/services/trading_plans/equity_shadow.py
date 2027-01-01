@@ -231,7 +231,7 @@ def queue_reduction(connection,owner,account,plan,item,fraction,now,*,decision=N
         {'pending_position_action':pending},expected_revision=plan['revision'])
 
 
-def protection_values(position,ledger,action,price,reference,fx,minimum):
+def protection_values(position,ledger,action,price,reference,fx):
     """Same tighter-stop and directional target rules as the original Shadow lane."""
     from services.trading_risk_engine import take_profit_check
     sign=1 if decimal(ledger['quantity'])>0 else -1
@@ -245,7 +245,7 @@ def protection_values(position,ledger,action,price,reference,fx,minimum):
         stop=price
     elif action=='ADJUST_TAKE_PROFIT':
         if (price-reference)*sign<=0 or not take_profit_check(
-                ledger['avg_cost'],price*fx,sign>0,minimum)['approved']:
+                ledger['avg_cost'],price*fx,sign>0)['approved']:
             raise ValueError('EQUITY_TAKE_PROFIT_INVALID')
         take=price
     else:
@@ -266,10 +266,10 @@ def queue_protection(connection,owner,account,plan,item,action,price,now):
     _,_,fx,fx_at=conversion_at(item,at,at)
     if fx is None or fx_at is None or not 0<=at-fx_at<=120:
         raise ValueError('EQUITY_PROTECTION_FX_UNAVAILABLE')
-    limits=configured_limits(connection,account['id'],item['venue'],account['max_leverage'])
+    configured_limits(connection,account['id'])
     ledger=p['fill_ledger']
     authorize_action(ledger,action,plan['origin_strategy_version_id'],p['holding_policy'],now)
-    values=protection_values(p['position'],ledger,action,price,market['price'],fx,limits.take_profit_min)
+    values=protection_values(p['position'],ledger,action,price,market['price'],fx)
     return transition(connection,owner,account['id'],plan,'POSITION_MANAGING','PLAN_PROTECTION_PENDING',
         {'pending_protection':{**values,'action':action,'effective_from':(max(now,at)//60+1)*60}},
         expected_revision=plan['revision'])
@@ -325,10 +325,9 @@ def addition_budget(connection,account,item,plan,plans,q,price,fx,fee,now,sessio
     if margin>equity*decimal(definition['management_rules']['addition_portion']) or used+margin>equity*decimal(p['holding_policy']['max_position_portion']):
         raise ValueError('EQUITY_ADD_POSITION_LIMIT')
     from services.trading_risk_engine import take_profit_check
-    limits=configured_limits(connection,account['id'],item['venue'],account['max_leverage'])
-    if not take_profit_check(price*fx,take*fx,sign>0,limits.take_profit_min,quantity=abs(q),
+    if not take_profit_check(price*fx,take*fx,sign>0,quantity=abs(q),
            position={'quantity':held,'avg_cost':ledger['avg_cost']})['approved']:
-        raise ValueError('EQUITY_ADD_TARGET_DISTANCE')
+        raise ValueError('EQUITY_ADD_TARGET_DIRECTION')
     return {'quantity':str(q),'reference_price':str(price*fx),'stop_loss':str(stop*fx),
             'margin':str(margin),'fee_reserve_usd':str(fee)},risk
 
@@ -374,9 +373,6 @@ def queue_auto_addition(owner,plan_id,revision,intent,decision):
             raise ValueError('EQUITY_BOOK_SIZE_UNAVAILABLE')
         sign=1 if q>0 else -1
         ref=decimal(market['price'])
-        limits=configured_limits(connection,aid,item['venue'],account['max_leverage'])
-        if abs(ref/decimal(decision['reference_price'])-1)>decimal(limits.entry_deviation):
-            raise ValueError('EQUITY_AUTO_PRICE_CHANGED')
         px=ref+sign*(spread+ref*decimal(p['slippage']))
         fee=abs(q)*px*fx*decimal(p['fee_rate'])
         protection={'stop_loss':intent.stop_loss,'take_profit':intent.take_profit}
@@ -443,9 +439,6 @@ def submit(owner,request,*,cycle=None):
             raise ValueError('EQUITY_STRATEGY_LEVERAGE_LIMIT')
         fx,spread,book=market_cost(item,EquityRepository(),now)
         ref=decimal(ticker['price'])
-        if cycle and abs(ref/decimal(cycle['reference_price'])-1)>decimal(configured_limits(
-                connection,account_id,item['venue'],account['max_leverage']).entry_deviation):
-            raise ValueError('EQUITY_AUTO_PRICE_CHANGED')
         fee_rate,slip=decimal(cost['fee_rate']),decimal(cost['slippage'])
         if not (0<=fee_rate<=decimal('.01') and 0<=slip<=decimal('.01')):
             raise ValueError('EQUITY_COST_POLICY_INVALID')
@@ -453,8 +446,7 @@ def submit(owner,request,*,cycle=None):
             raise ValueError('EQUITY_BOOK_SIZE_UNAVAILABLE')
         price=ref+sign*(spread+ref*slip)
         stop,take=decimal(request.stop_loss),decimal(request.take_profit)
-        limits=configured_limits(connection,account_id,item['venue'],account['max_leverage'])
-        if price<=0 or (price-stop)*sign/price<decimal(limits.stop_min) or (take-price)*sign/price<decimal(limits.take_profit_min):
+        if min(price,stop,take)<=0 or (price-stop)*sign<=0 or (take-price)*sign<=0:
             raise ValueError('EQUITY_PROTECTION_DIRECTION')
         # Buy/sell market order notional and a separate entry fee reservation.
         margin=abs(q)*price*fx/decimal(request.leverage)
@@ -686,10 +678,6 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             px=decimal(ledger['avg_cost'])/fx
             if (px-decimal(payload['stop_loss']))*sign<=0 or (decimal(payload['take_profit'])-px)*sign<=0:
                 raise ValueError('EQUITY_ENTRY_GAP_PROTECTION')
-            limits=configured_limits(connection,aid,item['venue'],account['max_leverage'])
-            reservation=decimal(payload['reservation_price_usd'])
-            if abs(decimal(ledger['avg_cost'])/reservation-1)>decimal(limits.entry_deviation):
-                raise ValueError('EQUITY_ENTRY_DEVIATION')
             plans=[p for p in plans_for_account(connection,aid) if p['id']!=plan['id']]
             risk=risk_check(connection,account,item,plans,q,px,decimal(payload['stop_loss']),leverage,fx,
                             decimal(ledger['fees']),now,session,basis_status)
@@ -765,9 +753,6 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             filled=equity_accounting_fill(funded,action='ADD',reference_price=bar['close'],at=close_at,
                 fill_id=pending['id'],**{**common,'quantity':qty,'quote_to_usd':close_fx,'half_spread':close_spread})
             fill=filled['fills'][-1];px=decimal(fill['price'])/close_fx
-            limits=configured_limits(connection,aid,item['venue'],account['max_leverage'])
-            if abs(decimal(fill['price'])/decimal(pending['reservation']['reference_price'])-1)>decimal(limits.entry_deviation):
-                raise ValueError('EQUITY_ENTRY_DEVIATION')
             current={**plan,'payload':{**plan['payload'],**funding,'fill_ledger':funded,'pending_position_action':None,'next_bar_at':close_at}}
             plans=[current if x['id']==plan['id'] else x for x in plans_for_account(connection,aid)]
             if not any(x['id']==plan['id'] for x in plans):

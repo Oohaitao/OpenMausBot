@@ -1,3 +1,4 @@
+import { displayRiskField } from "./risk-input";
 import { quantHref } from "./location";
 import { useQuantParams, useRecordPage } from "./record-navigation";
 import { HistoryPane, ResearchNextAction, ResearchRows, useResearchPage, type ResearchPage } from "./ResearchRows";
@@ -177,7 +178,7 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
       {data.validation_independence && <details className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer">{t("strategy.validationExposure")}</summary>
         {data.validation_independence.independent === false && <p className="text-xs text-ink-secondary">{t("strategy.replayNotOos")}</p>}
-        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.validation_independence, null, 2)}</pre>
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.validation_independence, displayRiskField, 2)}</pre>
       </details>}
       {data.steps.length > 0 && <details className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer">{t("strategy.researchSteps")} · {data.steps.length}</summary>
@@ -223,7 +224,7 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
       </details>}
       {data.review_research && <details className="rounded-lg border border-hairline p-3" open>
         <summary className="cursor-pointer">{t("strategy.reviewFollowup")} · {data.review_research.state}</summary>
-        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.review_research,null,2)}</pre>
+        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.review_research,displayRiskField,2)}</pre>
       </details>}
       {data.revision_parent_job_id && <p className="break-all text-xs text-ink-secondary">{t("strategy.reviewParentJob")} · {data.revision_parent_job_id}</p>}
       {data.candidates.length > 0 && <details className="rounded-lg border border-hairline p-3">

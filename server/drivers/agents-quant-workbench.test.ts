@@ -5,11 +5,9 @@ import { callQuantWorkbenchTool } from "./agents-quant-workbench.ts";
 // Decimal markers for the display contract. No engine, ledger or transaction is involved.
 const limits = Object.freeze({
   max_leverage: 3, margin_per_entry: .0315, margin_total: .4, stop_risk: .128,
-  entry_deviation: .003, stop_min: .0045, take_profit_min: .006, position_portion_tolerance: 0,
 });
 const percentages = {
   max_leverage: 3, margin_per_entry: "3.15%", margin_total: "40%", stop_risk: "12.8%",
-  entry_deviation: "0.3%", stop_min: "0.45%", take_profit_min: "0.6%", position_portion_tolerance: "0%",
 };
 async function displayed(action: string, body: Record<string, unknown>) {
   const shown = await callQuantWorkbenchTool({ action }, {
@@ -38,15 +36,17 @@ it("renders account percentages once and distinguishes derived ratios, authoriza
   expect((await displayed("risk", { limits: { ...limits, margin_total: undefined } })).limits).toBeNull();
 });
 
-it("preserves original research and measurement evidence while removing the legacy loss budget from model input", async () => {
+it("preserves original research and measurement evidence while excluding obsolete limits from model input", async () => {
+  const legacy = {...limits, entry_deviation:.003, stop_min:.0045, take_profit_min:.006,
+    position_portion_tolerance:0, min_stop_distance:.0045, min_take_profit_distance:.006};
   const raw = {
-    risk_parameters: limits, adjustments: [{ weight: "0.05", stop_price: 18, max_risk_fraction: .1 }],
+    risk_parameters: legacy, adjustments: [{ weight: "0.05", stop_price: 18, max_risk_fraction: .1 }],
     risk_policy_version: "original",
   };
   const original = structuredClone(raw);
   const expected = { risk_parameters: percentages, adjustments: [{ weight: "0.05", stop_price: 18 }], risk_policy_version: "original" };
   expect(measurementForAgent(raw)).toEqual(expected);
-  const body = { result: { configuration_snapshot: { trader_risk_constraints: limits, risk: limits }, history: [raw] } };
+  const body = { result: { configuration_snapshot: { trader_risk_constraints: legacy, risk: limits }, history: [raw] } };
   expect(await displayed("research_job", body)).toEqual({
     result: { configuration_snapshot: { trader_risk_constraints: percentages, risk: percentages }, history: [expected] },
   });

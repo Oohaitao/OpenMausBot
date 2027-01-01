@@ -1,20 +1,16 @@
-import { accountRiskFields, riskInput, riskLimit, type RiskField } from "../../../shared/account-risk";
+import { accountRiskFields, isRetiredRiskField, riskInput, riskLimit, type RiskField } from "../../../shared/account-risk";
 import type { TradingRisk } from "../../../shared/quant-trading";
 export { riskInput, riskLimit, accountRiskFields, type RiskField };
 
 export type AccountLimits = NonNullable<TradingRisk["limits"]>;
 export type RiskDraft = Partial<Record<RiskField, string>>;
 
-// Display units mirror the bounds in Quant's RiskLimits schema. Only tolerance may be zero.
+// Display units mirror the bounds in Quant's RiskLimits schema.
 export const riskFields = {
   max_leverage: ["trading.maxLeverage", 100],
   stop_risk: ["trading.stopRisk", 40],
   margin_per_entry: ["trading.marginPerEntry", 100],
   margin_total: ["trading.marginTotal", 100],
-  entry_deviation: ["trading.entryDeviation", 1],
-  stop_min: ["trading.minStopDistance", 10],
-  take_profit_min: ["trading.minTakeProfitDistance", 100],
-  position_portion_tolerance: ["trading.positionTolerance", 100],
 } as const satisfies Record<RiskField, readonly [string, number]>;
 
 export const riskUnit = (key:RiskField) => key === "max_leverage" ? "×" : "%";
@@ -25,6 +21,7 @@ export function formatLimit(key:RiskField, value:unknown) {
 
 // Only convert account fields. A portfolio verdict also has a monetary stop_risk.
 export function displayRiskField(this:Record<string,unknown>, key:string, value:unknown) {
+  if (isRetiredRiskField(key)) return undefined;
   if (typeof value !== "number" || !Object.hasOwn(this,"margin_per_entry") ||
       !accountRiskFields.includes(key as RiskField)) return value;
   return formatLimit(key as RiskField,value);
@@ -38,8 +35,7 @@ export function draftLimits(saved:AccountLimits | null, draft:RiskDraft):{
     const raw = draft[field];
     const value = raw === undefined ? saved?.[field] : raw.trim() ? riskLimit(field, Number(raw)) : undefined;
     if (value == null || !Number.isFinite(value) || value > riskLimit(field, riskFields[field][1]) ||
-        (field === "max_leverage" ? !Number.isInteger(value) || value < 1 :
-          field === "position_portion_tolerance" ? value < 0 : value <= 0)) return {error:"field",field};
+        (field === "max_leverage" ? !Number.isInteger(value) || value < 1 : value <= 0)) return {error:"field",field};
     limits[field] = value;
   }
   if (limits.margin_per_entry > limits.margin_total) return {error:"budget"};

@@ -92,7 +92,16 @@ def venue_terms(client, symbol):
     return leverage, dec(fee["takerCommissionRate"])
 
 
-def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversals=()):
+def best_price(client, symbol, buy):
+    """Price a limit IOC at the current opposite quote, independent of the observation price."""
+    quote = client._request("GET", "/fapi/v1/ticker/bookTicker", {"symbol": symbol}, signed=False)
+    require(quote.get("symbol") == symbol, "PRICE_MISSING_OR_STALE")
+    bid, ask = dec(quote["bidPrice"]), dec(quote["askPrice"])
+    require(0 < bid <= ask, "PRICE_MISSING_OR_STALE")
+    return ask if buy else bid
+
+
+def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversals=(), reserved=None):
     """Validate the whole basket before reserving the first leg. Never scale to a risk limit."""
     require(report.get("intent_protocol") == INTENT_PROTOCOL, "INTENT_PROTOCOL_REQUIRED")
     account = snapshot["portfolio"]
@@ -136,11 +145,10 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
         reduction = abs(previous) if previous*target < 0 else max(D(0), abs(previous)-abs(target))
         price = dec(row["price"])
         mark = dec(client.get_mark_price(symbol))
-        deviation = dec(limits.entry_deviation)
         rate = dec(item["fx"]["quote_to_usd"])
         require(rate > 0 and product["currency"] == "USDT", "FX_CHANGED")
         usdt_usd = max(usdt_usd or rate, rate)
-        require(mark > 0 and abs(mark-price) <= price*deviation, "ENTRY_DEVIATION_LIMIT")
+        require(mark > 0, "PRICE_MISSING_OR_STALE")
         precision = client._get_precision(symbol)
         step = dec(precision["step_size"])
         require(step > 0 and not any(q % step for q in (abs(previous), abs(target))), "INTENT_LOT_MISMATCH")
@@ -150,8 +158,14 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
             require(leverage == row["venue_leverage"], "ORDER_TERMS_CHANGED")
         require(fee >= 0, "FEE_UNAVAILABLE")
         fee = max(fee, dec(snapshot["scope"].get("feeBps") or 0)/10000)
-        upper, lower = price*(1+deviation), price*(1-deviation)
-        unit = upper*rate
+        # Recheck an already reserved leg at its exact durable limit. Do not reprice it.
+        if reserved is not None:
+            limit = dec(reserved[row["product"]]["params"]["price"])
+        elif added or reduction:
+            limit = best_price(client, symbol, target > previous)
+        else:
+            limit = mark
+        unit = limit*rate
         # Use the venue leverage for cash; the setting is an upper bound, never a request to change it.
         need = added*unit/leverage
         require(need <= equity*limits.entry_margin_ratio, "ENTRY_MARGIN_LIMIT")
@@ -183,9 +197,11 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
             if take is not None:
                 take = dec(take)
                 require(take == client._round_price(take, precision["tick_size"]), "INTENT_PRICE_PRECISION")
-            worst = verify_exit_prices(target, stop, take, upper, lower, limits)
+            verify_exit_prices(target, stop, take, mark)
+            if added:
+                verify_exit_prices(target, stop, take, limit)
             require(not added or not previous or previous*target < 0 or coverage, "POSITION_PROTECTION_UNVERIFIED")
-            loss = (abs(worst-stop)+fee*(worst+stop))*rate*abs(target)
+            loss = (abs(limit-stop)+fee*(limit+stop))*rate*abs(target)
             require(loss <= abs(target)*unit/leverage*dec(limits.stop_risk), "ACCOUNT_STOP_RISK_LIMIT")
         reservations.append(dict(symbol=symbol, quantity=target, reference_price=unit, margin=need,
                                  stop_loss=stop*rate if stop else None))
@@ -198,7 +214,7 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
             # A venue helper may normalize an IOC, but it must never change the requested lot.
             try:
                 native = BinanceTradingClient.ioc_parameters(symbol, side, quantity,
-                    upper if side == "BUY" else lower, precision, closing, key)
+                    limit, precision, closing, key)
             except ValueError as exc:
                 raise Refused("VENUE_LOT_OR_NOTIONAL_LIMIT") from exc
             actual = dec(native["quantity"])
@@ -990,7 +1006,7 @@ def verify_next_leg(j, request, client, snapshot, report, plans, group, wallet):
     reserve = max(dec(account["venue_reported_equity"]) * dec(request.reserve), dec(request.reserve_usd))
     recalculated = build_orders(j, request.work, dict(snapshot, portfolio=account),
                                 dict(report, adjustments=remaining, reserve_usd=str(reserve)), client, wallet=wallet,
-                                verified_reversals=verified_reversals)
+                                verified_reversals=verified_reversals, reserved=pending)
     def terms(p):
         return (p["symbol"], p["product"], p["intent"], p["phase"], p["target_quantity"],
                 p.get("side"), p["reduce"], p.get("stop"), p.get("takeProfit"), p.get("leverage"),

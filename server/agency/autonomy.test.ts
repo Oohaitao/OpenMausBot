@@ -131,20 +131,20 @@ it("keeps global coverage in the original while showing the verified execution a
   expect(changedPremise(obs,next,[{product:"BTC",quantity:"0.001"}])).toBe("GRANT_CHANGED");
 });
 
-it("exposes all seven account percentages and leverage without inventing exposure limits",()=>{
+it("exposes only the three account percentages and leverage, even in older snapshots",()=>{
   const obs=observed();
   const caps={CRYPTO:10,US_EQUITY:1};
-  const limits={max_leverage:1,margin_total:0.3,market_leverage_caps:caps,position_portion_tolerance:0,
-    stop_risk:.0315,margin_per_entry:.0025,entry_deviation:.003,stop_min:.0045,take_profit_min:.04};
-  obs.portfolio.limits=limits;
+  const limits={max_leverage:1,margin_total:0.3,market_leverage_caps:caps,stop_risk:.0315,margin_per_entry:.0025};
+  obs.portfolio.limits={...limits,position_portion_tolerance:0,entry_deviation:.003,stop_min:.0045,take_profit_min:.04};
   obs.instruments[0].trading_terms={venue_leverage:5,step_size:"0.001",min_qty:"0.001",min_notional:"50"};
   const shown=factsForAgent(obs);
   expect(shown.capital).toHaveProperty("limits",{market_leverage_caps:caps,max_leverage:1,margin_total:"30%",
-    position_portion_tolerance:"0%",stop_risk:"3.15%",margin_per_entry:"0.25%",entry_deviation:"0.3%",
-    stop_min:"0.45%",take_profit_min:"4%"});
+    stop_risk:"3.15%",margin_per_entry:"0.25%"});
   expect(shown.product0).toMatchObject({trading_terms:obs.instruments[0].trading_terms});
   expect(obs.portfolio.limits).toMatchObject({max_leverage:1,stop_min:.0045,margin_total:.3});
-  for(const missing of [null,{...limits,stop_min:undefined},{...limits,margin_total:NaN}]){
+  obs.portfolio.limits=limits;
+  expect(factsForAgent(obs).capital).toEqual(shown.capital);
+  for(const missing of [null,{...limits,stop_risk:undefined},{...limits,margin_total:NaN}]){
     expect(factsForAgent({...obs,portfolio:{...obs.portfolio,limits:missing}}).capital).toHaveProperty("limits",null);
   }
   const fresh=structuredClone(obs);

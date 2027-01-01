@@ -5,17 +5,21 @@ from .plan_state import transition
 from .position_kernel import authorize_action, exceeds_portion_limit, policy_identity, validate_management_intent
 from services.evidence_hash import digest
 from services.trading_risk_engine import take_profit_check
+from services.trading_risk_policy import RETIRED_RISK_FIELDS
 
 
 def management_context(version, plan):
     payload=plan['payload']
     policy=payload.get('holding_policy')
+    pending=payload.get('pending_position_action')
+    if pending:
+        pending={k:v for k,v in pending.items() if k not in RETIRED_RISK_FIELDS}
     return {'position_id':plan['id'],'execution_mode':'SHADOW','position_revision':plan['revision'],
         'origin_strategy_version_id':version['id'],'origin_definition_hash':version['definition_hash'],
         'holding_policy':policy,'holding_policy_hash':digest(policy),'position':payload.get('position'),
         'opened_at':payload.get('filled_at'),'last_action_at':payload.get('last_action_at'),
         'additions':payload.get('additions',0),'fill_ledger':payload.get('fill_ledger'),
-        'pending_position_action':payload.get('pending_position_action'),
+        'pending_position_action':pending,
         'pending_protection':payload.get('pending_protection'),
         'authority':'OWNED_POSITION_MANAGEMENT',
         'rules':'HOLD, REDUCE, CLOSE and tighter protection do not require new-entry eligibility. '
@@ -65,7 +69,7 @@ def apply_management(connection,owner,account,plan,version,decision,limits,*,sna
             take=intent.take_profit.price
             if take is None or (take-price)*sign<=0:
                 raise ValueError('INVALID_TAKE_PROFIT')
-            result=take_profit_check(position['entry_price'],take,sign>0,limits.take_profit_min)
+            result=take_profit_check(position['entry_price'],take,sign>0)
             if not result['approved']:
                 raise ValueError(result['reason'])
             updated['take_profit']=take
@@ -94,12 +98,12 @@ def apply_management(connection,owner,account,plan,version,decision,limits,*,sna
             raise ValueError('RISK_POLICY_VERSION_CHANGED_REVALIDATION_REQUIRED')
         if intent.stop_loss.price is None or intent.take_profit.price is None:
             raise ValueError('ADD_PROTECTION_REQUIRED')
+        if exceeds_portion_limit(portion,limits.margin_per_entry):
+            raise ValueError('ENTRY_MARGIN_LIMIT')
     elif intent.operation!='close':
         raise ValueError('REDUCE_REQUIRES_CLOSE_OPERATION')
-    tolerance=limits.position_portion_tolerance if kind=='ADD' else 0
-    if portion<=0 or exceeds_portion_limit(portion,policy['max_position_portion'] if kind=='ADD' else 1,tolerance):
+    if portion<=0 or exceeds_portion_limit(portion,policy['max_position_portion'] if kind=='ADD' else 1):
         raise ValueError('POSITION_ACTION_SIZE_INVALID')
-    validate_management_intent(version['definition'],kind,portion,entry_ready=entry_ready,relative_tolerance=tolerance)
+    validate_management_intent(version['definition'],kind,portion,entry_ready=entry_ready)
     return move('POSITION_MANAGING','POSITION_ACTION_PENDING',{'pending_position_action':{
-        'action':kind,'intent':intent.model_dump(),'at':now,'id':decision_id,'policy':policy,
-        'position_portion_tolerance':tolerance}})
+        'action':kind,'intent':intent.model_dump(),'at':now,'id':decision_id,'policy':policy}})

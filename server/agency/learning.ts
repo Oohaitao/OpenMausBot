@@ -149,7 +149,7 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
     const prior=independentStudy(s,studies);
     if(!prior)continue;
     const market=s.product.market;
-    const boundary=(s.cost_evidence?.slippage_source==="entry_deviation_stress_per_side"?"Adverse entry-tolerance stress on each side, not realized slippage. ":"")+"Revalidate if costs change, funding is missing or the holdout edge disappears.";
+    const boundary="Treat modeled costs as estimates. Revalidate if costs change, funding is missing or the holdout edge disappears.";
     result.push({samples:[prior.work,s.work],text:market+" · "+s.product.symbol+" · "+s.interval+"s · "+s.method+" "+s.method_version+
       ". Horizon "+s.horizon_bars+" bars. Independent holdout n="+s.holdout.n+", mean net of fees and slippage "+s.holdout.after_fee_slippage+
       ". Rule "+JSON.stringify(s.experiment??s.method)+". Through "+new Date(s.holdout_ranges.at(-1)![1]*1000).toISOString()+". "+boundary,

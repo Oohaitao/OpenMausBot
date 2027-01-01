@@ -8,21 +8,24 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from services.trading_portfolio import row
 
 
+# Old rows and archived evidence can be read without reviving discarded controls.
+RETIRED_RISK_FIELDS = frozenset({
+    'margin_per_day', 'position_portion_tolerance', 'entry_deviation', 'stop_min', 'take_profit_min',
+    'min_stop_distance', 'min_take_profit_distance',
+})
+
+
 class RiskConfigurationError(ValueError):
     """A missing or invalid account policy is never a trading default."""
 
 
 class RiskLimits(BaseModel):
-    """Stored fractions of equity, reference price or margin. Leverage is a multiple."""
+    """Stored fractions of equity or margin. Leverage is a multiple."""
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False, strict=True)
 
     max_leverage: int = Field(ge=1, le=100)
     margin_per_entry: float = Field(gt=0, le=1)
-    position_portion_tolerance: float = Field(ge=0, le=1)
     margin_total: float = Field(gt=0, le=1)
-    entry_deviation: float = Field(gt=0, le=.01)
-    stop_min: float = Field(gt=0, le=.1)
-    take_profit_min: float = Field(gt=0, le=1)
     stop_risk: float = Field(gt=0, le=.4)
 
     @model_validator(mode='after')
@@ -33,8 +36,7 @@ class RiskLimits(BaseModel):
 
     @property
     def entry_margin_ratio(self) -> Decimal:
-        from services.trading_plans.position_kernel import portion_upper_bound
-        return portion_upper_bound(self.margin_per_entry, self.position_portion_tolerance)
+        return Decimal(str(self.margin_per_entry))
 
 
 def configured_limits(connection, account_id, source=None, account_leverage=None):
@@ -57,7 +59,8 @@ def configured_limits(connection, account_id, source=None, account_leverage=None
         values = json.loads(saved['value'])
         if not isinstance(values, dict):
             raise ValueError('Invalid account risk object')
-        values.pop('margin_per_day', None)
+        for field in RETIRED_RISK_FIELDS:
+            values.pop(field, None)
         if 'max_leverage' not in values:
             values['max_leverage'] = saved['max_leverage']
         return RiskLimits.model_validate(values)

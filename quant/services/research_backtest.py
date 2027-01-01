@@ -302,7 +302,7 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
             'method': quote_conversion['method'], 'observation_count': len(observations),
             'observation_hash': digest(observations),
         }}
-    evaluator_version = 'equity_session_replay_v6' if size_at_fill and point_in_time_signals else 'equity_session_replay_v6_legacy_timing'
+    evaluator_version = 'equity_session_replay_v7' if size_at_fill and point_in_time_signals else 'equity_session_replay_v7_legacy_timing'
     dataset_hash = digest(dataset)
     cost_model_hash = digest({'fee_rate': fee_rate, 'slippage': slippage, 'model': cost_evidence,
                               'spread_observations': evidence['spread_observations'], 'settlements': settlements})
@@ -373,7 +373,7 @@ def replay_equity_holdout(connection, instrument, strategy, features, *, reserva
     if prepared['status'] != 'available':
         return {**scope, 'state': 'UNAVAILABLE', 'reason': prepared['reason'],
                 **{key: prepared[key] for key in ('corporate_action_evidence', 'funding_coverage', 'timestamp') if key in prepared}}
-    if reservation['evaluator_version'] != 'equity_session_replay_v6':
+    if reservation['evaluator_version'] != 'equity_session_replay_v7':
         raise ValueError('EQUITY_HOLDOUT_EVALUATOR_CHANGED')
     report = equity_backtest(connection, instrument, strategy, features, start=start, end=end, as_of=as_of,
                              initial=initial, fee_rate=fee_rate, slippage=slippage, risk_policy=risk_policy,

@@ -1,3 +1,4 @@
+import { displayRiskField } from "./risk-input";
 import { useRecordPage } from "./record-navigation";
 import { HistoryPane } from "./ResearchRows";
 import { useState, type ReactNode } from "react";
@@ -88,7 +89,7 @@ export function StrategyEvidence({ revision, versionId, account, pool = false }:
             {seat?.version != null && " · " + t("strategy.version", { number: seat.version })}</p>
           {seat && <p className="text-xs">{[seat.version_state, seat.admission_state].filter(Boolean).map(v => formatQuantState(v)).join(" · ")}</p>}
           {seat?.admission_evidence && <details><summary className="cursor-pointer text-xs">{t("strategy.evidence")}</summary>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(seat.admission_evidence,null,2)}</pre>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(seat.admission_evidence,displayRiskField,2)}</pre>
           </details>}
         </li>)}
       </EvidenceList>
@@ -157,7 +158,7 @@ export function StrategyEvidence({ revision, versionId, account, pool = false }:
             <RevisionControl account={account.id} review={selected.id} />}
           {account && <ReviewDiscussion account={account.id} review={selected.id} revision={revision + refresh} />}
           <details><summary className="cursor-pointer">{t("strategy.evidence")}</summary>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(selected, null, 2)}</pre>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(selected, displayRiskField, 2)}</pre>
           </details>
         </article>}
       </HistoryPane>
@@ -184,7 +185,7 @@ function ReviewDiscussion({ account, review, revision }: { account: number; revi
           <p className="font-medium" translate="no">{[type,speaker,state].filter(Boolean).join(" · ")}</p>
           <p className="text-xs text-ink-secondary">{at}</p>
           <details><summary className="cursor-pointer text-xs">{t("strategy.evidence")}</summary>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(evidence,null,2)}</pre>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(evidence,displayRiskField,2)}</pre>
           </details>
         </li>)}
       </ol>
@@ -283,7 +284,7 @@ function MatchControls({ account, scope, onPublished }: { account: number; scope
       </ul>
       {rows.length>size && <QuantPagination page={page} pageSize={size} total={rows.length} onPageChange={setPage}/>}
       <details><summary className="cursor-pointer text-xs text-ink-secondary">原始依据与因子快照</summary>
-        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(result,null,2)}</pre>
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(result,displayRiskField,2)}</pre>
       </details>
     </>}
   </section>;

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { accountRiskFields, formatLimit } from "./risk-input";
+import { isRetiredRiskField } from "../../../shared/account-risk";
 import { pointLabel, roleLabel, selectionSource, type ProfileSnapshot } from "./MarketProfilePanel";
 
 type Fields = Record<string,unknown>;
@@ -33,8 +34,7 @@ const names:Record<string,string> = {
   memory_id:"记忆",finding:"内容",event_key:"原始事件键",event_type:"事件类型",occurred_at:"发生时间",status:"状态",
   open_at:"开盘时间",close_at:"收盘时间",missing_kline_minutes:"缺 K 线 (分钟)",missing_flow_minutes:"缺资金流 (分钟)",
   fee_rate:"手续费率",slippage:"滑点",price_to_usd:"美元换算率",half_spread:"半价差",funding_coverage:"资金费覆盖",
-  stop_min:"最小止损距离",stop_risk:"保证金止损风险上限",position_portion_tolerance:"仓位相对容差",entry_deviation:"入场价偏差上限",take_profit_min:"最小止盈距离",
-  min_stop_distance:"最小止损距离",min_take_profit_distance:"最小止盈距离",
+  stop_risk:"保证金止损风险上限",
   leverage:"杠杆",margin_per_entry:"单次保证金上限",margin_total:"总保证金上限",max_leverage:"杠杆上限",
   counter_evidence:"反证",lesson:"复盘结论",window_start:"开始时间",window_end:"到期时间",fetched_at:"实际观测时间",sample_count:"样本数",
   funding_change_24h:"24h 费率变化",return_pct:"涨跌幅",range_pct:"振幅",oi_delta_pct:"持仓变化率",
@@ -60,8 +60,7 @@ export function evidenceRows<T = Fields>(data:T[]|FieldTable|undefined):T[] {
 }
 const display = (key:string,value:unknown) => {
   if (value==null||value==="") return "未记录";
-  const riskField = key==="min_stop_distance" ? "stop_min" : key==="min_take_profit_distance" ? "take_profit_min" :
-    accountRiskFields.find(field=>field===key);
+  const riskField = accountRiskFields.find(field=>field===key);
   if (riskField) return typeof value==="string" && value.endsWith("%") ? value : formatLimit(riskField,value);
   if (typeof value==="boolean") return value?"是":"否";
   if (typeof value==="string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value))) {
@@ -76,7 +75,7 @@ const display = (key:string,value:unknown) => {
 function FieldsList({data}:{data:unknown}) {
   const [limit,expand] = useState(12);
   if (data===null || typeof data!=="object") return <span>{display("",data)}</span>;
-  const entries = Object.entries(data).filter(([,v])=>v!==undefined);
+  const entries = Object.entries(data).filter(([key,v])=>v!==undefined && !isRetiredRiskField(key));
   if (!entries.length) return <span className="qr-muted">无条目</span>;
   return <div>{entries.slice(0,limit).map(([k,v],index)=>{
     // Portfolio exposure reports stop_risk as money. The account setting is a margin ratio.

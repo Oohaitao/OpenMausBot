@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ColorType, AreaSeries, createChart, type UTCTimestamp } from "lightweight-charts";
 import { RotateCw, Inbox, Wallet, Landmark, Shield, ChartNoAxesCombined, ArrowUpRight, ArrowDownRight } from "lucide-react";
-import { accountRiskFields, formatLimit, riskFields, riskSettingsHref } from "./risk-input";
+import { accountRiskFields, displayRiskField, formatLimit, riskFields, riskSettingsHref } from "./risk-input";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useColorScheme } from "@/lib/color-scheme";
 import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
@@ -499,7 +499,7 @@ function DecisionFeedCards({ runs, account }: { runs: TradingRun[]; account?:num
                 <details className="mt-1">
                   <summary className="cursor-pointer truncate text-[11px] text-ink-secondary">{run.error_code ?? t("trading.executionEvidence")}</summary>
                   <p className="mt-1 break-all font-mono text-[10px] text-ink-tertiary">{run.task_id ?? run.run_id}</p>
-                  {run.result != null && <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] text-ink-secondary">{JSON.stringify(run.result, null, 2)}</pre>}
+                  {run.result != null && <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] text-ink-secondary">{JSON.stringify(run.result, displayRiskField, 2)}</pre>}
                 </details>
               )}
             </li>
@@ -1342,7 +1342,7 @@ export function RiskWorkspace() {
           ["trading.reason", data.native_live_observation.blockers.join(", ")],
         ]} />
         <details><summary className="cursor-pointer">{t("trading.executionEvidence")}</summary>
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.native_live_observation, null, 2)}</pre>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.native_live_observation, displayRiskField, 2)}</pre>
         </details>
       </Panel>}
       {data.local_authorization && <Panel title="trading.localAuthorization">
@@ -1352,7 +1352,7 @@ export function RiskWorkspace() {
           ["trading.observedAt", formatTime(data.local_authorization.checked_at)],
         ]} />
         <details><summary className="cursor-pointer">{t("trading.executionEvidence")}</summary>
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.local_authorization, null, 2)}</pre>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.local_authorization, displayRiskField, 2)}</pre>
         </details>
       </Panel>}
       <Panel title="trading.bindings"><BindingRecords bindings={data.bindings} /></Panel>
@@ -1365,7 +1365,7 @@ export function RiskWorkspace() {
               {item.revalidation_required && <p>{t("trading.revalidationRequired")}</p>}
               {item.revalidation_job && <p className="break-all">{t("strategy.revalidationStatus")} · {[item.revalidation_job.state,item.revalidation_job.conclusion,item.revalidation_job.error_code,item.revalidation_job.job_id].filter(Boolean).join(" · ")}</p>}
               {item.shadow_gate_preview && <details><summary className="cursor-pointer">{t("trading.shadowGatePreview")}</summary>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.shadow_gate_preview,null,2)}</pre>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.shadow_gate_preview,displayRiskField,2)}</pre>
               </details>}
             </div>,
             formatNumber(item.observed_seconds), formatNumber(item.closed_trades),
@@ -2186,7 +2186,7 @@ export function AttributionWorkspace() {
               <Panel title="trading.reflections">
                 <Records columns={["quant.symbol", "trading.order", "trading.state", "trading.summary", "trading.observedAt"]}
                   records={data.reflections.map((item) => ({ key: item.id, cells: [
-                    item.symbol, item.trade_id, item.status, <details><summary className="cursor-pointer">{item.summary ?? item.error_code ?? item.status}</summary>{item.reflection && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.reflection, null, 2)}</pre>}</details>, formatTime(item.created_at),
+                    item.symbol, item.trade_id, item.status, <details><summary className="cursor-pointer">{item.summary ?? item.error_code ?? item.status}</summary>{item.reflection && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.reflection, displayRiskField, 2)}</pre>}</details>, formatTime(item.created_at),
                   ] }))} />
               </Panel>
             )}

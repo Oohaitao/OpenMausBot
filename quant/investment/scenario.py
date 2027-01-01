@@ -320,7 +320,9 @@ class Replay:
             return
         increasing=abs(p.target)>abs(pos)
         equity = self.tape.equity + self.cash + pos * e.mid - self.fees - self.funding
-        bound = floor(self.policy.max_target(equity, pos, e.mid)) if increasing else max(abs(pos),LOT)
+        # Check the same account cap at admission and at the simulated fill.
+        # An adverse short fill must not create additional buying power.
+        bound = floor(self.policy.max_target(equity, pos, max(e.mid, price))) if increasing else max(abs(pos),LOT)
         closing_side=e.bid if buy else e.ask
         opening_side=e.ask if buy else e.bid
         intact=not increasing or ((closing_side-p.stop)*p.target>0 and
@@ -329,7 +331,7 @@ class Replay:
         if increasing:
             try:
                 self.policy.check_entry(equity=equity, held=pos, target=p.target,
-                    reference=e.mid, price=price, stop=p.stop, take=p.take, fee=FEE)
+                    price=price, stop=p.stop, take=p.take, fee=FEE)
             except ValueError:
                 risk_ok = False
         result=self.emit("check",at,program=self.book.program,grant=p.grant,authorized=p.approved is not None,

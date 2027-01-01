@@ -217,10 +217,6 @@ function RiskPanel({active,pool}:{active?:Summary;pool:Pool}){
     {limits && <dl className="tx-limits">
       <dt>杠杆上限</dt><dd>{formatLimit("max_leverage",limits.max_leverage)}</dd>
       <dt>单次 / 累计保证金上限</dt><dd>净值的 {formatLimit("margin_per_entry",limits.margin_per_entry)} / {formatLimit("margin_total",limits.margin_total)}</dd>
-      <dt>单次仓位相对容差</dt><dd>{formatLimit("position_portion_tolerance",limits.position_portion_tolerance)}</dd>
-      <dt>入场偏差上限</dt><dd>{formatLimit("entry_deviation",limits.entry_deviation)}</dd>
-      <dt>最小止损距离</dt><dd>价格的 {formatLimit("stop_min",limits.stop_min)}</dd>
-      <dt>最小止盈距离</dt><dd>价格的 {formatLimit("take_profit_min",limits.take_profit_min)}</dd>
       <dt>单笔止损风险上限</dt><dd>保证金的 {formatLimit("stop_risk",limits.stop_risk)}</dd>
       <dt>最低现金</dt><dd>{p?.reserveUntil && p.reserveUntil<Date.now()?"已到期":num((p?.reserve??0)*100)+"% · "+usdReserve(p?.reserveUsd)}</dd>
     </dl>}

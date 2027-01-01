@@ -104,7 +104,7 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
         context=frozen_context(connection,owner,account,market_type=market)
         trader=configured_limits(connection,account,binding['exchange'],settings_row['max_leverage'])
         rules=runtime_policy(trader,settings_row['max_leverage'])
-        slippage=limits.exit_slippage(trader.entry_deviation)
+        slippage=limits.max_slippage
     # No account DB lock spans exchange network reads.
     # A reduce-only exit does not require opening capital or USD conversion.
     # The existing binding and native owned-position check still apply.
@@ -142,7 +142,7 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
                 closing=True,lease=lease,exclude_id=row['id'],expected_binding=binding,instrument=item)
             if latest_wallet!=wallet or latest['revision']!=settings_row['revision']:
                 raise ValueError('LIVE_EXECUTION_CONTEXT_CHANGED')
-            if latest_limits.exit_slippage(configured_limits(connection,account).entry_deviation)<slippage:
+            if latest_limits.max_slippage<slippage or configured_limits(connection,account)!=trader:
                 raise ValueError('LIVE_EXECUTION_CONTEXT_CHANGED')
     contract=load_equity_contract(item) if native else None
     adapter=exchange_adapter(binding,wallet,guard,owned_protection_ids=owned,
@@ -168,7 +168,7 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
             raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
         if time.time()>=deadline:
             raise ValueError('LIVE_CYCLE_EXPIRED')
-        if latest_limits.exit_slippage(configured_limits(connection,account).entry_deviation)<slippage:
+        if latest_limits.max_slippage<slippage or configured_limits(connection,account)!=trader:
             raise ValueError('LIVE_EXECUTION_CONTEXT_CHANGED')
         row=persist_before_dispatch(connection,owner,record)
         if not row['new_record']:

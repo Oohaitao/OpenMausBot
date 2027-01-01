@@ -46,8 +46,6 @@ def _policy():
     return {
         "margin_per_entry": 0.2,
         "margin_total": 0.6,
-        "stop_min": 0.005,
-        "take_profit_min": 0.01,
         "stop_risk": 0.1,
         "max_leverage": 5,
     }

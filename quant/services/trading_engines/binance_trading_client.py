@@ -866,8 +866,6 @@ class BinanceTradingClient:
         is_long: Optional[bool] = None,
         protection_link_id: Optional[str] = None,
         remove_take_profit: bool = False,
-        minimum_take_profit_distance: Optional[float] = None,
-        audit_take_profit_distance: Optional[float] = None,
         allowed_protection_ids: Optional[set[str]] = None,
     ) -> Dict[str, Any]:
         redis = market_redis()
@@ -882,8 +880,6 @@ class BinanceTradingClient:
             return self._replace_position_protection(symbol, stop_loss_price, take_profit_price,
                 position_size=position_size, is_long=is_long, protection_link_id=protection_link_id,
                 remove_take_profit=remove_take_profit, _redis=redis, _lease=lease, _wallet=wallet,
-                minimum_take_profit_distance=minimum_take_profit_distance,
-                audit_take_profit_distance=audit_take_profit_distance,
                 allowed_protection_ids=allowed_protection_ids)
         finally:
             if lease.owned():
@@ -893,7 +889,7 @@ class BinanceTradingClient:
     def _replace_position_protection(self, symbol, stop_loss_price, take_profit_price=None, *,
             position_size=None, is_long=None, protection_link_id=None, remove_take_profit=False,
             _redis=None, _lease=None, _wallet=None,
-            minimum_take_profit_distance=None, audit_take_profit_distance=None, allowed_protection_ids=None):
+            allowed_protection_ids=None):
         """Confirm replacement protection before cancelling old orders.
 
         Stable client IDs and observation before submission make recovery safe.
@@ -949,12 +945,6 @@ class BinanceTradingClient:
         take_profit_price = float(self._round_price(take_profit_price, precision['tick_size']))
         if min(protected_size, stop_loss_price, take_profit_price) <= 0:
             raise ValueError('Protection is below exchange precision')
-        # A deliberate target edit must pass before cancelling any old protection.
-        from services.trading_risk_engine import require_take_profit_distance, take_profit_check
-        entry_reference = position.get('entry_px', position.get('entryPx', position.get('avg_cost')))
-        if minimum_take_profit_distance is not None:
-            require_take_profit_distance(entry_reference, take_profit_price, signed_size > 0,
-                                         minimum_take_profit_distance)
         identity = f'{symbol}:{close_side}:{protected_size}:{stop_loss_price}:{take_profit_price}:{protection_link_id or ""}'
         link = hashlib.sha256(identity.encode()).hexdigest()[:24]
         if allowed_protection_ids is None:
@@ -967,11 +957,6 @@ class BinanceTradingClient:
             raise ValueError('LIVE_EXTERNAL_PROTECTION_CONFLICT')
         result = {'status': 'error', 'sl_order_id': None, 'tp_order_id': None,
             'errors': [], 'cancelled_algo_order_ids': [], 'protection_link_id': link}
-        if audit_take_profit_distance is not None:
-            # After a fill protection is mandatory, even if actual average cost drifted.
-            result['take_profit_check'] = take_profit_check(entry_reference, take_profit_price,
-                signed_size > 0, audit_take_profit_distance)
-
         def matches(item, trigger, kind):
             return (str(item.get('type') or item.get('orderType') or '').upper() == kind
                 and abs(float(item.get('quantity') or item.get('origQty') or 0)-protected_size) < 1e-10

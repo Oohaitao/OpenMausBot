@@ -213,8 +213,7 @@ export interface TradingRisk {
     checked_at: string; orders_authorized: false; remaining_gates: string[] };
   review_snapshots: { snapshot_id: string; symbol: string; source: QuantSource; observed_at: string | null }[];
   limits: {
-    max_leverage: number; margin_per_entry: number; margin_total: number; position_portion_tolerance: number;
-    entry_deviation: number; stop_min: number; take_profit_min: number; stop_risk: number;
+    max_leverage: number; margin_per_entry: number; margin_total: number; stop_risk: number;
   } | null;
   mandate: { enabled: boolean; revision: number; exchange: QuantSource; updated_at: string; limits?: LiveMandateLimits;
     identity_status: string | null; identity_write_enabled: boolean; identity_verified_at: string | null;

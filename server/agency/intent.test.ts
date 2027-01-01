@@ -5,8 +5,7 @@ import { executeProposal, recoverDispatch } from "./live.ts";
 import { ROLE_IDS } from "./role-bindings.ts";
 
 // Protocol markers for exact matching, never an input to the risk engine.
-const accountLimits={max_leverage:1,margin_total:.3,margin_per_entry:.01,stop_risk:.04,
-  entry_deviation:.003,stop_min:.0045,take_profit_min:.005,position_portion_tolerance:0};
+const accountLimits={max_leverage:1,margin_total:.3,margin_per_entry:.01,stop_risk:.04};
 const snapshot=(quantity="-1")=>({
   id:"facts",as_of:3010,scope:{products:["spec"],pool:"scope",include:["bars"],required:[]},
   accountGrant:{account_id:1,revision:4},

@@ -20,8 +20,7 @@ from services.trading_engines.live_exchange_adapters import exchange_adapter
 from services.trading_engines.live_risk_observation import frozen_context
 from services.trading_engines.live_journal import existing
 from services.trading_plans.position_kernel import decimal
-from services.trading_risk_engine import require_take_profit_distance
-from services.trading_risk_policy import configured_limits
+from services.trading_risk_engine import take_profit_check
 from services.trading_settings import trading_write_engine
 from services.trading_venue_positions import observe_positions
 
@@ -33,12 +32,11 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
         raise ValueError('LIVE_PROTECTION_ACTION_INVALID')
     engine=trading_write_engine()
     with engine.begin() as connection:
-        binding,wallet,settings,version,_,_=gate(connection,owner,account,version_id,symbol,closing=True,lease=lease)
+        binding,wallet,_,_,_,_=gate(connection,owner,account,version_id,symbol,closing=True,lease=lease)
         saved=existing(connection,account,intent_id)
         if saved:
             return saved
         context=frozen_context(connection,owner,account)
-        trader=configured_limits(connection,account,binding['exchange'],settings['max_leverage'])
     observed=observe_positions(binding['exchange'],wallet)
     if observed['status']!='available':
         raise ValueError('LIVE_POSITION_OBSERVATION_UNAVAILABLE')
@@ -74,9 +72,8 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
         if (proposed-decimal(effective))*sign<0 or (price-proposed)*sign<=0:
             raise ValueError('LIVE_STOP_MUST_REDUCE_RISK')
     else:
-        if (proposed-price)*sign<=0:
+        if (proposed-price)*sign<=0 or not take_profit_check(position['entry_price'],proposed,sign>0)['approved']:
             raise ValueError('LIVE_TARGET_INVALID')
-        require_take_profit_distance(position['entry_price'],proposed,sign>0,trader.take_profit_min)
     merged[field]=str(proposed)
     payload={'intent':merged,'management_action':action,'closing':True,'parent_id':root['id'],
              'expected_parent_revision':root['payload'].get('position_revision',0),

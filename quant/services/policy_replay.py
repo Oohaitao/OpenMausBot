@@ -129,10 +129,9 @@ def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_
         elif size_at_fill:
             size = None
         else:
-            upper = decimal(price) * (1 + decimal(limits.entry_deviation))
-            if upper <= 0:
+            if decimal(price) <= 0:
                 return None
-            size = str(quantity_for_portion(equity, portion, policy['leverage_cap'], upper))
+            size = str(quantity_for_portion(equity, portion, policy['leverage_cap'], decimal(price)))
         return {'strategy_version_id':identity,'action':action,
              **({'entry_portion': portion} if size is None else {'quantity': size}),
              'stop_loss':stop,'take_profit':take,

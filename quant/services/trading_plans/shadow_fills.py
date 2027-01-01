@@ -4,10 +4,29 @@ The caller must own the account transaction and pass a current deterministic
 risk-policy check. No worker is activated by this module.
 """
 from .plan_state import transition
-from .position_kernel import apply_fill
+from services.evidence_hash import digest
+from services.trading_risk_policy import configured_limits
+from .position_kernel import apply_fill, decimal
 from .shadow_funding import funding_evidence
-from .shadow_portfolio import check_new_risk, plans_for_account
+from .shadow_portfolio import check_new_risk, plans_for_account, portfolio
 from .simulation_costs import COST_BASIS,fill_price,fee_amount
+
+
+def check_fill_limits(connection, account, payload, *, margin, equity, price, stop, leverage):
+    """Reprice a pending open or add using this fill, including both margin-based fees."""
+    limits = configured_limits(connection, account)
+    if digest(limits.model_dump()) != payload.get('risk_policy_version'):
+        raise ValueError('RISK_POLICY_VERSION_CHANGED_REVALIDATION_REQUIRED')
+    if not 1 <= leverage <= limits.max_leverage:
+        raise ValueError('ACCOUNT_LEVERAGE_LIMIT')
+    if not 0 < decimal(margin) <= decimal(equity)*limits.entry_margin_ratio:
+        raise ValueError('ACCOUNT_ENTRY_MARGIN_LIMIT')
+    if payload.get('fee_rate') is None or decimal(payload['fee_rate']) < 0:
+        raise ValueError('REPLAY_ENTRY_FEE_UNAVAILABLE')
+    price, stop = decimal(price), decimal(stop)
+    loss = abs(price - stop)*decimal(leverage) + (price + stop)*decimal(payload['fee_rate'])
+    if loss > price*decimal(limits.stop_risk):
+        raise ValueError('ACCOUNT_ENTRY_STOP_LIMIT')
 
 
 def entry_fill(connection,owner,account,plan,bar,rules,initial_capital):
@@ -31,11 +50,14 @@ def entry_fill(connection,owner,account,plan,bar,rules,initial_capital):
                           {'reason':reason,'last_reconciled_at':at,'margin_budget':0},expected_revision=plan['revision'])
     if at>=payload['expires_at']:
         return blocked('SHADOW_ENTRY_EXPIRED')
-    if (price-stop)*sign<=0 or (take-price)*sign<=0:
+    if min(price,stop,take)<=0 or (price-stop)*sign<=0 or (take-price)*sign<=0:
         return blocked('PROTECTION_INVALID_AFTER_GAP')
     quantity=sign*budget*leverage/price
     try:
-        risk=check_new_risk(plans_for_account(connection,account),initial_capital,rules,symbol=plan['symbol'],
+        plans=plans_for_account(connection,account)
+        check_fill_limits(connection,account,payload,margin=budget,equity=portfolio(plans,initial_capital)['total_assets'],
+                          price=price,stop=stop,leverage=leverage)
+        risk=check_new_risk(plans,initial_capital,rules,symbol=plan['symbol'],
             quantity=quantity,price=price,stop=stop,leverage=leverage,exclude_plan_id=plan['id'])
     except ValueError as error:
         return blocked(str(error))

@@ -1,3 +1,4 @@
+import { displayRiskField } from "./risk-input";
 import { HistoryPane } from "./ResearchRows";
 import { useRecordPage, useQuantParams } from "./record-navigation";
 import { quantHref, useQuantMarket } from "./location";
@@ -139,10 +140,10 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
         <div><dt className="text-ink-secondary">{t("execution.inputSignature")}</dt><dd>{evidence.artifact_manifest_json.capability.input_signature}</dd></div>
       </dl>}
       <details><summary className="cursor-pointer">实验结果</summary>
-        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-raised p-3 text-xs">{JSON.stringify(evidence.result_summary_json, null, 2)}</pre>
+        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-raised p-3 text-xs">{JSON.stringify(evidence.result_summary_json, displayRiskField, 2)}</pre>
       </details>
       <details><summary className="cursor-pointer">{t("strategy.pythonContext")}</summary>
-        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words bg-raised p-3 text-xs">{JSON.stringify(evidence.context, null, 2)}</pre>
+        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words bg-raised p-3 text-xs">{JSON.stringify(evidence.context, displayRiskField, 2)}</pre>
       </details>
       {Object.entries(evidence.previews).map(([name, content]) => <details key={name}>
         <summary className="cursor-pointer" translate="no">{name}</summary>

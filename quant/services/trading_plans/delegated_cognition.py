@@ -435,8 +435,7 @@ def _run(job):
     if time.time()-observed_at>=max_age:
         raise ValueError('DECISION_SNAPSHOT_EXPIRED')
     candidates=os.getenv('DECISION_CANDIDATES_ENABLED','').lower() in {'1','true','yes','on'}
-    risk_state={**limits.model_dump(),'execution_exchange':exchange,
-                'min_stop_distance':limits.stop_min,'min_take_profit_distance':limits.take_profit_min}
+    risk_state={**limits.model_dump(),'execution_exchange':exchange}
     output,decision_id=_invoke(job,'decision',{**common,'snapshot_ref':{**common['snapshot_ref'],'analysis_run_id':analysis_id},
         'risk_state':risk_state,'market_reference':market['realtime'],'market':project_market(market,'decision'),
         'analysis':result['analysis'],'memory':memory,'market_fingerprint':fingerprint,

@@ -31,14 +31,12 @@ def dec(value):
     return n
 
 
-def verify_exit_prices(target, stop, take, upper, lower, limits):
-    worst, nearest = (upper, lower) if target > 0 else (lower, upper)
-    require(stop > 0 and (nearest-stop)*target > 0 and abs(nearest-stop) >= nearest*dec(limits.stop_min),
-            "STOP_DIRECTION_OR_DISTANCE_INVALID")
+def verify_exit_prices(target, stop, take, reference):
+    """Protect the right side of the trade. There is no configurable price gap."""
+    require(stop > 0 and (reference-stop)*target > 0, "STOP_DIRECTION_INVALID")
     if take is not None:
-        require(take > 0 and (take-worst)*target > 0 and abs(take-worst) >= worst*dec(limits.take_profit_min),
-                "TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID")
-    return worst
+        require(take > 0 and (take-reference)*target > 0, "TAKE_PROFIT_DIRECTION_INVALID")
+    return reference
 
 
 def position_effect(before: D, target: D) -> str:
@@ -112,12 +110,12 @@ class PortfolioLimits(RiskLimits):
 
 
 _CONFLICTS = {
-    "VENUE_LEVERAGE_LIMIT", "VENUE_LOT_OR_NOTIONAL_LIMIT", "POSITION_PORTION_TOLERANCE",
+    "VENUE_LEVERAGE_LIMIT", "VENUE_LOT_OR_NOTIONAL_LIMIT", "INTENT_LOT_MISMATCH",
     "CASH_RESERVE_DEFICIT", "CASH_RESERVE_CONFLICT", "CASH_AFTER_COSTS", "ENTRY_MARGIN_LIMIT",
     "ACCOUNT_GROSS_EXPOSURE_LIMIT", "ACCOUNT_MARGIN_LIMIT", "ACCOUNT_STOP_RISK_LIMIT",
-    "ACCOUNT_SYMBOL_CONCENTRATION_LIMIT", "STOP_DIRECTION_OR_DISTANCE_INVALID",
+    "ACCOUNT_SYMBOL_CONCENTRATION_LIMIT", "STOP_DIRECTION_INVALID",
     "DIFFERENT_VENUE", "TARGET_OUTSIDE_OWNER_LIST", "LOSS_BOUND_OR_EXIT_MISSING",
-    "TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID",
+    "TAKE_PROFIT_DIRECTION_INVALID",
 }
 
 
@@ -467,10 +465,7 @@ def assess(snapshot, request):
         cap = limits.leverage_for(product)
         observed = terms.get("venue_leverage")
         leverage = min(cap, observed) if isinstance(observed, int) and observed > 0 else cap
-        # Use the same adverse entry envelope as final dispatch and historical replay.
-        deviation = dec(limits.entry_deviation)
-        upper, lower = price*(1+deviation), price*(1-deviation)
-        proposed_margin = abs(size)*upper*unit/leverage
+        proposed_margin = abs(size)*price*unit/leverage
         result.update(market_leverage_cap=cap, venue_leverage=observed,
                       margin_basis="VENUE" if observed == leverage else "CAP_ESTIMATE")
         result.update(price=str(price), quote=product["currency"], estimate_quantity=plain_quantity(size) if versioned else str(size),
@@ -490,10 +485,10 @@ def assess(snapshot, request):
                 blockers.append("INTENT_LOT_MISMATCH")
             for leg in (abs(held), abs(size)) if held*size < 0 else (abs(delta),):
                 if not versioned and leg and (step <= 0 or leg % step):
-                    blockers.append("POSITION_PORTION_TOLERANCE")
+                    blockers.append("INTENT_LOT_MISMATCH")
                 if leg and leg < decimal(terms.get("min_qty") or 0):
                     blockers.append("VENUE_LOT_OR_NOTIONAL_LIMIT")
-        incremental = added * upper * unit / leverage
+        incremental = added * price * unit / leverage
         if turnover and cost_rate is None:
             blockers.append("COSTS_INCOMPLETE")
         cost = D(0) if not turnover else turnover * cost_rate if cost_rate is not None else None
@@ -515,23 +510,22 @@ def assess(snapshot, request):
             if protection:
                 protection = tightest
         stop = D(str(target.stop)) if target.stop else protection
-        worst, nearest = (upper, lower) if size > 0 else (lower, upper)
         fee = dec(scope.get("feeBps") or 0)/10000
-        loss = (abs(worst-stop)+fee*(worst+stop))*unit*abs(size) if stop else None
+        loss = (abs(price-stop)+fee*(price+stop))*unit*abs(size) if stop else None
         if size and not stop:
             blockers.append("POSITION_PROTECTION_UNVERIFIED")
-        if size and stop and ((nearest-stop)*size <= 0 or abs(nearest-stop) < nearest*dec(limits.stop_min)):
-            blockers.append("STOP_DIRECTION_OR_DISTANCE_INVALID")
-        if size and getattr(target, "take_profit", None) is not None:
-            take = D(str(target.take_profit))
-            if (take-worst)*size <= 0 or abs(take-worst) < worst*dec(limits.take_profit_min):
-                blockers.append("TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID")
+        elif size:
+            take = dec(target.take_profit) if getattr(target, "take_profit", None) is not None else None
+            try:
+                verify_exit_prices(size, stop, take, price)
+            except Refused as error:
+                blockers.append(str(error))
         if loss is not None and loss > proposed_margin * D(str(limits.stop_risk)):
             blockers.append("ACCOUNT_STOP_RISK_LIMIT")
         if incremental > room:
             blockers.append("ENTRY_MARGIN_LIMIT")
         result.update(stress_at_stop_usd=str(loss) if loss is not None else None)
-        reservations.append(dict(symbol=product["symbol"], quantity=size, reference_price=upper*unit,
+        reservations.append(dict(symbol=product["symbol"], quantity=size, reference_price=price*unit,
                                  stop_loss=stop*unit if stop else None, margin=incremental))
     if len(reservations) == len(request.targets):
         remaining, gaps = remaining_positions(account, targeted, rates, strict=False)

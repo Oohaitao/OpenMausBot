@@ -13,7 +13,7 @@ export function completeAccountRisk(value:unknown):value is Limits {
     const n=limits[k];
     if(!Number.isFinite(n))return false;
     if(k==="max_leverage")return Number.isInteger(n) && n>0;
-    return n<=1 && (k==="position_portion_tolerance"?n>=0:n>0);
+    return n>0 && n<=1;
   }) && limits.margin_per_entry<=limits.margin_total;
 }
 

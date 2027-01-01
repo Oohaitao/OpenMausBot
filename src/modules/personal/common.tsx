@@ -110,7 +110,7 @@ export function Artifact({mandate,hash,title}:{mandate:string;hash:string;title:
     return startRead(signal=>get(path,undefined,signal),body=>set({path,body}),()=>set({path,body:"原件当前不可用"}));
   },[open,path,value?.path]);
   return <details className="om-raw" onToggle={e=>toggle(e.currentTarget.open)}><summary><FileText/>{title}<ChevronDown/></summary>
-    {open && value?.path===path && <pre tabIndex={0}>{JSON.stringify(value.body,null,2)}</pre>}</details>;
+    {open && value?.path===path && <pre tabIndex={0}>{JSON.stringify(value.body,displayRiskField,2)}</pre>}</details>;
 }
 export function Sheet({title,close,children}:{title:string;close:()=>void;children:ReactNode}) {
   const [node,set]=useState<HTMLDialogElement|null>(null);

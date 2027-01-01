@@ -187,7 +187,8 @@ def recover_native_family(owner,account,root_id,*,lease,market_type='CRYPTO'):
                 if current_wallet!=wallet:
                     raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
                 if native and quantity:
-                    return limits.exit_slippage(configured_limits(connection,account).entry_deviation)
+                    configured_limits(connection,account)
+                    return limits.max_slippage
         slippage=None
         def guard(*,closing):
             if not closing:

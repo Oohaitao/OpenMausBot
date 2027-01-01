@@ -79,8 +79,8 @@ def review_risk(owner, request):
         if recorded_time.tzinfo is None:
             recorded_time = recorded_time.replace(tzinfo=timezone.utc)
         observed_at = recorded_time.astimezone(timezone.utc).isoformat()
-        state = {**risk_state, **limits.model_dump(), 'execution_exchange': exchange,
-                 'min_stop_distance': limits.stop_min, 'min_take_profit_distance': limits.take_profit_min}
+        state = {**limits.model_dump(), 'execution_exchange': exchange,
+                 **{k: risk_state[k] for k in ('frozen', 'loss_lockout', 'min_notional') if k in risk_state}}
         result = RiskEngine().validate_and_normalize(intent,
             SimpleNamespace(snapshot_id=request.snapshot_id, symbol=request.symbol, data=snapshot),
             portfolio, limits.max_leverage, state)

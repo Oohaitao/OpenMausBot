@@ -825,11 +825,11 @@ _fee_quotes = {}
 
 
 def _study_costs(conn, owner, group, settings, candidates, selected, portfolio):
-    """Freeze symbol-specific taker fees and an explicit adverse research scenario.
-    An entry tolerance is never reported as measured slippage or used to set leverage.
-    """
+    """Attach research costs only when their sources are known."""
+    if settings.slippageBps is None:
+        return {}
     if (not portfolio or portfolio.get("status") != "AVAILABLE" or group["venue"] != "binance"
-            or not group["bound"] or settings.feeBps is not None and settings.slippageBps is not None):
+            or not group["bound"] or settings.feeBps is not None):
         return {}
     from services.trading_venue_positions import _binance_reader, BINANCE_PORTFOLIO_URL
     focus = dict.fromkeys([*settings.follow, *selected, *(settings.target_products or [])])
@@ -874,16 +874,11 @@ def _study_costs(conn, owner, group, settings, candidates, selected, portfolio):
                         _fee_quotes[cache_key] = observed, fee
             except (RequestException, InvalidToken, OSError, KeyError, ValueError, TypeError, AttributeError):
                 break
-        if slip is None:
-            limit = portfolio["limits"].get("entry_deviation")
-            if not limit or float(limit) <= 0:
-                continue
-            slip = float(limit)*10000
         if not (isfinite(fee) and isfinite(slip) and fee >= 0 and slip >= 0):
             continue
         result[key] = dict(feeBps=fee, slippageBps=slip, as_of=int(time()), fee_observed_at=observed,
-                           fee_source="mandate" if settings.feeBps is not None else "binance_um_commissionRate",
-                           slippage_source="mandate" if settings.slippageBps is not None else "entry_deviation_stress_per_side",
+                           fee_source="binance_um_commissionRate",
+                           slippage_source="mandate",
                            realized=False)
     return result
 

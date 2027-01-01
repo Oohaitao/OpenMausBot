@@ -31,9 +31,6 @@ export function AccountRiskEditor({ account, market, settings, onSaved }: {
   const base = edit ? edit.base : current;
   const draft = edit?.draft ?? {};
   const {limits,field,error:invalid} = draftLimits(base,draft);
-  const impact = limits && Number((limits.max_leverage * riskInput("stop_min",limits.stop_min)).toPrecision(12));
-  const stopRisk = limits && riskInput("stop_risk",limits.stop_risk);
-  const exceeds = impact != null && stopRisk != null && impact > stopRisk;
   const canSave = !!edit && !!limits && !changed && !saving && !sameLimits(limits,current);
 
   async function save() {
@@ -96,17 +93,9 @@ export function AccountRiskEditor({ account, market, settings, onSaved }: {
       })}
     </div>
     <p className="text-xs text-ink-secondary">
-      {qtr("Margin limits use equity. Entry, stop and target distances use price. Stop risk uses position margin.",
-        "保证金上限按净值计算。入场偏差、止损与止盈距离按价格计算。止损风险上限按该仓保证金计算。")}
-      {qtr(" Entry margin may reach its limit × (1 + relative tolerance). The total margin cap is unchanged.",
-        "单次保证金可达单次上限 ×（1 + 相对容差），累计保证金上限不变。")}
+      {qtr("Single-entry and total margin limits use account equity. Stop risk uses position margin.",
+        "单次和累计保证金上限按账户净值计算。止损风险上限按该仓保证金计算。")}
     </p>
-    {limits && <p className={exceeds?"text-xs text-warning":"text-xs text-ink-secondary"}>
-      {qtr("At maximum leverage, the minimum stop represents ","按最大杠杆和最小止损距离估算，")}
-      {limits.max_leverage} × {riskInput("stop_min",limits.stop_min)}% ≈ {impact}%
-      {qtr(" of entry margin before fees and slippage. Limit "," 本单保证金，未计手续费和滑点。风险上限为 ")}{stopRisk}%。
-      {exceeds && qtr(" This exceeds the risk limit at maximum leverage.","按最大杠杆估算会超出风险上限。")}
-    </p>}
     {changed && <p role="alert" className="text-xs text-warning">
       {qtr("Limits changed while editing.","编辑期间账户边界已更新。")}
       <button type="button" disabled={saving} className="underline" onClick={()=>{setEdit(undefined);setError("");}}>
@@ -117,8 +106,7 @@ export function AccountRiskEditor({ account, market, settings, onSaved }: {
     {field && draft[field]!==undefined && <p role="alert" className="text-xs text-danger">
       {t(riskFields[field][0])}
       {field==="max_leverage"?qtr(" must be an integer from 1 to 100.","须为 1 至 100 的整数。"):
-        (field==="position_portion_tolerance" ? qtr(" must be ≥ 0% and ≤ ","须 ≥ 0% 且 ≤ "):
-          qtr(" must be > 0% and ≤ ","须 > 0% 且 ≤ ")) + riskFields[field][1]+"%"}
+        qtr(" must be > 0% and ≤ ","须 > 0% 且 ≤ ") + riskFields[field][1]+"%"}
     </p>}
     {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     {!edit && verified && sameLimits(verified.limits,current) && <p role="status" className="text-xs text-success">{t("trading.riskSaved")}</p>}

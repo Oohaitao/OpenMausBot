@@ -11,13 +11,14 @@ vi.mock("../../state/store-select",()=>({useStoreDispatch:()=>vi.fn()}));
 const api=vi.hoisted(()=>vi.fn());
 vi.mock("../../state/api",async original=>({...await original<typeof import("../../state/api")>(),api}));
 const limits={
-  max_leverage:7, margin_per_entry:.0025, margin_total:.2, position_portion_tolerance:0,
-  entry_deviation:.003, stop_min:.0045, take_profit_min:.04, stop_risk:.0315,
+  max_leverage:7, margin_per_entry:.0025, margin_total:.2, stop_risk:.0315,
 };
 const fields={
-  max_leverage:"7", margin_per_entry:"0.25", margin_total:"20", position_portion_tolerance:"0",
-  entry_deviation:"0.3", stop_min:"0.45", take_profit_min:"4", stop_risk:"3.15",
+  max_leverage:"7", margin_per_entry:"0.25", margin_total:"20", stop_risk:"3.15",
 };
+const retired={entry_deviation:.003, stop_min:.0045, take_profit_min:.04, position_portion_tolerance:.1,
+  min_stop_distance:.0045,min_take_profit_distance:.04};
+const legacy={...limits,...retired};
 const refresh=vi.fn();
 let root:Root, host:HTMLDivElement;
 beforeEach(()=>{
@@ -46,19 +47,19 @@ const enter=(key:string,value:string)=>act(()=>{
   input.dispatchEvent(new Event("input",{bubbles:true}));
 });
 
-it("shows all account units, rejects an empty tolerance and checks a same-account read after saving",async()=>{
-  await editor(7,limits);
-  expect(host.querySelectorAll("input")).toHaveLength(8);
+it("shows only four controls, rejects empty margin and checks a same-account read after saving",async()=>{
+  await editor(7,legacy);
+  expect(host.querySelectorAll("input")).toHaveLength(4);
   for (const [name,text] of Object.entries(fields)) {
     expect(field(name).value).toBe(text);
     expect(field(name).closest("label")?.textContent).toContain(name==="max_leverage"?"×":"%");
   }
   expect(save().disabled).toBe(true);
-  enter("position_portion_tolerance","");
-  expect(field("position_portion_tolerance").value).toBe("");
+  enter("margin_per_entry","");
+  expect(field("margin_per_entry").value).toBe("");
   expect(save().disabled).toBe(true);
-  enter("position_portion_tolerance","3.125");
-  const edited={...limits,position_portion_tolerance:.03125};
+  enter("margin_per_entry","3.125");
+  const edited={...limits,margin_per_entry:.03125};
   api.mockResolvedValueOnce({limits:edited}).mockResolvedValueOnce({limits:edited});
   await act(async()=>save().click());
   expect(api).toHaveBeenCalledTimes(2);
@@ -67,10 +68,10 @@ it("shows all account units, rejects an empty tolerance and checks a same-accoun
   expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({account_id:7,market_type:"CRYPTO",limits:edited});
   expect(api.mock.calls[1][0]).toBe("/api/quant/trading/risk-settings?market_type=CRYPTO&account_id=7");
   expect(host.textContent).toContain(t("trading.riskSaved"));
-  expect(field("position_portion_tolerance").value).toBe("3.125");
+  expect(field("margin_per_entry").value).toBe("3.125");
 });
 
-it("drops the previous draft when switching to an unconfigured account and requires all eight values",async()=>{
+it("drops the previous draft when switching to an unconfigured account and requires all four values",async()=>{
   await editor(7,limits);
   enter("stop_risk","22");
   await editor(3,null);
@@ -90,11 +91,13 @@ it("drops the previous draft when switching to an unconfigured account and requi
 
 it("blocks a stale draft and keeps historical account constraints in the same units",async()=>{
   await editor(7,limits);
-  enter("entry_deviation","0.2");
+  enter("margin_per_entry","0.2");
   await editor(7,{...limits,margin_total:.1});
   expect(save().disabled).toBe(true);
   expect(api).not.toHaveBeenCalled();
-  await act(async()=>root.render(createElement(EvidenceFields,{data:limits})));
+  await act(async()=>root.render(createElement(EvidenceFields,{data:legacy})));
+  for(const name of Object.keys(retired)) expect(host.querySelector('[title="'+name+'"]')).toBeNull();
+  expect(legacy).toEqual({...limits,...retired});
   for(const [name,text] of Object.entries(fields)) {
     expect(host.querySelector('[title="'+name+'"]')?.nextElementSibling?.textContent)
       .toBe(text+(name==="max_leverage"?"×":"%"));
@@ -114,7 +117,7 @@ it("binds account navigation and market-specific settings to one editor, includi
   api.mockImplementation(async(path:string)=>{
     if(path==="/api/quant/accounts?market_type=CRYPTO") return {accounts:[{id:7,name:"C"}]};
     if(path==="/api/quant/accounts?market_type=US_EQUITY") return {accounts:[{id:3,name:"U"}]};
-    if(path==="/api/quant/trading/risk-settings?market_type=CRYPTO&account_id=7") return {limits};
+    if(path==="/api/quant/trading/risk-settings?market_type=CRYPTO&account_id=7") return {limits:legacy};
     if(path==="/api/quant/trading/risk-settings?market_type=US_EQUITY&account_id=3")
       return {limits:null,risk_error:"ACCOUNT_RISK_NOT_CONFIGURED"};
     if(path==="/api/quant/trading/risk?account_id=7") return {journals:[],events:[],bindings:[],review_snapshots:[]};
@@ -123,20 +126,21 @@ it("binds account navigation and market-specific settings to one editor, includi
     return {};
   });
   await act(async()=>root.render(createElement(QuantSettingsWorkspace)));
-  expect(field("stop_min").value).toBe("0.45");
-  enter("stop_min","8");
+  expect(field("stop_risk").value).toBe("3.15");
+  for(const key of Object.keys(retired)) expect(field(key)).toBeNull();
+  enter("stop_risk","8");
   const selector=host.querySelector<HTMLSelectElement>("select")!;
   await act(async()=>{
     selector.value="3";
     selector.dispatchEvent(new Event("change",{bubbles:true}));
   });
   expect(location.hash).toBe("#settings?section=risk&account_id=3");
-  expect(field("stop_min").value).toBe("");
+  expect(field("stop_risk").value).toBe("");
   await act(async()=>{
     history.replaceState(null,"","#settings?section=risk&account_id=7");
     window.dispatchEvent(new Event("hashchange"));
   });
   expect(selector.value).toBe("7");
-  expect(field("stop_min").value).toBe("0.45");
+  expect(field("stop_risk").value).toBe("3.15");
   expect(api.mock.calls.every(([,options])=>!options?.method)).toBe(true);
 });

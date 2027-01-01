@@ -59,10 +59,10 @@ def create_entry(connection,owner,account,scope,envelope,pool,version,thesis,dec
         raise ValueError('UNSUPPORTED_LIMIT_ENTRY')
     holding=evaluated_policy(definition)
     if (intent.requested_risk.leverage>min(holding['leverage_cap'],limits.max_leverage)
-            or exceeds_portion_limit(intent.requested_risk.target_portion,limits.margin_per_entry,limits.position_portion_tolerance)):
+            or exceeds_portion_limit(intent.requested_risk.target_portion,limits.margin_per_entry)):
         raise ValueError('STRATEGY_RISK_BUDGET_EXCEEDED')
     validate_management_intent(definition,'OPEN',intent.requested_risk.target_portion,
-                               entry_ready=True,relative_tolerance=limits.position_portion_tolerance)
+                               entry_ready=True)
     if version['report']['risk_policy_version']!=digest(limits.model_dump()):
         raise ValueError('RISK_POLICY_VERSION_CHANGED_REVALIDATION_REQUIRED')
     rules=runtime_policy(limits,scope['max_leverage'])
@@ -77,10 +77,7 @@ def create_entry(connection,owner,account,scope,envelope,pool,version,thesis,dec
     price=market['realtime']['price']
     if price is None or price<=0:
         raise ValueError('MARKET_REFERENCE_UNAVAILABLE')
-    risk_state={'execution_exchange':source,'margin_per_entry':limits.margin_per_entry,
-        'margin_total':limits.margin_total,'stop_risk':limits.stop_risk,'entry_deviation':limits.entry_deviation,
-        'min_stop_distance':limits.stop_min,'min_take_profit_distance':limits.take_profit_min,
-        'position_portion_tolerance':limits.position_portion_tolerance}
+    risk_state={**limits.model_dump(),'execution_exchange':source}
     result=RiskEngine().validate_and_normalize(intent,SimpleNamespace(snapshot_id=envelope['snapshot_id'],
         symbol=symbol,data=market),assets,limits.max_leverage,risk_state,execution_price=price)
     if cycle_result is not None:
