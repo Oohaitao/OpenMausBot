@@ -70,7 +70,7 @@ def apply_pending_action(connection,owner,account,plan,bar,rules,initial_capital
     if kind=='ADD':
         if not current_risk_proof(account,rules,configuration_revision=configuration_revision):
             raise ValueError('RISK_RUNTIME_NOT_READY')
-        if (price-stop)*sign<=0 or (take-price)*sign<=0:
+        if (price-stop)*sign<=0 or (take is not None and (take-price)*sign<=0):
             raise ValueError('SHADOW_EXISTING_PROTECTION_TRIGGERED')
         pool=build_entry_pool(connection,owner,account,plan['symbol'],payload['market_source'],observed_at=at)
         if source not in pool['ready_ids']:
@@ -86,15 +86,17 @@ def apply_pending_action(connection,owner,account,plan,bar,rules,initial_capital
             raise ValueError('SHADOW_ADD_TOTAL_RISK_EXCEEDED')
         new_stop=intent['stop_loss']['price']
         new_take=intent['take_profit']['price']
-        if (new_stop is None or new_take is None or min(price,new_stop,new_take)<=0
-                or (price-new_stop)*sign<=0 or (new_take-price)*sign<=0):
+        if new_take is None:
+            new_take=take
+        if (new_stop is None or min(price,new_stop)<=0 or (price-new_stop)*sign<=0
+                or new_take is not None and (new_take<=0 or (new_take-price)*sign<=0)):
             raise ValueError('SHADOW_ADD_PROTECTION_INVALID')
         if (new_stop-stop)*sign<0:
             raise ValueError('SHADOW_ADD_WIDENS_STOP')
         stop,take=new_stop,new_take
         equity=decimal(assets['total_assets'])
         check_fill_limits(connection,account,payload,margin=equity*decimal(portion),equity=equity,
-                          price=price,stop=stop,leverage=leverage)
+                          price=price,stop=stop,take=take,sign=sign,leverage=leverage)
         check_new_risk(plans,initial_capital,rules,symbol=plan['symbol'],quantity=quantity,
                        price=price,stop=stop,leverage=leverage)
         reserve_signal(connection,owner,account,plan['symbol'],payload['market_source'],source,pool=pool)
@@ -171,7 +173,7 @@ def reconcile_plan(connection,owner,account,plan,bars,rules,initial_capital,*,ob
             sign=1 if position['quantity']>0 else -1
             if (bar['open']-position['stop_loss'])*sign<=0:
                 return close_fill(connection,owner,account,plan,bar['open'],at,'STOP')
-            if (position['take_profit']-bar['open'])*sign<=0:
+            if position['take_profit'] is not None and (position['take_profit']-bar['open'])*sign<=0:
                 return close_fill(connection,owner,account,plan,position['take_profit'],at,'TAKE_PROFIT')
             plan=transition(connection,owner,account,plan,'POSITION_MANAGING','PLAN_PROTECTION_UPDATED',
                 {'position':{**position,'stop_loss':pending['stop_loss'],'take_profit':pending['take_profit']},
@@ -182,7 +184,7 @@ def reconcile_plan(connection,owner,account,plan,bars,rules,initial_capital,*,ob
             sign=1 if position['quantity']>0 else -1
             if (bar['open']-position['stop_loss'])*sign<=0:
                 return close_fill(connection,owner,account,plan,bar['open'],at,'STOP')
-            if (position['take_profit']-bar['open'])*sign<=0:
+            if position['take_profit'] is not None and (position['take_profit']-bar['open'])*sign<=0:
                 return close_fill(connection,owner,account,plan,position['take_profit'],at,'TAKE_PROFIT')
             try:
                 with connection.begin_nested():

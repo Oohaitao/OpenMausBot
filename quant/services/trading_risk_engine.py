@@ -11,8 +11,8 @@ class RiskResult(BaseModel):
     decision: dict = Field(default_factory=dict)
 
 
-def take_profit_check(entry, target, is_long, *, quantity=None, position=None):
-    """Check only the profitable side of entry and, on adds, the blended cost."""
+def take_profit_check(entry, target, is_long, *, minimum, quantity=None, position=None):
+    """Check the account floor on entry and, on adds, the blended cost."""
     result = {'approved': False, 'reason': 'take_profit_direction',
               'entry_reference': entry, 'take_profit_price': target}
     try:
@@ -20,7 +20,10 @@ def take_profit_check(entry, target, is_long, *, quantity=None, position=None):
         if not all(v.is_finite() and v > 0 for v in (entry, target)):
             raise ValueError('invalid_price')
         sign = Decimal(1 if is_long else -1)
-        passes = sign * (target - entry) > 0
+        floor = Decimal(str(minimum))
+        if not floor.is_finite() or floor <= 0:
+            raise ValueError('missing_take_profit_minimum')
+        passes = sign * (target - entry) >= entry * floor
         if position:
             old_qty = Decimal(str(position.get('quantity', position.get('szi', position.get('size', 0)))))
             old_entry = Decimal(str(next((position[k] for k in
@@ -32,8 +35,8 @@ def take_profit_check(entry, target, is_long, *, quantity=None, position=None):
                 raise ValueError('position_direction_mismatch')
             blended = (abs(old_qty) * old_entry + qty * entry) / (abs(old_qty) + qty)
             result['combined_entry_reference'] = float(blended)
-            passes = passes and sign * (target - blended) > 0
-        result.update(approved=passes, reason='approved' if passes else 'take_profit_direction')
+            passes = passes and sign * (target - blended) >= blended * floor
+        result.update(approved=passes, reason='approved' if passes else 'take_profit_distance')
     except (InvalidOperation, ValueError, TypeError, ZeroDivisionError) as exc:
         result['reason'] = 'take_profit_reference_unavailable'
         result['detail'] = str(exc)[:100]
@@ -66,11 +69,11 @@ class RiskEngine:
             return reject('risk_frozen')
         from services.trading_risk_policy import RiskLimits
         try:
-            limits = RiskLimits(max_leverage=max_leverage, margin_per_entry=risk_state['margin_per_entry'],
-                margin_total=risk_state['margin_total'], stop_risk=risk_state['stop_risk'])
+            limits = RiskLimits(max_leverage=max_leverage, **{k:risk_state[k] for k in RiskLimits.model_fields
+                                                            if k != 'max_leverage'})
         except (KeyError, ValueError, TypeError):
             return reject('account_risk_unavailable')
-        if not 1 <= decision['leverage'] <= limits.max_leverage:
+        if not limits.min_leverage <= decision['leverage'] <= limits.max_leverage:
             return reject('account_leverage_limit')
         position = portfolio.get('positions', {}).get(intent.symbol)
         if position:
@@ -107,12 +110,11 @@ class RiskEngine:
             return reject('stop_loss_boundary')
         reference = Decimal(str(entry))
         distance = (reference - Decimal(str(stop))) * (1 if long else -1)
-        if distance <= 0 or distance * leverage > reference * Decimal(str(limits.stop_risk)):
+        if distance < reference * Decimal(str(limits.stop_min)) or distance * leverage > reference * Decimal(str(limits.stop_risk)):
             return reject('stop_loss_boundary')
-        if binance and take is None:
-            return reject('binance_requires_take_profit')
-        check = take_profit_check(entry, take, long, quantity=margin * leverage / entry, position=position)
-        if not check['approved']:
+        check = None if take is None else take_profit_check(
+            entry, take, long, minimum=limits.take_profit_min, quantity=margin * leverage / entry, position=position)
+        if check is not None and not check['approved']:
             return RiskResult(approved=False, reason=check['reason'], decision={'take_profit_check': check})
         decision.update(target_portion_of_balance=margin / (equity if binance else available),
                         stop_loss_price=stop, take_profit_price=take,

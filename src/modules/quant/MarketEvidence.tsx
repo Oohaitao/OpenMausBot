@@ -34,6 +34,7 @@ const names:Record<string,string> = {
   memory_id:"记忆",finding:"内容",event_key:"原始事件键",event_type:"事件类型",occurred_at:"发生时间",status:"状态",
   open_at:"开盘时间",close_at:"收盘时间",missing_kline_minutes:"缺 K 线 (分钟)",missing_flow_minutes:"缺资金流 (分钟)",
   fee_rate:"手续费率",slippage:"滑点",price_to_usd:"美元换算率",half_spread:"半价差",funding_coverage:"资金费覆盖",
+  min_leverage:"最小杠杆",stop_min:"最小止损百分比",take_profit_min:"最小止盈百分比",
   stop_risk:"保证金止损风险上限",
   leverage:"杠杆",margin_per_entry:"单次保证金上限",margin_total:"总保证金上限",max_leverage:"杠杆上限",
   counter_evidence:"反证",lesson:"复盘结论",window_start:"开始时间",window_end:"到期时间",fetched_at:"实际观测时间",sample_count:"样本数",

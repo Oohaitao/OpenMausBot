@@ -21,6 +21,7 @@ from services.trading_engines.live_risk_observation import frozen_context
 from services.trading_engines.live_journal import existing
 from services.trading_plans.position_kernel import decimal
 from services.trading_risk_engine import take_profit_check
+from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from services.trading_venue_positions import observe_positions
 
@@ -37,6 +38,8 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
         if saved:
             return saved
         context=frozen_context(connection,owner,account)
+        if action=="ADJUST_TAKE_PROFIT":
+            trader=configured_limits(connection,account)
     observed=observe_positions(binding['exchange'],wallet)
     if observed['status']!='available':
         raise ValueError('LIVE_POSITION_OBSERVATION_UNAVAILABLE')
@@ -72,7 +75,7 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
         if (proposed-decimal(effective))*sign<0 or (price-proposed)*sign<=0:
             raise ValueError('LIVE_STOP_MUST_REDUCE_RISK')
     else:
-        if (proposed-price)*sign<=0 or not take_profit_check(position['entry_price'],proposed,sign>0)['approved']:
+        if (proposed-price)*sign<=0 or not take_profit_check(position['entry_price'],proposed,sign>0,minimum=trader.take_profit_min)['approved']:
             raise ValueError('LIVE_TARGET_INVALID')
     merged[field]=str(proposed)
     payload={'intent':merged,'management_action':action,'closing':True,'parent_id':root['id'],
@@ -85,6 +88,8 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
              'user_request_id':intent.get('user_request_id')}
     payload['native_submission_request_hash']=digest(payload)
     with engine.begin() as connection:
+        if action=="ADJUST_TAKE_PROFIT" and configured_limits(connection,account)!=trader:
+            raise ValueError("ACCOUNT_RISK_CHANGED")
         current,current_wallet,_,_,_,_=gate(connection,owner,account,version_id,symbol,closing=True,lease=lease,expected_binding=binding)
         if current_wallet!=wallet or frozen_context(connection,owner,account)['identity']!=context['identity'] or time.time()>=deadline:
             raise ValueError('LIVE_PROTECTION_CONTEXT_CHANGED')

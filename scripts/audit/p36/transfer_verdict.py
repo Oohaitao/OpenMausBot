@@ -68,9 +68,9 @@ def verdict(policy):
                 entry["costUsd"]==r.get("costUsd") and not body.get("reasoning_effort"),"USAGE")
         packet=json.loads(body["messages"][1]["content"])
         cap=packet["capital"]["limits"]
-        require(cap["max_leverage"]==policy.limits.max_leverage and all(
+        require(cap["min_leverage"]==policy.limits.min_leverage and cap["max_leverage"]==policy.limits.max_leverage and all(
             cap[k].endswith("%") and D(cap[k][:-1])==100*D(str(getattr(policy.limits,k)))
-            for k in ("margin_per_entry","margin_total","stop_risk")),"ACCOUNT")
+            for k in ("margin_per_entry","margin_total","stop_risk","stop_min","take_profit_min")),"ACCOUNT")
         replies[wire_hash(r)]=(packet,r)
     studies=[]
     decisions=[]

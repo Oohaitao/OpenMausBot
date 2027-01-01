@@ -139,9 +139,11 @@ const signalReplay = z.object({
 }).strict().refine((value) => [value.signal_id, value.pool_id, value.trigger_condition].filter(Boolean).length === 1);
 export const tradingRiskSettings = z.object({
   account_id: signalId, market_type:marketType.optional(),
-  limits: z.object({ max_leverage: z.number().int().min(1).max(100), margin_per_entry: z.number().positive().max(1),
+  limits: z.object({ min_leverage: z.number().int().min(1).max(100),
+    stop_min: z.number().positive().max(.1), take_profit_min: z.number().positive().max(1),
+    max_leverage: z.number().int().min(1).max(100), margin_per_entry: z.number().positive().max(1),
     margin_total: z.number().positive().max(1), stop_risk: z.number().positive().max(.4) }).strict()
-    .refine(limits=>limits.margin_per_entry<=limits.margin_total),
+    .refine(limits=>limits.margin_per_entry<=limits.margin_total && limits.min_leverage<=limits.max_leverage),
 }).strict();
 const connectionSave = z.object({
   id: signalId.optional(), name: z.string().trim().min(1).max(120), exchange: source,

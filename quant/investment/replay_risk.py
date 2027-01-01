@@ -41,7 +41,7 @@ class ReplayRisk:
             raise ValueError("INVALID_ENTRY")
         if abs(target) > self.max_target(equity, held, price):
             raise ValueError("ACCOUNT_MARGIN_LIMIT")
-        verify_exit_prices(target, stop, take, price)
+        verify_exit_prices(target, stop, take, price, entry_limits=self.limits)
         loss = (abs(price - stop) + fee * (price + stop)) * abs(target)
         margin = abs(target) * price / self.limits.max_leverage
         if loss > margin * D(str(self.limits.stop_risk)):

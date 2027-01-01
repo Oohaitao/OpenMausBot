@@ -68,13 +68,13 @@ def main():
     source = """
 import { readFileSync } from "node:fs";
 import { limitsForAgent, sameAccountRisk } from "./server/agency/account-risk.ts";
-import { accountRiskFields as keys, riskInput, riskLimit } from "./shared/account-risk.ts";
+import { accountRiskFields as keys, isLeverage, riskInput, riskLimit } from "./shared/account-risk.ts";
 const { limits, risk } = JSON.parse(readFileSync(0, "utf8"));
 const shown = limitsForAgent(limits), projected = {};
 if (!sameAccountRisk({portfolio:{limits}},risk) || !shown) throw Error();
 for (const k of keys) {
   const n = riskInput(k,limits[k]);
-  if (riskLimit(k,n)!==limits[k] || shown[k] !== (k==="max_leverage"?n:n+"%")) throw Error();
+  if (riskLimit(k,n)!==limits[k] || shown[k] !== (isLeverage(k)?n:n+"%")) throw Error();
   projected[k] = n;
 }
 process.stdout.write(JSON.stringify(projected));
@@ -84,13 +84,13 @@ process.stdout.write(JSON.stringify(projected));
                             input=json.dumps({"limits": local, "risk": {"risk_parameters": assessment["risk_parameters"],
                                 "market_leverage_caps": assessment["market_leverage_caps"]}}), text=True, check=True)
     shown = json.loads(result.stdout, parse_float=Decimal)
-    verify(set(shown) == set(local) == {"margin_per_entry", "margin_total", "stop_risk", "max_leverage"})
+    verify(set(shown) == set(local) == {"margin_per_entry", "margin_total", "stop_risk", "min_leverage", "max_leverage", "stop_min", "take_profit_min"})
     for key, value in local.items():
-        verify(shown[key] == Decimal(str(value)) * (1 if key == "max_leverage" else 100))
+        verify(shown[key] == Decimal(str(value)) * (1 if key in ("min_leverage","max_leverage") else 100))
     policy.check_current()
     verify(verify_paused(policy) == account)
     print("Matched host and Quant settings, preflight, replay, UI conversion and agent projection. "
-          "3 percentages and 1 leverage multiple. Paused, no intent or order.")
+          "5 percentages and 2 leverage multiples. Paused, no intent or order.")
 
 
 if __name__ == "__main__":

@@ -33,10 +33,10 @@ function verify(s:Setup,r:ReturnType<typeof prepare>,style:Style,replay:boolean)
     packet.observedAt===s.frame.market.asOf && same(packet.market,s.frame.market),"Projection mismatch");
   for(const [k,v] of Object.entries(s.frame.risk)){
     const shown=packet.capital.limits[k];
-    ensure(k==="max_leverage"?v===shown:typeof shown==="string" && shown.endsWith("%") &&
+    ensure((k==="max_leverage"||k==="min_leverage")?v===shown:typeof shown==="string" && shown.endsWith("%") &&
       Math.abs(Number(shown.slice(0,-1)) - Number(v)*100)<1e-12,"Unit mismatch");
   }
-  ensure(Object.keys(packet.capital.limits).length===4 && body.tools.every((t:{type:string})=>t.type==="function") &&
+  ensure(Object.keys(packet.capital.limits).length===7 && body.tools.every((t:{type:string})=>t.type==="function") &&
     same(body.tools.map((t:{function:{name:string}})=>t.function.name),replay?["read_minutes"]:
       ["evidence","discover","fields","study","measure","program"]),"Capability leakage");
   ensure(!/\b(account_id|execution_account_id|wallet|receipt|ingested_at|snapshot_id|apiKey|requestId)\b/.test(

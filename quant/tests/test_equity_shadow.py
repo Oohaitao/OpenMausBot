@@ -29,7 +29,7 @@ class EquityShadowTest(unittest.TestCase):
         patches={
             'require_market_instrument':ITEM,'market_session':{'session_status':'REGULAR','ends_at':1000},
             'market_cost':(Decimal(1),Decimal('.1'),BOOK),'plans_for_account':[],
-            'equity_marks':{},'risk_check':{'checks_passed':True,'budget_equity_usd':'1000'},
+            'equity_marks':{},'configured_limits':MagicMock(take_profit_min=.01),'risk_check':{'checks_passed':True,'budget_equity_usd':'1000'},
             'approved':({'evaluation_id':'e','definition':{'management_rules':{'initial_position_portion':.3}}},'r',{}),
         }
         for name,value in patches.items():
@@ -56,6 +56,16 @@ class EquityShadowTest(unittest.TestCase):
         self.assertEqual(closed['payload']['fill_ledger']['quantity'],'0')
         self.assertFalse(closed['payload']['performance_eligible'])
         self.assertEqual(closed['payload']['funding_status'],'NOT_APPLICABLE')
+
+    def test_no_take_profit_keeps_stop_and_ignores_favorable_extremes(self):
+        from services.trading_plans.shadow_fills import protection_exit
+        for sign in (1,-1):
+            stop=100-sign*10
+            held={'state':'POSITION_OPEN','payload':{'position':{
+                'quantity':sign,'stop_loss':stop,'take_profit':None}}}
+            bar=dict(timestamp=60,open=100,low=95 if sign>0 else 10,high=190 if sign>0 else 105)
+            self.assertIsNone(protection_exit(held,bar))
+            self.assertEqual(protection_exit(held,dict(bar,low=80,high=120)),(stop,60,'STOP'))
 
     def test_missing_bar_does_not_advance(self):
         self.repo.bars.return_value=[]
@@ -168,11 +178,12 @@ class EquityShadowTest(unittest.TestCase):
                          {'stop_loss':95.,'take_profit':120.})
         with self.assertRaisesRegex(ValueError,'STOP_MUST_REDUCE_RISK'):
             s.protection_values(pos,ledger,'MOVE_STOP',85,100,1)
-        self.assertEqual(s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',110,100,1)['take_profit'],110)
+        self.assertEqual(s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',110,100,1,.01)['take_profit'],110)
         short={'quantity':'-2','avg_cost':'100'}
         self.assertEqual(s.protection_values({'stop_loss':110,'take_profit':80},short,
                          'MOVE_STOP',105,100,1)['stop_loss'],105)
-        self.assertEqual(s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',100.0001,99,1)['take_profit'],100.0001)
+        with self.assertRaises(ValueError):
+            s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',100.0001,99,1,.01)
         with self.assertRaises(ValueError):
             s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',100,99,1)
 

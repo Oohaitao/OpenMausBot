@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { accountRiskFields, riskInput } from "../../shared/account-risk.ts";
+import { accountRiskFields, isLeverage, riskInput } from "../../shared/account-risk.ts";
 import type { Observation, Risk } from "../../shared/agency.ts";
 import type { TradingRisk } from "../../shared/quant-trading.ts";
 
@@ -12,16 +12,16 @@ export function completeAccountRisk(value:unknown):value is Limits {
   return accountRiskFields.every(k=>{
     const n=limits[k];
     if(!Number.isFinite(n))return false;
-    if(k==="max_leverage")return Number.isInteger(n) && n>0;
-    return n>0 && n<=1;
-  }) && limits.margin_per_entry<=limits.margin_total;
+    if(isLeverage(k))return Number.isInteger(n) && n>0 && n<=100;
+    return n>0 && n <= (k==="stop_risk" ? .4 : k==="stop_min" ? .1 : 1);
+  }) && limits.min_leverage<=limits.max_leverage && limits.margin_per_entry<=limits.margin_total;
 }
 
 /** Keep the original fractions in Quant and the ledger. Project once at the model boundary. */
 export function limitsForAgent(value:unknown) {
   if(!completeAccountRisk(value))return null;
   return {
-    ...Object.fromEntries(accountRiskFields.map(k=>[k,k==="max_leverage"?value[k]:riskInput(k,value[k])+"%"])),
+    ...Object.fromEntries(accountRiskFields.map(k=>[k,isLeverage(k)?value[k]:riskInput(k,value[k])+"%"])),
     ...(value.market_leverage_caps && {market_leverage_caps:value.market_leverage_caps}),
   };
 }

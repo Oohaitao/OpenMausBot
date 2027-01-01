@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
+from services.trading_plans.position_kernel import optional_price
 from services.account_scope import require_owned_account
 from services.canonical_market.equity_market import EquityRepository, OPEN_SESSIONS, conversion_at, equity_market_read, provider, COLLECTION_ERRORS
 from services.canonical_market.source import require_market_instrument, market_session
@@ -39,7 +40,7 @@ class EquityShadowIntent(BaseModel):
     quantity:float
     leverage:int=Field(ge=1,le=100)
     stop_loss:float=Field(gt=0)
-    take_profit:float=Field(gt=0)
+    take_profit:float|None=Field(default=None,gt=0)
 
 
 def account_lock(connection,owner,account):
@@ -141,7 +142,7 @@ def execution_minute(item,baseline,repo,at,now):
     return None
 
 
-def risk_check(connection,account,item,plans,q,price,stop,leverage,fx,fee,now,session,basis):
+def risk_check(connection,account,item,plans,q,price,stop,take,leverage,fx,fee,now,session,basis):
     mark_fx={}
     marks=equity_marks(connection,plans,now,fx_evidence=mark_fx)
     assets=equity_shadow_assets(plans,account['initial_capital'],marks,as_of=now)
@@ -157,7 +158,7 @@ def risk_check(connection,account,item,plans,q,price,stop,leverage,fx,fee,now,se
         raise ValueError('EQUITY_FEE_AND_MARGIN_UNAVAILABLE')
     risk=equity_entry_limits(connection,account['id'],item,equity=assets['equity'],
         cash=assets['cash'],margin_used=assets['position_margin_usd'],positions=facts,
-        reservations=assets['reservations'],quantity=q,price=price,stop=stop,leverage=leverage,
+        reservations=assets['reservations'],quantity=q,price=price,stop=stop,take=take,leverage=leverage,
         quote_to_usd=fx,session_status=session,stale=False,basis_status=basis)
     return {**risk,'budget_equity_usd':assets['equity'],'budget_cash_usd':assets['cash'],
             'budget_as_of':now,'funding_accounting_as_of':assets['funding_accounting_as_of'],
@@ -231,12 +232,12 @@ def queue_reduction(connection,owner,account,plan,item,fraction,now,*,decision=N
         {'pending_position_action':pending},expected_revision=plan['revision'])
 
 
-def protection_values(position,ledger,action,price,reference,fx):
+def protection_values(position,ledger,action,price,reference,fx,minimum=None):
     """Same tighter-stop and directional target rules as the original Shadow lane."""
     from services.trading_risk_engine import take_profit_check
     sign=1 if decimal(ledger['quantity'])>0 else -1
     price,reference,fx=map(decimal,(price,reference,fx))
-    stop,take=map(decimal,(position['stop_loss'],position['take_profit']))
+    stop,take=decimal(position['stop_loss']),optional_price(position['take_profit'])
     if min(price,reference,fx)<=0:
         raise ValueError('EQUITY_PROTECTION_PRICE_INVALID')
     if action=='MOVE_STOP':
@@ -245,14 +246,14 @@ def protection_values(position,ledger,action,price,reference,fx):
         stop=price
     elif action=='ADJUST_TAKE_PROFIT':
         if (price-reference)*sign<=0 or not take_profit_check(
-                ledger['avg_cost'],price*fx,sign>0)['approved']:
+                ledger['avg_cost'],price*fx,sign>0,minimum=minimum)['approved']:
             raise ValueError('EQUITY_TAKE_PROFIT_INVALID')
         take=price
     else:
         raise ValueError('EQUITY_PROTECTION_ACTION_INVALID')
-    if (take-stop)*sign<=0:
+    if take is not None and (take-stop)*sign<=0:
         raise ValueError('EQUITY_PROTECTION_DIRECTION')
-    return {'stop_loss':float(stop),'take_profit':float(take)}
+    return {'stop_loss':float(stop),'take_profit':float(take) if take is not None else None}
 
 
 def queue_protection(connection,owner,account,plan,item,action,price,now):
@@ -266,10 +267,10 @@ def queue_protection(connection,owner,account,plan,item,action,price,now):
     _,_,fx,fx_at=conversion_at(item,at,at)
     if fx is None or fx_at is None or not 0<=at-fx_at<=120:
         raise ValueError('EQUITY_PROTECTION_FX_UNAVAILABLE')
-    configured_limits(connection,account['id'])
+    limits=configured_limits(connection,account['id'])
     ledger=p['fill_ledger']
     authorize_action(ledger,action,plan['origin_strategy_version_id'],p['holding_policy'],now)
-    values=protection_values(p['position'],ledger,action,price,market['price'],fx)
+    values=protection_values(p['position'],ledger,action,price,market['price'],fx,limits.take_profit_min)
     return transition(connection,owner,account['id'],plan,'POSITION_MANAGING','PLAN_PROTECTION_PENDING',
         {'pending_protection':{**values,'action':action,'effective_from':(max(now,at)//60+1)*60}},
         expected_revision=plan['revision'])
@@ -310,22 +311,25 @@ def addition_budget(connection,account,item,plan,plans,q,price,fx,fee,now,sessio
     leverage=position['leverage']
     if leverage>definition['holding_policy']['leverage_cap']:
         raise ValueError('EQUITY_STRATEGY_LEVERAGE_LIMIT')
-    stop,take=map(decimal,(protection['stop_loss'],protection['take_profit']))
+    stop,take=decimal(protection['stop_loss']),optional_price(protection['take_profit'])
+    if take is None:
+        take=optional_price(position.get('take_profit'))
     sign=1 if held>0 else -1
-    if min(stop,take)<=0 or (stop-decimal(position['stop_loss']))*sign<0:
+    if stop<=0 or (take is not None and take<=0) or (stop-decimal(position['stop_loss']))*sign<0:
         raise ValueError('STOP_MUST_REDUCE_RISK')
-    if (price-stop)*sign<=0 or (take-price)*sign<=0:
+    if (price-stop)*sign<=0 or (take is not None and (take-price)*sign<=0):
         raise ValueError('EQUITY_ADD_PROTECTION_INVALID')
     if not definition['management_rules']['add_on_new_signal']:
         raise ValueError('EQUITY_ADD_POLICY_DISABLED')
-    risk=risk_check(connection,account,item,plans,q,price,stop,leverage,fx,fee,now,session,basis)
+    risk=risk_check(connection,account,item,plans,q,price,stop,take,leverage,fx,fee,now,session,basis)
     margin=abs(q)*price*fx/leverage
     used=abs(held)*decimal(ledger['avg_cost'])/leverage
     equity=decimal(risk['budget_equity_usd'])
     if margin>equity*decimal(definition['management_rules']['addition_portion']) or used+margin>equity*decimal(p['holding_policy']['max_position_portion']):
         raise ValueError('EQUITY_ADD_POSITION_LIMIT')
     from services.trading_risk_engine import take_profit_check
-    if not take_profit_check(price*fx,take*fx,sign>0,quantity=abs(q),
+    if take is not None and not take_profit_check(price*fx,take*fx,sign>0,quantity=abs(q),
+           minimum=configured_limits(connection,account['id']).take_profit_min,
            position={'quantity':held,'avg_cost':ledger['avg_cost']})['approved']:
         raise ValueError('EQUITY_ADD_TARGET_DIRECTION')
     return {'quantity':str(q),'reference_price':str(price*fx),'stop_loss':str(stop*fx),
@@ -375,7 +379,8 @@ def queue_auto_addition(owner,plan_id,revision,intent,decision):
         ref=decimal(market['price'])
         px=ref+sign*(spread+ref*decimal(p['slippage']))
         fee=abs(q)*px*fx*decimal(p['fee_rate'])
-        protection={'stop_loss':intent.stop_loss,'take_profit':intent.take_profit}
+        protection={'stop_loss':intent.stop_loss,'take_profit':intent.take_profit if intent.take_profit is not None
+                    else plan['payload']['position'].get('take_profit')}
         reservation,risk=addition_budget(connection,account,item,plan,plans_for_account(connection,aid),
             q,px,fx,fee,at,market['session']['session_status'],strategy_basis_status(evidence['definition'],baseline,EquityRepository(),at,cost.get('reference_instrument_id')),evidence['definition'],protection)
         pending={'action':'ADD','quantity':str(abs(q)),'at':now,'expires_at':now+600,
@@ -445,13 +450,13 @@ def submit(owner,request,*,cycle=None):
         if abs(q)>decimal(book['ask_depth_avg'] if q>0 else book['bid_depth_avg']):
             raise ValueError('EQUITY_BOOK_SIZE_UNAVAILABLE')
         price=ref+sign*(spread+ref*slip)
-        stop,take=decimal(request.stop_loss),decimal(request.take_profit)
-        if min(price,stop,take)<=0 or (price-stop)*sign<=0 or (take-price)*sign<=0:
+        stop,take=decimal(request.stop_loss),optional_price(request.take_profit)
+        if min(price,stop)<=0 or (take is not None and take<=0) or (price-stop)*sign<=0 or (take is not None and (take-price)*sign<=0):
             raise ValueError('EQUITY_PROTECTION_DIRECTION')
         # Buy/sell market order notional and a separate entry fee reservation.
         margin=abs(q)*price*fx/decimal(request.leverage)
         fee=abs(q)*price*fx*fee_rate
-        risk=risk_check(connection,account,item,plans,q,price,stop,request.leverage,fx,fee,now,
+        risk=risk_check(connection,account,item,plans,q,price,stop,take,request.leverage,fx,fee,now,
             market['session']['session_status'],strategy_basis_status(definition,baseline,EquityRepository(),now,cost.get('reference_instrument_id')))
         portion=margin/decimal(risk['budget_equity_usd'])
         if portion>decimal(holding['max_position_portion']) or portion>decimal(definition['management_rules']['initial_position_portion']):
@@ -463,7 +468,7 @@ def submit(owner,request,*,cycle=None):
             'created_at_epoch':now,'next_bar_at':(now//60+1)*60,'expires_at':now+600,
             'reserved_quantity':str(q),'reservation_price_usd':str(price*fx),'stop_loss_usd':str(stop*fx),
             'margin_budget':str(margin),'fee_reserve_usd':str(fee),'fee_rate':str(fee_rate),'slippage':str(slip),
-            'leverage':request.leverage,'stop_loss':float(stop),'take_profit':float(take),
+            'leverage':request.leverage,'stop_loss':float(stop),'take_profit':float(take) if take is not None else None,
             'holding_policy':holding,'account_risk':risk,'performance_eligible':False,
             **({'decision_evidence':cycle} if cycle else {})}
         plan={'id':plan_id,'account_id':account_id,'symbol':item['venue_symbol'],'origin_strategy_version_id':version,
@@ -676,10 +681,10 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
                 raise ValueError('EQUITY_BOOK_SIZE_UNAVAILABLE')
             ledger=equity_accounting_fill(None,action='OPEN',reference_price=bar['open'],at=at,fill_id=plan['id']+':open',**common)
             px=decimal(ledger['avg_cost'])/fx
-            if (px-decimal(payload['stop_loss']))*sign<=0 or (decimal(payload['take_profit'])-px)*sign<=0:
+            if (px-decimal(payload['stop_loss']))*sign<=0 or (payload['take_profit'] is not None and (decimal(payload['take_profit'])-px)*sign<=0):
                 raise ValueError('EQUITY_ENTRY_GAP_PROTECTION')
             plans=[p for p in plans_for_account(connection,aid) if p['id']!=plan['id']]
-            risk=risk_check(connection,account,item,plans,q,px,decimal(payload['stop_loss']),leverage,fx,
+            risk=risk_check(connection,account,item,plans,q,px,decimal(payload['stop_loss']),optional_price(payload['take_profit']),leverage,fx,
                             decimal(ledger['fees']),now,session,basis_status)
             portion=abs(q)*px*fx/decimal(leverage)/decimal(risk['budget_equity_usd'])
             if portion>decimal(payload['holding_policy']['max_position_portion']) or portion>decimal(evidence['definition']['management_rules']['initial_position_portion']):
@@ -701,7 +706,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
         position=plan['payload']['position']
         if (decimal(bar['open'])-decimal(position['stop_loss']))*sign<=0:
             result=(bar['open'],at,'STOP')
-        elif (decimal(position['take_profit'])-decimal(bar['open']))*sign<=0:
+        elif position['take_profit'] is not None and (decimal(position['take_profit'])-decimal(bar['open']))*sign<=0:
             result=(position['take_profit'],at,'TAKE_PROFIT')
         elif plan['state']!='EXIT_PENDING':
             changes={k:pending_protection[k] for k in ('stop_loss','take_profit')}

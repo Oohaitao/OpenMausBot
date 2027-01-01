@@ -108,7 +108,10 @@ def replay(dsl, bars, features, *, fee_rate=None, slippage=None, initial=None,
             start=start or int(bars[0]['timestamp']),end=end or int(bars[-1]['timestamp'])+60,
             funding=funding, risk_policy=risk_policy,
             trade_cooldown_minutes=trade_cooldown_minutes)
-    from services.trading_plans.position_kernel import apply_fill
+    from services.trading_plans.position_kernel import apply_fill, decimal
+    from services.trading_risk_policy import RiskLimits
+    from investment.risk import verify_exit_prices
+    limits = RiskLimits.model_validate(risk_policy)
     from services.trading_plans.simulation_costs import fill_price, fee_amount, funding_amount
     verify_minutes(bars)
     start = start or int(bars[0]['timestamp'])
@@ -175,15 +178,17 @@ def replay(dsl, bars, features, *, fee_rate=None, slippage=None, initial=None,
                 continue
             atr = atr_points[atr_idx][1]
             stop_distance = atr * dsl.risk.stop_loss_atr
-            portion = float(risk_policy.get('margin_per_entry', 0))
-            leverage = float(risk_policy.get('max_leverage', 0))
-            if portion <= 0 or leverage <= 0:
-                raise ValueError('TRADER_RISK_CONSTRAINTS_REQUIRED')
+            portion = limits.margin_per_entry
+            leverage = limits.max_leverage
             price = float(fill_price(bar['open'], sign, slippage, leverage, opening=True))
             size = balance * portion * leverage / price
             position = dict(price=price, entry_reference_price=float(bar['open']), size=size, at=at, stop=price - sign * stop_distance,
                 take=price + sign * atr * dsl.risk.take_profit_atr, funding=0., leverage=leverage,
                 entry_fee=float(fee_amount(size, price, fee_rate, leverage)))
+            ref, stop, take = map(decimal, (price, position['stop'], position['take']))
+            verify_exit_prices(sign, stop, take, ref, entry_limits=limits)
+            if abs(ref-stop)*leverage + (ref+stop)*decimal(fee_rate) > ref*decimal(limits.stop_risk):
+                raise ValueError('REPLAY_STOP_RISK_LIMIT')
             position['source_id'] = digest(dsl.model_dump())
             position['ledger'] = apply_fill({'direction': sign, 'leverage':str(leverage)}, action='OPEN', quantity=size, price=price,
                 fee=fee_amount(size, price, fee_rate, leverage), at=at, fill_id=f'open:{at}', source_id=position['source_id'])

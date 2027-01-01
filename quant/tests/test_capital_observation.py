@@ -44,6 +44,7 @@ def _group(markets=("CRYPTO", "US_EQUITY"), bound=True, venue="binance"):
 
 def _policy():
     return {
+        "min_leverage": 1, "stop_min": .005, "take_profit_min": .01,
         "margin_per_entry": 0.2,
         "margin_total": 0.6,
         "stop_risk": 0.1,

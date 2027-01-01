@@ -10,7 +10,7 @@ from services.trading_portfolio import row
 
 # Old rows and archived evidence can be read without reviving discarded controls.
 RETIRED_RISK_FIELDS = frozenset({
-    'margin_per_day', 'position_portion_tolerance', 'entry_deviation', 'stop_min', 'take_profit_min',
+    'margin_per_day', 'position_portion_tolerance', 'entry_deviation',
     'min_stop_distance', 'min_take_profit_distance',
 })
 
@@ -20,16 +20,21 @@ class RiskConfigurationError(ValueError):
 
 
 class RiskLimits(BaseModel):
-    """Stored fractions of equity or margin. Leverage is a multiple."""
+    """Stored fractions of equity, margin or entry price. Leverage is a multiple."""
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False, strict=True)
 
+    min_leverage: int = Field(ge=1, le=100)
     max_leverage: int = Field(ge=1, le=100)
+    stop_min: float = Field(gt=0, le=.1)
+    take_profit_min: float = Field(gt=0, le=1)
     margin_per_entry: float = Field(gt=0, le=1)
     margin_total: float = Field(gt=0, le=1)
     stop_risk: float = Field(gt=0, le=.4)
 
     @model_validator(mode='after')
     def check_budget(self):
+        if self.min_leverage > self.max_leverage:
+            raise ValueError('ACCOUNT_LEVERAGE_RANGE')
         if self.margin_per_entry > self.margin_total:
             raise ValueError('ENTRY_MARGIN_EXCEEDS_TOTAL_MARGIN')
         return self
@@ -39,10 +44,10 @@ class RiskLimits(BaseModel):
         return Decimal(str(self.margin_per_entry))
 
 
-def configured_limits(connection, account_id, source=None, account_leverage=None):
+def stored_fields(connection, account_id):
     """Read one current account and its settings in one statement.
 
-    Legacy callers supply venue and leverage. Neither overrides the database.
+    Only the settings editor can display incomplete values.
     The only inherited field is the same account's own leverage on older rows.
     """
     if type(account_id) is not int or account_id <= 0:
@@ -63,8 +68,17 @@ def configured_limits(connection, account_id, source=None, account_leverage=None
             values.pop(field, None)
         if 'max_leverage' not in values:
             values['max_leverage'] = saved['max_leverage']
-        return RiskLimits.model_validate(values)
+        return values
     except (TypeError, KeyError, ValueError):
+        raise RiskConfigurationError('ACCOUNT_RISK_INVALID') from None
+
+
+def configured_limits(connection, account_id, source=None, account_leverage=None):
+    try:
+        return RiskLimits.model_validate(stored_fields(connection, account_id))
+    except RiskConfigurationError:
+        raise
+    except (TypeError, ValueError):
         raise RiskConfigurationError('ACCOUNT_RISK_INVALID') from None
 
 
@@ -81,6 +95,7 @@ class RiskRuntimePolicy(BaseModel):
     max_margin_ratio: float = Field(gt=0, le=1)
     max_stop_risk_ratio: float = Field(gt=0, le=1)
     max_symbol_exposure_ratio: float = Field(gt=0)
+    leverage_floor: int = Field(ge=1)
     leverage_cap: int = Field(ge=1)
 
     @model_validator(mode='after')
@@ -107,11 +122,11 @@ def runtime_policy(limits, account_leverage=None):
         recovery_retry_limit=int(os.getenv('ADAPTIVE_RISK_RECOVERY_RETRIES', '1')),
         max_gross_exposure_ratio=float(Decimal(str(limits.margin_total)) * leverage), max_margin_ratio=limits.margin_total,
         max_stop_risk_ratio=float(Decimal(str(limits.margin_total)) * Decimal(str(limits.stop_risk))),
-        max_symbol_exposure_ratio=float(Decimal(str(limits.margin_total)) * leverage), leverage_cap=leverage,
+        max_symbol_exposure_ratio=float(Decimal(str(limits.margin_total)) * leverage), leverage_floor=limits.min_leverage, leverage_cap=leverage,
     )
 
 def equity_entry_limits(connection, account_id, instrument, *, equity, cash, margin_used,
-                        positions, reservations, quantity, price, stop, leverage,
+                        positions, reservations, quantity, price, stop, take, leverage,
                         quote_to_usd, session_status, stale, basis_status):
     """Shared deterministic check for a future EQ-15 shadow entry.
 
@@ -143,10 +158,12 @@ def equity_entry_limits(connection, account_id, instrument, *, equity, cash, mar
         raise ValueError('EQUITY_PRICE_OR_SIZE_INVALID')
     if kind=='TOKENIZED_EQUITY' and (q<=0 or leverage!=1):
         raise ValueError('EQUITY_SPOT_LONG_ONLY')
-    if leverage<1 or leverage>policy.leverage_cap:
+    if leverage<limits.min_leverage or leverage>policy.leverage_cap:
         raise ValueError('ACCOUNT_LEVERAGE_LIMIT')
     if (q>0 and sl>=p) or (q<0 and sl<=p):
         raise ValueError('EQUITY_STOP_DIRECTION')
+    if take is not None and ((decimal(take)-p)*(1 if q>0 else -1)<p*decimal(limits.take_profit_min) or decimal(take)<=0):
+        raise ValueError('EQUITY_TAKE_PROFIT_INVALID')
     # Products accepted here are priced per native unit. Do not interpret
     # token redemption ratio as an additional multiplier of traded notional.
     if kind=='PERPETUAL' and instrument.get('contract_multiplier')!=1:
@@ -154,7 +171,7 @@ def equity_entry_limits(connection, account_id, instrument, *, equity, cash, mar
     margin=abs(q)*p*fx/decimal(leverage)
     if margin>decimal(cash) or margin>decimal(equity)*limits.entry_margin_ratio:
         raise ValueError('ACCOUNT_ENTRY_MARGIN_LIMIT')
-    if abs(p-sl)/p*decimal(leverage)>decimal(limits.stop_risk):
+    if abs(p-sl)<p*decimal(limits.stop_min) or abs(p-sl)/p*decimal(leverage)>decimal(limits.stop_risk):
         raise ValueError('ACCOUNT_ENTRY_STOP_LIMIT')
     # Aggregate by verified underlying across venues, not by ticker aliases.
     key=instrument['underlying_id']

@@ -31,11 +31,22 @@ def dec(value):
     return n
 
 
-def verify_exit_prices(target, stop, take, reference):
-    """Protect the right side of the trade. There is no configurable price gap."""
+def verify_take_distance(target, take, reference, limits):
+    require(reference is not None and dec(reference) > 0, "TAKE_PROFIT_REFERENCE_UNAVAILABLE")
+    entry = dec(reference)
+    require((take-entry)*(1 if target>0 else -1) >= entry*dec(limits.take_profit_min),
+            "TAKE_PROFIT_DISTANCE_TOO_SMALL")
+
+
+def verify_exit_prices(target, stop, take, reference, *, entry_limits=None):
+    """Entry floors apply to new exposure only. Never prevent a tighter trailing stop."""
     require(stop > 0 and (reference-stop)*target > 0, "STOP_DIRECTION_INVALID")
     if take is not None:
         require(take > 0 and (take-reference)*target > 0, "TAKE_PROFIT_DIRECTION_INVALID")
+    if entry_limits is not None:
+        require(abs(reference-stop) >= reference*dec(entry_limits.stop_min), "STOP_DISTANCE_TOO_SMALL")
+        if take is not None:
+            verify_take_distance(target, take, reference, entry_limits)
     return reference
 
 
@@ -115,7 +126,7 @@ _CONFLICTS = {
     "ACCOUNT_GROSS_EXPOSURE_LIMIT", "ACCOUNT_MARGIN_LIMIT", "ACCOUNT_STOP_RISK_LIMIT",
     "ACCOUNT_SYMBOL_CONCENTRATION_LIMIT", "STOP_DIRECTION_INVALID",
     "DIFFERENT_VENUE", "TARGET_OUTSIDE_OWNER_LIST", "LOSS_BOUND_OR_EXIT_MISSING",
-    "TAKE_PROFIT_DIRECTION_INVALID",
+    "TAKE_PROFIT_DIRECTION_INVALID", "STOP_DISTANCE_TOO_SMALL", "TAKE_PROFIT_DISTANCE_TOO_SMALL",
 }
 
 
@@ -477,7 +488,8 @@ def assess(snapshot, request):
         turnover = abs(delta * price * unit)
         # Never credit a future margin release. On a reversal, reserve the whole new leg.
         added = abs(size) if size * held < 0 else max(D(0), abs(size) - abs(held))
-        if added and observed is not None and not 0 < observed <= cap:
+        if added and (cap < limits.min_leverage or (observed is not None and
+                (type(observed) is not int or not limits.min_leverage <= observed <= cap))):
             blockers.append("VENUE_LEVERAGE_LIMIT")
         if (versioned or quantity is not None) and terms.get("step_size"):
             step = decimal(terms["step_size"])
@@ -517,7 +529,9 @@ def assess(snapshot, request):
         elif size:
             take = dec(target.take_profit) if getattr(target, "take_profit", None) is not None else None
             try:
-                verify_exit_prices(size, stop, take, price)
+                verify_exit_prices(size, stop, take, price, entry_limits=limits if added else None)
+                if not added and take is not None:
+                    verify_take_distance(size, take, (held_row or {}).get("entry_price"), limits)
             except Refused as error:
                 blockers.append(str(error))
         if loss is not None and loss > proposed_margin * D(str(limits.stop_risk)):

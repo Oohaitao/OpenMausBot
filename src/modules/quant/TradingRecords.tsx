@@ -520,7 +520,7 @@ function RuleComparison({rules}:{rules:NonNullable<Detail["rules"]>}) {
 
 function RiskEvidence({attempt,risk}:{attempt:Attempt;risk?:Row["risk"]}) {
   const intent=attempt.output?.intent as {requested_risk?:{leverage?:number};stop_loss?:{price?:number};take_profit?:{price?:number}};
-  const limits=attempt.input.account_risk_constraints as {stop_risk?:number}|undefined;
+  const limits=attempt.input.account_risk_constraints as {stop_risk?:number;stop_min?:number;take_profit_min?:number;min_leverage?:number;max_leverage?:number}|undefined;
   const price=risk?.reference_price;
   const stop=intent.stop_loss?.price;
   const leveraged=intent.requested_risk?.leverage;
@@ -531,6 +531,7 @@ function RiskEvidence({attempt,risk}:{attempt:Attempt;risk?:Row["risk"]}) {
       <div>建议止盈<strong>{intent.take_profit?.price??"未记录"}</strong></div>
       <div>请求杠杆<strong>{leveraged?leveraged+"×":"未记录"}</strong></div>
     </div>
+    <p className="qr-muted">最小止损 / 止盈 {formatLimit("stop_min",limits?.stop_min)} / {formatLimit("take_profit_min",limits?.take_profit_min)} · 杠杆 {formatLimit("min_leverage",limits?.min_leverage)} 至 {formatLimit("max_leverage",limits?.max_leverage)}</p>
     <p className="qr-muted">保证金止损风险上限 {formatLimit("stop_risk",limits?.stop_risk)}</p>
     {price==null?<p>缺少裁决时的报价，无法复算边界。</p>:
       <p>报价时间 {risk?.observed_at?clock(risk.observed_at):"未记录"}</p>}

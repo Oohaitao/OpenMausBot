@@ -51,9 +51,9 @@ def verify_inputs(name,policy,tape,plan,proof):
                 and [t["function"]["name"] for t in body["tools"]]==["read_minutes"],"ROUTE")
         shown=m["capital"]["limits"]
         actual=policy.limits
-        require(shown["max_leverage"]==actual.max_leverage and all(
+        require(shown["min_leverage"]==actual.min_leverage and shown["max_leverage"]==actual.max_leverage and all(
             shown[k].endswith("%") and D(shown[k][:-1])==100*D(str(getattr(actual,k)))
-            for k in ("margin_per_entry","margin_total","stop_risk")),"POLICY")
+            for k in ("margin_per_entry","margin_total","stop_risk","stop_min","take_profit_min")),"POLICY")
         require(at==stamp(m["now"])==stamp(m["replay"]["at"])==m["market"]["asOf"] and
                 m["market"]["start"]==tape.start and tape.start+3600<=at<=tape.start+14400,"CUTOFF")
         recent=tape.rows[(at-tape.start)//60-1]
@@ -85,14 +85,17 @@ def verify_inputs(name,policy,tape,plan,proof):
 
 def audit_risk(policy,cash,order,p):
     l=policy.limits
-    q,s,t=map(D,(order["quantity"],order["stop"],order["take"]))
-    require((s<p<t if order["side"]=="long" else t<p<s),"DIRECTION")
+    q,s=map(D,(order["quantity"],order["stop"]))
+    t=D(order["take"]) if order.get("take") is not None else None
+    sign=1 if order["side"]=="long" else -1
+    require(sign*(p-s)>0 and (t is None or sign*(t-p)>0),"DIRECTION")
+    require(abs(s-p)>=p*D(str(l.stop_min)) and (t is None or abs(t-p)>=p*D(str(l.take_profit_min))), "ACCOUNT_DISTANCE")
     margin=q*p/l.max_leverage
     require(margin<=cash*D(str(l.margin_per_entry)) and margin<=cash*D(str(l.margin_total)) and
             q*(abs(s-p)+(p+s)/2000)<=margin*D(str(l.stop_risk)),"ACCOUNT_LIMIT")
     terms=load(ROOT/"contract.json")["filters"]
     require(q>=D(terms["min_qty"]) and not q%D(terms["step_size"]) and p*q>=D(terms["min_notional"])
-            and all(D(order[k])%D(terms["tick_size"])==0 for k in ("worst","stop","take")),"INSTRUMENT")
+            and all(D(order[k])%D(terms["tick_size"])==0 for k in ("worst","stop","take") if k!="take" or t is not None),"INSTRUMENT")
 
 
 def audit_mode(tape,policy,responses,proof,mode,record):
@@ -159,7 +162,7 @@ def audit_mode(tape,policy,responses,proof,mode,record):
                 and next(x for x in v if x["type"]=="entered")["at"]==when,"FILL_TIMING")
         opened+=1
         qty=D(order["quantity"])
-        stop,take=D(order["stop"]),D(order["take"])
+        stop,take=D(order["stop"]),D(order["take"]) if order.get("take") is not None else None
         version=v[0]["version"]
         manual={e["asOf"]:a1 for e,_,a1 in chain if a1.get("version")==version}
         if at!=when:
@@ -168,7 +171,7 @@ def audit_mode(tape,policy,responses,proof,mode,record):
             held=packet["replay"]["position"]
             if not held or held["version"]!=version:
                 continue
-            require(D(held["qty"])==sign*qty and D(held["entry"])==value and D(held["take"])==take
+            require(D(held["qty"])==sign*qty and D(held["entry"])==value and (D(held["take"]) if held["take"] is not None else None)==take
                     and held["opened"]==when and D(packet["replay"]["cash"])==cash-qty*value/2000,"ENTRY_CASH")
             if "next" in change:
                 next_review=change["next"]
@@ -185,13 +188,13 @@ def audit_mode(tape,policy,responses,proof,mode,record):
             mark=r.t
             if sign*(r.open-stop)<=0:
                 price,reason=r.open,"gap_stop"
-            elif sign*(r.open-take)>=0:
+            elif take is not None and sign*(r.open-take)>=0:
                 price,reason=take,"gap_take"
             elif change.get("action")=="exit" or r.t==stamp(order["exit"]):
                 price,reason=r.open,"exit" if change.get("action")=="exit" else "time"
             elif r.low<=stop<=r.high:
                 price,reason,mark=stop,"stop",mark+60
-            elif r.low<=take<=r.high:
+            elif take is not None and r.low<=take<=r.high:
                 price,reason,mark=take,"take",mark+60
             else:
                 continue

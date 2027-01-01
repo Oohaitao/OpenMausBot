@@ -4,10 +4,10 @@ import { callQuantWorkbenchTool } from "./agents-quant-workbench.ts";
 
 // Decimal markers for the display contract. No engine, ledger or transaction is involved.
 const limits = Object.freeze({
-  max_leverage: 3, margin_per_entry: .0315, margin_total: .4, stop_risk: .128,
+  min_leverage: 1, max_leverage: 3, stop_min:.0045, take_profit_min:.006, margin_per_entry: .0315, margin_total: .4, stop_risk: .128,
 });
 const percentages = {
-  max_leverage: 3, margin_per_entry: "3.15%", margin_total: "40%", stop_risk: "12.8%",
+  min_leverage: 1, max_leverage: 3, stop_min:"0.45%", take_profit_min:"0.6%", margin_per_entry: "3.15%", margin_total: "40%", stop_risk: "12.8%",
 };
 async function displayed(action: string, body: Record<string, unknown>) {
   const shown = await callQuantWorkbenchTool({ action }, {

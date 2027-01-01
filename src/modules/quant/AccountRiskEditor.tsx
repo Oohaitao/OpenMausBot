@@ -2,6 +2,7 @@ import { useState } from "react";
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import type { QuantMarketType } from "../../../shared/quant-market";
+import { isLeverage } from "../../../shared/account-risk";
 import type { EquityRiskSettings } from "../../../shared/quant-trading";
 import { qtr } from "./quant-ui";
 import {
@@ -16,7 +17,7 @@ export const riskPath = (id:number, market:QuantMarketType) => endpoint+"?market
 export function AccountRiskEditor({ account, market, settings, onSaved }: {
   account:number; market:QuantMarketType; settings:EquityRiskSettings; onSaved:()=>void;
 }) {
-  const [edit,setEdit] = useState<{base:AccountLimits|null; draft:RiskDraft}>();
+  const [edit,setEdit] = useState<{base:Partial<AccountLimits>|null; draft:RiskDraft}>();
   const [saving,setSaving] = useState(false);
   const [error,setError] = useState("");
   const [verified,setVerified] = useState<{source:EquityRiskSettings; limits:AccountLimits}>();
@@ -27,8 +28,9 @@ export function AccountRiskEditor({ account, market, settings, onSaved }: {
     </p>;
   }
   const current = verified?.source === settings ? verified.limits : settings.limits;
-  const changed = edit && !sameLimits(edit.base,current);
-  const base = edit ? edit.base : current;
+  const saved = current ?? settings.saved_fields ?? null;
+  const changed = edit && !sameLimits(edit.base,saved);
+  const base = edit ? edit.base : saved;
   const draft = edit?.draft ?? {};
   const {limits,field,error:invalid} = draftLimits(base,draft);
   const canSave = !!edit && !!limits && !changed && !saving && !sameLimits(limits,current);
@@ -70,7 +72,7 @@ export function AccountRiskEditor({ account, market, settings, onSaved }: {
     </div>
     {!current && <p role="status" className="text-xs text-warning">
       {settings.risk_error === "ACCOUNT_RISK_INVALID"
-        ? qtr("Invalid account limits. Complete all fields to replace them.","账户边界无效，请完整填写后保存。")
+        ? qtr("Complete all limits before opening or adding exposure.","账户边界未完整生效，请补齐后保存。保存前禁止开仓和加仓。")
         : qtr("No account limits. Complete all fields to save.","当前账户尚未配置，请完整填写后保存。")}
     </p>}
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -80,8 +82,8 @@ export function AccountRiskEditor({ account, market, settings, onSaved }: {
           <span className="block text-[11px] text-ink-secondary">{t(label)}</span>
           <span className="mt-0.5 flex items-center gap-1 font-mono text-xs font-semibold text-ink">
             <input type="number" name={key} required disabled={saving}
-              min={key==="max_leverage"?1:0} max={maximum} step={key==="max_leverage"?1:"any"}
-              value={draft[key] ?? (base ? riskInput(key,base[key]) : "")}
+              min={isLeverage(key)?1:0} max={maximum} step={isLeverage(key)?1:"any"}
+              value={draft[key] ?? (base?.[key] != null ? riskInput(key,base[key]) : "")}
               onChange={e=>{
                 setError("");
                 setEdit({base,draft:{...draft,[key]:e.target.value}});
@@ -93,8 +95,8 @@ export function AccountRiskEditor({ account, market, settings, onSaved }: {
       })}
     </div>
     <p className="text-xs text-ink-secondary">
-      {qtr("Single-entry and total margin limits use account equity. Stop risk uses position margin.",
-        "单次和累计保证金上限按账户净值计算。止损风险上限按该仓保证金计算。")}
+      {qtr("Single-entry and total margin limits use account equity. Stop risk uses position margin. A hard stop is required. Fixed take-profit is optional. Both distances use entry price. Leverage is checked, never automatically increased.",
+        "单次和累计保证金上限按账户净值计算。止损风险上限按该仓保证金计算。开仓和加仓必须设硬止损，固定止盈可选。两项最小距离均按入场价计算。系统不会自动调高杠杆。")}
     </p>
     {changed && <p role="alert" className="text-xs text-warning">
       {qtr("Limits changed while editing.","编辑期间账户边界已更新。")}
@@ -102,10 +104,13 @@ export function AccountRiskEditor({ account, market, settings, onSaved }: {
         {qtr("Reload limits","放弃草稿并读取新值")}
       </button>
     </p>}
+    {edit && invalid==="leverage" && <p role="alert" className="text-xs text-danger">
+      {qtr("Minimum leverage cannot exceed maximum leverage.","最小杠杆不能大于最大杠杆。")}
+    </p>}
     {edit && invalid==="budget" && <p role="alert" className="text-xs text-danger">{t("trading.marginBudgetError")}</p>}
     {field && draft[field]!==undefined && <p role="alert" className="text-xs text-danger">
       {t(riskFields[field][0])}
-      {field==="max_leverage"?qtr(" must be an integer from 1 to 100.","须为 1 至 100 的整数。"):
+      {isLeverage(field)?qtr(" must be an integer from 1 to 100.","须为 1 至 100 的整数。"):
         qtr(" must be > 0% and ≤ ","须 > 0% 且 ≤ ") + riskFields[field][1]+"%"}
     </p>}
     {error && <p role="alert" className="text-xs text-danger">{error}</p>}

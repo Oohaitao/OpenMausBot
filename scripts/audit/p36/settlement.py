@@ -99,7 +99,7 @@ def settle(tape,policy,commands,equity,slip,favorable):
         value=book.cash+qty*(bar.close-entry)
         peak=max(peak,value)
         dd=max(dd,F(peak-value)/F(peak))
-        marks.append(Mark(book.now,book.cash,qty,entry,held.get("stop",0),held.get("take",0),fees,value))
+        marks.append(Mark(book.now,book.cash,qty,entry,held.get("stop",0),held.get("take") or 0,fees,value))
     require(not book.position and not book.pending and len(seen)==len({x["receipt"] for x in commands}),
             "UNRESOLVED_OR_OUTSIDE_CLOCK")
     return Result(events,marks,book.cash,fees,dd)

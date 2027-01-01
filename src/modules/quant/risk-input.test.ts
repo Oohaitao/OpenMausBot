@@ -13,14 +13,14 @@ it("preserves percentage limits through editing and keeps leverage in multiples"
 
 
 const percentDraft = {
-  max_leverage:"7", margin_per_entry:"0.25", margin_total:"20", stop_risk:"3.15",
+  min_leverage:"2", max_leverage:"7", stop_min:"0.45", take_profit_min:"4", margin_per_entry:"0.25", margin_total:"20", stop_risk:"3.15",
 };
 const expected = {
-  max_leverage:7, margin_per_entry:.0025, margin_total:.2, stop_risk:.0315,
+  min_leverage:2, max_leverage:7, stop_min:.0045, take_profit_min:.04, margin_per_entry:.0025, margin_total:.2, stop_risk:.0315,
 };
 
 it("formats the stored rule separately from the money at risk in detailed receipts",()=>{
-  const archived={...expected,entry_deviation:.001,stop_min:.02,take_profit_min:.1,position_portion_tolerance:.2};
+  const archived={...expected,entry_deviation:.001,position_portion_tolerance:.2};
   const report={risk_parameters:archived,limits:{stop_risk:18.7}};
   expect(draftLimits(archived,{}).limits).toEqual(expected);
   const view=JSON.parse(JSON.stringify(report,displayRiskField));
@@ -32,7 +32,11 @@ it("formats the stored rule separately from the money at risk in detailed receip
   expect(report.risk_parameters.stop_risk).toBe(.0315);
 });
 
-it("accepts exactly the three account percentages and leverage without silently seeding a missing account",()=>{
+it("accepts exactly the five account percentages and leverage range without silently seeding a missing account",()=>{
+  expect(draftLimits(expected,{min_leverage:"8"}).error).toBe("leverage");
+  expect(draftLimits(expected,{min_leverage:"7"}).limits?.min_leverage).toBe(7);
+  for (const field of ["stop_min","take_profit_min","min_leverage"])
+    expect(draftLimits(expected,{[field]:"0"}).limits).toBeUndefined();
   expect(draftLimits(null,{}).limits).toBeUndefined();
   expect(draftLimits(null,percentDraft).limits).toEqual(expected);
   expect(draftLimits(expected,{margin_per_entry:"0.005"}).limits).toEqual({...expected,margin_per_entry:.00005});

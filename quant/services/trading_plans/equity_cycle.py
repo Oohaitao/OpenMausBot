@@ -84,6 +84,8 @@ def entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,req
         leverage=held['payload']['position']['leverage']
     if item['instrument_type']=='TOKENIZED_EQUITY':
         leverage=1
+    if not limits.min_leverage <= leverage <= limits.max_leverage:
+        raise ValueError("ACCOUNT_LEVERAGE_LIMIT")
     price=decimal(market['price'])
     fill=price+sign*(spread+price*decimal(cost['slippage']))
     fee=decimal(cost['fee_rate'])
@@ -126,6 +128,8 @@ def entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,req
         # the owned stop. The old protection stays in force until the fill.
         old_stop=decimal(held['payload']['position']['stop_loss'])
         stop=max(stop,old_stop) if sign>0 else min(stop,old_stop)
+    from investment.risk import verify_exit_prices
+    verify_exit_prices(sign,stop,take,fill,entry_limits=limits)
     return shadow.EquityShadowIntent(account_id=account,request_id=request_id,strategy_version_id=version,
            instrument_id=item['instrument_id'],quantity=float(quantity),leverage=leverage,
            stop_loss=float(stop),take_profit=float(take))

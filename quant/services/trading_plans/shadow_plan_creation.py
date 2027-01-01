@@ -58,7 +58,7 @@ def create_entry(connection,owner,account,scope,envelope,pool,version,thesis,dec
     if intent.entry_plan.type!='market':
         raise ValueError('UNSUPPORTED_LIMIT_ENTRY')
     holding=evaluated_policy(definition)
-    if (intent.requested_risk.leverage>min(holding['leverage_cap'],limits.max_leverage)
+    if (not limits.min_leverage<=intent.requested_risk.leverage<=min(holding['leverage_cap'],limits.max_leverage)
             or exceeds_portion_limit(intent.requested_risk.target_portion,limits.margin_per_entry)):
         raise ValueError('STRATEGY_RISK_BUDGET_EXCEEDED')
     validate_management_intent(definition,'OPEN',intent.requested_risk.target_portion,
@@ -85,7 +85,7 @@ def create_entry(connection,owner,account,scope,envelope,pool,version,thesis,dec
                               'observed_at':(market['quote']['trade'] or {}).get('observed_at')}
     if not result.approved:
         raise ValueError(result.reason)
-    if intent.take_profit.price is None or intent.stop_loss.price is None:
+    if intent.stop_loss.price is None:
         raise ValueError('ENTRY_PROTECTION_REQUIRED')
     margin=min(assets['cash'],(assets['total_assets'] if source=='binance' else assets['cash'])
                *result.decision['target_portion_of_balance'])

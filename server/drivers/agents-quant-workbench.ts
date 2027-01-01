@@ -1,5 +1,5 @@
 import { QUANT_MARKET_TYPES, QUANT_SOURCES } from "../../shared/quant-market.ts";
-import { accountRiskFields, isRetiredRiskField, riskInput } from "../../shared/account-risk.ts";
+import { accountRiskFields, isLeverage, isRetiredRiskField, riskInput } from "../../shared/account-risk.ts";
 import { limitsForAgent } from "../agency/account-risk.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
@@ -96,7 +96,7 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
 
 // Project only the copy serialized for the model. Saved receipts, hashes and API values stay unchanged.
 const ratioKeys = new Set<string>([
-  ...accountRiskFields.filter(key => key !== "max_leverage" && key !== "stop_risk"),
+  ...accountRiskFields.filter(key => !isLeverage(key) && key !== "stop_risk"),
   "max_gross_exposure_ratio", "max_margin_ratio", "max_symbol_exposure_ratio", "max_stop_risk_ratio",
   "max_daily_loss_ratio", "max_drawdown_ratio", "max_trade_risk", "max_daily_loss", "max_slippage",
 ]);
@@ -118,7 +118,7 @@ export async function callQuantWorkbenchTool(args: Json, context: ToolCallContex
   if (!ok) return { text: String(body.error ?? "Quant workbench is unavailable."), isError: true };
   const shown = args.action === "risk" ? {
     ...body, limits: limitsForAgent(body.limits),
-    limits_scope: "Use only limits for the current account's position and stop boundaries. stop_risk is a percentage of margin. Runtime ratios are derived. Mandate terms restrict authorization.",
+    limits_scope: "Use only limits for the current account's position and stop boundaries. stop_risk is a percentage of margin. stop_min and take_profit_min are minimum price distances from entry. Use min_leverage through max_leverage inclusive. Runtime ratios are derived. Mandate terms restrict authorization.",
   } : body;
   return { text: JSON.stringify(shown, workbenchValue) };
 }

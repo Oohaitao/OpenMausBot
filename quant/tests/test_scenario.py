@@ -39,6 +39,17 @@ class TestReplay(unittest.TestCase):
         ctx = patch.dict(os.environ, {k:env[k] for k in ("DATABASE_URL","INVESTMENT_STATE_DIR") if env.get(k)})
         ctx.start()
         cls.addClassCleanup(ctx.stop)
+        from investment.authorization import read_grant
+        from investment.replay_risk import local_mandate
+        from services.trading_settings import read_risk_settings
+        owner, pool, _ = local_mandate()
+        account = int(read_grant(owner, pool)["binding"].split(":")[1])
+        settings = read_risk_settings(owner, account, "CRYPTO")
+        if settings.get("risk_error")=="ACCOUNT_RISK_INVALID" and settings.get("saved_fields") and (
+                {"min_leverage","stop_min","take_profit_min"} - settings["saved_fields"].keys()):
+            with cls().assertRaisesRegex(ValueError, "REPLAY_ACCOUNT_RISK_UNAVAILABLE"):
+                local_policy()
+            raise unittest.SkipTest("Owner has not completed the seven account limits. Replay is blocked.")
         cls.policy = local_policy()
 
     def test_account_policy_is_bound_and_cannot_be_supplied_or_changed(self):
@@ -74,9 +85,9 @@ class TestReplay(unittest.TestCase):
         l = policy.limits
         equity, price = D(10000), D(100)
         entry, total = D(str(l.margin_per_entry)), D(str(l.margin_total))
-        self.assertEqual(set(l.model_dump()), {"max_leverage","margin_per_entry","margin_total","stop_risk"})
+        self.assertEqual(set(l.model_dump()), {"min_leverage","max_leverage","stop_min","take_profit_min","margin_per_entry","margin_total","stop_risk"})
         args = dict(equity=equity,held=D(0),price=price,fee=D(0),
-                    stop=price-D(".000001"),take=price+D(".000001"))
+                    stop=price*(1-D(str(l.stop_min))),take=price*(1+D(str(l.take_profit_min))))
         quantity = equity*min(entry,total)/(price/l.max_leverage)
         self.assertEqual(policy.max_target(equity,D(0),price),quantity)
         full = equity*total/(price/l.max_leverage)
@@ -84,6 +95,8 @@ class TestReplay(unittest.TestCase):
         policy.check_entry(target=quantity,**args)
         for change,reason in [
             (dict(target=quantity+D(".001")), "ACCOUNT_MARGIN_LIMIT"),
+            (dict(stop=args["stop"]+D(".000001")),"STOP_DISTANCE_TOO_SMALL"),
+            (dict(take=args["take"]-D(".000001")),"TAKE_PROFIT_DISTANCE_TOO_SMALL"),
             (dict(stop=price),"STOP_DIRECTION_INVALID"),
             (dict(take=price),"TAKE_PROFIT_DIRECTION_INVALID"),
             (dict(stop=price*(1-D(str(l.stop_risk))/l.max_leverage)-D(".000001")),"ACCOUNT_STOP_RISK_LIMIT"),

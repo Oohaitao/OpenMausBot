@@ -193,6 +193,7 @@ export interface EquityRiskSettings {
   engine_type: string;
   risk_source?: QuantSource | null;
   limits: TradingRisk["limits"];
+  saved_fields?: Partial<NonNullable<TradingRisk["limits"]>>;
   risk_error?: "ACCOUNT_RISK_NOT_CONFIGURED" | "ACCOUNT_RISK_INVALID";
   mandate: Pick<NonNullable<TradingRisk["mandate"]>, "exchange" | "revision" | "enabled" | "limits"> | null;
 }
@@ -204,7 +205,7 @@ export interface TradingRisk {
   execution_mode?: string;
   engine_type: string;
   risk_source?: QuantSource;
-  runtime_policy?: {risk_tick_interval_seconds:number;risk_max_delay_seconds:number;risk_heartbeat_timeout_seconds:number;reconcile_interval_seconds:number;exchange_request_timeout_seconds:number;recovery_retry_limit:number;max_gross_exposure_ratio:number;max_margin_ratio:number;max_stop_risk_ratio:number;max_symbol_exposure_ratio:number;leverage_cap:number} | null;
+  runtime_policy?: {risk_tick_interval_seconds:number;risk_max_delay_seconds:number;risk_heartbeat_timeout_seconds:number;reconcile_interval_seconds:number;exchange_request_timeout_seconds:number;recovery_retry_limit:number;max_gross_exposure_ratio:number;max_margin_ratio:number;max_stop_risk_ratio:number;max_symbol_exposure_ratio:number;leverage_floor:number;leverage_cap:number} | null;
   native_live_observation?: { scope: string; current: boolean; checks_passed: boolean;
     blockers: string[]; completed_at: number; orders_authorized: false;
     protections?: unknown[]; account_risk?: unknown } | null;
@@ -213,7 +214,8 @@ export interface TradingRisk {
     checked_at: string; orders_authorized: false; remaining_gates: string[] };
   review_snapshots: { snapshot_id: string; symbol: string; source: QuantSource; observed_at: string | null }[];
   limits: {
-    max_leverage: number; margin_per_entry: number; margin_total: number; stop_risk: number;
+    min_leverage: number; max_leverage: number; stop_min: number; take_profit_min: number;
+    margin_per_entry: number; margin_total: number; stop_risk: number;
   } | null;
   mandate: { enabled: boolean; revision: number; exchange: QuantSource; updated_at: string; limits?: LiveMandateLimits;
     identity_status: string | null; identity_write_enabled: boolean; identity_verified_at: string | null;
@@ -376,8 +378,8 @@ export interface QuantEquityShadowPortfolio {
     state:string;execution_mode:"SHADOW";strategy_version_id:string;revision:number;created_at:number|null;orders_authorized:false;
     next_bar_at:number|null;reconciliation_blocker:string|null;funding_status:string|null;funding_missing_observations:number[];
     funding_verified_through?:number|null; funding_evidence_as_of?:number|null;
-    pending_protection?:{action:"MOVE_STOP"|"ADJUST_TAKE_PROFIT";stop_loss:number;take_profit:number;effective_from:number}|null;
-    pending_position_action?:{action:"REDUCE"|"ADD";quantity:Money;at:number;id:string;decision?:Record<string,unknown>|null;expires_at?:number;protection?:{stop_loss:number;take_profit:number};reservation?:{quantity:Money;reference_price:Money;stop_loss:Money;margin:Money;fee_reserve_usd:Money}}|null}[];
+    pending_protection?:{action:"MOVE_STOP"|"ADJUST_TAKE_PROFIT";stop_loss:number;take_profit:number|null;effective_from:number}|null;
+    pending_position_action?:{action:"REDUCE"|"ADD";quantity:Money;at:number;id:string;decision?:Record<string,unknown>|null;expires_at?:number;protection?:{stop_loss:number;take_profit:number|null};reservation?:{quantity:Money;reference_price:Money;stop_loss:Money;margin:Money;fee_reserve_usd:Money}}|null}[];
   fills: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";execution_mode:"SHADOW";currency:"USD";
     fill_id:string;action:string;quantity:Money;price:Money;fee:Money;at:number}[];
 }

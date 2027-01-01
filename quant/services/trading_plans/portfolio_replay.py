@@ -4,6 +4,7 @@ from services.evidence_hash import digest
 from .position_kernel import (apply_fill, apply_funding, authorize_action, decimal, attribute, HoldingPolicy,
                               exceeds_portion_limit, validate_management_intent)
 from .portfolio_risk import check_limits
+from .position_kernel import optional_price
 from .simulation_costs import COST_BASIS, checked_leverage, fill_price, fee_amount, funding_amount
 
 KINDS = {'DETERMINISTIC_REPLAY', 'AI_HISTORICAL_SIMULATION', 'FORWARD_SHADOW'}
@@ -132,9 +133,9 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
         if position:
             sign = position['direction']
             opening = decimal(bar['open'])
-            old_stop, old_take = decimal(position['stop_loss']), decimal(position['take_profit'])
+            old_stop, old_take = decimal(position['stop_loss']), optional_price(position['take_profit'])
             stop_gap = (opening-old_stop)*sign <= 0
-            take_gap = (old_take-opening)*sign <= 0
+            take_gap = old_take is not None and (old_take-opening)*sign <= 0
             expired = at >= position['opened_at']+position['holding_policy']['max_holding_seconds']
             if stop_gap or take_gap or expired:
                 execute('CLOSE', at, opening, abs(decimal(position['quantity'])),
@@ -172,14 +173,16 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     if not fee_available:
                         raise ValueError('REPLAY_ENTRY_FEE_UNAVAILABLE')
                     sign = 1 if strategies[source]['definition']['direction']=='long' else -1
-                    stop, take = decimal(decision['stop_loss']), decimal(decision['take_profit'])
+                    stop, take = decimal(decision['stop_loss']), optional_price(decision.get('take_profit'))
+                    if take is None and position:
+                        take = old_take
                     leverage = checked_leverage(decision['leverage'])
                     if position and leverage != checked_leverage(position['leverage']):
                         raise ValueError('REPLAY_POSITION_LEVERAGE_CHANGED')
                     price = price_for(at, bar['open'], sign, leverage, opening=True)
                     if price <= 0:
                         raise ValueError('REPLAY_FILL_PRICE_INVALID')
-                    verify_exit_prices(sign, stop, take, price)
+                    verify_exit_prices(sign, stop, take, price, entry_limits=limits)
                     if position and (stop-decimal(position['stop_loss']))*sign < 0:
                         raise ValueError('REPLAY_STOP_WIDENING')
                     old_size = abs(decimal(position['quantity'])) if position else decimal(0)
@@ -197,7 +200,7 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     margin = target * price / leverage
                     validate_management_intent(strategies[source]['definition'],action,
                         increment/balance,entry_ready=decision['entry_ready'])
-                    if (not 1 <= leverage <= min(policy['leverage_cap'], limits.max_leverage)
+                    if (not limits.min_leverage <= leverage <= min(policy['leverage_cap'], limits.max_leverage)
                             or exceeds_portion_limit(margin/balance, policy['max_position_portion'])
                             or increment > balance * limits.entry_margin_ratio
                             or margin > balance * decimal(limits.margin_total)):
@@ -213,15 +216,15 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     leverage=decision.get('leverage'), signal_evidence=decision.get('signal_evidence'),
                     exit_reason='STRATEGY_CLOSE' if action == 'CLOSE' else None)
                 if position and action in {'OPEN','ADD'}:
-                    position = {**position, 'stop_loss':str(stop), 'take_profit':str(take), 'holding_policy':policy}
+                    position = {**position, 'stop_loss':str(stop), 'take_profit':str(take) if take is not None else None, 'holding_policy':policy}
                 events.append({'action':action,'at':at,'action_id':decision['action_id']})
             except ValueError as exc:
                 rejected.append({'action_id':decision['action_id'],'reason':str(exc),'at':at})
         if position:
             sign = position['direction']
-            stop, take = decimal(position['stop_loss']), decimal(position['take_profit'])
+            stop, take = decimal(position['stop_loss']), optional_price(position['take_profit'])
             stop_hit = decimal(bar['low']) <= stop if sign>0 else decimal(bar['high']) >= stop
-            take_hit = decimal(bar['high']) >= take if sign>0 else decimal(bar['low']) <= take
+            take_hit = take is not None and (decimal(bar['high']) >= take if sign>0 else decimal(bar['low']) <= take)
             if stop_hit and take_hit:ambiguous+=1
             expiry = at+60 >= position['opened_at']+position['holding_policy']['max_holding_seconds']
             if stop_hit or take_hit or expiry:

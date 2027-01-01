@@ -131,14 +131,14 @@ it("keeps global coverage in the original while showing the verified execution a
   expect(changedPremise(obs,next,[{product:"BTC",quantity:"0.001"}])).toBe("GRANT_CHANGED");
 });
 
-it("exposes only the three account percentages and leverage, even in older snapshots",()=>{
+it("exposes only the five account percentages and leverage range, even in older snapshots",()=>{
   const obs=observed();
   const caps={CRYPTO:10,US_EQUITY:1};
-  const limits={max_leverage:1,margin_total:0.3,market_leverage_caps:caps,stop_risk:.0315,margin_per_entry:.0025};
-  obs.portfolio.limits={...limits,position_portion_tolerance:0,entry_deviation:.003,stop_min:.0045,take_profit_min:.04};
+  const limits={min_leverage:1,stop_min:.0045,take_profit_min:.04,max_leverage:1,margin_total:0.3,market_leverage_caps:caps,stop_risk:.0315,margin_per_entry:.0025};
+  obs.portfolio.limits={...limits,position_portion_tolerance:0,entry_deviation:.003};
   obs.instruments[0].trading_terms={venue_leverage:5,step_size:"0.001",min_qty:"0.001",min_notional:"50"};
   const shown=factsForAgent(obs);
-  expect(shown.capital).toHaveProperty("limits",{market_leverage_caps:caps,max_leverage:1,margin_total:"30%",
+  expect(shown.capital).toHaveProperty("limits",{market_leverage_caps:caps,min_leverage:1,max_leverage:1,stop_min:"0.45%",take_profit_min:"4%",margin_total:"30%",
     stop_risk:"3.15%",margin_per_entry:"0.25%"});
   expect(shown.product0).toMatchObject({trading_terms:obs.instruments[0].trading_terms});
   expect(obs.portfolio.limits).toMatchObject({max_leverage:1,stop_min:.0045,margin_total:.3});
@@ -637,8 +637,14 @@ it("separates deadline expiry from a price hit and will not ignore an unknown ti
   expect(tool).not.toHaveBeenCalled();
 });
 
+function watchTopic(id:string,version=1,questionId?:string) {
+  return {id,version,questionId,status:"active" as const,question:"Review volume",asset:"CRYPTO/BTC",
+    updated:1,work:"a",reason:"Check confirmed close",refs:[]};
+}
+
 it("links a topic review only to its own confirmed close without changing either permission",async()=>{
   const m=active(),base={...m.work[0],state:"waiting" as const,original:"v",question:"q",topic:"t",topicVersion:2};
+  m.topics=[watchTopic("t",2,"q")];
   const next={kind:"bar" as const,reason:"Check the next close",product:"BTC"};
   const review={...base,id:"timer",observationOnly:true,trigger:"review" as const,
     wake:{kind:"time" as const,at:2700000,reason:"Review volume"}};
@@ -737,7 +743,8 @@ it("restores both due timers on an interrupted save and then admits only one dec
 
 it("batches compatible triggers, preserves unrelated questions and never releases a repair dependency",async()=>{
   const m=active(),ledger={artifact:vi.fn(()=>"e"),save:vi.fn()};
-  m.work=["A","A","B","C"].map((topic,i)=>({...m.work[0],id:String(i),topic,state:"waiting",wakeAfter:1800000,
+  m.topics=["A","B","C"].map(id=>watchTopic(id));
+  m.work=["A","A","B","C"].map((topic,i)=>({...m.work[0],id:String(i),topic,topicVersion:1,state:"waiting",wakeAfter:1800000,
     wake:{kind:"price",product:"BTC",direction:"above",price:45062.8,reason:"收盘"},wakeScope:m.revisions[0].profile.market,
     dependency:i===3?"repair":undefined})) as Work[];
   const hit={product:"BTC",version:"1",close_at:2700,available_at:2701,observed:45062.9,source:"BINANCE"};
@@ -762,8 +769,9 @@ it("batches compatible triggers, preserves unrelated questions and never release
 
 it("keeps simultaneous closes separate across subject versions, starting times and evidence scopes",async()=>{
   const m=active(),base=m.work[0];
+  m.topics=[watchTopic("subject"),watchTopic("second",2)];
   const hit={product:"BTC",version:"v1",close_at:2700,available_at:2701,observed:42000,source:"BINANCE"};
-  m.work=[1,1,2,1,1].map((topicVersion,i)=>({...base,id:String(i),topic:"subject",topicVersion,state:"waiting",
+  m.work=[1,1,2,1,1].map((topicVersion,i)=>({...base,id:String(i),topic:topicVersion===2?"second":"subject",topicVersion,state:"waiting",
     wakeAfter:i===3?1900000:1800000,wakeScope:{...observed().scope,lookback:i===4?60:12},
     wake:{kind:"price",product:"BTC",direction:"above",price:40000+i,reason:"test"}}));
   const host={tool:vi.fn(async()=>m.work.map(()=>({changed:true,hit})))};
@@ -1211,11 +1219,12 @@ it("opens a distinct linked question on a changed hypothesis and never arms a di
 
 it("shares only equivalent confirmed hits across different start times and deadlines, retaining every proof",async()=>{
   const m=active(),scope=observed().scope;
+  m.topics=[watchTopic("t",1,"q"),watchTopic("second",2,"q")];
   const base:Work={...m.work[0],state:"waiting",question:"q",topic:"t",topicVersion:1,wakeScope:scope,
     wakeAfter:1800000,wake:{kind:"price",product:"BTC",direction:"above",price:40000,reason:"Review",deadline:2800000}};
   const hit={product:"BTC",version:"v1",close_at:2700,available_at:2701,observed:42000,source:"BINANCE"};
   m.work=[{}, {wakeAfter:1900000,wake:{...base.wake!,deadline:2900000}}, {trigger:"risk"},
-    {riskReview:{product:"BTC"}}, {wakeScope:{...scope,lookback:60}}, {anchors:["other"]}, {topicVersion:2},
+    {riskReview:{product:"BTC"}}, {wakeScope:{...scope,lookback:60}}, {anchors:["other"]}, {topic:"second",topicVersion:2},
     {observationOnly:true}, {}, {wakeAfter:1910000,wake:{...base.wake!,price:40100}}, {tradeListRevision:1},
     {trigger:"research"}, {wakeAfter:1920000}, {wakeAfter:1930000}].map((patch,i)=>({...base,...patch,id:String(i)} as Work));
   m.work[1].original="secondary";m.work[1].linkedViews=["third"];
@@ -1351,7 +1360,8 @@ it("never reuses an out-of-scope monitor by submitting its condition again",()=>
 
 it("keeps equal values separate across rule windows and unknown event versions",async()=>{
   const m=active();
-  m.work=[2,20,2,2,2,2].map((window,i)=>({...m.work[0],id:String(i),topic:"a",state:"waiting",wakeAfter:1800000,wakeScope:scope,
+  m.topics=[watchTopic("a")];
+  m.work=[2,20,2,2,2,2].map((window,i)=>({...m.work[0],id:String(i),topic:"a",topicVersion:1,state:"waiting",wakeAfter:1800000,wakeScope:scope,
     wake:{kind:"condition",product:"BTC",rule:{metric:"return_pct",window,operator:"gte",threshold:0},reason:"Check"}}));
   const tool=async()=>m.work.map((_,i)=>({changed:true,hit:{product:"BTC",version:i<2||i>=4?"v":undefined,
     close_at:2700,available_at:2701,observed:0,source:i<4?"BINANCE":undefined,observations:[0],units:["%"]}}));
@@ -1407,7 +1417,8 @@ it("changes one topic timer atomically or defers it if the original scope or dut
 });
 
 it("shares one confirmed threshold even when price and one-bar close rules have the same deadline",async()=>{
-  const m=active(),base:Work={...m.work[0],state:"waiting",topic:"t",wakeAfter:1800000,wakeScope:scope};
+  const m=active(),base:Work={...m.work[0],state:"waiting",topic:"t",topicVersion:1,wakeAfter:1800000,wakeScope:scope};
+  m.topics=[watchTopic("t")];
   m.work=[{...base,wake:{kind:"price",product:"BTC",direction:"above",price:40000,reason:"Review"}},
     {...base,id:"other",wake:{kind:"condition",product:"BTC",rule:{metric:"close",operator:"gte",window:1,threshold:40000},reason:"Check"}}];
   const tool=async()=>m.work.map(()=>({changed:true,hit:{product:"BTC",version:"v1",close_at:2700,

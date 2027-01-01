@@ -49,7 +49,7 @@ def condition(obj, now, due):
 
 
 def check_plan(obj, now, end):
-    require(type(obj) is dict and set(obj)=={"side","quantity","worst","stop","take","trigger","expires","exit"},
+    require(type(obj) is dict and set(obj)-{"take"}=={"side","quantity","worst","stop","trigger","expires","exit"},
             "EXPECTED_COMPLETE_PLAN")
     require(obj["side"] in ("long","short"), "INVALID_SIDE")
     qty = number(obj["quantity"])
@@ -59,7 +59,8 @@ def check_plan(obj, now, end):
     expires = minute(obj["expires"], now, exit_at)
     trigger = None if obj["trigger"]=="next_open" else condition(obj["trigger"],now,expires)
     return dict(direction=direction,qty=direction*qty,trigger=trigger,expires=expires,exit=exit_at,
-                **{k:price(obj[k]) for k in ("worst","stop","take")})
+                take=price(obj["take"]) if obj.get("take") is not None else None,
+                worst=price(obj["worst"]),stop=price(obj["stop"]))
 
 
 def adverse(p, direction, slip):
@@ -204,12 +205,12 @@ class Session:
         sign,stop,take = p["direction"],p["stop"],p["take"]
         low,high = (bar.low,bar.high) if sign>0 else (bar.high,bar.low)
         hit_stop = (low-stop)*sign<=0
-        hit_take = (high-take)*sign>=0
+        hit_take = take is not None and (high-take)*sign>=0
         ambiguous = False
         at = bar.t
         if (bar.open-stop)*sign<=0:
             price_out,reason = bar.open,"gap_stop"
-        elif (bar.open-take)*sign>=0:
+        elif take is not None and (bar.open-take)*sign>=0:
             price_out,reason = take,"gap_take"
         elif manual or bar.t>=p["exit"]:
             price_out,reason = bar.open,"exit" if manual else "time"

@@ -69,7 +69,7 @@ def apply_management(connection,owner,account,plan,version,decision,limits,*,sna
             take=intent.take_profit.price
             if take is None or (take-price)*sign<=0:
                 raise ValueError('INVALID_TAKE_PROFIT')
-            result=take_profit_check(position['entry_price'],take,sign>0)
+            result=take_profit_check(position['entry_price'],take,sign>0,minimum=limits.take_profit_min)
             if not result['approved']:
                 raise ValueError(result['reason'])
             updated['take_profit']=take
@@ -92,12 +92,16 @@ def apply_management(connection,owner,account,plan,version,decision,limits,*,sna
     if kind=='ADD':
         if (intent.operation!=('buy' if sign>0 else 'sell') or intent.entry_plan.type!='market'
                 or intent.requested_risk.leverage!=position['leverage']
-                or intent.requested_risk.leverage>min(policy['leverage_cap'],limits.max_leverage)):
+                or not limits.min_leverage<=intent.requested_risk.leverage<=min(policy['leverage_cap'],limits.max_leverage)):
             raise ValueError('ADD_DIRECTION_OR_LEVERAGE_INVALID')
         if version['report'].get('risk_policy_version')!=digest(limits.model_dump()):
             raise ValueError('RISK_POLICY_VERSION_CHANGED_REVALIDATION_REQUIRED')
-        if intent.stop_loss.price is None or intent.take_profit.price is None:
+        if intent.stop_loss.price is None:
             raise ValueError('ADD_PROTECTION_REQUIRED')
+        from investment.risk import verify_exit_prices, dec
+        take = intent.take_profit.price if intent.take_profit.price is not None else position.get('take_profit')
+        verify_exit_prices(sign, dec(intent.stop_loss.price), dec(take) if take is not None else None,
+                           dec(price), entry_limits=limits)
         if exceeds_portion_limit(portion,limits.margin_per_entry):
             raise ValueError('ENTRY_MARGIN_LIMIT')
     elif intent.operation!='close':

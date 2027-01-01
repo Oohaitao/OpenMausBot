@@ -133,7 +133,7 @@ def native_research_receipt(payload):
     return research_terminal_receipt(payload)
 
 
-_LIMIT_RATIOS = frozenset({'margin_per_entry', 'margin_total', 'stop_risk'})
+_LIMIT_RATIOS = frozenset({'margin_per_entry', 'margin_total', 'stop_risk', 'stop_min', 'take_profit_min'})
 
 
 def _professional_messages(instructions, facts):
@@ -166,7 +166,7 @@ def _professional_messages(instructions, facts):
                 raise ValueError('ACCOUNT_RISK_INVALID') from None
             shown[key][name] = format(percent.normalize(), 'f') + '%'
     if projected:
-        instructions += ('\nAccount limits marked % are percentages. max_leverage is a multiple. '
+        instructions += ('\nAccount limits marked % are percentages. min_leverage and max_leverage are multiples. stop_min and take_profit_min are distances from entry price. '
                          'Margin caps are percentages of equity. stop_risk is a percentage of position margin. '
                          'Use the response schema units.')
     return [{'role': 'system', 'content': instructions},

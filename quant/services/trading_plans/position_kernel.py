@@ -20,6 +20,10 @@ def decimal(value):
     return number
 
 
+def optional_price(value):
+    return None if value is None else decimal(value)
+
+
 def legacy_policy(definition, risk_policy=None):
     """Build a legacy holding policy from the frozen AI-trader risk snapshot."""
     risk = definition['risk']

@@ -216,6 +216,7 @@ export async function requestNautilusSim(deps: Simulator, request: unknown, reco
     let policy: SimulationPolicy | undefined;
     try { policy = await deps.accountRisk?.(); } catch { /* Fall through to the same non-disclosing failure. */ }
     if (!policy?.version || !completeAccountRisk(policy.limits)) return failure(409, "sim_account_risk_unavailable");
+    if (leverage != null && leverage < policy.limits.min_leverage) return failure(409, "sim_account_leverage_below_minimum");
     if (leverage != null && leverage > policy.limits.max_leverage) return failure(409, "sim_account_leverage_exceeded");
     // The installed API cannot bind position and stop checks to the account policy at each fill.
     // A one-time local check cannot constrain subsequent fills or an opaque strategy template.

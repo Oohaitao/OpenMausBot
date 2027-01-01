@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, text
 from database.connection import read_engine, source_pool_options
 
 from services.account_scope import require_owned_account
-from services.trading_risk_policy import RiskConfigurationError, RiskLimits, configured_limits
+from services.trading_risk_policy import RiskConfigurationError, RiskLimits, configured_limits, stored_fields
 
 
 @cache
@@ -35,6 +35,14 @@ def read_risk_settings(owner, account_id, market_type):
             result['limits'] = configured_limits(connection, account_id).model_dump()
         except RiskConfigurationError as error:
             result.update(limits=None, risk_error=str(error))
+            if str(error) == "ACCOUNT_RISK_INVALID":
+                # A partial row may seed the editor only. It is never a trading policy.
+                try:
+                    raw = stored_fields(connection, account_id)
+                    result['saved_fields'] = {key: raw[key] for key in RiskLimits.model_fields
+                                              if type(raw.get(key)) in (int, float) and 0 < raw[key] <= 100}
+                except RiskConfigurationError:
+                    pass
         return result
 
 

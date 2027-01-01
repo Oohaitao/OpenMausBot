@@ -12,11 +12,11 @@ from services.professional_quant import _professional_messages
 
 class ProfessionalAccountLimitsTest(TestCase):
     def test_projects_the_actual_messages_without_changing_frozen_records(self):
-        limits = {'max_leverage': 7, 'margin_per_entry': .0025, 'margin_total': .2,
+        limits = {'min_leverage': 2, 'max_leverage': 7, 'margin_per_entry': .0025, 'margin_total': .2,
                   'position_portion_tolerance': 0, 'entry_deviation': .003, 'stop_min': .0045,
                   'take_profit_min': .04, 'stop_risk': .0315}
-        shown = {'max_leverage': 7, 'margin_per_entry': '0.25%', 'margin_total': '20%',
-                 'stop_risk': '3.15%'}
+        shown = {'min_leverage': 2, 'max_leverage': 7, 'margin_per_entry': '0.25%', 'margin_total': '20%',
+                 'stop_min': '0.45%', 'take_profit_min': '4%', 'stop_risk': '3.15%'}
         for field in ('risk', 'account_risk', 'account_risk_constraints', 'risk_state'):
             with self.subTest(field=field):
                 facts = {field: limits, 'risk_policy_hash': digest(limits),
@@ -34,7 +34,7 @@ class ProfessionalAccountLimitsTest(TestCase):
                  'risk_state': {'min_stop_distance': .0045, 'min_take_profit_distance': .00000015,
                                 'execution_exchange': 'venue'}}
         self.assertEqual(_professional_messages('Check.', facts)[1]['content'], canonical_json({
-            'account_risk_constraints': {'margin_per_entry': '10%'},
+            'account_risk_constraints': {'margin_per_entry': '10%', 'stop_min': '0.45%'},
             'risk_state': {'execution_exchange': 'venue'}}))
 
     def test_risk_amounts_verdicts_and_market_facts_keep_their_units(self):
@@ -53,13 +53,26 @@ class ProfessionalAccountLimitsTest(TestCase):
 
         env = dotenv_values('/etc/openmausbot/quant.env')
         with patch.dict(os.environ, {k:env[k] for k in ('DATABASE_URL','INVESTMENT_STATE_DIR') if env.get(k)}):
+            from investment.replay_risk import local_mandate
+            from services.trading_settings import read_risk_settings
+            from services.trading_risk_policy import RiskConfigurationError
+            owner, pool, _ = local_mandate()
+            account = int(read_grant(owner, pool)['binding'].split(':')[1])
+            settings = read_risk_settings(owner, account, 'CRYPTO')
+            if settings['limits'] is None:
+                self.assertEqual(settings['risk_error'], 'ACCOUNT_RISK_INVALID')
+                self.assertTrue(set(('min_leverage','stop_min','take_profit_min')) - settings['saved_fields'].keys())
+                with read_engine().connect() as connection, self.assertRaises(RiskConfigurationError):
+                    check_fill_limits(connection, account, {}, margin=1, equity=1, price=1, stop=1,
+                                      take=1, sign=1, leverage=1)
+                return
             policy = local_policy()
             limits = policy.limits
             account = int(read_grant(policy.owner, policy.pool)['binding'].split(':')[1])
             payload = dict(risk_policy_version=digest(limits.model_dump()), fee_rate=0)
             margin = Decimal(100)*limits.entry_margin_ratio
-            price, loss = Decimal(100), Decimal(100)*Decimal(str(limits.stop_risk))
-            args = dict(margin=margin, equity=100, price=price, stop=price-loss, leverage=1)
+            price, loss = Decimal(100), Decimal(100)*Decimal(str(limits.stop_risk))/limits.min_leverage
+            args = dict(margin=margin, equity=100, price=price, stop=price-loss, take=price*2, sign=1, leverage=limits.min_leverage)
             with read_engine().connect() as connection:
                 connection.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
                 check_fill_limits(connection, account, payload, **args)
@@ -69,7 +82,7 @@ class ProfessionalAccountLimitsTest(TestCase):
                     ({}, dict(stop=price-loss-Decimal('1e-18')), 'ACCOUNT_ENTRY_STOP_LIMIT'),
                     (dict(risk_policy_version='obsolete'), {}, 'RISK_POLICY_VERSION_CHANGED'),
                     (dict(fee_rate=None), {}, 'REPLAY_ENTRY_FEE_UNAVAILABLE'),
-                    (dict(fee_rate=loss/(price*2)), dict(stop=price-loss/2), 'ACCOUNT_ENTRY_STOP_LIMIT'),
+                    (dict(fee_rate=loss*limits.min_leverage/(price*2)), dict(stop=price-loss/2), 'ACCOUNT_ENTRY_STOP_LIMIT'),
                 ]:
                     with self.subTest(reason=reason), self.assertRaisesRegex(ValueError,reason):
                         check_fill_limits(connection, account, {**payload, **override}, **{**args, **change})

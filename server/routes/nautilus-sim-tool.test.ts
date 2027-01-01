@@ -77,16 +77,17 @@ describe("nautilus_sim internal route", () => {
     const fetchImpl=vi.fn();
     const options={canWrite:true,callerId:ROLE_IDS.investChief,fetchImpl};
     // Protocol fixture only, independent of the sandbox's advertised defaults.
-    const limits={max_leverage:2,margin_per_entry:.2,margin_total:.3,stop_risk:.1};
+    const limits={min_leverage:2,stop_min:.005,take_profit_min:.01,max_leverage:2,margin_per_entry:.2,margin_total:.3,stop_risk:.1};
     for(const input of [order,{action:"backtest",strategy_name:"legacy",start_utc:"a",end_utc:"b",leverage:order.leverage}]){
       expect(await callRoute(options,input)).toMatchObject({status:409,payload:{error:"sim_account_risk_unavailable"}});
       const accountRisk=vi.fn().mockRejectedValueOnce(new Error("private details"))
         .mockResolvedValueOnce({limits:{...limits,stop_risk:undefined},version:"v"})
+        .mockResolvedValueOnce({limits:{...limits,min_leverage:10,max_leverage:10},version:"v"})
         .mockResolvedValueOnce({limits,version:"v"})
         .mockResolvedValueOnce({limits:{...limits,max_leverage:order.leverage},version:"next"});
-      for(const error of ["sim_account_risk_unavailable","sim_account_risk_unavailable","sim_account_leverage_exceeded","sim_per_fill_account_risk_unsupported"])
+      for(const error of ["sim_account_risk_unavailable","sim_account_risk_unavailable","sim_account_leverage_below_minimum","sim_account_leverage_exceeded","sim_per_fill_account_risk_unsupported"])
         expect(await callRoute({...options,accountRisk},input)).toMatchObject({status:409,payload:{error}});
-      expect(accountRisk).toHaveBeenCalledTimes(4);
+      expect(accountRisk).toHaveBeenCalledTimes(5);
     }
     expect(fetchImpl).not.toHaveBeenCalled();
   });

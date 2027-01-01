@@ -20,6 +20,7 @@ from services.trading_risk_policy import RiskLimits
 def account_policy(**fields):
     """Existing dispatch protocol fixtures, never used as replay or runtime policy."""
     return RiskLimits.model_validate(dict({
+        "min_leverage": 1, "stop_min": .001, "take_profit_min": .005,
         "max_leverage": 3, "margin_per_entry": .1, "margin_total": .3, "stop_risk": .4,
     }, **fields))
 
@@ -87,11 +88,22 @@ class AccountPolicy(unittest.TestCase):
                 with self.subTest(direction=direction, term=term):
                     report = replay(**data, decisions=[dict(base, **{term: patch_})])
                     self.assertEqual(report['rejected_actions'][0]['reason'], reason)
-            # A stale signal level and a tiny protective gap do not impose another percentage cap.
+            # The fill, not a stale signal, determines both distance floors.
             step = .001 if direction == 'long' else -.001
             near = dict(base, stop_loss=100-step, take_profit=100+step,
                         signal_evidence={'protection': {'reference_price': 103}})
-            self.assertEqual(replay(**data, decisions=[near])['actions'][0]['action'], 'OPEN')
+            def rejected(plan):
+                return replay(**data, decisions=[plan])['rejected_actions'][0]['reason']
+            self.assertEqual(rejected(near), 'STOP_DISTANCE_TOO_SMALL')
+            without_target = dict(base)
+            without_target.pop('take_profit')
+            self.assertEqual(replay(**data, decisions=[without_target])['actions'][0]['action'], 'OPEN')
+            self.assertEqual(rejected(dict(base, take_profit=near['take_profit'])), 'TAKE_PROFIT_DISTANCE_TOO_SMALL')
+            data['trader_risk_constraints']['min_leverage'] = 2
+            self.assertEqual(rejected(dict(base, leverage=1)), 'REPLAY_POSITION_RISK_EXCEEDED')
+            exact = dict(base, stop_loss=99.9 if direction=='long' else 100.1,
+                         take_profit=100.5 if direction=='long' else 99.5, leverage=2, quantity=2)
+            self.assertEqual(replay(**data, decisions=[exact])['actions'][0]['action'], 'OPEN')
         del data['trader_risk_constraints']['stop_risk']
         with self.assertRaises(ValueError):
             replay(**data, decisions=[])
@@ -197,6 +209,10 @@ class AccountPolicy(unittest.TestCase):
             with self.subTest(missing=key):
                 self.assertEqual(assess({k:v for k,v in state.items() if k != key}).reason, "account_risk_unavailable")
         self.assertEqual(assess(dict(state, stop_risk=.002)).reason, "stop_loss_boundary")
+        intent.take_profit.price = 100.499
+        self.assertEqual(assess(state).reason, "take_profit_distance")
+        intent.take_profit.price = None
+        self.assertTrue(assess(state).approved)
         intent.requested_risk.target_portion = .10001
         self.assertEqual(assess(state).reason, "entry_margin_limit")
 
@@ -615,7 +631,7 @@ class LiveExecution(unittest.TestCase):
         self.enable()
         self.assertEqual(self.run_order()["status"], "EXECUTED")
         stop = self.venue.protection[0]
-        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", mark_price=100)]
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", entry_price=100, mark_price=100)]
         self.account["orders"] = [dict(venue_symbol="BTCUSDT", side="SELL", order_id=str(stop["algoId"]), order_scope="ALGO",
             order_type="STOP_MARKET", reduce_only=True, close_position=False, trigger_price=stop["triggerPrice"], quantity="1")]
         self.req.work = "next"
@@ -2500,12 +2516,25 @@ class LiveExecution(unittest.TestCase):
 
     def test_price_movement_uses_the_current_quote_and_not_an_admission_band(self):
         self.enable()
-        self.req.targets[0].stop = 99.99
-        self.req.targets[0].take_profit = 102.01
+        self.req.targets[0].stop = 99.9
+        self.req.targets[0].take_profit = 103
         with patch.object(self.venue, "get_mark_price", return_value=102), \
              patch.object(ex, "best_price", return_value=D("102")):
             self.assertEqual(self.run_order()["status"], "EXECUTED")
         self.assertEqual(D(self.venue.sent[0]["price"]), D("102"))
+
+    def test_account_minimums_checked_at_mark_and_limit_without_raising_leverage(self):
+        self.enable()
+        self.req.targets[0].stop = 99.99
+        self.assertEqual(self.run_order()["reason"], "STOP_DISTANCE_TOO_SMALL")
+        self.req.targets[0].stop = 99
+        self.req.targets[0].take_profit = 102.01
+        with patch.object(ex, "best_price", return_value=D("102")):
+            self.assertEqual(self.run_order()["reason"], "TAKE_PROFIT_DISTANCE_TOO_SMALL")
+        self.account["limits"]["min_leverage"] = 2
+        ex.venue_terms.return_value = (1, D(".0004"))
+        self.assertEqual(self.run_order()["reason"], "VENUE_LEVERAGE_LIMIT")
+        self.assertFalse(self.venue.sent)
 
     def test_reprice_respects_strict_margin_and_stop_loss_ceiling(self):
         self.enable()
@@ -2521,7 +2550,7 @@ class LiveExecution(unittest.TestCase):
         from services.trading_risk_policy import configured_limits
         from services.trading_routes import RiskSettingsWrite
         limits = account_policy()
-        for key in ("stop_min", "take_profit_min", "position_portion_tolerance", "entry_deviation"):
+        for key in ("min_stop_distance", "min_take_profit_distance", "position_portion_tolerance", "entry_deviation"):
             old = dict(limits.model_dump(), **{key: .1})
             with self.subTest(key=key), patch("services.trading_risk_policy.row", return_value={
                     "value": json.dumps(old), "max_leverage": 3}):
@@ -2795,7 +2824,7 @@ class LiveExecution(unittest.TestCase):
                                                   ("reduce", "1", "0.05", 111, ".5"),
                                                   ("close", ".5", None, None, "0")]:
             self.req.work = work
-            self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity=before, position_side="BOTH", mark_price=100)]
+            self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity=before, position_side="BOTH", entry_price=100, mark_price=100)]
             self.account["orders"] = [dict(venue_symbol=o["symbol"], order_id=str(o["algoId"]),
                 side=o["side"], order_type=o["orderType"], reduce_only=True, close_position=False,
                 trigger_price=o["triggerPrice"], quantity=o["quantity"]) for o in self.venue.protection]
@@ -2820,7 +2849,7 @@ class LiveExecution(unittest.TestCase):
         self.enable()
         self.req.targets[0].take_profit = 110
         self.assertEqual(self.run_order()["status"], "EXECUTED")
-        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", mark_price=100)]
+        self.account["positions"] = [dict(venue_symbol="BTCUSDT", quantity="1", position_side="BOTH", entry_price=100, mark_price=100)]
         self.account["orders"] = [dict(venue_symbol="BTCUSDT", side="SELL", order_id=str(o["algoId"]),
             order_type=o["orderType"], reduce_only=True, close_position=False,
             trigger_price=o["triggerPrice"], quantity="1") for o in self.venue.protection]

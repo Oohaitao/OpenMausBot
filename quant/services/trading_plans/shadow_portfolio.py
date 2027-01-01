@@ -31,7 +31,7 @@ def portfolio(plans,initial_capital):
 
 def check_new_risk(plans,initial_capital,rules,*,symbol,quantity,price,stop,leverage,exclude_plan_id=None):
     assets=portfolio(plans,initial_capital)
-    if not 1<=leverage<=rules.leverage_cap:
+    if not rules.leverage_floor<=leverage<=rules.leverage_cap:
         raise ValueError('ACCOUNT_LEVERAGE_LIMIT')
     positions,reservations,margin=[],[],0.
     for plan in plans:

@@ -76,7 +76,7 @@ def assess(plans,initial_capital,rules):
             used=decimal(payload['margin_budget'])
             reference=decimal(payload['reservation_price'])
             leverage=decimal(intent['requested_risk']['leverage'])
-            if used<=0 or reference<=0 or not 1<=leverage<=rules.leverage_cap:
+            if used<=0 or reference<=0 or not rules.leverage_floor<=leverage<=rules.leverage_cap:
                 raise ValueError('SHADOW_RESERVATION_RISK_UNCONFIRMED')
             reservations.append({'symbol':symbol,'quantity':str(used*leverage/reference),
                                  'reference_price':str(mark),'stop_loss':intent['stop_loss']['price'],

@@ -1,4 +1,4 @@
-import { accountRiskFields, isRetiredRiskField, riskInput, riskLimit, type RiskField } from "../../../shared/account-risk";
+import { accountRiskFields, isLeverage, isRetiredRiskField, riskInput, riskLimit, type RiskField } from "../../../shared/account-risk";
 import type { TradingRisk } from "../../../shared/quant-trading";
 export { riskInput, riskLimit, accountRiskFields, type RiskField };
 
@@ -7,13 +7,16 @@ export type RiskDraft = Partial<Record<RiskField, string>>;
 
 // Display units mirror the bounds in Quant's RiskLimits schema.
 export const riskFields = {
+  min_leverage: ["trading.minLeverage", 100],
+  stop_min: ["trading.stopMin", 10],
+  take_profit_min: ["trading.takeProfitMin", 100],
   max_leverage: ["trading.maxLeverage", 100],
   stop_risk: ["trading.stopRisk", 40],
   margin_per_entry: ["trading.marginPerEntry", 100],
   margin_total: ["trading.marginTotal", 100],
 } as const satisfies Record<RiskField, readonly [string, number]>;
 
-export const riskUnit = (key:RiskField) => key === "max_leverage" ? "×" : "%";
+export const riskUnit = (key:RiskField) => isLeverage(key) ? "×" : "%";
 export function formatLimit(key:RiskField, value:unknown) {
   if ((typeof value !== "number" && typeof value !== "string") || !String(value).trim() || !Number.isFinite(Number(value))) return "—";
   return riskInput(key, Number(value)) + riskUnit(key);
@@ -27,22 +30,23 @@ export function displayRiskField(this:Record<string,unknown>, key:string, value:
   return formatLimit(key as RiskField,value);
 }
 
-export function draftLimits(saved:AccountLimits | null, draft:RiskDraft):{
-  limits?:AccountLimits; error?:"budget"|"field"; field?:RiskField;
+export function draftLimits(saved:Partial<AccountLimits> | null, draft:RiskDraft):{
+  limits?:AccountLimits; error?:"leverage"|"budget"|"field"; field?:RiskField;
 } {
   const limits = {} as AccountLimits;
   for (const field of accountRiskFields) {
     const raw = draft[field];
     const value = raw === undefined ? saved?.[field] : raw.trim() ? riskLimit(field, Number(raw)) : undefined;
     if (value == null || !Number.isFinite(value) || value > riskLimit(field, riskFields[field][1]) ||
-        (field === "max_leverage" ? !Number.isInteger(value) || value < 1 : value <= 0)) return {error:"field",field};
+        (isLeverage(field) ? !Number.isInteger(value) || value < 1 : value <= 0)) return {error:"field",field};
     limits[field] = value;
   }
+  if (limits.min_leverage > limits.max_leverage) return {error:"leverage"};
   if (limits.margin_per_entry > limits.margin_total) return {error:"budget"};
   return {limits};
 }
 
-export function sameLimits(left:AccountLimits | null, right:AccountLimits | null) {
+export function sameLimits(left:Partial<AccountLimits> | null, right:Partial<AccountLimits> | null) {
   return left === right || !!left && !!right && accountRiskFields.every(field=>left[field] === right[field]);
 }
 

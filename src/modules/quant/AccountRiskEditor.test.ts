@@ -11,12 +11,12 @@ vi.mock("../../state/store-select",()=>({useStoreDispatch:()=>vi.fn()}));
 const api=vi.hoisted(()=>vi.fn());
 vi.mock("../../state/api",async original=>({...await original<typeof import("../../state/api")>(),api}));
 const limits={
-  max_leverage:7, margin_per_entry:.0025, margin_total:.2, stop_risk:.0315,
+  min_leverage:2, max_leverage:7, stop_min:.0045, take_profit_min:.04, margin_per_entry:.0025, margin_total:.2, stop_risk:.0315,
 };
 const fields={
-  max_leverage:"7", margin_per_entry:"0.25", margin_total:"20", stop_risk:"3.15",
+  min_leverage:"2", max_leverage:"7", stop_min:"0.45", take_profit_min:"4", margin_per_entry:"0.25", margin_total:"20", stop_risk:"3.15",
 };
-const retired={entry_deviation:.003, stop_min:.0045, take_profit_min:.04, position_portion_tolerance:.1,
+const retired={entry_deviation:.003, position_portion_tolerance:.1,
   min_stop_distance:.0045,min_take_profit_distance:.04};
 const legacy={...limits,...retired};
 const refresh=vi.fn();
@@ -47,12 +47,12 @@ const enter=(key:string,value:string)=>act(()=>{
   input.dispatchEvent(new Event("input",{bubbles:true}));
 });
 
-it("shows only four controls, rejects empty margin and checks a same-account read after saving",async()=>{
+it("shows only seven controls, rejects empty margin and checks a same-account read after saving",async()=>{
   await editor(7,legacy);
-  expect(host.querySelectorAll("input")).toHaveLength(4);
+  expect(host.querySelectorAll("input")).toHaveLength(7);
   for (const [name,text] of Object.entries(fields)) {
     expect(field(name).value).toBe(text);
-    expect(field(name).closest("label")?.textContent).toContain(name==="max_leverage"?"×":"%");
+    expect(field(name).closest("label")?.textContent).toContain(name.endsWith("_leverage")?"×":"%");
   }
   expect(save().disabled).toBe(true);
   enter("margin_per_entry","");
@@ -71,7 +71,7 @@ it("shows only four controls, rejects empty margin and checks a same-account rea
   expect(field("margin_per_entry").value).toBe("3.125");
 });
 
-it("drops the previous draft when switching to an unconfigured account and requires all four values",async()=>{
+it("drops the previous draft when switching to an unconfigured account and requires all seven values",async()=>{
   await editor(7,limits);
   enter("stop_risk","22");
   await editor(3,null);
@@ -89,6 +89,23 @@ it("drops the previous draft when switching to an unconfigured account and requi
   expect(host.querySelector('[role="alert"]')).toBeTruthy();
 });
 
+it("preserves this account's saved fields and never enables a partial policy",async()=>{
+  const saved_fields={max_leverage:7, margin_per_entry:.0025, margin_total:.2, stop_risk:.0315};
+  await act(async()=>root.render(createElement(AccountRiskEditor,{account:7,market:"CRYPTO",
+    settings:{limits:null,saved_fields,engine_type:"",mandate:null,risk_error:"ACCOUNT_RISK_INVALID"},onSaved:refresh})));
+  expect(field("max_leverage").value).toBe("7");
+  for (const name of ["min_leverage","stop_min","take_profit_min"]) expect(field(name).value).toBe("");
+  enter("min_leverage","8");
+  enter("stop_min","0.45");
+  enter("take_profit_min","4");
+  expect(save().disabled).toBe(true);
+  enter("min_leverage","2");
+  expect(save().disabled).toBe(false);
+  api.mockResolvedValueOnce({limits}).mockResolvedValueOnce({limits});
+  await act(async()=>save().click());
+  expect(JSON.parse(api.mock.calls[0][1].body).limits).toEqual(limits);
+});
+
 it("blocks a stale draft and keeps historical account constraints in the same units",async()=>{
   await editor(7,limits);
   enter("margin_per_entry","0.2");
@@ -100,7 +117,7 @@ it("blocks a stale draft and keeps historical account constraints in the same un
   expect(legacy).toEqual({...limits,...retired});
   for(const [name,text] of Object.entries(fields)) {
     expect(host.querySelector('[title="'+name+'"]')?.nextElementSibling?.textContent)
-      .toBe(text+(name==="max_leverage"?"×":"%"));
+      .toBe(text+(name.endsWith("_leverage")?"×":"%"));
   }
 });
 

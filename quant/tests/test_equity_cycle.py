@@ -34,13 +34,13 @@ class EquityCycleTest(TestCase):
         with self.assertRaisesRegex(ValueError,'TIMEFRAME'): signal_facts(s,[],bars(),1020)
         with self.assertRaisesRegex(ValueError,'ATR_COVERAGE'): signal_facts(strategy(),[],bars()[1:],1020)
     def test_sizing_reserves_fees_and_rounds_down(self):
-        result=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'1000','position_margin_usd':'0','reservations':[]},NS(max_leverage=1,margin_per_entry=.1,margin_total=.3),
+        result=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'1000','position_margin_usd':'0','reservations':[]},NS(min_leverage=1,max_leverage=1,stop_min=.001,take_profit_min=.005,margin_per_entry=.1,margin_total=.3),
                  {'price':100},Decimal(1),Decimal('.1'),{'fee_rate':.001,'slippage':0},{'atr':4},1,uuid4(),uuid4())
         self.assertEqual(result.quantity,.99)
         self.assertEqual(result.stop_loss,92)
         self.assertEqual(result.take_profit,112)
         capped=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'500','position_margin_usd':'260',
-            'reservations':[{'margin':'20'}]},NS(max_leverage=1,margin_per_entry=.1,margin_total=.3),
+            'reservations':[{'margin':'20'}]},NS(min_leverage=1,max_leverage=1,stop_min=.001,take_profit_min=.005,margin_per_entry=.1,margin_total=.3),
             {'price':100},Decimal(1),Decimal('.1'),{'fee_rate':.001,'slippage':0},{'atr':4},1,uuid4(),uuid4())
         self.assertEqual(capped.quantity,.19)
     def test_same_ticker_does_not_classify_unknown_native(self):
@@ -160,7 +160,7 @@ class EquityCycleTest(TestCase):
         self.assertEqual(repo.flows.call_args.args[0],item['instrument_id'])
 
     def test_atr_is_relative_to_baseline_not_raw_quote_units(self):
-        result=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'1000','position_margin_usd':'0','reservations':[]},NS(max_leverage=1,margin_per_entry=.1,margin_total=.3),
+        result=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'1000','position_margin_usd':'0','reservations':[]},NS(min_leverage=1,max_leverage=1,stop_min=.001,take_profit_min=.005,margin_per_entry=.1,margin_total=.3),
                  {'price':100},Decimal(1),Decimal('.1'),{'fee_rate':.001,'slippage':0},{'atr':8,'close':200},1,uuid4(),uuid4())
         self.assertEqual(result.stop_loss,92)
         self.assertEqual(result.take_profit,112)

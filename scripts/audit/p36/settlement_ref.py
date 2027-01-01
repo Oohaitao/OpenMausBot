@@ -39,7 +39,7 @@ def calculate(tape,policy,commands,equity,slip,favorable):
         direction={"long":1,"short":-1}[plan["side"]]
         if qty<filters["min_qty"] or qty%filters["step_size"]:
             return "INVALID_QUANTITY_STEP"
-        if any(Q(plan[k])%filters["tick_size"] for k in ("worst","stop","take")):
+        if any(Q(plan[k])%filters["tick_size"] for k in ("worst","stop","take") if k!="take" or plan.get("take") is not None):
             return "INVALID_PRICE_TICK"
         if p*qty<filters["min_notional"]:
             return "BELOW_MIN_NOTIONAL"
@@ -50,8 +50,12 @@ def calculate(tape,policy,commands,equity,slip,favorable):
         diff=direction*(p-loss_price)
         if diff<=0:
             return "STOP_DIRECTION_INVALID"
-        if direction*(Q(plan["take"])-p)<=0:
+        if plan.get("take") is not None and direction*(Q(plan["take"])-p)<=0:
             return "TAKE_PROFIT_DIRECTION_INVALID"
+        if diff<p*Q(str(limits.stop_min)):
+            return "STOP_DISTANCE_TOO_SMALL"
+        if plan.get("take") is not None and abs(Q(plan["take"])-p)<p*Q(str(limits.take_profit_min)):
+            return "TAKE_PROFIT_DISTANCE_TOO_SMALL"
         if (diff+(loss_price+p)*fee)*qty>Q(str(limits.stop_risk))*margin:
             return "ACCOUNT_STOP_RISK_LIMIT"
         return ""
@@ -107,7 +111,7 @@ def calculate(tape,policy,commands,equity,slip,favorable):
                 else:
                     amount=side*Q(working["quantity"])
                     entry=price
-                    stop,target=Q(working["stop"]),Q(working["take"])
+                    stop,target=Q(working["stop"]),Q(working["take"]) if working.get("take") is not None else None
                     charge=abs(amount*entry)*fee
                     cash-=charge
                     fees+=charge
@@ -122,13 +126,13 @@ def calculate(tape,policy,commands,equity,slip,favorable):
             op,lo,hi=map(Q,(r.open,r.low,r.high))
             long=amount>0
             stop_touch=lo<=stop<=hi
-            take_touch=lo<=target<=hi
+            take_touch=target is not None and lo<=target<=hi
             uncertain=False
             reason=""
             when=t
             if (op<=stop if long else op>=stop):
                 raw,reason=op,"gap_stop"
-            elif (op>=target if long else op<=target):
+            elif target is not None and (op>=target if long else op<=target):
                 raw,reason=target,"gap_take"
             elif request_exit or utc(working["exit"])==t:
                 raw,reason=op,("exit" if request_exit else "time")
@@ -147,7 +151,7 @@ def calculate(tape,policy,commands,equity,slip,favorable):
                 changes.append(Event("exited",version,when,reason,-amount,close,charge,uncertain))
                 amount,entry,stop,target=0,0,0,0
                 working=None
-        history.append(Mark(t+60,cash,amount,entry,stop,target,fees,cash+amount*Q(r.close)-amount*entry))
+        history.append(Mark(t+60,cash,amount,entry,stop,target or 0,fees,cash+amount*Q(r.close)-amount*entry))
     require(not working and not amount and len(history)==240,"ORACLE_UNRESOLVED")
     # Reconstruct drawdown from the entire equity curve, with opening equity as the first peak.
     from itertools import accumulate

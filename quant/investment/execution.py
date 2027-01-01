@@ -18,7 +18,7 @@ from .authorization import binding, client_for, grant_group
 from .facts import _group, account_limits, capital, products
 from .live_ledger import INVALID_ORDER_SQL, Journal, client_id, database, historical_result, order_detail
 from .risk import (INTENT_PROTOCOL, PortfolioLimits, assess, executable_contract, intent_error, position_effect,
-                   one_way_positions, protected_stop, remaining_positions, Refused, require, dec, verify_exit_prices)
+                   one_way_positions, protected_stop, remaining_positions, Refused, require, dec, verify_exit_prices, verify_take_distance)
 
 # Single Home API process. The transaction also rejects an in-flight intent after a restart.
 _locks = {}
@@ -153,7 +153,7 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
         step = dec(precision["step_size"])
         require(step > 0 and not any(q % step for q in (abs(previous), abs(target))), "INTENT_LOT_MISMATCH")
         leverage, fee = venue_terms(client, symbol)
-        require(leverage > 0 and (not added or leverage <= limits.leverage_for(product)), "VENUE_LEVERAGE_LIMIT")
+        require(leverage > 0 and (not added or limits.min_leverage <= leverage <= limits.leverage_for(product)), "VENUE_LEVERAGE_LIMIT")
         if added and row.get("venue_leverage") is not None:
             require(leverage == row["venue_leverage"], "ORDER_TERMS_CHANGED")
         require(fee >= 0, "FEE_UNAVAILABLE")
@@ -166,7 +166,7 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
         else:
             limit = mark
         unit = limit*rate
-        # Use the venue leverage for cash; the setting is an upper bound, never a request to change it.
+        # Use the venue leverage for cash; the settings are bounds, never a request to change it.
         need = added*unit/leverage
         require(need <= equity*limits.entry_margin_ratio, "ENTRY_MARGIN_LIMIT")
         stop = take = old_take = None
@@ -197,9 +197,11 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
             if take is not None:
                 take = dec(take)
                 require(take == client._round_price(take, precision["tick_size"]), "INTENT_PRICE_PRECISION")
-            verify_exit_prices(target, stop, take, mark)
+            verify_exit_prices(target, stop, take, mark, entry_limits=limits if added else None)
             if added:
-                verify_exit_prices(target, stop, take, limit)
+                verify_exit_prices(target, stop, take, limit, entry_limits=limits)
+            elif row.get("take_profit") is not None:
+                verify_take_distance(target, take, (position or {}).get("entry_price"), limits)
             require(not added or not previous or previous*target < 0 or coverage, "POSITION_PROTECTION_UNVERIFIED")
             loss = (abs(limit-stop)+fee*(limit+stop))*rate*abs(target)
             require(loss <= abs(target)*unit/leverage*dec(limits.stop_risk), "ACCOUNT_STOP_RISK_LIMIT")
