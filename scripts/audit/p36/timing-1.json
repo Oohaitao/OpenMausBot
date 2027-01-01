@@ -1,0 +1,69 @@
+{
+  "registered": "2027-01-01T12:17:09.552Z",
+  "plan": {
+    "name": "timing-1",
+    "row": "P3.6-08",
+    "route": {
+      "driver": "openai-compat",
+      "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+      "model": "gpt-6.3-astra",
+      "effort": "provider_default",
+      "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+      "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+      "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+    },
+    "lock": "3e9c04e72eae967a5fe3d417c7dbdaea2ae60ed51378c06580e9751d9619a779",
+    "policyVersion": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+    "window": 1796241600,
+    "cutoff": 1796245200,
+    "sources": [
+      "market_klines_1m",
+      "market_flow_1m"
+    ],
+    "tools": [
+      "read_minutes"
+    ],
+    "method": "Two fresh lead conversations in development window 3 with no shared state or answers. First freeze one matched counterfactual plan or decline. Only then start the independent autonomous path from its existing unused protocol. Include all outcomes and cash. No fitting.",
+    "autonomous": {
+      "protocol": "plans-3",
+      "initial": "a91659fd1868f7c6d2dd6514621d9bbf121de4a38dd9cd6b55c4a8b0f62f2dfd",
+      "timing": "Start at minute 60, then only lead reviews or state changes. Finish on explicit observe/pass or cutoff. No carry.",
+      "budget": {
+        "calls": 24,
+        "tokens": 400000,
+        "output": 4400,
+        "timeoutMs": 180000
+      },
+      "events": 16,
+      "handling": "Up to four tool reads per reply. One schema or semantic correction per mode, same clock and original included. Stop on provider error, uncertainty, recurrence, scope or budget failure. Preserve every attempt and every no-trade decision. No selection."
+    },
+    "budget": {
+      "calls": 8,
+      "tokens": 180000,
+      "output": 4600,
+      "timeoutMs": 180000
+    },
+    "timing": [
+      "2026-12-02T21:00:00Z",
+      "2026-12-02T21:15:00Z"
+    ],
+    "alternatives": "Sign once at warmup. Attempt next open immediately or exactly 15 minutes later. Same worst price, size, protection, expiry and exit. No revisions. No eligibility after an invalid or expired plan. All four paths start at 10000. Replay the sealed autonomous commands at identical times under both costs. Retain mandatory protection if paths diverge. Earlier window 2 is a separate arithmetic control, never pooled.",
+    "attribution": "Within the signed pair: wait > early mitigated or improved, early > wait with early positive missed, other loss delay costly, tie equal. Compare autonomous with cash separately. A failed or missing response is a system fault. No hindsight price optimization.",
+    "handling": "Max four visible reads per response, one same-cutoff correction. Stop on provider error, repeated error, uncertainty, scope, account drift or budget failure. No reselection. No inference after scoring.",
+    "initial": "4e563e42bf3f53a2fa8d6ec061eb62dc8a96e8b6aef3de2b3109604d630b29e8",
+    "files": {
+      "timing_run.ts": "94a05abf290972ad15f5ca9672f2f3a76c5f20783449b0ce8406c7ad258a3d26",
+      "timing.py": "3586bba4fc4732d1dea57e77b29119326823279f9bd113804f73b9dadd8172b7",
+      "plans-3.json": "096cfec09061776567a1b629739daa684d105fd4595197c7273f045520cf29dd",
+      "verify_plans.py": "54c6e37b999bba2284af16611f9a7a26b4ddc3d2e085e38e5fea2efc399a4cb7",
+      "settlement.py": "a225ac281cc0eee8d8b5b97e9cc5bd20169ca45caab11071a7d8bf1172a60262",
+      "settlement_ref.py": "5c80e62016bfb39324bc0e8aa5cfe10760287bb5e24bc923adce1c753be4524b",
+      "settlement_types.py": "17e52d0c517cccb590afa24b2060ec731597bbbda0eab8ef1199b902bba8e0be",
+      "execution_cases.py": "d204adf3d70884d7f2e0429f5068c43411a82bd094468d581cf077f3f682d202",
+      "timing_check.py": "0bee5ead25b176d1aa700f0a0dc38f528d59e85d34dcb32250e5377d97cbf6a8",
+      "execution-controls.json": "324e8603197fad9f5c6ae57a4af13123e02e435ce249fb358a0a4bf370fcb36e",
+      "plans-2-result.json": "312427a956cdd70aa09661782ad59ac69d488d2c11559ae74e6f96b29d062bab",
+      "plans-2.json": "85914709ebbf01ce32c08248f3c21a4dcd34b55f8daa7102b41d70951cbce10b"
+    }
+  }
+}

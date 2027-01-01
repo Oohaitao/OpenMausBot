@@ -1,0 +1,156 @@
+"""Independent rational oracle. Uses only raw signed fields, official limits and minute values."""
+from datetime import datetime
+from fractions import Fraction as Q
+from guard import ROOT,load,require
+from settlement_types import Event,Mark,Result
+
+
+def utc(s):
+    return int(datetime.strptime(s,"%Y-%m-%dT%H:%M:%S%z").timestamp())
+
+
+def condition(c,bar):
+    return {"gte":Q(getattr(bar,c["field"]))>=Q(c["value"]),
+            "lte":Q(getattr(bar,c["field"]))<=Q(c["value"])}[c["op"]]
+
+
+def calculate(tape,policy,commands,equity,slip,favorable):
+    limits=policy.limits
+    filters={k:Q(v) for k,v in load(ROOT/"contract.json")["filters"].items()}
+    fee=Q(5,10000)
+    cash=Q(equity)
+    fees=Q(0)
+    history,changes=[],[]
+    actions={}
+    identities={}
+    for c in commands:
+        if c["receipt"] not in identities:
+            actions.setdefault(c["at"],[]).append(c)
+            identities[c["receipt"]]=c
+        else:
+            require(identities[c["receipt"]]==c,"ORACLE_RECEIPT_CONFLICT")
+    working=None
+    amount,entry,stop,target=0,0,0,0
+    trigger_at=None
+    version=None
+
+    def risk(plan,p):
+        qty=Q(plan["quantity"])
+        direction={"long":1,"short":-1}[plan["side"]]
+        if qty<filters["min_qty"] or qty%filters["step_size"]:
+            return "INVALID_QUANTITY_STEP"
+        if any(Q(plan[k])%filters["tick_size"] for k in ("worst","stop","take")):
+            return "INVALID_PRICE_TICK"
+        if p*qty<filters["min_notional"]:
+            return "BELOW_MIN_NOTIONAL"
+        margin=p*qty/limits.max_leverage
+        if any(margin>cash*Q(str(getattr(limits,k))) for k in ("margin_per_entry","margin_total")):
+            return "ACCOUNT_MARGIN_LIMIT"
+        loss_price=Q(plan["stop"])
+        diff=direction*(p-loss_price)
+        if diff<=0:
+            return "STOP_DIRECTION_INVALID"
+        if direction*(Q(plan["take"])-p)<=0:
+            return "TAKE_PROFIT_DIRECTION_INVALID"
+        if (diff+(loss_price+p)*fee)*qty>Q(str(limits.stop_risk))*margin:
+            return "ACCOUNT_STOP_RISK_LIMIT"
+        return ""
+
+    for i,r in enumerate(tape.rows):
+        t=r.t
+        require(t==tape.start+60*i,"ORACLE_MISSING_BAR")
+        request_exit=False
+        for c in actions.get(t,()):
+            action,n=c["action"],c["version"]
+            if c.get("signed") is not True:
+                changes.append(Event("blocked",n,t,"unsigned"))
+                continue
+            applicable={"submit":working is None,"cancel":bool(working and not amount),
+                        "replace":bool(working and not amount),"protect":bool(amount),
+                        "hold":bool(working),"exit":bool(amount)}
+            if not applicable[action] or (action!="submit" and c.get("replaces",n)!=version):
+                changes.append(Event("inactive",n,t,"stale"))
+                continue
+            if action in ("submit","replace"):
+                candidate=c["plan"]
+                require(t<utc(candidate["expires"])<=utc(candidate["exit"])<=tape.rows[-1].t,"ORACLE_TIME")
+                bad=risk(candidate,Q(candidate["worst"]))
+                if bad:
+                    changes.append(Event("blocked",n,t,bad))
+                    continue
+                if working:
+                    changes.append(Event("replaced",version,t))
+                working=candidate
+                trigger_at=t if working["trigger"]=="next_open" else None
+                version=n
+                changes.append(Event("submitted",version,t))
+            if action=="cancel":
+                changes.append(Event("cancelled",version,t))
+                working=None
+            if action=="exit":
+                request_exit=True
+            if action=="protect":
+                new=Q(c["stop"])
+                require(new%filters["tick_size"]==0 and amount*(new-stop)>0 and
+                        amount*(Q(tape.rows[i-1].close)-new)>0,"ORACLE_WIDENING")
+                stop=new
+                changes.append(Event("protected",version,t,price=new))
+        if working and not amount:
+            if trigger_at==t:
+                side=1 if working["side"]=="long" else -1
+                limit=Q(working["worst"])
+                price=Q(r.open)+side*Q(r.open)*Q(slip)
+                error="worst_price" if side*price>side*limit else risk(working,price)
+                if error:
+                    changes.append(Event("not_filled",version,t,error))
+                    working=None
+                else:
+                    amount=side*Q(working["quantity"])
+                    entry=price
+                    stop,target=Q(working["stop"]),Q(working["take"])
+                    charge=abs(amount*entry)*fee
+                    cash-=charge
+                    fees+=charge
+                    changes.append(Event("entered",version,t,"",amount,entry,charge))
+            elif utc(working["expires"])<=t+60:
+                working=None
+                changes.append(Event("expired",version,t+60))
+            elif condition(working["trigger"],r):
+                changes.append(Event("triggered",version,t+60))
+                trigger_at=t+60
+        if amount:
+            op,lo,hi=map(Q,(r.open,r.low,r.high))
+            long=amount>0
+            stop_touch=lo<=stop<=hi
+            take_touch=lo<=target<=hi
+            uncertain=False
+            reason=""
+            when=t
+            if (op<=stop if long else op>=stop):
+                raw,reason=op,"gap_stop"
+            elif (op>=target if long else op<=target):
+                raw,reason=target,"gap_take"
+            elif request_exit or utc(working["exit"])==t:
+                raw,reason=op,("exit" if request_exit else "time")
+            elif stop_touch or take_touch:
+                when+=60
+                uncertain=stop_touch and take_touch
+                if take_touch and (not stop_touch or version in favorable):
+                    raw,reason=target,"take"
+                else:
+                    raw,reason=stop,"stop"
+            if reason:
+                close=raw-raw*Q(slip) if long else raw+raw*Q(slip)
+                charge=fee*abs(amount*close)
+                fees+=charge
+                cash=cash-entry*amount+close*amount-charge
+                changes.append(Event("exited",version,when,reason,-amount,close,charge,uncertain))
+                amount,entry,stop,target=0,0,0,0
+                working=None
+        history.append(Mark(t+60,cash,amount,entry,stop,target,fees,cash+amount*Q(r.close)-amount*entry))
+    require(not working and not amount and len(history)==240,"ORACLE_UNRESOLVED")
+    # Reconstruct drawdown from the entire equity curve, with opening equity as the first peak.
+    from itertools import accumulate
+    values=[Q(equity),*(m.equity for m in history)]
+    dd=max(1-v/high for v,high in zip(values,accumulate(values,max),strict=True))
+    return Result(changes,history,cash,fees,dd)

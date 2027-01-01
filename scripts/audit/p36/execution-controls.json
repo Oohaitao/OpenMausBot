@@ -1,0 +1,1069 @@
+{
+  "engineering": {
+    "base": {
+      "over": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "triggered",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "d7ba6be48b915aecdcc9d1cadb3be19763edb4da4ebcdbc08982979331dc207d"
+          },
+          {
+            "type": "not_filled",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "worst_price",
+            "ambiguous": false,
+            "proof": "62acbcc425405d9116f789da2a41080ce6b010d2aabfbc266bc2faecd5b0a284"
+          }
+        ]
+      },
+      "expired": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "expired",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "046eaa3598bd1a37d66a228cb45af9684de3f207ea0cc4ef2859eede871788df"
+          }
+        ]
+      },
+      "withdraw": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "triggered",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "d7ba6be48b915aecdcc9d1cadb3be19763edb4da4ebcdbc08982979331dc207d"
+          },
+          {
+            "type": "cancelled",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "65f3fc7aa36d6c06515b33a0e96503a5ad39476fa3be325ed730bd035f846277"
+          }
+        ]
+      },
+      "replace": {
+        "netPct": "-0.0030845985018",
+        "drawdownPct": "0.0074239404468432698701420947563529389084",
+        "feePct": "0.0005975549018",
+        "lowerPct": "-0.0030845985018",
+        "upperPct": "-0.0030845985018",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "9783abe6acd86256a23dccc467d2f71eef833bc9e322eec7260db7166838d9b7",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "triggered",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "d7ba6be48b915aecdcc9d1cadb3be19763edb4da4ebcdbc08982979331dc207d"
+          },
+          {
+            "type": "replaced",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "943d2b2f0a49fac3d0fbe0003f5a52e39442db3a75811d12008e0755ce0321e1"
+          },
+          {
+            "type": "submitted",
+            "at": 1796216460,
+            "version": 2,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "f9e8252258a040c2ecf7a65e7c691085e9cfad816d66747e476fb56a647ce900"
+          },
+          {
+            "type": "inactive",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "stale",
+            "ambiguous": false,
+            "proof": "7b5172840f6b888264b43fa16d0bedad10be202ca282be860045350f8c5888d0"
+          },
+          {
+            "type": "entered",
+            "at": 1796216460,
+            "version": 2,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "816e7fec102fdbb3afcc46bb57addf14f9f121cffb087c30b587cd378345e122"
+          },
+          {
+            "type": "exited",
+            "at": 1796227140,
+            "version": 2,
+            "reason": "time",
+            "ambiguous": false,
+            "proof": "fb2393c9f22440212207dbe51027609cd2b3cc46b46b0c557f87bfabc056e78b"
+          }
+        ]
+      },
+      "invalid_replacement": {
+        "netPct": "-0.0030845985018",
+        "drawdownPct": "0.0074239404468432698701420947563529389084",
+        "feePct": "0.0005975549018",
+        "lowerPct": "-0.0030845985018",
+        "upperPct": "-0.0030845985018",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "9783abe6acd86256a23dccc467d2f71eef833bc9e322eec7260db7166838d9b7",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "triggered",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "d7ba6be48b915aecdcc9d1cadb3be19763edb4da4ebcdbc08982979331dc207d"
+          },
+          {
+            "type": "blocked",
+            "at": 1796216460,
+            "version": 2,
+            "reason": "ACCOUNT_STOP_RISK_LIMIT",
+            "ambiguous": false,
+            "proof": "8ce34ae21d82ab74cc66a1b6dabfacc4ffb12a7f8e09f37a8b1571803d92263d"
+          },
+          {
+            "type": "entered",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "b669bf0436c28b158541451eec613a52dd29e80f60e2f7aa89feba05b955ff16"
+          },
+          {
+            "type": "exited",
+            "at": 1796227140,
+            "version": 1,
+            "reason": "time",
+            "ambiguous": false,
+            "proof": "c66b558c0a99c0681d1e14e368e1182098695e2c62b3843c7afd25d7797505fa"
+          }
+        ]
+      },
+      "gap": {
+        "netPct": "-0.0021553263174",
+        "drawdownPct": "0.0021553263174",
+        "feePct": "0.0005935147174",
+        "lowerPct": "-0.0021553263174",
+        "upperPct": "-0.0021553263174",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "9daa41a206f10e056a058a82da88621c976c816e43ed45e498b75ddac081b87d",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796220660,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "6406e5f100b8a80b3203df56175a0387371190fa009b22c9da058802feda4b99"
+          },
+          {
+            "type": "entered",
+            "at": 1796220660,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "d9079ce5e756b9dfbcced65326f2b5642672660f8d1949f3a8ce352dd71037d8"
+          },
+          {
+            "type": "protected",
+            "at": 1796220720,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "b042c48550acf0583d853217bacd2921a8a328bd34883174c4c3c2bb25c30036"
+          },
+          {
+            "type": "exited",
+            "at": 1796220720,
+            "version": 1,
+            "reason": "gap_stop",
+            "ambiguous": false,
+            "proof": "1d85d6f1f5a528b4117c6251b9b352eddf0a8abcfa168b1e90ef13d4158a1d06"
+          }
+        ]
+      },
+      "both": {
+        "netPct": "-0.0011333505114",
+        "drawdownPct": "0.0011333505114",
+        "feePct": "0.0005979725114",
+        "lowerPct": "-0.0011333505114",
+        "upperPct": "-0.0007536924354",
+        "ambiguous": 1,
+        "fills": 1,
+        "paths": 2,
+        "minutes": 240,
+        "equityAndInventory": "b66141ed1bb60f76a12b35c1a8dad75d2328dabf77c0174b35de55e5256216bc",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216760,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "e1596d8acabf26d0272032dfab6a7443cff54173ae9b87359f68a3aa1eb6cd22"
+          },
+          {
+            "type": "entered",
+            "at": 1796216760,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "b5fcedf482b861fea39abea21527a277df7437760ea0bbf6f0e1542e79422e3e"
+          },
+          {
+            "type": "exited",
+            "at": 1796216820,
+            "version": 1,
+            "reason": "stop",
+            "ambiguous": true,
+            "proof": "27e58ad6b907ee50683e7cb996e9bbabee51e5b5228d46af6153bd6476fb7826"
+          }
+        ]
+      },
+      "last": {
+        "netPct": "-0.0045979596042",
+        "drawdownPct": "0.0081351839142",
+        "feePct": "0.0005983112042",
+        "lowerPct": "-0.0045979596042",
+        "upperPct": "-0.0045979596042",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "26f69ae935c7824224daeb63e4aaa0707f9812c93cb983b906a9568bd6b1da25",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "entered",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "be8c9199ddb3a3cb6b3cad0892b75833cf06a1ce412388f5fb39b9d8f6946912"
+          },
+          {
+            "type": "exited",
+            "at": 1796227140,
+            "version": 1,
+            "reason": "time",
+            "ambiguous": false,
+            "proof": "c66b558c0a99c0681d1e14e368e1182098695e2c62b3843c7afd25d7797505fa"
+          }
+        ]
+      },
+      "late": {
+        "netPct": "-0.00022302483",
+        "drawdownPct": "0.00053577401436216242581349867142090904253",
+        "feePct": "0.00059612483",
+        "lowerPct": "-0.00022302483",
+        "upperPct": "-0.00022302483",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "e1eefa4051c1d81268a12cf45aca7fd585b4db2b0e601d6bab8d6e445b8ad723",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796227020,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "6feb25489d3bc5fa5820a2525567cb015112949bc5c6f8d4955a949f91da729c"
+          },
+          {
+            "type": "entered",
+            "at": 1796227020,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "8a329faa5d709aa52fab8477821277b9ea27de2e78e5d54f9267d543e2ed6633"
+          },
+          {
+            "type": "exited",
+            "at": 1796227140,
+            "version": 1,
+            "reason": "time",
+            "ambiguous": false,
+            "proof": "c66b558c0a99c0681d1e14e368e1182098695e2c62b3843c7afd25d7797505fa"
+          }
+        ]
+      },
+      "floating": {
+        "netPct": "-0.0022520723346",
+        "drawdownPct": "0.0026101839142",
+        "feePct": "0.0005994847346",
+        "lowerPct": "-0.0022520723346",
+        "upperPct": "-0.0022520723346",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "df247a56f6ea1981ab21e6d3d39fffb4152cfcb2cdec1b30a42dceb0d5692696",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "entered",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "be8c9199ddb3a3cb6b3cad0892b75833cf06a1ce412388f5fb39b9d8f6946912"
+          },
+          {
+            "type": "exited",
+            "at": 1796218200,
+            "version": 1,
+            "reason": "exit",
+            "ambiguous": false,
+            "proof": "583bf9c4f329e46cf8259e2a37d0d5bbc27a9c1ede52c639d76a59b4758ceb2f"
+          }
+        ]
+      },
+      "no_fill": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "expired",
+            "at": 1796217000,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "12b56fe976e3fb474828b2435a73a5e06430ccdaffa9b1796806330b8ebc1240"
+          }
+        ]
+      },
+      "unsigned": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "blocked",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "unsigned",
+            "ambiguous": false,
+            "proof": "27583dc5cb213c2ade3982a01f895bb842dc76f55767a51a12a7880225442b51"
+          }
+        ]
+      },
+      "cash": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": []
+      }
+    },
+    "stress": {
+      "over": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "triggered",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "d7ba6be48b915aecdcc9d1cadb3be19763edb4da4ebcdbc08982979331dc207d"
+          },
+          {
+            "type": "not_filled",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "worst_price",
+            "ambiguous": false,
+            "proof": "62acbcc425405d9116f789da2a41080ce6b010d2aabfbc266bc2faecd5b0a284"
+          }
+        ]
+      },
+      "expired": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "expired",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "046eaa3598bd1a37d66a228cb45af9684de3f207ea0cc4ef2859eede871788df"
+          }
+        ]
+      },
+      "withdraw": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "triggered",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "d7ba6be48b915aecdcc9d1cadb3be19763edb4da4ebcdbc08982979331dc207d"
+          },
+          {
+            "type": "cancelled",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "65f3fc7aa36d6c06515b33a0e96503a5ad39476fa3be325ed730bd035f846277"
+          }
+        ]
+      },
+      "replace": {
+        "netPct": "-0.00463824150765",
+        "drawdownPct": "0.0074239982433762347782121051937785559711",
+        "feePct": "0.00059755620765",
+        "lowerPct": "-0.00463824150765",
+        "upperPct": "-0.00463824150765",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "4acfcb5ae963ac0f66e0a2c0767209e190a047435ff08764b60494a4efc078bb",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "triggered",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "d7ba6be48b915aecdcc9d1cadb3be19763edb4da4ebcdbc08982979331dc207d"
+          },
+          {
+            "type": "replaced",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "943d2b2f0a49fac3d0fbe0003f5a52e39442db3a75811d12008e0755ce0321e1"
+          },
+          {
+            "type": "submitted",
+            "at": 1796216460,
+            "version": 2,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "f9e8252258a040c2ecf7a65e7c691085e9cfad816d66747e476fb56a647ce900"
+          },
+          {
+            "type": "inactive",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "stale",
+            "ambiguous": false,
+            "proof": "7b5172840f6b888264b43fa16d0bedad10be202ca282be860045350f8c5888d0"
+          },
+          {
+            "type": "entered",
+            "at": 1796216460,
+            "version": 2,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "92499d04e9c06dae0c64b64a340d50874228dc6547f5b3245f40521b35bc5726"
+          },
+          {
+            "type": "exited",
+            "at": 1796227140,
+            "version": 2,
+            "reason": "time",
+            "ambiguous": false,
+            "proof": "e6b307e2ff08d5a31817a268e1d0bffe709f7d758a0d3d4a2d5bdeaf948e3e33"
+          }
+        ]
+      },
+      "invalid_replacement": {
+        "netPct": "-0.00463824150765",
+        "drawdownPct": "0.0074239982433762347782121051937785559711",
+        "feePct": "0.00059755620765",
+        "lowerPct": "-0.00463824150765",
+        "upperPct": "-0.00463824150765",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "4acfcb5ae963ac0f66e0a2c0767209e190a047435ff08764b60494a4efc078bb",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "triggered",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "d7ba6be48b915aecdcc9d1cadb3be19763edb4da4ebcdbc08982979331dc207d"
+          },
+          {
+            "type": "blocked",
+            "at": 1796216460,
+            "version": 2,
+            "reason": "ACCOUNT_STOP_RISK_LIMIT",
+            "ambiguous": false,
+            "proof": "8ce34ae21d82ab74cc66a1b6dabfacc4ffb12a7f8e09f37a8b1571803d92263d"
+          },
+          {
+            "type": "entered",
+            "at": 1796216460,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "d709924907e4e297ccc3e0e9a001991ba405e61a2744248dcc83790463f3f7a8"
+          },
+          {
+            "type": "exited",
+            "at": 1796227140,
+            "version": 1,
+            "reason": "time",
+            "ambiguous": false,
+            "proof": "ee441de85176b1b17584e8c5f7208b6c2ebc175a4a1f3e7c0d67a431bb1671be"
+          }
+        ]
+      },
+      "gap": {
+        "netPct": "-0.00369846472395",
+        "drawdownPct": "0.00369846472395",
+        "feePct": "0.00059351542395",
+        "lowerPct": "-0.00369846472395",
+        "upperPct": "-0.00369846472395",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "8bf00ee7720fe864903d5547177e5a40cd67c2b78e936dfdfe7bfe35f6c57e90",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796220660,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "6406e5f100b8a80b3203df56175a0387371190fa009b22c9da058802feda4b99"
+          },
+          {
+            "type": "entered",
+            "at": 1796220660,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "bbc07193f0267d19d40f908e5e055dc1c81c0b7441e3b530d147dfc6b7a52cb3"
+          },
+          {
+            "type": "protected",
+            "at": 1796220720,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "b042c48550acf0583d853217bacd2921a8a328bd34883174c4c3c2bb25c30036"
+          },
+          {
+            "type": "exited",
+            "at": 1796220720,
+            "version": 1,
+            "reason": "gap_stop",
+            "ambiguous": false,
+            "proof": "284edb1ea2dbdc63e950c65d7c21a8a7dcd562dec2c6ac29fc9d2bb035912879"
+          }
+        ]
+      },
+      "both": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216760,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "e1596d8acabf26d0272032dfab6a7443cff54173ae9b87359f68a3aa1eb6cd22"
+          },
+          {
+            "type": "not_filled",
+            "at": 1796216760,
+            "version": 1,
+            "reason": "worst_price",
+            "ambiguous": false,
+            "proof": "887056ecd6b959b484ca5f8de9a68d72b84ee1b5e0e8cfda7e755696402144ca"
+          }
+        ]
+      },
+      "last": {
+        "netPct": "-0.00615356919285",
+        "drawdownPct": "0.00891566626035",
+        "feePct": "0.00059831349285",
+        "lowerPct": "-0.00615356919285",
+        "upperPct": "-0.00615356919285",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "b422481115dfbbf8843d02e10d686da7c94c32d364836bc3342b11896bf663ec",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "entered",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "97ed8b43c7f8a83e4ec2eeb80232aba329ecf7703620700c966e8c21b82064df"
+          },
+          {
+            "type": "exited",
+            "at": 1796227140,
+            "version": 1,
+            "reason": "time",
+            "ambiguous": false,
+            "proof": "ee441de85176b1b17584e8c5f7208b6c2ebc175a4a1f3e7c0d67a431bb1671be"
+          }
+        ]
+      },
+      "late": {
+        "netPct": "-0.0017729492775",
+        "drawdownPct": "0.0017729492775",
+        "feePct": "0.0005961242775",
+        "lowerPct": "-0.0017729492775",
+        "upperPct": "-0.0017729492775",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "5ed84f715da6ef8230c35c91094515aac132a509272c7969a030be422507bba0",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796227020,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "6feb25489d3bc5fa5820a2525567cb015112949bc5c6f8d4955a949f91da729c"
+          },
+          {
+            "type": "entered",
+            "at": 1796227020,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "9b3d9f12dc67326f18081e27576f35ed62926992f6a85cb0ec4bbbd874485888"
+          },
+          {
+            "type": "exited",
+            "at": 1796227140,
+            "version": 1,
+            "reason": "time",
+            "ambiguous": false,
+            "proof": "ee441de85176b1b17584e8c5f7208b6c2ebc175a4a1f3e7c0d67a431bb1671be"
+          }
+        ]
+      },
+      "floating": {
+        "netPct": "-0.00381073279705",
+        "drawdownPct": "0.00381073279705",
+        "feePct": "0.00059948549705",
+        "lowerPct": "-0.00381073279705",
+        "upperPct": "-0.00381073279705",
+        "ambiguous": 0,
+        "fills": 1,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "c2f8ac3c47b2befd2329a31fa6fe7f2c65bebb8212eac431f4c481c29fd4d3f9",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "entered",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "97ed8b43c7f8a83e4ec2eeb80232aba329ecf7703620700c966e8c21b82064df"
+          },
+          {
+            "type": "exited",
+            "at": 1796218200,
+            "version": 1,
+            "reason": "exit",
+            "ambiguous": false,
+            "proof": "4856584a6d98f5398b9555530044b271049b482a78ebd4a209daa2b07b5c1844"
+          }
+        ]
+      },
+      "no_fill": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "submitted",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "c4a5e3e303bde20402396b2663e5ad177931c607fc224677c7ea1ae26a6e428b"
+          },
+          {
+            "type": "expired",
+            "at": 1796217000,
+            "version": 1,
+            "reason": "",
+            "ambiguous": false,
+            "proof": "12b56fe976e3fb474828b2435a73a5e06430ccdaffa9b1796806330b8ebc1240"
+          }
+        ]
+      },
+      "unsigned": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": [
+          {
+            "type": "blocked",
+            "at": 1796216400,
+            "version": 1,
+            "reason": "unsigned",
+            "ambiguous": false,
+            "proof": "27583dc5cb213c2ade3982a01f895bb842dc76f55767a51a12a7880225442b51"
+          }
+        ]
+      },
+      "cash": {
+        "netPct": "0",
+        "drawdownPct": "0",
+        "feePct": "0",
+        "lowerPct": "0",
+        "upperPct": "0",
+        "ambiguous": 0,
+        "fills": 0,
+        "paths": 1,
+        "minutes": 240,
+        "equityAndInventory": "3ee24874f32f608a5f733a9668c3fe203bdfb77332ccde9d4c982d432db42b39",
+        "events": []
+      }
+    }
+  },
+  "priorAutonomousControl": [
+    {
+      "netPct": "-0.126072006372",
+      "drawdownPct": "0.126072006372",
+      "feePct": "0.035673342372",
+      "lowerPct": "-0.126072006372",
+      "upperPct": "-0.126072006372",
+      "ambiguous": 0,
+      "fills": 1,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "5647064dd8290ab7241d27f6bcb803de695c433572d070dfcd793e5193f93b69",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796231580,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "d1484ddecf0d5d9aea8e72be7817706466e3b7546828dbb71e7837a03e45c71e"
+        },
+        {
+          "type": "entered",
+          "at": 1796231580,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "098b53c6d8b1736dd5e4059866eda35b16780e49736099eb6a62d9744f335020"
+        },
+        {
+          "type": "exited",
+          "at": 1796232660,
+          "version": 1,
+          "reason": "exit",
+          "ambiguous": false,
+          "proof": "5689ab4cfc5b9189e252d9f1347fd5924c9972d1ebe9a1f5e1c7e6b74ca70382"
+        }
+      ]
+    },
+    {
+      "netPct": "-0.218822704581",
+      "drawdownPct": "0.218822704581",
+      "feePct": "0.035673382581",
+      "lowerPct": "-0.218822704581",
+      "upperPct": "-0.218822704581",
+      "ambiguous": 0,
+      "fills": 1,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "12594385dda4f773709e25a005e98ad450c68188ace5b1eeef16c08e2700b2a8",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796231580,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "d1484ddecf0d5d9aea8e72be7817706466e3b7546828dbb71e7837a03e45c71e"
+        },
+        {
+          "type": "entered",
+          "at": 1796231580,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "3f0b5cd321f2d746f28af716f9b68d0a7def0ee6244ff8dd4d774bff65e92672"
+        },
+        {
+          "type": "exited",
+          "at": 1796232660,
+          "version": 1,
+          "reason": "exit",
+          "ambiguous": false,
+          "proof": "af8013e343a5243ae882021b0de8a5f9a5f333a052498c00da37ee6880f9c2c0"
+        }
+      ]
+    }
+  ],
+  "faultAttribution": [
+    "unresolved",
+    "system_failure"
+  ],
+  "checks": "Two independent implementations compared every event, minute and fee."
+}
