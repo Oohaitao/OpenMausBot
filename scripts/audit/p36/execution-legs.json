@@ -1,0 +1,66 @@
+{
+  "registered": "02432b26ae6f94de4bfabcfd19bd245a695c8450499bcaaba60d12764f0695bc",
+  "realized": "5fa9cbd27d5ddd9cae67abef3a1a6f68c94a1afeec515eca42ece25cec38074f",
+  "legs": {
+    "base": {
+      "lead": [
+        {
+          "version": 1,
+          "entry": 1796245260,
+          "exit": 1796247360,
+          "reason": "stop",
+          "feePct": "0.023758554168",
+          "netPct": "0.086394581832",
+          "attribution": "positive_action"
+        },
+        {
+          "version": 2,
+          "entry": 1796248080,
+          "exit": 1796248200,
+          "reason": "exit",
+          "feePct": "0.023668287856",
+          "netPct": "-0.081882911856",
+          "attribution": "wrong_action"
+        }
+      ],
+      "early": [
+        {
+          "version": 1,
+          "entry": 1796245200,
+          "exit": 1796255940,
+          "reason": "time",
+          "feePct": "0.02964348062",
+          "netPct": "0.29354167938",
+          "attribution": "positive_action"
+        }
+      ],
+      "wait": [],
+      "cash": []
+    },
+    "stress": {
+      "lead": [],
+      "early": [
+        {
+          "version": 1,
+          "entry": 1796245200,
+          "exit": 1796255940,
+          "reason": "time",
+          "feePct": "0.029643255135",
+          "netPct": "0.216468674865",
+          "attribution": "positive_action"
+        }
+      ],
+      "wait": [],
+      "cash": []
+    }
+  },
+  "missing": {
+    "id": "2aa4a4e733017b3a83fff79b0f1eb4ed9f571a565f74f44bb04284eb2a9f61b0",
+    "at": 1796248560,
+    "kind": "condition",
+    "cause": "event_budget_exhausted",
+    "issued": false,
+    "classification": "system_failure"
+  },
+  "notes": "Per-leg returns use initial virtual equity. A missing assessment is never a trade. No imputed opportunity after the cutoff."
+}
