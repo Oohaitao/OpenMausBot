@@ -1,0 +1,597 @@
+{
+  "scope": "exposed engineering cases only",
+  "virtualSeconds": 27000,
+  "quotes": 617,
+  "programChoices": 15,
+  "inferenceRequests": 0,
+  "paths": 30,
+  "nautilus": {
+    "version": "2.0.0rc12",
+    "maker": "0.0002",
+    "taker": "0.0005",
+    "streamingEqualsBatch": true,
+    "orders": 45,
+    "matched": 45,
+    "residualsCancelled": 1,
+    "activeStreams": 21
+  },
+  "cases": {
+    "W01-expiry": {
+      "wakes": [
+        "initial"
+      ],
+      "choices": "a135f999e798570f8e0b45d615e05de2ef6953a8164ee10b222bf36b9d39afb7",
+      "events": "80f57686380f0397ccf746bbb74042f89cdf8ddf1406d13889fd23346b62f9f8",
+      "result": "bc8bf29ff7f8501679b49c15eb7c33b07e38f7716bda513419d133b6b63bb3df",
+      "conservative": {
+        "orders": 0,
+        "effects": [],
+        "trigger": null,
+        "terminal": "plan_expired",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0",
+        "slippage": "0",
+        "fees": "0",
+        "funding": "0",
+        "net_bps": "0",
+        "unresolved": []
+      },
+      "base": {
+        "orders": 0,
+        "effects": [],
+        "trigger": null,
+        "terminal": "plan_expired",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0",
+        "slippage": "0",
+        "fees": "0",
+        "funding": "0",
+        "net_bps": "0",
+        "unresolved": []
+      },
+      "optimistic": {
+        "orders": 0,
+        "effects": [],
+        "trigger": null,
+        "terminal": "plan_expired",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0",
+        "slippage": "0",
+        "fees": "0",
+        "funding": "0",
+        "net_bps": "0",
+        "unresolved": []
+      }
+    },
+    "W01-withdraw": {
+      "wakes": [
+        "initial",
+        "time"
+      ],
+      "choices": "98b99b9b8ececddd8634891f490836a911bcbe67cbcc089ec2289f1644c968d4",
+      "events": "3321e80f987b94c1786da4bbb915caa1142dcd870d5b43a8e4a4a1d1c535ee67",
+      "result": "7af39977d307d5e977a916007fe9422c5ab8579994e319d15c6dc3b91d5e5e4b",
+      "conservative": {
+        "orders": 0,
+        "effects": [],
+        "trigger": null,
+        "terminal": "invalidate",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0",
+        "slippage": "0",
+        "fees": "0",
+        "funding": "0",
+        "net_bps": "0",
+        "unresolved": []
+      },
+      "base": {
+        "orders": 0,
+        "effects": [],
+        "trigger": null,
+        "terminal": "invalidate",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0",
+        "slippage": "0",
+        "fees": "0",
+        "funding": "0",
+        "net_bps": "0",
+        "unresolved": []
+      },
+      "optimistic": {
+        "orders": 0,
+        "effects": [],
+        "trigger": null,
+        "terminal": "invalidate",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0",
+        "slippage": "0",
+        "fees": "0",
+        "funding": "0",
+        "net_bps": "0",
+        "unresolved": []
+      }
+    },
+    "W01-replace": {
+      "wakes": [
+        "initial",
+        "time"
+      ],
+      "choices": "252e08a5bdea9c3e2b92c7965e5502dd74a23e6df3fb0b5d3d4a873e34cb3a7f",
+      "events": "6b5153488485db50eaf82654c0c839c2e4da5e2ff9187ec0d508d2f3bc753c3e",
+      "result": "f8040ce466fb278ca4778ec8eed2e9d287cefad506d97553783969afeaa1702c",
+      "conservative": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "time"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.0005",
+        "slippage": "0.785",
+        "fees": "0.234602",
+        "funding": "0",
+        "net_bps": "-0.751602",
+        "unresolved": []
+      },
+      "base": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "time"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.0005",
+        "slippage": "0.1895",
+        "fees": "0.23449375",
+        "funding": "0",
+        "net_bps": "-0.15599375",
+        "unresolved": []
+      },
+      "optimistic": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "time"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.0005",
+        "slippage": "0",
+        "fees": "0.2344665",
+        "funding": "0",
+        "net_bps": "0.0335335",
+        "unresolved": []
+      }
+    },
+    "W03-research": {
+      "wakes": [
+        "initial",
+        "condition"
+      ],
+      "choices": "0fddf2dc341a43090b910d5ab90323c8cb8e2b127202285e4ec9682c92af5be1",
+      "events": "dbc56014b4f2337d011c8e897054efed92fcb0986b75e6e6335dab9b0ecbbfe4",
+      "result": "da37671b5c5698b5a389db37bf8daf657efeba98754ed5a6c5673e8b51b828dc",
+      "conservative": {
+        "orders": 0,
+        "effects": [],
+        "trigger": null,
+        "terminal": "cash",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0",
+        "slippage": "0",
+        "fees": "0",
+        "funding": "0",
+        "net_bps": "0",
+        "unresolved": []
+      },
+      "base": {
+        "orders": 0,
+        "effects": [],
+        "trigger": null,
+        "terminal": "cash",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0",
+        "slippage": "0",
+        "fees": "0",
+        "funding": "0",
+        "net_bps": "0",
+        "unresolved": []
+      },
+      "optimistic": {
+        "orders": 0,
+        "effects": [],
+        "trigger": null,
+        "terminal": "cash",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0",
+        "slippage": "0",
+        "fees": "0",
+        "funding": "0",
+        "net_bps": "0",
+        "unresolved": []
+      }
+    },
+    "W03-filter": {
+      "wakes": [
+        "initial"
+      ],
+      "choices": "7fa781defb951f81cdd6fb7ab6d525a8bfb3c80e8334f9a4277b10dc73b1db0b",
+      "events": "861996e295376af4666d3464094784ce39aaa468cc40232b56ca93e966e41caf",
+      "result": "efbdbbc306906faf4e23c5c56e5b64028712059af0b6f3b63d778eb8460c6629",
+      "conservative": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "time"
+        ],
+        "trigger": 1798136104,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.001",
+        "slippage": "2.172",
+        "fees": "0.489104",
+        "funding": "0",
+        "net_bps": "2.396896",
+        "unresolved": []
+      },
+      "base": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "time"
+        ],
+        "trigger": 1798136104,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.001",
+        "slippage": "0.526",
+        "fees": "0.489084",
+        "funding": "0",
+        "net_bps": "4.042916",
+        "unresolved": []
+      },
+      "optimistic": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "time"
+        ],
+        "trigger": 1798136104,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.001",
+        "slippage": "0",
+        "fees": "0.489094",
+        "funding": "0",
+        "net_bps": "4.568906",
+        "unresolved": []
+      }
+    },
+    "W03-take": {
+      "wakes": [
+        "initial"
+      ],
+      "choices": "1d34a43077c9800cee615414207489a99f1818f3c08352ab35c753d85706d03e",
+      "events": "7bb64bc07e48c389ac1d773a2d8c914d9d5e5e37c60ffc61896b4128d37ce169",
+      "result": "122fed94a0139aaf21db10aac256173f591c2ff4e81ddc560a02adf1d140a32c",
+      "conservative": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "take"
+        ],
+        "trigger": 1798135383,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.002",
+        "slippage": "4.36",
+        "fees": "0.982063",
+        "funding": "0",
+        "net_bps": "4.627937",
+        "unresolved": []
+      },
+      "base": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "take"
+        ],
+        "trigger": 1798135383,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.002",
+        "slippage": "1.058",
+        "fees": "0.982024",
+        "funding": "0",
+        "net_bps": "7.929976",
+        "unresolved": []
+      },
+      "optimistic": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "take"
+        ],
+        "trigger": 1798135383,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.002",
+        "slippage": "0",
+        "fees": "0.982043",
+        "funding": "0",
+        "net_bps": "8.987957",
+        "unresolved": []
+      }
+    },
+    "W06-residual": {
+      "wakes": [
+        "initial",
+        "time"
+      ],
+      "choices": "bdfbb4f084c97030f25343e9536fd73e5596c0624c4f185cc9ee7fe91591e014",
+      "events": "b9d6f0572611af2148a3a553b0bf1c02db478783a48f6003f58d2f37eff1377c",
+      "result": "2ed8363d9daf727ccec73fd128e21c8082ba8b390aed168e936982a9b2c4e47d",
+      "conservative": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "stop"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 1,
+        "settlements": 1,
+        "spread": "0.0035",
+        "slippage": "3.7415",
+        "fees": "1.71984225",
+        "funding": "-0.153667947003911417",
+        "net_bps": "-13.112674302996088583",
+        "unresolved": []
+      },
+      "base": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "stop"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 1,
+        "spread": "0.0036",
+        "slippage": "0.9936",
+        "fees": "1.7689788",
+        "funding": "-0.1580584597754517432",
+        "net_bps": "-10.6325203402245482568",
+        "unresolved": []
+      },
+      "optimistic": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "stop"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 1,
+        "spread": "0.0036",
+        "slippage": "0",
+        "fees": "1.7689896",
+        "funding": "-0.1580584597754517432",
+        "net_bps": "-9.6389311402245482568",
+        "unresolved": []
+      }
+    },
+    "W06-manage": {
+      "wakes": [
+        "initial",
+        "position"
+      ],
+      "choices": "279470d05b9c8fd5d10385757dbfdc97ae6e186e7193e00ef3b8312924ab9343",
+      "events": "58b5ee4385333b19d9ffb223f588cc2a10406e1a52222f720e1e297dabb54aa9",
+      "result": "b4ca9db50baeb955fb84ed551354f66a0d9166cd464ee317a65708326b510080",
+      "conservative": {
+        "orders": 3,
+        "effects": [
+          "open",
+          "increase",
+          "time"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 1,
+        "spread": "0.002",
+        "slippage": "2.1348",
+        "fees": "0.982546",
+        "funding": "0.087810255430806524",
+        "net_bps": "1.709643744569193476",
+        "unresolved": []
+      },
+      "base": {
+        "orders": 3,
+        "effects": [
+          "open",
+          "increase",
+          "time"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 1,
+        "spread": "0.002",
+        "slippage": "0.5492",
+        "fees": "0.9825472",
+        "funding": "0.087810255430806524",
+        "net_bps": "3.295242544569193476",
+        "unresolved": []
+      },
+      "optimistic": {
+        "orders": 3,
+        "effects": [
+          "open",
+          "increase",
+          "time"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 1,
+        "spread": "0.002",
+        "slippage": "0",
+        "fees": "0.9825426",
+        "funding": "0.087810255430806524",
+        "net_bps": "3.844447144569193476",
+        "unresolved": []
+      }
+    },
+    "W10-gap": {
+      "wakes": [
+        "initial"
+      ],
+      "choices": "f780b1b4f2bd445a504733c0ac2e49d3bfc0adb7cb0bc39fecec5ea4bddb1052",
+      "events": "29329a2c45d228178e6e2274bf40f6135de29f219d07cb83d575187191854ee7",
+      "result": "66b4806c0435d108515643ccec30d052d46bb7a38b06aa0a4bc15e87028fe990",
+      "conservative": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "time"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.0004",
+        "slippage": "0.652",
+        "fees": "0.1941934",
+        "funding": "0",
+        "net_bps": null,
+        "unresolved": [
+          "missing_held_quote"
+        ]
+      },
+      "base": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "time"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.0004",
+        "slippage": "0.1576",
+        "fees": "0.1942846",
+        "funding": "0",
+        "net_bps": null,
+        "unresolved": [
+          "missing_held_quote"
+        ]
+      },
+      "optimistic": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "time"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.0004",
+        "slippage": "0",
+        "fees": "0.1943078",
+        "funding": "0",
+        "net_bps": null,
+        "unresolved": [
+          "missing_held_quote"
+        ]
+      }
+    },
+    "W11-stop": {
+      "wakes": [
+        "initial"
+      ],
+      "choices": "86f8a045708afdd98446a839ef42fc49de4815844910262879d2e6f33227278a",
+      "events": "58c238debe39c5e713fdc0526ae8d9274bce9ec6a8d465591848a4e21232c2c1",
+      "result": "d2a6b846e05d5f5e2c57e8685276238f1bf2dce81146411f2159eee0c01ecc2a",
+      "conservative": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "stop"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.0019",
+        "slippage": "4.2085",
+        "fees": "0.934116",
+        "funding": "0",
+        "net_bps": "-15.841516",
+        "unresolved": []
+      },
+      "base": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "stop"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.0019",
+        "slippage": "0.9747",
+        "fees": "0.9341065",
+        "funding": "0",
+        "net_bps": "-12.6077065",
+        "unresolved": []
+      },
+      "optimistic": {
+        "orders": 2,
+        "effects": [
+          "open",
+          "stop"
+        ],
+        "trigger": null,
+        "terminal": "settled",
+        "partial": 0,
+        "settlements": 0,
+        "spread": "0.0019",
+        "slippage": "0",
+        "fees": "0.93410365",
+        "funding": "0",
+        "net_bps": "-11.63300365",
+        "unresolved": []
+      }
+    }
+  }
+}
