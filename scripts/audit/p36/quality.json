@@ -1,0 +1,67 @@
+{
+  "accepted": true,
+  "row": "P3.6-01",
+  "originalReport": "0970fdb85fe457db58dc037ea97d9b4659f80968ab09ea61cbc5cf43b4bf9441",
+  "rule": "5ca4022511ab6c9d9472067f7c2df048933e096f2275c19fa45e26d675e4f131",
+  "clock": "fc57b9eca82d3d7d0ec49b8f0c5a225d25b0a2f1154b143ee700133cd3c19776",
+  "calendar": "e1a7f397217ed9981d748fc4641ac8e7009adde15d19ab816a4c339cfeedc8b4",
+  "precision": "4f00bb6d0f2563f9fc738ee276dfd25bf541c07828d7be42fd69db96a99685e7",
+  "policyVersion": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+  "keysPerTable": 43200,
+  "inventoryOnly": [
+    "2026-12-26T11:50:00Z"
+  ],
+  "admittedPairs": 43199,
+  "failedAdmittedPairs": 0,
+  "dailyAdmitted": {
+    "2026-12-02": 803,
+    "2026-12-03": 1440,
+    "2026-12-04": 1440,
+    "2026-12-05": 1440,
+    "2026-12-06": 1440,
+    "2026-12-07": 1440,
+    "2026-12-08": 1440,
+    "2026-12-09": 1440,
+    "2026-12-10": 1440,
+    "2026-12-11": 1440,
+    "2026-12-12": 1440,
+    "2026-12-13": 1440,
+    "2026-12-14": 1440,
+    "2026-12-15": 1440,
+    "2026-12-16": 1440,
+    "2026-12-17": 1440,
+    "2026-12-18": 1440,
+    "2026-12-19": 1440,
+    "2026-12-20": 1440,
+    "2026-12-21": 1440,
+    "2026-12-22": 1440,
+    "2026-12-23": 1440,
+    "2026-12-24": 1440,
+    "2026-12-25": 1440,
+    "2026-12-26": 1439,
+    "2026-12-27": 1440,
+    "2026-12-28": 1440,
+    "2026-12-29": 1440,
+    "2026-12-30": 1440,
+    "2026-12-31": 1440,
+    "2027-01-01": 637
+  },
+  "development": 6,
+  "M": 22,
+  "N": 12,
+  "rawSources": {
+    "klines": {
+      "physical": 43200,
+      "effective": 43200,
+      "multipleVersions": 0,
+      "digest": "f6d2f04d79cb49062ac203ba9476bcb769c6e218cb4fbcc933abb0749214c3f3"
+    },
+    "flow": {
+      "physical": 43200,
+      "effective": 43200,
+      "multipleVersions": 0,
+      "digest": "f4ab17c3f696686094b7a9e67bbad111c214283dac9571e5de60be7dc6bd9655"
+    }
+  },
+  "independent": "Physical inventory, exact closure and numeric checks match"
+}

@@ -2,15 +2,16 @@
 from guard import ROOT, load, stamp
 
 
-def independent():
+def independent(*, admitted_only=False):
     from database.clickhouse_connection import get_clickhouse_client
     from services.canonical_market.repository import MINUTE_RECEIPT
     c = load(ROOT/"clock.json")
     start, end = (stamp(c[k]) * 1000 for k in ("startInclusive", "endExclusive"))
+    scope = "AND ts != toDateTime('2026-12-26 11:50:00','UTC')" if admitted_only else ""
     def table(name, fields, gate):
         return f"""(SELECT toUnixTimestamp64Milli(ts) AS ms, {fields}, ({MINUTE_RECEIPT} {gate}) AS verified FROM {name} FINAL
           WHERE symbol='BTC' AND source='binance' AND toUnixTimestamp64Milli(ts)
-          BETWEEN {start} AND {end-1})"""
+          BETWEEN {start} AND {end-1} {scope})"""
     bars = table("market_klines_1m", "open,close,high,low,volume,quote_volume", "AND is_closed=1")
     flows = table("market_flow_1m", "taker_buy_volume AS x,taker_sell_volume AS y,"
                   "taker_buy_notional AS p,taker_sell_notional AS q,cvd_delta AS d", "")

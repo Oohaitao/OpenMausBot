@@ -1,0 +1,12 @@
+{
+  "row": "P3.6-01",
+  "authorization": "Owner amendment, 2027-01-01 10:50 UTC",
+  "scope": "Inventory and anomaly checks only. Never market data. All other original pairs must pass.",
+  "rejectedReport": "0970fdb85fe457db58dc037ea97d9b4659f80968ab09ea61cbc5cf43b4bf9441",
+  "keyOnly": "2026-12-26T11:50:00Z",
+  "requiredPairs": 43199,
+  "originals": {
+    "market_klines_1m": "782c43c9d2df52da6b93ce8661b58fd8d280dd2ec5fc1ae23d72d65319495af0",
+    "market_flow_1m": "ee33a47b8470337f682fff97049eaeb86ca96ca52cb068dc5c794d11b52b157d"
+  }
+}

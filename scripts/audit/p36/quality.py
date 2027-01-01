@@ -109,7 +109,8 @@ def residual_exceeded(x, y, z, op):
             f"1.7763568394002505e-15 * greatest(abs({x}),abs({y}),abs({z})))")
 
 
-def quality_flags():
+def quality_flags(*, admitted_only=False):
+    scope = "WHERE b.ts != toDateTime('2026-12-26 11:50:00','UTC')" if admitted_only else ""
     return query(f"""SELECT toUnixTimestamp64Milli(b.ts),
         NOT (arrayAll(x->isFinite(x) AND x>0,[open,high,low,close])
             AND low<=least(open,close) AND high>=greatest(open,close)),
@@ -118,7 +119,7 @@ def quality_flags():
         {residual_exceeded("taker_buy_volume","taker_sell_volume","volume","+")},
         {residual_exceeded("taker_buy_notional","taker_sell_notional","quote_volume","+")},
         {residual_exceeded("taker_buy_volume","taker_sell_volume","cvd_delta","-")}
-        {pair_source()} ORDER BY b.ts""")
+        {pair_source()} {scope} ORDER BY b.ts""")
 
 
 def receipt_issues(t, ver, received, closed):

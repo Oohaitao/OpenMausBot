@@ -6,6 +6,16 @@
 
 ## V3 进度
 
+<a id="p36-01-07"></a>
+
+### 2027-01-01 18:52 · ☑ P3.6-01 本人修订一处排除分钟的口径后通过
+
+本人于 18:50 明确要求“明确修订为允许这一个已排除分钟仅核键和异常，不计可用行情，其他分钟仍须全部合格”。[原失败记录](#p36-01-06)与[原提交](https://github.com/Oohaitao/OpenMausBot/commit/6d8cc5097427a8b20f2f9afb9af9e28393a1e861)保留。仅对 UTC 2026-12-26 11:50 的[两份指定摘要](../scripts/audit/p36/admission-rule.json)生效，原件不改，收盘判据不改，禁止进入行情、推理或核算。此项本人介入限于验收范围修订。
+
+[复验程序](../scripts/audit/p36/admission.py)按[首次锁定的区间](../scripts/audit/p36/clock.json)、[精度](../scripts/audit/p36/precision.json)、[排重日历](../scripts/audit/p36/calendar.json)和[原始版本摘要](../scripts/audit/p36/quality-rejected.json)执行。UTC 2026-12-02 10:37 至 2027-01-01 10:37，右端不含。两次核对物理版本与生效行，均为两表各 43,200 个唯一原始键，未发现新版本、冲突或缺键。仅上述 1 个键对不能用作行情。两路分别以浮点和十进制核查其余 **43,199 对，全部合格，配对率 100%**。价格高低、量额符号、量和、额和、量差、闭合、越界及超差错误均为零。晚到仍各 27,837 行，按收盘后重建，不能证明当时已在线收到。[按日复验与摘要](../scripts/audit/p36/quality.json)中 12 月 26 日可用 1,439 对。事前 6 个开发窗、M=22、N=12 和所有排除理由保持不变。留出只返回质量与摘要。
+
+现场前后[账户比对](../scripts/audit/p36/account_risk.py)一致，沿用原参数版本，四项同源同值及单位换算、缺失、错账户和漂移拒绝见[前次核对](#p36-01-06)。两套服务端类型检查、17 项 P3.6 Python、8 项定向 Vitest 通过。[例外反例](../scripts/audit/p36/test_admission.py)覆盖换键、换版、改变失败原因、追加错误和重新分区，均拒绝。现场复核命令为 `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=quant /opt/openmausbot/quant/.venv/bin/python scripts/audit/p36/admission.py`。仅更新验收工具与文档，无运行部署。实盘关闭，追逐暂停，无新增意图、订单、通知、模型请求或推理费用，委托与交易记录核对不变。
+
 <a id="p36-01-06"></a>
 
 ### 2027-01-01 18:50 · ☐ P3.6-01 两表各有 43,200 个键，只有 43,199 对能确认闭合
