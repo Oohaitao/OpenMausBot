@@ -1,0 +1,132 @@
+{
+  "result": "9bed0dd6327ecc8773fd928b8d64b841da523306f3c006806b09e86bd52d0e84",
+  "base": {
+    "netPct": "-0.04227097275",
+    "drawdownPct": "0.067394427422783485516485666633311917850",
+    "feePct": "0.02973387275",
+    "lowerPct": "-0.04227097275",
+    "upperPct": "-0.04227097275",
+    "ambiguous": 0,
+    "fills": 1,
+    "paths": 1,
+    "minutes": 240,
+    "equityAndInventory": "6617137dc142af800d19cde56cc65af9f72b8a98cde07c0b6c64dc2ca9fa2788",
+    "events": [
+      {
+        "type": "submitted",
+        "at": 1796231460,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "2336523c48299b3148e5e4c1074b1b3139f06236c18d42e8eed07904ace628be"
+      },
+      {
+        "type": "entered",
+        "at": 1796231460,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "8b78525251173a96254d096ced07ef5fa0599aa6dd4dc9c732701e102314a612"
+      },
+      {
+        "type": "exited",
+        "at": 1796232600,
+        "version": 1,
+        "reason": "exit",
+        "ambiguous": false,
+        "proof": "6a44662607f7d6a26d163201c8514a5303d757ecf852b6dc6004429d2b35e954"
+      }
+    ]
+  },
+  "conservative": {
+    "netPct": "0",
+    "drawdownPct": "0",
+    "feePct": "0",
+    "lowerPct": "0",
+    "upperPct": "0",
+    "ambiguous": 0,
+    "fills": 0,
+    "paths": 1,
+    "minutes": 240,
+    "equityAndInventory": "1e46914c6db7e32ea3b28eeb6842d53146f4477db8fcc1246ea95efd9dc4d2fd",
+    "events": [
+      {
+        "type": "submitted",
+        "at": 1796231460,
+        "version": 1,
+        "reason": "",
+        "ambiguous": false,
+        "proof": "2336523c48299b3148e5e4c1074b1b3139f06236c18d42e8eed07904ace628be"
+      },
+      {
+        "type": "not_filled",
+        "at": 1796231460,
+        "version": 1,
+        "reason": "worst_price",
+        "ambiguous": false,
+        "proof": "f7a5366d0748f6401267d346480f51c674912100e2970afd3019c99dca5701e6"
+      },
+      {
+        "type": "inactive",
+        "at": 1796231520,
+        "version": 1,
+        "reason": "stale",
+        "ambiguous": false,
+        "proof": "281a17c0ee338ff079a7cddcc0e2122eb187f144b19fab3159d891580c7b1cb7"
+      },
+      {
+        "type": "inactive",
+        "at": 1796232000,
+        "version": 1,
+        "reason": "stale",
+        "ambiguous": false,
+        "proof": "94cf42305ee1e15e3cdb4aa4e4a7a264881bc185070a9b689943ba3c179e80fc"
+      },
+      {
+        "type": "inactive",
+        "at": 1796232600,
+        "version": 1,
+        "reason": "stale",
+        "ambiguous": false,
+        "proof": "cd46a5af98b083aeff5610fdb2d68ad3e3069c0a6e173c2aebd137e65594b21c"
+      }
+    ]
+  },
+  "calls": 23,
+  "tokens": 138958,
+  "ms": 272694,
+  "tools": 10,
+  "proof": "cce06ef8ec89deaa2f938c85f0fe3805b914eccb945e56d39645f817a2d1e608",
+  "signed": 4,
+  "decisions": 16,
+  "closed": [
+    {
+      "entryMinute": 71,
+      "minutes": 19,
+      "exit": "exit",
+      "resizes": 0,
+      "grossPct": "-0.0125371",
+      "feePct": "0.02973387275",
+      "netPct": "-0.04227097275"
+    }
+  ],
+  "exits": [
+    {
+      "cost": "base",
+      "minutes": 19,
+      "protectedExit": "time",
+      "paths": 1,
+      "holdMinusExitPp": "-0.152737370520",
+      "upperPp": "-0.152737370520"
+    }
+  ],
+  "source": {
+    "decision": 16,
+    "minute": 170,
+    "action": "pass",
+    "receipt": "13a0a24a32d937ad220e9be381bf258abd2fb5ce151f1e673739914673e043fa",
+    "field": "next",
+    "version": "c061d617f4e5b4a1984f36c7969c1b6d9e81880c49b51bf60b27535ddb2e7da6"
+  },
+  "holdoutAuthorized": false
+}
