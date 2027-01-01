@@ -1,0 +1,77 @@
+{
+  "row": "P3.6-10",
+  "source": "658129c1a644eccd0c6b743132b8e900839c0ae12a60a6caaddec21c6db347cc",
+  "scope": "Base path. Percentages of initial position margin, rounded after checks. Initial stop, take, review and tightened protection use gross directional distances. Realized return includes fees and slippage. No mandatory minimum holding period.",
+  "records": [
+    {
+      "window": 1,
+      "arm": "v0",
+      "entries": [
+        {
+          "entered": 85,
+          "closed": 98,
+          "reason": "exit",
+          "initialStopPct": "24.2625",
+          "initialTakePct": "50.5674",
+          "realizedNetPct": "-14.5550",
+          "reviewLevelPct": "10.7433"
+        }
+      ]
+    },
+    {
+      "window": 1,
+      "arm": "v2",
+      "entries": [
+        {
+          "entered": 85,
+          "closed": 127,
+          "reason": "exit",
+          "initialStopPct": "21.3135",
+          "initialTakePct": "45.0381",
+          "realizedNetPct": "-15.3284",
+          "reviewLevelPct": "13.3882"
+        },
+        {
+          "entered": 149,
+          "closed": 160,
+          "reason": "exit",
+          "initialStopPct": "20.8557",
+          "initialTakePct": "37.2838",
+          "realizedNetPct": "-8.1483",
+          "reviewLevelPct": "4.2444"
+        }
+      ]
+    },
+    {
+      "window": 2,
+      "arm": "v0",
+      "entries": [
+        {
+          "entered": 67,
+          "closed": 82,
+          "reason": "stop",
+          "initialStopPct": "20.7749",
+          "initialTakePct": "35.5036",
+          "realizedNetPct": "-7.0432",
+          "tightenedStopPct": "5.6379"
+        }
+      ]
+    },
+    {
+      "window": 2,
+      "arm": "v2",
+      "entries": [
+        {
+          "entered": 67,
+          "closed": 82,
+          "reason": "exit",
+          "initialStopPct": "21.7452",
+          "initialTakePct": null,
+          "realizedNetPct": "-6.2760",
+          "reviewLevelPct": "4.0854"
+        }
+      ]
+    }
+  ],
+  "holdoutAuthorized": false
+}

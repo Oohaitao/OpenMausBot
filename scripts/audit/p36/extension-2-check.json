@@ -1,0 +1,510 @@
+{
+  "index": 1,
+  "paths": "9576d044b9d9420034374d11a7b0ed9d1c25aec26270850d4d4c0bbf11c0d653",
+  "analysis": "ee31571e29ef035ad5c9a9d2d1ca36d6f864f0caff8e45b608e4cd30cecfb020",
+  "firstLinked": null,
+  "v0": {
+    "decisions": 13,
+    "confirmed": {
+      "calls": 33,
+      "tokens": 168265,
+      "tools": 11,
+      "ms": 349818
+    },
+    "actions": {
+      "wait": 9,
+      "submit": 1,
+      "hold": 1,
+      "protect": 1,
+      "pass": 1
+    },
+    "status": {
+      "absent": 13
+    },
+    "links": [
+      {
+        "decision": 1,
+        "minute": 60,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "2adac86a4f6de41ac86e7a20bb425b592523f6a03bec0049a358d5a2a357ff0e",
+        "finalDigest": "2adac86a4f6de41ac86e7a20bb425b592523f6a03bec0049a358d5a2a357ff0e"
+      },
+      {
+        "decision": 2,
+        "minute": 65,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "20f6fc47608a0bd9f672e128238cde69909f32dd0906e41ebd40e301650c976f",
+        "finalDigest": "20f6fc47608a0bd9f672e128238cde69909f32dd0906e41ebd40e301650c976f"
+      },
+      {
+        "decision": 3,
+        "minute": 67,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "ee52df3b7a8e7a1f9714f170200fb4b558a0f3041d4d4dcc471f6ee8e53326e1",
+        "finalDigest": "ee52df3b7a8e7a1f9714f170200fb4b558a0f3041d4d4dcc471f6ee8e53326e1"
+      },
+      {
+        "decision": 4,
+        "minute": 68,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "22dd33851c55eae6e3fb57809709abf90dbb4889f63906f42aa17bda2013c7e0",
+        "finalDigest": "22dd33851c55eae6e3fb57809709abf90dbb4889f63906f42aa17bda2013c7e0"
+      },
+      {
+        "decision": 5,
+        "minute": 77,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "45d6ad33c352ffb1b6f3fba3c431bb0a7bd1b7853c452cc3e48b82e3c3b6b292",
+        "finalDigest": "45d6ad33c352ffb1b6f3fba3c431bb0a7bd1b7853c452cc3e48b82e3c3b6b292"
+      },
+      {
+        "decision": 6,
+        "minute": 82,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "b81037589a2658e08ffc61142fbe53d6b4ed89a0b237ec3c02df3a281c9f283b",
+        "finalDigest": "b81037589a2658e08ffc61142fbe53d6b4ed89a0b237ec3c02df3a281c9f283b"
+      },
+      {
+        "decision": 7,
+        "minute": 90,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "51a374fc32d33fe4334f7b799748e0074d980eb88fa680fd05a457838348d096",
+        "finalDigest": "51a374fc32d33fe4334f7b799748e0074d980eb88fa680fd05a457838348d096"
+      },
+      {
+        "decision": 8,
+        "minute": 92,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "87850aecc6b98e4b653c9deda3806e0c86df56929f2fcb052c524f0444d28dec",
+        "finalDigest": "87850aecc6b98e4b653c9deda3806e0c86df56929f2fcb052c524f0444d28dec"
+      },
+      {
+        "decision": 9,
+        "minute": 102,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "58bc478405249c1f558288ca7dde7e794b74ee536b1cefe84456f2af1073a149",
+        "finalDigest": "58bc478405249c1f558288ca7dde7e794b74ee536b1cefe84456f2af1073a149"
+      },
+      {
+        "decision": 10,
+        "minute": 108,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "0e12282f2119683e9b1433f449ff9e691eafce586c4c648a40d07dc315f8d780",
+        "finalDigest": "0e12282f2119683e9b1433f449ff9e691eafce586c4c648a40d07dc315f8d780"
+      },
+      {
+        "decision": 11,
+        "minute": 120,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "afd391152c255e760a15587dee36f31879a9906f064c777aab1a75a2e48c0a87",
+        "finalDigest": "afd391152c255e760a15587dee36f31879a9906f064c777aab1a75a2e48c0a87"
+      },
+      {
+        "decision": 12,
+        "minute": 135,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "a8a6510eb7f770a79749424b2f66008e96379246dc905682195b30cfe0f9d3ec",
+        "finalDigest": "a8a6510eb7f770a79749424b2f66008e96379246dc905682195b30cfe0f9d3ec"
+      },
+      {
+        "decision": 13,
+        "minute": 150,
+        "referenceValid": true,
+        "status": "absent",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "bcbb31fbc3a77c67d9b7ac8e46e74cbbbdd997c0733e22a8367bc7270837cb61",
+        "finalDigest": "bcbb31fbc3a77c67d9b7ac8e46e74cbbbdd997c0733e22a8367bc7270837cb61"
+      }
+    ],
+    "upwardCloseShortReferences": [],
+    "linkedChanges": [],
+    "rejection": null,
+    "base": {
+      "netPct": "-0.272199857985",
+      "drawdownPct": "0.33619539717825654209241565082161212138",
+      "feePct": "0.038763827985",
+      "lowerPct": "-0.272199857985",
+      "upperPct": "-0.272199857985",
+      "ambiguous": 0,
+      "fills": 1,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "6fdb96b2eca147448420391eee0786feeab1e5949eea66406a4c9693db127621",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796360820,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "e7fb0c21b5850b54010456f8e5296edaf864d1369a41a00b4d61d76507191692"
+        },
+        {
+          "type": "entered",
+          "at": 1796360820,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "e74bef9873dc25263d7ae3b54154057f7ae0ad7047c6cf059f9b416b59338b78"
+        },
+        {
+          "type": "protected",
+          "at": 1796361420,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "ee5b73853f59adad2a4a434362dcb01ee51e093ec5bf8d404104b79d2ffa433e"
+        },
+        {
+          "type": "exited",
+          "at": 1796361720,
+          "version": 1,
+          "reason": "stop",
+          "ambiguous": false,
+          "proof": "6d4b163488a467b8d2a7e0b8234713b891da82a31f63429b98d9f4fcdb51aa6c"
+        }
+      ],
+      "exitChecks": []
+    },
+    "closed": [
+      {
+        "entryMinute": 67,
+        "minutes": 15,
+        "exit": "stop",
+        "resizes": 0,
+        "grossPct": "-0.23343603",
+        "feePct": "0.038763827985",
+        "netPct": "-0.272199857985"
+      }
+    ],
+    "conservative": {
+      "netPct": "0",
+      "drawdownPct": "0",
+      "feePct": "0",
+      "lowerPct": "0",
+      "upperPct": "0",
+      "ambiguous": 0,
+      "fills": 0,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "defa09619755dff09bb6b2e979b317813853addfab7ab24812faf62364c08af7",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796360820,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "e7fb0c21b5850b54010456f8e5296edaf864d1369a41a00b4d61d76507191692"
+        },
+        {
+          "type": "not_filled",
+          "at": 1796360820,
+          "version": 1,
+          "reason": "worst_price",
+          "ambiguous": false,
+          "proof": "e4fd378bf3d6af3f2054bf1482893f3aba15df30925de9b1db2b11adda430c57"
+        },
+        {
+          "type": "inactive",
+          "at": 1796360880,
+          "version": 1,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "8c2f35c33eafe80f8fd02513f0990282d3c01bbc0e0314c0c8ed951aaf394352"
+        },
+        {
+          "type": "inactive",
+          "at": 1796361420,
+          "version": 1,
+          "reason": "stale",
+          "ambiguous": false,
+          "proof": "27c346f85e39298d31478956ccd30da67480008a8e6b5d67129f32dd528b07ea"
+        }
+      ],
+      "exitChecks": []
+    }
+  },
+  "v2": {
+    "decisions": 10,
+    "confirmed": {
+      "calls": 23,
+      "tokens": 114955,
+      "tools": 5,
+      "ms": 253466
+    },
+    "actions": {
+      "wait": 5,
+      "submit": 1,
+      "hold": 2,
+      "exit": 1,
+      "pass": 1
+    },
+    "status": {
+      "inapplicable": 10
+    },
+    "links": [
+      {
+        "decision": 1,
+        "minute": 60,
+        "referenceValid": true,
+        "status": "inapplicable",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "7c71cb9f69c4f3ecd5c13d367daac65d952a669eadebb7f7802f5a5af92a24d1",
+        "finalDigest": "7c71cb9f69c4f3ecd5c13d367daac65d952a669eadebb7f7802f5a5af92a24d1"
+      },
+      {
+        "decision": 2,
+        "minute": 67,
+        "referenceValid": true,
+        "status": "inapplicable",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "c4861195de90bf9f4dcfb2e826615f53adda8b492421b77a85230020f36dff8a",
+        "finalDigest": "c4861195de90bf9f4dcfb2e826615f53adda8b492421b77a85230020f36dff8a"
+      },
+      {
+        "decision": 3,
+        "minute": 68,
+        "referenceValid": true,
+        "status": "inapplicable",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "22dd33851c55eae6e3fb57809709abf90dbb4889f63906f42aa17bda2013c7e0",
+        "finalDigest": "22dd33851c55eae6e3fb57809709abf90dbb4889f63906f42aa17bda2013c7e0"
+      },
+      {
+        "decision": 4,
+        "minute": 77,
+        "referenceValid": true,
+        "status": "inapplicable",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "bccdc825c34f624a0c0cfd5bad23bdc92ee2663dab39dc9a7316cdcc8c676426",
+        "finalDigest": "bccdc825c34f624a0c0cfd5bad23bdc92ee2663dab39dc9a7316cdcc8c676426"
+      },
+      {
+        "decision": 5,
+        "minute": 82,
+        "referenceValid": true,
+        "status": "inapplicable",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "8f0e8e62fd3159738ca325b157741f7bbd1dfe4e57402961f6f2705c0b1b7948",
+        "finalDigest": "8f0e8e62fd3159738ca325b157741f7bbd1dfe4e57402961f6f2705c0b1b7948"
+      },
+      {
+        "decision": 6,
+        "minute": 83,
+        "referenceValid": true,
+        "status": "inapplicable",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "44b77505acb841954d71a0fdd0ce4d0a7795f296780cc51d8f9f1b3f9599bd5d",
+        "finalDigest": "44b77505acb841954d71a0fdd0ce4d0a7795f296780cc51d8f9f1b3f9599bd5d"
+      },
+      {
+        "decision": 7,
+        "minute": 90,
+        "referenceValid": true,
+        "status": "inapplicable",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "acc710f5519a1a5e967eedec2151262695788b1ea22b830b0193d8829567316f",
+        "finalDigest": "acc710f5519a1a5e967eedec2151262695788b1ea22b830b0193d8829567316f"
+      },
+      {
+        "decision": 8,
+        "minute": 92,
+        "referenceValid": true,
+        "status": "inapplicable",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "169987c3ee3ed50fec7144324403064a14b2a8fee972469c4bc95d4e008eed63",
+        "finalDigest": "169987c3ee3ed50fec7144324403064a14b2a8fee972469c4bc95d4e008eed63"
+      },
+      {
+        "decision": 9,
+        "minute": 94,
+        "referenceValid": true,
+        "status": "inapplicable",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "1c0e08f910488f521e9ac02560dd570809aab9cc1654946d93ecd4e5e7104994",
+        "finalDigest": "1c0e08f910488f521e9ac02560dd570809aab9cc1654946d93ecd4e5e7104994"
+      },
+      {
+        "decision": 10,
+        "minute": 100,
+        "referenceValid": true,
+        "status": "inapplicable",
+        "changed": false,
+        "linked": false,
+        "referenceDigest": "bcbb31fbc3a77c67d9b7ac8e46e74cbbbdd997c0733e22a8367bc7270837cb61",
+        "finalDigest": "bcbb31fbc3a77c67d9b7ac8e46e74cbbbdd997c0733e22a8367bc7270837cb61"
+      }
+    ],
+    "upwardCloseShortReferences": [],
+    "linkedChanges": [],
+    "rejection": null,
+    "base": {
+      "netPct": "-0.258718068864",
+      "drawdownPct": "0.32698628485822672419600731980567445342",
+      "feePct": "0.041332276864",
+      "lowerPct": "-0.258718068864",
+      "upperPct": "-0.258718068864",
+      "ambiguous": 0,
+      "fills": 1,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "8c4e808d0970917930c21f53781d46b45eb2159f4ddd8dc6db23ed161332f5a0",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796360820,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "e7fb0c21b5850b54010456f8e5296edaf864d1369a41a00b4d61d76507191692"
+        },
+        {
+          "type": "entered",
+          "at": 1796360820,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "de8947566c8834fb7fb096260e1d6de900a3c219a871458ac90f20ad09c27de8"
+        },
+        {
+          "type": "exited",
+          "at": 1796361720,
+          "version": 1,
+          "reason": "exit",
+          "ambiguous": false,
+          "proof": "53706bc8b4154881c994bc1caa397c0487879c09fc419dc63634c3bb863ac1d8"
+        }
+      ],
+      "exitChecks": [
+        {
+          "minute": 82,
+          "priorExit": "stop",
+          "paths": 1,
+          "holdingMinusActualPp": "-0.696226179120"
+        }
+      ]
+    },
+    "closed": [
+      {
+        "entryMinute": 67,
+        "minutes": 15,
+        "exit": "exit",
+        "resizes": 0,
+        "grossPct": "-0.217385792",
+        "feePct": "0.041332276864",
+        "netPct": "-0.258718068864"
+      }
+    ],
+    "conservative": {
+      "netPct": "-0.366182012672",
+      "drawdownPct": "0.38103209075083182239453990361867795896",
+      "feePct": "0.041332396672",
+      "lowerPct": "-0.366182012672",
+      "upperPct": "-0.366182012672",
+      "ambiguous": 0,
+      "fills": 1,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "540e7a3a90f5ec52442f5b6775dc2edaf13fc3aa3f337fada2a6b61672aec2f4",
+      "events": [
+        {
+          "type": "submitted",
+          "at": 1796360820,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "e7fb0c21b5850b54010456f8e5296edaf864d1369a41a00b4d61d76507191692"
+        },
+        {
+          "type": "entered",
+          "at": 1796360820,
+          "version": 1,
+          "reason": "",
+          "ambiguous": false,
+          "proof": "fb36fc50b1cb8955cb3e861c12a1ba83754d12dd9f095774fddcdae47e67d25c"
+        },
+        {
+          "type": "exited",
+          "at": 1796361720,
+          "version": 1,
+          "reason": "exit",
+          "ambiguous": false,
+          "proof": "24cff11c82bb38727d4b5f804ac4eec6532eaec06231fe222555c84905e5dcfe"
+        }
+      ],
+      "exitChecks": [
+        {
+          "minute": 82,
+          "priorExit": "stop",
+          "paths": 1,
+          "holdingMinusActualPp": "-0.697130911260"
+        }
+      ]
+    }
+  },
+  "cash": {
+    "netPct": "0",
+    "drawdownPct": "0",
+    "feePct": "0",
+    "lowerPct": "0",
+    "upperPct": "0",
+    "ambiguous": 0,
+    "fills": 0,
+    "paths": 1,
+    "minutes": 240,
+    "equityAndInventory": "defa09619755dff09bb6b2e979b317813853addfab7ab24812faf62364c08af7",
+    "events": []
+  },
+  "deltaPp": {
+    "base": "0.013481789121",
+    "conservative": "-0.366182012672"
+  },
+  "holdoutAuthorized": false
+}

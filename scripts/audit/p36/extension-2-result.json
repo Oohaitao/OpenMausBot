@@ -1,0 +1,39 @@
+{
+  "registration": "17587bd1cc5dba4dff51cf2e6bac32d11091fa063440a8d19d50c8cc7075c8a8",
+  "index": 1,
+  "version": "83feec6fb9a00c59b0ebddc3c57267fb15c8bf20c768f6034dc69ebe917b02f3",
+  "check": "5096294bcc68672b8cdbd8e50b4618e3c5f7a337f3f2bc72e4fcc5eee7abfe8c",
+  "review": {
+    "spent": {
+      "calls": 1,
+      "tokens": 13630
+    },
+    "attempts": [
+      {
+        "request": "da08da150c88d956dfa5d5ae45cc8808f0e319168e398ef2c00821b7af046e9b",
+        "receipt": "7fabe98d79d16ae5316e6e285efd8c9c73708044453c2ca6a3028990ec7c6657",
+        "reportedModel": "gpt-6.3-astra",
+        "ref": "64d763fb2c526dcb346801025079e1276b2be963a41090fe1670a509baa343cd",
+        "usage": {
+          "input": 13125,
+          "output": 505
+        },
+        "costUsd": null,
+        "elapsedMs": 16416,
+        "error": null,
+        "finish": "stop",
+        "tools": []
+      }
+    ],
+    "tools": []
+  },
+  "receipt": "7fabe98d79d16ae5316e6e285efd8c9c73708044453c2ca6a3028990ec7c6657",
+  "verdict": {
+    "decision": "insufficient",
+    "supported": false,
+    "counterexample": false,
+    "sourceDecision": null
+  },
+  "disposition": "insufficient",
+  "holdoutAuthorized": false
+}
