@@ -1,0 +1,290 @@
+{
+  "row": "P3.6-10",
+  "status": "blocked",
+  "reasons": [
+    "NO_RETAINED_METHOD",
+    "NO_FROZEN_REVISION",
+    "NO_PAIRED_PROJECTION"
+  ],
+  "holdoutAuthorized": false,
+  "marketWindowsRead": 0,
+  "policyVersion": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+  "businessDigest": "ffc13092a7c269c45bb685fd555d5b751a5cb4b8a1c80226f687f5bcf7047c38",
+  "sample": {
+    "calendar": "e1a7f397217ed9981d748fc4641ac8e7009adde15d19ab816a4c339cfeedc8b4",
+    "clock": "fc57b9eca82d3d7d0ec49b8f0c5a225d25b0a2f1154b143ee700133cd3c19776",
+    "quality": "d4abd299f04d3122cf0740a523d1a2ea0deac3a8aad10f3a6ac12bf1c8fc38a5",
+    "precision": "4f00bb6d0f2563f9fc738ee276dfd25bf541c07828d7be42fd69db96a99685e7",
+    "M": 22,
+    "N": 12,
+    "indices": [
+      0,
+      1,
+      3,
+      5,
+      7,
+      9,
+      11,
+      13,
+      15,
+      17,
+      19,
+      21
+    ],
+    "holdout": [
+      "2026-12-03T12:00:00Z",
+      "2026-12-03T16:00:00Z",
+      "2026-12-04T00:00:00Z",
+      "2026-12-04T08:00:00Z",
+      "2026-12-04T16:00:00Z",
+      "2026-12-05T00:00:00Z",
+      "2026-12-05T08:00:00Z",
+      "2026-12-05T16:00:00Z",
+      "2026-12-13T00:00:00Z",
+      "2026-12-13T16:00:00Z",
+      "2026-12-14T00:00:00Z",
+      "2026-12-15T00:00:00Z"
+    ],
+    "researchEndExclusive": "2026-12-03T12:00:00Z",
+    "warmupMinutes": 60,
+    "minutesPerWindow": 240,
+    "minimumChanged": 3,
+    "segments": [
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2,
+      2,
+      2
+    ]
+  },
+  "protocol": {
+    "arms": [
+      "V0",
+      "V2",
+      "cash"
+    ],
+    "guide": "7f16d67208f4e89c9cf70968b07a0aeebacb2a0872d0091a4f2b76f8dac13004",
+    "tools": "6727beca4b769437216a01e6407f7641a10215dbb0b1d90380960f882d3db45c",
+    "sources": [
+      "market_klines_1m",
+      "market_flow_1m"
+    ],
+    "model": {
+      "driver": "openai-compat",
+      "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+      "model": "gpt-6.3-astra",
+      "effort": "provider_default",
+      "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+      "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+      "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+    },
+    "binding": "3e9c04e72eae967a5fe3d417c7dbdaea2ae60ed51378c06580e9751d9619a779",
+    "V0": "Current lead with correct preferences and no new method.",
+    "V2": null,
+    "onlyDifference": "A verified, retained and frozen lead amendment.",
+    "timing": "Independent sessions. First judgment at minute 60. Subsequent events by prior conditions, deadlines and position changes only. Seal before advancing. No inter-arm messages.",
+    "budget": {
+      "enabled": false,
+      "calls": 0,
+      "tokens": 0,
+      "outputReserve": 4400,
+      "timeoutMs": 180000
+    },
+    "failure": "No candidate, no launch. No unknown retry. Keep missing, timeout, abstention, nonfill and loss in the denominator. Stop expansion on scope, policy, recurrence or budget failure. No replacement.",
+    "comparison": "10000 per arm. Carry equity and peaks, flatten before each window ends. Adverse path. Both arms become cash in each pair with a missing answer in sensitivity only.",
+    "costsBpsPerSide": {
+      "fee": 5,
+      "baseSlippage": 4,
+      "conservativeSlippage": 17
+    },
+    "criteria": "Both original and sensitivity. V2 > V0 and > cash. Two positive thirds. Conservative V2 >= 0. At least 20% of all windows with verified decision changes, counted once per window. No unresolved risk or violations."
+  },
+  "prior": [
+    {
+      "row": "P3.6-01",
+      "commit": "24680744070ae2345b38bed5d605b07cbf3e482e",
+      "reference": "p36-01-07",
+      "digest": "33fce195234defab428dad4bba4c21102687a96ce069bd7272e3279f261e142a"
+    },
+    {
+      "row": "P3.6-02",
+      "commit": "310d79752ea1ad893400297f7eea26bb20813196",
+      "reference": "p36-02-01",
+      "digest": "69d7c7600e936f31b94ac572b47439c5e4cc605a26c968b55be30d32cb79d8a4"
+    },
+    {
+      "row": "P3.6-03",
+      "commit": "2d51383895f75b3b291e9a2ce6602c659925e42b",
+      "reference": "p36-03-02",
+      "digest": "863a9a38116237ba3354008de59e60b25019d2f97446968c27e074ee90c1b00f"
+    },
+    {
+      "row": "P3.6-04",
+      "commit": "18c54221199396335d67121667f847d4616ca616",
+      "reference": "p36-04-02",
+      "digest": "d02bf3ee366f3630a53e56c676492fd4b27973c541d6cf0c8594bdb6bc01bb02"
+    },
+    {
+      "row": "P3.6-05",
+      "commit": "e8fbc4db6dfcbca73440cb2a262350803c0e4ee6",
+      "reference": "p36-05-02",
+      "digest": "d77547999cd0170e7ef0f3d665f8332d567e978d810acb7bddc68e36925acb53"
+    },
+    {
+      "row": "P3.6-06",
+      "commit": "84013b1e4aa3f0e627f5af80483cff87d5566f97",
+      "reference": "p36-06-02",
+      "digest": "636f55746c4a730a5238dc12a27a23ae63966018501484393c2c052337c0e653"
+    },
+    {
+      "row": "P3.6-07",
+      "commit": "9e1c3f1153703878063144520746beb2422d2bf9",
+      "reference": "p36-07-03",
+      "digest": "9f6d0027d6dc8122a776d0b547f69518c566ede47c311bf29313f1f553f898f5"
+    },
+    {
+      "row": "P3.6-08",
+      "commit": "a82746b7a9b05b966c8c932b39669632886726c7",
+      "reference": "p36-08-03",
+      "digest": "ac75bd14a440c94611ca65b7217b75094dc2b45b830cb0f67c892c99ba2517e2"
+    },
+    {
+      "row": "P3.6-09",
+      "commit": "63279c1bae40d6c51206ab85a679b1a9cf17f5ff",
+      "reference": "p36-09-04",
+      "digest": "8c76054151054e5cf7ced9d0cd86ee8e1cb76c708294da58fc2dd23a16a2c523"
+    }
+  ],
+  "registrations": [
+    {
+      "name": "preferences-1",
+      "commit": "d531ff0b7783d2136ef64e53e615abcff4b3f45b",
+      "files": 12,
+      "registration": "6de983b0befc2c148084e5592464522e173096ff51b6b19ecb5c19eee67af198",
+      "result": "d8f26fa2d50f1ecde495e38d7c630bac2bd396493533b86f4fec2ce2d1fbd1a9"
+    },
+    {
+      "name": "health-1",
+      "commit": "49f3ec87804556f43e23c2d2a3f797fe4c15cbd9",
+      "files": 16,
+      "registration": "a99868fa9929b4b4db25e3a7bd5903201c2e31ab24c2294308ebe373e8b3b2eb",
+      "result": "bd5784b6c6214f7aa7304189cca61868807714623ce7a69d81a7c6fa3740b777"
+    },
+    {
+      "name": "monitors-1",
+      "commit": "71a387ef159e3d6e11720ac6e8dbf40a0d6b9a30",
+      "files": 20,
+      "registration": "7326b0b8463cc02f396312d6db341eb665bdc5a5ad7753927a51bc3c9637e163",
+      "result": "46c8b322e9d030eebf0b6f0d9363ef805a743c9e3eda923ac814e3f7d94c3dd7"
+    },
+    {
+      "name": "waits-1",
+      "commit": "3319a128b706b7dc4805139f529c8808bd20a88b",
+      "files": 24,
+      "registration": "0d1441746b3bdb3ae6ae60f5330f8442d40281d03be3e5f460ecc5cc987dfbc3",
+      "result": "09e3ce8ad5c32d76cabcf9df9bbe3f6f661adf7b21415812da848882d30c6d87"
+    },
+    {
+      "name": "plans-1",
+      "commit": "ab37bdaf46daa6939937c6afdba30cb9186c68d3",
+      "files": 20,
+      "registration": "5541568356a70d61a50338941584269fc659ca4de1719ebd12f370fec1299e8a",
+      "result": "957a51a4fb9d67cb67b8088d0ffe0278f58fa5063d78d78cb1eb411231f355b5"
+    },
+    {
+      "name": "plans-2",
+      "commit": "d715c5661d2ab15e8d3ccdfb9b1de4ed3a44c13c",
+      "files": 20,
+      "registration": "85914709ebbf01ce32c08248f3c21a4dcd34b55f8daa7102b41d70951cbce10b",
+      "result": "312427a956cdd70aa09661782ad59ac69d488d2c11559ae74e6f96b29d062bab"
+    },
+    {
+      "name": "timing-1",
+      "commit": "047e3ca1ca82baa7af59519c5d7752dcc580fe17",
+      "files": 12,
+      "registration": "02432b26ae6f94de4bfabcfd19bd245a695c8450499bcaaba60d12764f0695bc",
+      "result": "c00e9dd1d0a1ac53f9b7ea6e51083d7c78005fb76317d1a747bf8d4052a0be3b"
+    },
+    {
+      "name": "plans-3",
+      "commit": "d715c5661d2ab15e8d3ccdfb9b1de4ed3a44c13c",
+      "files": 20,
+      "registration": "096cfec09061776567a1b629739daa684d105fd4595197c7273f045520cf29dd",
+      "result": "7161d9c6f8bb40154bf2dace32700a3ef12cef6b4339b2c3411960259738f81c"
+    },
+    {
+      "name": "research-1",
+      "commit": "0f140f73139e641c7cd746365070a274051de52f",
+      "files": 24,
+      "registration": "035175b0bb3f43e23cbae94f562cfa97ce7f2a5c988bd7c1ad189801618565d1",
+      "result": "38d2b3165498a8fdd61726fbbf9b934b145060ab22d1fa697ae9b680cadf7317"
+    },
+    {
+      "name": "transfer-1",
+      "commit": "28ade9e694ecc57d2ad9a4f23eacb13c75fa58f5",
+      "files": 18,
+      "registration": "58296ba71426137bcc60cbb2a43390a7d5bf6dc6dd4c60c1412d6f60bb543f7d",
+      "result": "8f2c18a4456ca4a58a3ac7d791909b394648706a3363266291ccbcfdf6a1f902"
+    }
+  ],
+  "archivedUsage": {
+    "calls": 70,
+    "tokens": 320171,
+    "tools": 17,
+    "ms": 818221
+  },
+  "artifacts": {
+    "admission-rule.json": "5ca4022511ab6c9d9472067f7c2df048933e096f2275c19fa45e26d675e4f131",
+    "quality-rejected.json": "0970fdb85fe457db58dc037ea97d9b4659f80968ab09ea61cbc5cf43b4bf9441",
+    "clock-evidence.json": "1e04cf386435b8ed439699e0b2ea8f3bb16e5d2025de38d52eb8da245b4d407e",
+    "contract.json": "f31866f267ab44e40c4b3e99691af2a1f376db68d26c7bb1af801eca9ffdc76a",
+    "preference-matrix.json": "82078d1347911d0f7bdf79a1773b4239c13486b6e5db63ce2782da7e40b5e881",
+    "plans-3-failure.json": "5f3fc2497c518a6f8dc7427fb18cebf500d56dc1c6f83347746c89a3371994f4",
+    "execution-controls.json": "324e8603197fad9f5c6ae57a4af13123e02e435ce249fb358a0a4bf370fcb36e",
+    "execution-1-incomplete.json": "5fa9cbd27d5ddd9cae67abef3a1a6f68c94a1afeec515eca42ece25cec38074f",
+    "execution-legs.json": "aabe3596ab4da55d8921d53d1278cc47c6d1c118299b840c7ea83ad527450f06",
+    "research-controls.json": "ca9e3fe8ba41f11068a6c33b1780f366ccaba3e68f230ec7e4c12b068f7d07f7",
+    "research-retirement.json": "e981a45b1b00f0634e9f5437782ec19047dce0cee72bb48af5536fa07b0366fd",
+    "score-controls.json": "f3fd1d3b715390cb46f79db1c0c99ac133294ee157e0d2b0d5e382cd4c254445",
+    "research-closed.json": "22177717aad8f8e13f1e17f1b5b7242c6c75d9c8adc8b4c1b4b4f5a02cc6ef13",
+    "transfer-verdict.json": "12f3b4f637480df4dbf97b24bcb75c56974f76c77c83e9f902a2dbe0a9b25f19",
+    "preflight-requests.json": "1227ccdfbfd1fbe990770c9c29d8adc87a694e91d659588c7efc5f584fc1a30d"
+  },
+  "programs": {
+    "preflight.py": "b16ed151c507c2cc5378677e88d6d0b884013e0ad9fd01c291c7de83ab6e3e5b",
+    "preflight_requests.ts": "c5bb5359f761c70357ebf526484d4ad3c536dbeb3a88563bbade05aa0b6463a8",
+    "preflight_frames.py": "1d743b22fc71f5cc6ad3d05701029357fd006b780d79b0eb7bb92488f4767ce3",
+    "score.py": "132198896ad876bddf0d2406685473758696ef6bad5a955e8724813d759458ba",
+    "score_reference.py": "b3456cbf603fcfd8d58593a18715812d2146ba93862d71d874ae665ce5b02c21",
+    "score_controls.py": "ec9d406484ee05dac9485a0329497a6f1cac8307edd72cfb4c0ed15eb81c4a0e",
+    "test_score.py": "87a9dc9065fa6945664f18442e838784518d766c01ef98b35971df3a6d1e1bd0",
+    "test_preflight.py": "1ca5c8a65f6d2e0c7babbe1e10cb1ec3dcd56b29c95448f5b76dbb46ef5e2aeb",
+    "guard.py": "f0a07bf345c4ef563ed1942e4a50e3bc4cd692609a52767ec2670c9b5f28b66a",
+    "site.ts": "8809b6d323d06f52c1be91ad11120731db9308f86ec5f600c98688a0052798e9",
+    "dialog.ts": "d4fc0c0ee7e61cf1f94b8df73f4c1cf3896c56c1b4bf112d2b3100f2114508e6",
+    "receipt.ts": "f5bf1bfc0388c8adc5419f41e5942e9a08c3cd098233e93325f44dd9d72d83bf",
+    "replay.py": "848bf44e7297cfb8737b549a1f5b8a218723d0382d58c2db5da4f93457269fb2",
+    "frame.py": "973ae9a7ada3098cb521e1501b2dda39f5f6ebacc1b437486d5eb44298ccecd4",
+    "decision.py": "f2d3a713a22588d0b2f040ac1b5f23a33ef80b9204ff75ffcdadae75b7a26918",
+    "plans.py": "77b408d9e73ae0d4f46897c7599e1727135aaaf1aea1aef053dc673cf56eb26a",
+    "plan_run.ts": "7719b25afb8de41153d7bb2bf84fb5a8a183d765ae9271e7e0e926076575b3cb",
+    "settlement.py": "a225ac281cc0eee8d8b5b97e9cc5bd20169ca45caab11071a7d8bf1172a60262",
+    "settlement_ref.py": "5c80e62016bfb39324bc0e8aa5cfe10760287bb5e24bc923adce1c753be4524b",
+    "settlement_types.py": "17e52d0c517cccb590afa24b2060ec731597bbbda0eab8ef1199b902bba8e0be",
+    "account_risk.py": "f9d415dde1f83b28c7ffd9d4a01491848e7e16469109d82fec7990e4a1327e29",
+    "calendar_lock.py": "85eb3d7bc8e4bca59579af68e0f6fec7f8af78c83a75de83390f375709cc5a94",
+    "transfer_verdict.py": "dbe8fa10a1a924223a53e8bc931a8b46d7257b81ef0282528cb796503bb7d442",
+    "research_close.ts": "4c8327726a9c85afe0fd5db8d3fa0efc46d080543b7b02624ef09095d49e26c9",
+    "../../../quant/investment/replay_risk.py": "643f8a38ca68ee99bd2359e371d95981033608ef3717bbf7c4b70e637568095f",
+    "../../../server/agency/judgment-request.ts": "1e0dce9e41bdc01b40724a002f28015f06840af7115023ab86f66510d30d6665",
+    "../../../server/agency/packet.ts": "51903d946f60c7ae6fe2d36de81a5e9fc9e0b67d15930c118f1cc7e010f0d106",
+    "../../../server/drivers/openai-professional.ts": "79be27f5f38ea6f1efca25ce051b581f87ffdd721357f486138e5e91bfaecac6"
+  }
+}

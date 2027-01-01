@@ -1,0 +1,578 @@
+{
+  "row": "P3.6-10",
+  "scope": "Three development windows. Engineering controls only. No V2, no independent score.",
+  "version": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+  "windowCount": 3,
+  "newCalls": 0,
+  "decisionChanges": 0,
+  "dualTouchControl": {
+    "principal": "stop",
+    "other": "take"
+  },
+  "missing": {
+    "id": "2aa4a4e733017b3a83fff79b0f1eb4ed9f571a565f74f44bb04284eb2a9f61b0",
+    "at": 1796248560,
+    "kind": "condition",
+    "cause": "event_budget_exhausted",
+    "issued": false,
+    "classification": "system_failure"
+  },
+  "checks": {
+    "original": {
+      "excludedPairs": [],
+      "series": {
+        "lead": {
+          "base": {
+            "netPct": "-0.121560336396",
+            "feePct": "0.083100184396",
+            "drawdownPct": "0.13430808574",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "-0.126072006372",
+                "feePct": "0.035673342372",
+                "cumulativePct": "-0.126072006372",
+                "drawdownPct": "0.126072006372",
+                "runningDrawdownPct": "0.126072006372"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0.004511669976",
+                "feePct": "0.047426842024",
+                "cumulativePct": "-0.121560336396",
+                "drawdownPct": "0.13215822613835466089441117133736581704",
+                "runningDrawdownPct": "0.13430808574"
+              }
+            ],
+            "fills": [
+              0,
+              1,
+              2
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "5ed86d78a47c428ee2b355540bbb3703f6e5138b08ea6ecead6fea9dc48ed4a3"
+          },
+          "conservative": {
+            "netPct": "-0.218822704581",
+            "feePct": "0.035673382581",
+            "drawdownPct": "0.218822704581",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "-0.218822704581",
+                "feePct": "0.035673382581",
+                "cumulativePct": "-0.218822704581",
+                "drawdownPct": "0.218822704581",
+                "runningDrawdownPct": "0.218822704581"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "-0.218822704581",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0.218822704581"
+              }
+            ],
+            "fills": [
+              0,
+              1,
+              0
+            ],
+            "nonfills": [
+              0,
+              0,
+              2
+            ],
+            "marks": "1c4d7e488226073812aa73608244569047e7a47fd5cd3abfc51cc7ea3b943508"
+          },
+          "costDecayPp": "0.097262368185"
+        },
+        "timingControl": {
+          "base": {
+            "netPct": "0.167469673008",
+            "feePct": "0.065316822992",
+            "drawdownPct": "0.19414257783527829722234207509691584653",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "-0.126072006372",
+                "feePct": "0.035673342372",
+                "cumulativePct": "-0.126072006372",
+                "drawdownPct": "0.126072006372",
+                "runningDrawdownPct": "0.126072006372"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0.29354167938",
+                "feePct": "0.02964348062",
+                "cumulativePct": "0.167469673008",
+                "drawdownPct": "0.19414257783527829722234207509691584653",
+                "runningDrawdownPct": "0.19414257783527829722234207509691584653"
+              }
+            ],
+            "fills": [
+              0,
+              1,
+              1
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "ec1d0c45a56054b67ffee401748b21f64f3be2a024d265c54348eb255819e0a2"
+          },
+          "conservative": {
+            "netPct": "-0.002354029716",
+            "feePct": "0.065316637716",
+            "drawdownPct": "0.246394760131",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "-0.218822704581",
+                "feePct": "0.035673382581",
+                "cumulativePct": "-0.218822704581",
+                "drawdownPct": "0.218822704581",
+                "runningDrawdownPct": "0.218822704581"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0.216468674865",
+                "feePct": "0.029643255135",
+                "cumulativePct": "-0.002354029716",
+                "drawdownPct": "0.19439779400611961207363857207655273531",
+                "runningDrawdownPct": "0.246394760131"
+              }
+            ],
+            "fills": [
+              0,
+              1,
+              1
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "01e3ef0cfcf05f2b4301eb905ac867405bfc81836e3fae1f3d0a88167f3b1b13"
+          },
+          "costDecayPp": "0.169823702724"
+        },
+        "cash": {
+          "base": {
+            "netPct": "0",
+            "feePct": "0",
+            "drawdownPct": "0",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              }
+            ],
+            "fills": [
+              0,
+              0,
+              0
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "4f2b9c0ad763091ae4d0eea60f1d8d19fc92e6022ce641eb0d17a627df42c0a6"
+          },
+          "conservative": {
+            "netPct": "0",
+            "feePct": "0",
+            "drawdownPct": "0",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              }
+            ],
+            "fills": [
+              0,
+              0,
+              0
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "4f2b9c0ad763091ae4d0eea60f1d8d19fc92e6022ce641eb0d17a627df42c0a6"
+          },
+          "costDecayPp": "0"
+        }
+      },
+      "timingMinusLeadPp": "0.289030009404",
+      "timingMinusLeadByWindowPp": [
+        "0",
+        "0",
+        "0.289030009404"
+      ],
+      "segmentsPp": [
+        "0",
+        "0",
+        "0.289030009404"
+      ]
+    },
+    "cashPairs": {
+      "excludedPairs": [
+        3
+      ],
+      "series": {
+        "lead": {
+          "base": {
+            "netPct": "-0.126072006372",
+            "feePct": "0.035673342372",
+            "drawdownPct": "0.126072006372",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "-0.126072006372",
+                "feePct": "0.035673342372",
+                "cumulativePct": "-0.126072006372",
+                "drawdownPct": "0.126072006372",
+                "runningDrawdownPct": "0.126072006372"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "-0.126072006372",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0.126072006372"
+              }
+            ],
+            "fills": [
+              0,
+              1,
+              0
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "3485c50fd38891f68b1e00ccf3ad76e134256b61c984e2e8f22de217c067d656"
+          },
+          "conservative": {
+            "netPct": "-0.218822704581",
+            "feePct": "0.035673382581",
+            "drawdownPct": "0.218822704581",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "-0.218822704581",
+                "feePct": "0.035673382581",
+                "cumulativePct": "-0.218822704581",
+                "drawdownPct": "0.218822704581",
+                "runningDrawdownPct": "0.218822704581"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "-0.218822704581",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0.218822704581"
+              }
+            ],
+            "fills": [
+              0,
+              1,
+              0
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "1c4d7e488226073812aa73608244569047e7a47fd5cd3abfc51cc7ea3b943508"
+          },
+          "costDecayPp": "0.092750698209"
+        },
+        "timingControl": {
+          "base": {
+            "netPct": "-0.126072006372",
+            "feePct": "0.035673342372",
+            "drawdownPct": "0.126072006372",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "-0.126072006372",
+                "feePct": "0.035673342372",
+                "cumulativePct": "-0.126072006372",
+                "drawdownPct": "0.126072006372",
+                "runningDrawdownPct": "0.126072006372"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "-0.126072006372",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0.126072006372"
+              }
+            ],
+            "fills": [
+              0,
+              1,
+              0
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "3485c50fd38891f68b1e00ccf3ad76e134256b61c984e2e8f22de217c067d656"
+          },
+          "conservative": {
+            "netPct": "-0.218822704581",
+            "feePct": "0.035673382581",
+            "drawdownPct": "0.218822704581",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "-0.218822704581",
+                "feePct": "0.035673382581",
+                "cumulativePct": "-0.218822704581",
+                "drawdownPct": "0.218822704581",
+                "runningDrawdownPct": "0.218822704581"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "-0.218822704581",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0.218822704581"
+              }
+            ],
+            "fills": [
+              0,
+              1,
+              0
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "1c4d7e488226073812aa73608244569047e7a47fd5cd3abfc51cc7ea3b943508"
+          },
+          "costDecayPp": "0.092750698209"
+        },
+        "cash": {
+          "base": {
+            "netPct": "0",
+            "feePct": "0",
+            "drawdownPct": "0",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              }
+            ],
+            "fills": [
+              0,
+              0,
+              0
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "4f2b9c0ad763091ae4d0eea60f1d8d19fc92e6022ce641eb0d17a627df42c0a6"
+          },
+          "conservative": {
+            "netPct": "0",
+            "feePct": "0",
+            "drawdownPct": "0",
+            "windows": [
+              {
+                "start": 1796212800,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796227200,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              },
+              {
+                "start": 1796241600,
+                "netPct": "0",
+                "feePct": "0",
+                "cumulativePct": "0",
+                "drawdownPct": "0",
+                "runningDrawdownPct": "0"
+              }
+            ],
+            "fills": [
+              0,
+              0,
+              0
+            ],
+            "nonfills": [
+              0,
+              0,
+              0
+            ],
+            "marks": "4f2b9c0ad763091ae4d0eea60f1d8d19fc92e6022ce641eb0d17a627df42c0a6"
+          },
+          "costDecayPp": "0"
+        }
+      },
+      "timingMinusLeadPp": "0",
+      "timingMinusLeadByWindowPp": [
+        "0",
+        "0",
+        "0"
+      ],
+      "segmentsPp": [
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  }
+}
