@@ -1,0 +1,2411 @@
+{
+  "source": "6c87b4f91617731d2cb38363895296d8759dca2d7be4db74ae96d04785197406",
+  "script": "e8df4b29c3419d6100d4b2f50b0e73317afa9fa8304906cfeae55fb1402461a8",
+  "original": {
+    "rows": 120,
+    "report": 362,
+    "typedDigestMatches": true,
+    "typedDigest": "18e3975c6c7ff1b3bcac0759011830ffa3aec0da0dceab5b45aa84cdb571de8a",
+    "rules": {
+      "momentum_long": {
+        "train": 3,
+        "test": 2,
+        "trainMeanGrossBp": 6.40032,
+        "testMeanGrossBp": -3.451937,
+        "testPositive": 0.5,
+        "trainOutcomesCrossingSplit": 1,
+        "testLookingBackIntoTrain": 1
+      },
+      "reversal_long": {
+        "train": 8,
+        "test": 5,
+        "trainMeanGrossBp": 4.194071,
+        "testMeanGrossBp": 13.277777,
+        "testPositive": 0.8,
+        "trainOutcomesCrossingSplit": 0,
+        "testLookingBackIntoTrain": 0
+      },
+      "drift_long": {
+        "train": 17,
+        "test": 7,
+        "trainMeanGrossBp": -0.077411,
+        "testMeanGrossBp": -9.530875,
+        "testPositive": 0.428571,
+        "trainOutcomesCrossingSplit": 1,
+        "testLookingBackIntoTrain": 0
+      }
+    }
+  },
+  "periods": {
+    "2024-2025": {
+      "blocks": 4381,
+      "coverage": {
+        "2024-01": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2024-02": {
+          "blocks": 174,
+          "continuousRuns": 1
+        },
+        "2024-03": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2024-04": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2024-05": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2024-06": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2024-07": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2024-08": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2024-09": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2024-10": {
+          "blocks": 184,
+          "continuousRuns": 2
+        },
+        "2024-11": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2024-12": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2025-01": {
+          "blocks": 184,
+          "continuousRuns": 3
+        },
+        "2025-02": {
+          "blocks": 168,
+          "continuousRuns": 1
+        },
+        "2025-03": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2025-04": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2025-05": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2025-06": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2025-07": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2025-08": {
+          "blocks": 185,
+          "continuousRuns": 2
+        },
+        "2025-09": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2025-10": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2025-11": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2025-12": {
+          "blocks": 186,
+          "continuousRuns": 1
+        }
+      },
+      "rules": {
+        "momentum_long": {
+          "all": {
+            "signals": 3504,
+            "grossMean": -0.59254,
+            "baseMean": -18.592,
+            "pressureMean": -44.59123,
+            "grossPositive": 1678,
+            "basePositive": 752,
+            "pressurePositive": 260,
+            "lostAtBase": 926,
+            "baseMedian": -19.34117
+          },
+          "includingSettlementClock": {
+            "signals": 378,
+            "grossMean": 2.70533,
+            "baseMean": -15.29711,
+            "pressureMean": -41.30062,
+            "grossPositive": 174,
+            "basePositive": 87,
+            "pressurePositive": 33,
+            "lostAtBase": 87,
+            "baseMedian": -20.78808
+          },
+          "awayFromSettlementClock": {
+            "signals": 3126,
+            "grossMean": -0.99132,
+            "baseMean": -18.99043,
+            "pressureMean": -44.98914,
+            "grossPositive": 1504,
+            "basePositive": 665,
+            "pressurePositive": 227,
+            "lostAtBase": 839,
+            "baseMedian": -19.10599
+          },
+          "monthsAwayFromSettlementClock": {
+            "2024-01": {
+              "signals": 121,
+              "grossMean": -7.14767,
+              "baseMean": -25.14124,
+              "pressureMean": -51.13195,
+              "grossPositive": 51,
+              "basePositive": 21,
+              "pressurePositive": 12,
+              "lostAtBase": 30,
+              "baseMedian": -22.25922
+            },
+            "2024-02": {
+              "signals": 126,
+              "grossMean": 2.28078,
+              "baseMean": -15.72128,
+              "pressureMean": -41.72424,
+              "grossPositive": 63,
+              "basePositive": 34,
+              "pressurePositive": 14,
+              "lostAtBase": 29,
+              "baseMedian": -17.90036
+            },
+            "2024-03": {
+              "signals": 117,
+              "grossMean": 0.01072,
+              "baseMean": -17.98929,
+              "pressureMean": -43.9893,
+              "grossPositive": 61,
+              "basePositive": 31,
+              "pressurePositive": 12,
+              "lostAtBase": 30,
+              "baseMedian": -16.38137
+            },
+            "2024-04": {
+              "signals": 124,
+              "grossMean": -3.40951,
+              "baseMean": -21.40645,
+              "pressureMean": -47.40202,
+              "grossPositive": 70,
+              "basePositive": 30,
+              "pressurePositive": 7,
+              "lostAtBase": 40,
+              "baseMedian": -13.50269
+            },
+            "2024-05": {
+              "signals": 133,
+              "grossMean": 2.45742,
+              "baseMean": -15.54479,
+              "pressureMean": -41.54799,
+              "grossPositive": 63,
+              "basePositive": 36,
+              "pressurePositive": 16,
+              "lostAtBase": 27,
+              "baseMedian": -18.73162
+            },
+            "2024-06": {
+              "signals": 120,
+              "grossMean": 0.65328,
+              "baseMean": -17.34731,
+              "pressureMean": -43.34816,
+              "grossPositive": 54,
+              "basePositive": 19,
+              "pressurePositive": 7,
+              "lostAtBase": 35,
+              "baseMedian": -19.58507
+            },
+            "2024-07": {
+              "signals": 138,
+              "grossMean": 1.99077,
+              "baseMean": -16.01102,
+              "pressureMean": -42.0136,
+              "grossPositive": 71,
+              "basePositive": 40,
+              "pressurePositive": 17,
+              "lostAtBase": 31,
+              "baseMedian": -16.95107
+            },
+            "2024-08": {
+              "signals": 133,
+              "grossMean": 1.54509,
+              "baseMean": -16.4563,
+              "pressureMean": -42.45831,
+              "grossPositive": 65,
+              "basePositive": 37,
+              "pressurePositive": 14,
+              "lostAtBase": 28,
+              "baseMedian": -19.30616
+            },
+            "2024-09": {
+              "signals": 143,
+              "grossMean": -5.88953,
+              "baseMean": -23.88423,
+              "pressureMean": -49.87658,
+              "grossPositive": 58,
+              "basePositive": 21,
+              "pressurePositive": 6,
+              "lostAtBase": 37,
+              "baseMedian": -23.35214
+            },
+            "2024-10": {
+              "signals": 140,
+              "grossMean": -0.85123,
+              "baseMean": -18.85047,
+              "pressureMean": -44.84936,
+              "grossPositive": 68,
+              "basePositive": 22,
+              "pressurePositive": 7,
+              "lostAtBase": 46,
+              "baseMedian": -19.12316
+            },
+            "2024-11": {
+              "signals": 128,
+              "grossMean": 2.13356,
+              "baseMean": -15.86836,
+              "pressureMean": -41.87114,
+              "grossPositive": 63,
+              "basePositive": 33,
+              "pressurePositive": 14,
+              "lostAtBase": 30,
+              "baseMedian": -18.70799
+            },
+            "2024-12": {
+              "signals": 140,
+              "grossMean": -5.22056,
+              "baseMean": -23.21586,
+              "pressureMean": -49.20908,
+              "grossPositive": 65,
+              "basePositive": 32,
+              "pressurePositive": 11,
+              "lostAtBase": 33,
+              "baseMedian": -19.85968
+            },
+            "2025-01": {
+              "signals": 121,
+              "grossMean": -6.91417,
+              "baseMean": -24.90795,
+              "pressureMean": -50.89897,
+              "grossPositive": 55,
+              "basePositive": 23,
+              "pressurePositive": 7,
+              "lostAtBase": 32,
+              "baseMedian": -21.27534
+            },
+            "2025-02": {
+              "signals": 103,
+              "grossMean": -5.83053,
+              "baseMean": -23.82528,
+              "pressureMean": -49.81771,
+              "grossPositive": 50,
+              "basePositive": 13,
+              "pressurePositive": 4,
+              "lostAtBase": 37,
+              "baseMedian": -18.8094
+            },
+            "2025-03": {
+              "signals": 127,
+              "grossMean": -6.38189,
+              "baseMean": -24.37615,
+              "pressureMean": -50.36785,
+              "grossPositive": 55,
+              "basePositive": 20,
+              "pressurePositive": 7,
+              "lostAtBase": 35,
+              "baseMedian": -21.87194
+            },
+            "2025-04": {
+              "signals": 134,
+              "grossMean": -1.1418,
+              "baseMean": -19.14078,
+              "pressureMean": -45.13929,
+              "grossPositive": 63,
+              "basePositive": 32,
+              "pressurePositive": 12,
+              "lostAtBase": 31,
+              "baseMedian": -19.45922
+            },
+            "2025-05": {
+              "signals": 127,
+              "grossMean": 1.19985,
+              "baseMean": -16.80123,
+              "pressureMean": -42.80278,
+              "grossPositive": 66,
+              "basePositive": 28,
+              "pressurePositive": 9,
+              "lostAtBase": 38,
+              "baseMedian": -16.00373
+            },
+            "2025-06": {
+              "signals": 148,
+              "grossMean": -2.13889,
+              "baseMean": -20.13696,
+              "pressureMean": -46.13419,
+              "grossPositive": 70,
+              "basePositive": 27,
+              "pressurePositive": 6,
+              "lostAtBase": 43,
+              "baseMedian": -18.43586
+            },
+            "2025-07": {
+              "signals": 144,
+              "grossMean": 2.11572,
+              "baseMean": -15.88618,
+              "pressureMean": -41.88893,
+              "grossPositive": 83,
+              "basePositive": 29,
+              "pressurePositive": 5,
+              "lostAtBase": 54,
+              "baseMedian": -15.84732
+            },
+            "2025-08": {
+              "signals": 121,
+              "grossMean": 2.96027,
+              "baseMean": -15.04239,
+              "pressureMean": -41.04624,
+              "grossPositive": 58,
+              "basePositive": 24,
+              "pressurePositive": 9,
+              "lostAtBase": 34,
+              "baseMedian": -18.86614
+            },
+            "2025-09": {
+              "signals": 151,
+              "grossMean": -3.21011,
+              "baseMean": -21.20722,
+              "pressureMean": -47.20305,
+              "grossPositive": 60,
+              "basePositive": 19,
+              "pressurePositive": 3,
+              "lostAtBase": 41,
+              "baseMedian": -21.77606
+            },
+            "2025-10": {
+              "signals": 138,
+              "grossMean": 1.78642,
+              "baseMean": -16.21519,
+              "pressureMean": -42.21751,
+              "grossPositive": 68,
+              "basePositive": 30,
+              "pressurePositive": 8,
+              "lostAtBase": 38,
+              "baseMedian": -18.68597
+            },
+            "2025-11": {
+              "signals": 123,
+              "grossMean": 0.61724,
+              "baseMean": -17.38331,
+              "pressureMean": -43.38411,
+              "grossPositive": 61,
+              "basePositive": 34,
+              "pressurePositive": 10,
+              "lostAtBase": 27,
+              "baseMedian": -18.23133
+            },
+            "2025-12": {
+              "signals": 126,
+              "grossMean": 3.95329,
+              "baseMean": -14.05026,
+              "pressureMean": -40.0554,
+              "grossPositive": 63,
+              "basePositive": 30,
+              "pressurePositive": 10,
+              "lostAtBase": 33,
+              "baseMedian": -17.81905
+            }
+          },
+          "positiveBaseMonths": 0,
+          "strataAwayFromSettlementClock": {
+            "up_fast": {
+              "signals": 886,
+              "grossMean": -1.49619,
+              "baseMean": -19.49484,
+              "pressureMean": -45.49289,
+              "grossPositive": 428,
+              "basePositive": 235,
+              "pressurePositive": 100,
+              "lostAtBase": 193,
+              "baseMedian": -19.92107
+            },
+            "up_slow": {
+              "signals": 371,
+              "grossMean": -0.51072,
+              "baseMean": -18.51026,
+              "pressureMean": -44.5096,
+              "grossPositive": 172,
+              "basePositive": 75,
+              "pressurePositive": 16,
+              "lostAtBase": 97,
+              "baseMedian": -20.74345
+            },
+            "range_fast": {
+              "signals": 579,
+              "grossMean": 0.93636,
+              "baseMean": -17.06449,
+              "pressureMean": -43.0657,
+              "grossPositive": 302,
+              "basePositive": 148,
+              "pressurePositive": 60,
+              "lostAtBase": 154,
+              "baseMedian": -16.35743
+            },
+            "range_slow": {
+              "signals": 996,
+              "grossMean": -0.98216,
+              "baseMean": -18.98128,
+              "pressureMean": -44.98,
+              "grossPositive": 455,
+              "basePositive": 129,
+              "pressurePositive": 27,
+              "lostAtBase": 326,
+              "baseMedian": -19.67081
+            },
+            "down_fast": {
+              "signals": 257,
+              "grossMean": -4.45862,
+              "baseMean": -22.45461,
+              "pressureMean": -48.44881,
+              "grossPositive": 129,
+              "basePositive": 75,
+              "pressurePositive": 23,
+              "lostAtBase": 54,
+              "baseMedian": -17.38385
+            },
+            "down_slow": {
+              "signals": 37,
+              "grossMean": -0.04913,
+              "baseMean": -18.04908,
+              "pressureMean": -44.04902,
+              "grossPositive": 18,
+              "basePositive": 3,
+              "pressurePositive": 1,
+              "lostAtBase": 15,
+              "baseMedian": -18.01923
+            },
+            "short_history": {
+              "signals": 0,
+              "grossMean": null,
+              "baseMean": null,
+              "pressureMean": null,
+              "grossPositive": 0,
+              "basePositive": 0,
+              "pressurePositive": 0,
+              "lostAtBase": 0,
+              "baseMedian": null
+            }
+          }
+        },
+        "reversal_long": {
+          "all": {
+            "signals": 8011,
+            "grossMean": 0.86309,
+            "baseMean": -17.13769,
+            "pressureMean": -43.13881,
+            "grossPositive": 4211,
+            "basePositive": 2029,
+            "pressurePositive": 605,
+            "lostAtBase": 2182,
+            "baseMedian": -16.41407
+          },
+          "includingSettlementClock": {
+            "signals": 791,
+            "grossMean": 0.09643,
+            "baseMean": -17.90366,
+            "pressureMean": -43.90379,
+            "grossPositive": 421,
+            "basePositive": 211,
+            "pressurePositive": 46,
+            "lostAtBase": 210,
+            "baseMedian": -15.76039
+          },
+          "awayFromSettlementClock": {
+            "signals": 7220,
+            "grossMean": 0.94708,
+            "baseMean": -17.05377,
+            "pressureMean": -43.055,
+            "grossPositive": 3790,
+            "basePositive": 1818,
+            "pressurePositive": 559,
+            "lostAtBase": 1972,
+            "baseMedian": -16.47827
+          },
+          "monthsAwayFromSettlementClock": {
+            "2024-01": {
+              "signals": 321,
+              "grossMean": -0.91571,
+              "baseMean": -18.91488,
+              "pressureMean": -44.91369,
+              "grossPositive": 166,
+              "basePositive": 85,
+              "pressurePositive": 22,
+              "lostAtBase": 81,
+              "baseMedian": -16.92376
+            },
+            "2024-02": {
+              "signals": 286,
+              "grossMean": 4.05415,
+              "baseMean": -13.9495,
+              "pressureMean": -39.95476,
+              "grossPositive": 161,
+              "basePositive": 75,
+              "pressurePositive": 22,
+              "lostAtBase": 86,
+              "baseMedian": -13.38805
+            },
+            "2024-03": {
+              "signals": 328,
+              "grossMean": 5.00105,
+              "baseMean": -13.00345,
+              "pressureMean": -39.00995,
+              "grossPositive": 169,
+              "basePositive": 106,
+              "pressurePositive": 52,
+              "lostAtBase": 63,
+              "baseMedian": -16.07257
+            },
+            "2024-04": {
+              "signals": 334,
+              "grossMean": -0.91181,
+              "baseMean": -18.91099,
+              "pressureMean": -44.9098,
+              "grossPositive": 173,
+              "basePositive": 92,
+              "pressurePositive": 33,
+              "lostAtBase": 81,
+              "baseMedian": -16.04418
+            },
+            "2024-05": {
+              "signals": 326,
+              "grossMean": 2.19749,
+              "baseMean": -15.80449,
+              "pressureMean": -41.80734,
+              "grossPositive": 167,
+              "basePositive": 88,
+              "pressurePositive": 26,
+              "lostAtBase": 79,
+              "baseMedian": -17.34053
+            },
+            "2024-06": {
+              "signals": 246,
+              "grossMean": -1.85687,
+              "baseMean": -19.8552,
+              "pressureMean": -45.85278,
+              "grossPositive": 129,
+              "basePositive": 41,
+              "pressurePositive": 9,
+              "lostAtBase": 88,
+              "baseMedian": -17.16025
+            },
+            "2024-07": {
+              "signals": 350,
+              "grossMean": 2.90602,
+              "baseMean": -15.09659,
+              "pressureMean": -41.10037,
+              "grossPositive": 194,
+              "basePositive": 101,
+              "pressurePositive": 37,
+              "lostAtBase": 93,
+              "baseMedian": -14.04797
+            },
+            "2024-08": {
+              "signals": 329,
+              "grossMean": -2.48078,
+              "baseMean": -20.47855,
+              "pressureMean": -46.47532,
+              "grossPositive": 166,
+              "basePositive": 80,
+              "pressurePositive": 32,
+              "lostAtBase": 86,
+              "baseMedian": -17.59106
+            },
+            "2024-09": {
+              "signals": 301,
+              "grossMean": 2.35023,
+              "baseMean": -15.65188,
+              "pressureMean": -41.65494,
+              "grossPositive": 157,
+              "basePositive": 75,
+              "pressurePositive": 24,
+              "lostAtBase": 82,
+              "baseMedian": -16.74565
+            },
+            "2024-10": {
+              "signals": 313,
+              "grossMean": 0.76739,
+              "baseMean": -17.2333,
+              "pressureMean": -43.2343,
+              "grossPositive": 170,
+              "basePositive": 76,
+              "pressurePositive": 18,
+              "lostAtBase": 94,
+              "baseMedian": -15.04003
+            },
+            "2024-11": {
+              "signals": 329,
+              "grossMean": 1.00124,
+              "baseMean": -16.99966,
+              "pressureMean": -43.00097,
+              "grossPositive": 178,
+              "basePositive": 101,
+              "pressurePositive": 40,
+              "lostAtBase": 77,
+              "baseMedian": -15.00645
+            },
+            "2024-12": {
+              "signals": 348,
+              "grossMean": -0.39871,
+              "baseMean": -18.39835,
+              "pressureMean": -44.39783,
+              "grossPositive": 186,
+              "basePositive": 99,
+              "pressurePositive": 31,
+              "lostAtBase": 87,
+              "baseMedian": -15.17949
+            },
+            "2025-01": {
+              "signals": 296,
+              "grossMean": 1.41851,
+              "baseMean": -16.58277,
+              "pressureMean": -42.58461,
+              "grossPositive": 156,
+              "basePositive": 78,
+              "pressurePositive": 23,
+              "lostAtBase": 78,
+              "baseMedian": -16.574
+            },
+            "2025-02": {
+              "signals": 279,
+              "grossMean": -0.07401,
+              "baseMean": -18.07394,
+              "pressureMean": -44.07384,
+              "grossPositive": 149,
+              "basePositive": 75,
+              "pressurePositive": 25,
+              "lostAtBase": 74,
+              "baseMedian": -15.23907
+            },
+            "2025-03": {
+              "signals": 310,
+              "grossMean": -1.59976,
+              "baseMean": -19.59832,
+              "pressureMean": -45.59624,
+              "grossPositive": 147,
+              "basePositive": 73,
+              "pressurePositive": 21,
+              "lostAtBase": 74,
+              "baseMedian": -19.15098
+            },
+            "2025-04": {
+              "signals": 299,
+              "grossMean": 5.83059,
+              "baseMean": -12.17466,
+              "pressureMean": -38.18223,
+              "grossPositive": 173,
+              "basePositive": 89,
+              "pressurePositive": 30,
+              "lostAtBase": 84,
+              "baseMedian": -14.83332
+            },
+            "2025-05": {
+              "signals": 285,
+              "grossMean": 0.90456,
+              "baseMean": -17.09625,
+              "pressureMean": -43.09743,
+              "grossPositive": 146,
+              "basePositive": 63,
+              "pressurePositive": 17,
+              "lostAtBase": 83,
+              "baseMedian": -17.18139
+            },
+            "2025-06": {
+              "signals": 284,
+              "grossMean": 3.66351,
+              "baseMean": -14.33978,
+              "pressureMean": -40.34454,
+              "grossPositive": 158,
+              "basePositive": 64,
+              "pressurePositive": 18,
+              "lostAtBase": 94,
+              "baseMedian": -15.50682
+            },
+            "2025-07": {
+              "signals": 284,
+              "grossMean": 1.93599,
+              "baseMean": -16.06575,
+              "pressureMean": -42.06826,
+              "grossPositive": 151,
+              "basePositive": 50,
+              "pressurePositive": 18,
+              "lostAtBase": 101,
+              "baseMedian": -15.49022
+            },
+            "2025-08": {
+              "signals": 287,
+              "grossMean": -1.22329,
+              "baseMean": -19.22219,
+              "pressureMean": -45.2206,
+              "grossPositive": 141,
+              "basePositive": 45,
+              "pressurePositive": 8,
+              "lostAtBase": 96,
+              "baseMedian": -18.99459
+            },
+            "2025-09": {
+              "signals": 236,
+              "grossMean": 1.43457,
+              "baseMean": -16.56672,
+              "pressureMean": -42.56858,
+              "grossPositive": 122,
+              "basePositive": 43,
+              "pressurePositive": 4,
+              "lostAtBase": 79,
+              "baseMedian": -16.64506
+            },
+            "2025-10": {
+              "signals": 289,
+              "grossMean": 0.29961,
+              "baseMean": -17.70066,
+              "pressureMean": -43.70105,
+              "grossPositive": 151,
+              "basePositive": 76,
+              "pressurePositive": 13,
+              "lostAtBase": 75,
+              "baseMedian": -16.43827
+            },
+            "2025-11": {
+              "signals": 298,
+              "grossMean": -2.69439,
+              "baseMean": -20.69197,
+              "pressureMean": -46.68847,
+              "grossPositive": 145,
+              "basePositive": 81,
+              "pressurePositive": 23,
+              "lostAtBase": 64,
+              "baseMedian": -19.40643
+            },
+            "2025-12": {
+              "signals": 262,
+              "grossMean": 1.03785,
+              "baseMean": -16.96308,
+              "pressureMean": -42.96443,
+              "grossPositive": 135,
+              "basePositive": 62,
+              "pressurePositive": 13,
+              "lostAtBase": 73,
+              "baseMedian": -16.76751
+            }
+          },
+          "positiveBaseMonths": 0,
+          "strataAwayFromSettlementClock": {
+            "up_fast": {
+              "signals": 828,
+              "grossMean": 0.76527,
+              "baseMean": -17.23542,
+              "pressureMean": -43.23642,
+              "grossPositive": 412,
+              "basePositive": 230,
+              "pressurePositive": 87,
+              "lostAtBase": 182,
+              "baseMedian": -18.15521
+            },
+            "up_slow": {
+              "signals": 81,
+              "grossMean": 1.82514,
+              "baseMean": -16.1765,
+              "pressureMean": -42.17888,
+              "grossPositive": 44,
+              "basePositive": 15,
+              "pressurePositive": 0,
+              "lostAtBase": 29,
+              "baseMedian": -16.39498
+            },
+            "range_fast": {
+              "signals": 2044,
+              "grossMean": 1.06874,
+              "baseMean": -16.93222,
+              "pressureMean": -42.93361,
+              "grossPositive": 1070,
+              "basePositive": 583,
+              "pressurePositive": 171,
+              "lostAtBase": 487,
+              "baseMedian": -16.26356
+            },
+            "range_slow": {
+              "signals": 2436,
+              "grossMean": -0.21329,
+              "baseMean": -18.2131,
+              "pressureMean": -44.21282,
+              "grossPositive": 1232,
+              "basePositive": 380,
+              "pressurePositive": 57,
+              "lostAtBase": 852,
+              "baseMedian": -17.73318
+            },
+            "down_fast": {
+              "signals": 1413,
+              "grossMean": 2.11833,
+              "baseMean": -15.88357,
+              "pressureMean": -41.88633,
+              "grossPositive": 797,
+              "basePositive": 501,
+              "pressurePositive": 226,
+              "lostAtBase": 296,
+              "baseMedian": -12.06357
+            },
+            "down_slow": {
+              "signals": 406,
+              "grossMean": 3.34926,
+              "baseMean": -14.65375,
+              "pressureMean": -40.6581,
+              "grossPositive": 227,
+              "basePositive": 106,
+              "pressurePositive": 18,
+              "lostAtBase": 121,
+              "baseMedian": -15.0514
+            },
+            "short_history": {
+              "signals": 12,
+              "grossMean": 3.20718,
+              "baseMean": -14.79571,
+              "pressureMean": -40.79987,
+              "grossPositive": 8,
+              "basePositive": 3,
+              "pressurePositive": 0,
+              "lostAtBase": 5,
+              "baseMedian": -11.66242
+            }
+          }
+        },
+        "drift_long": {
+          "all": {
+            "signals": 12327,
+            "grossMean": -0.03426,
+            "baseMean": -18.03423,
+            "pressureMean": -44.03418,
+            "grossPositive": 6071,
+            "basePositive": 2640,
+            "pressurePositive": 795,
+            "lostAtBase": 3431,
+            "baseMedian": -18.34198
+          },
+          "includingSettlementClock": {
+            "signals": 1144,
+            "grossMean": 0.32041,
+            "baseMean": -17.67988,
+            "pressureMean": -43.6803,
+            "grossPositive": 550,
+            "basePositive": 249,
+            "pressurePositive": 78,
+            "lostAtBase": 301,
+            "baseMedian": -18.88821
+          },
+          "awayFromSettlementClock": {
+            "signals": 11183,
+            "grossMean": -0.07054,
+            "baseMean": -18.07048,
+            "pressureMean": -44.07038,
+            "grossPositive": 5521,
+            "basePositive": 2391,
+            "pressurePositive": 717,
+            "lostAtBase": 3130,
+            "baseMedian": -18.281
+          },
+          "monthsAwayFromSettlementClock": {
+            "2024-01": {
+              "signals": 475,
+              "grossMean": 1.71364,
+              "baseMean": -16.2879,
+              "pressureMean": -42.29012,
+              "grossPositive": 238,
+              "basePositive": 111,
+              "pressurePositive": 36,
+              "lostAtBase": 127,
+              "baseMedian": -17.8622
+            },
+            "2024-02": {
+              "signals": 456,
+              "grossMean": 4.36984,
+              "baseMean": -13.63409,
+              "pressureMean": -39.63977,
+              "grossPositive": 239,
+              "basePositive": 107,
+              "pressurePositive": 33,
+              "lostAtBase": 132,
+              "baseMedian": -16.80127
+            },
+            "2024-03": {
+              "signals": 480,
+              "grossMean": 1.30668,
+              "baseMean": -16.6945,
+              "pressureMean": -42.69619,
+              "grossPositive": 248,
+              "basePositive": 141,
+              "pressurePositive": 65,
+              "lostAtBase": 107,
+              "baseMedian": -16.34753
+            },
+            "2024-04": {
+              "signals": 446,
+              "grossMean": -1.00019,
+              "baseMean": -18.99929,
+              "pressureMean": -44.99799,
+              "grossPositive": 216,
+              "basePositive": 108,
+              "pressurePositive": 39,
+              "lostAtBase": 108,
+              "baseMedian": -19.64432
+            },
+            "2024-05": {
+              "signals": 475,
+              "grossMean": 1.4096,
+              "baseMean": -16.59167,
+              "pressureMean": -42.5935,
+              "grossPositive": 245,
+              "basePositive": 108,
+              "pressurePositive": 32,
+              "lostAtBase": 137,
+              "baseMedian": -17.26195
+            },
+            "2024-06": {
+              "signals": 457,
+              "grossMean": -0.62836,
+              "baseMean": -18.6278,
+              "pressureMean": -44.62698,
+              "grossPositive": 220,
+              "basePositive": 76,
+              "pressurePositive": 19,
+              "lostAtBase": 144,
+              "baseMedian": -18.66136
+            },
+            "2024-07": {
+              "signals": 484,
+              "grossMean": -0.96746,
+              "baseMean": -18.96659,
+              "pressureMean": -44.96533,
+              "grossPositive": 228,
+              "basePositive": 116,
+              "pressurePositive": 33,
+              "lostAtBase": 112,
+              "baseMedian": -20.32747
+            },
+            "2024-08": {
+              "signals": 468,
+              "grossMean": 0.76747,
+              "baseMean": -17.23322,
+              "pressureMean": -43.23421,
+              "grossPositive": 232,
+              "basePositive": 108,
+              "pressurePositive": 45,
+              "lostAtBase": 124,
+              "baseMedian": -18.30692
+            },
+            "2024-09": {
+              "signals": 452,
+              "grossMean": -2.17717,
+              "baseMean": -20.17521,
+              "pressureMean": -46.17239,
+              "grossPositive": 216,
+              "basePositive": 104,
+              "pressurePositive": 28,
+              "lostAtBase": 112,
+              "baseMedian": -19.02385
+            },
+            "2024-10": {
+              "signals": 466,
+              "grossMean": 2.08267,
+              "baseMean": -15.91921,
+              "pressureMean": -41.92191,
+              "grossPositive": 243,
+              "basePositive": 109,
+              "pressurePositive": 22,
+              "lostAtBase": 134,
+              "baseMedian": -17.39357
+            },
+            "2024-11": {
+              "signals": 456,
+              "grossMean": -2.34146,
+              "baseMean": -20.33936,
+              "pressureMean": -46.33631,
+              "grossPositive": 223,
+              "basePositive": 109,
+              "pressurePositive": 36,
+              "lostAtBase": 114,
+              "baseMedian": -19.03286
+            },
+            "2024-12": {
+              "signals": 466,
+              "grossMean": -3.30237,
+              "baseMean": -21.2994,
+              "pressureMean": -47.29511,
+              "grossPositive": 217,
+              "basePositive": 93,
+              "pressurePositive": 26,
+              "lostAtBase": 124,
+              "baseMedian": -20.25988
+            },
+            "2025-01": {
+              "signals": 473,
+              "grossMean": -1.04014,
+              "baseMean": -19.03921,
+              "pressureMean": -45.03785,
+              "grossPositive": 225,
+              "basePositive": 110,
+              "pressurePositive": 37,
+              "lostAtBase": 115,
+              "baseMedian": -19.47787
+            },
+            "2025-02": {
+              "signals": 426,
+              "grossMean": -1.26536,
+              "baseMean": -19.26422,
+              "pressureMean": -45.26257,
+              "grossPositive": 215,
+              "basePositive": 90,
+              "pressurePositive": 31,
+              "lostAtBase": 125,
+              "baseMedian": -17.78232
+            },
+            "2025-03": {
+              "signals": 467,
+              "grossMean": 0.4162,
+              "baseMean": -17.58417,
+              "pressureMean": -43.58471,
+              "grossPositive": 238,
+              "basePositive": 120,
+              "pressurePositive": 37,
+              "lostAtBase": 118,
+              "baseMedian": -17.40788
+            },
+            "2025-04": {
+              "signals": 464,
+              "grossMean": -0.26046,
+              "baseMean": -18.26023,
+              "pressureMean": -44.25989,
+              "grossPositive": 222,
+              "basePositive": 95,
+              "pressurePositive": 37,
+              "lostAtBase": 127,
+              "baseMedian": -19.62734
+            },
+            "2025-05": {
+              "signals": 472,
+              "grossMean": 1.14891,
+              "baseMean": -16.85213,
+              "pressureMean": -42.85362,
+              "grossPositive": 250,
+              "basePositive": 99,
+              "pressurePositive": 24,
+              "lostAtBase": 151,
+              "baseMedian": -15.76042
+            },
+            "2025-06": {
+              "signals": 463,
+              "grossMean": -1.23164,
+              "baseMean": -19.23053,
+              "pressureMean": -45.22893,
+              "grossPositive": 210,
+              "basePositive": 65,
+              "pressurePositive": 12,
+              "lostAtBase": 145,
+              "baseMedian": -19.70206
+            },
+            "2025-07": {
+              "signals": 478,
+              "grossMean": -1.03781,
+              "baseMean": -19.03688,
+              "pressureMean": -45.03553,
+              "grossPositive": 222,
+              "basePositive": 69,
+              "pressurePositive": 17,
+              "lostAtBase": 153,
+              "baseMedian": -19.26596
+            },
+            "2025-08": {
+              "signals": 471,
+              "grossMean": -0.06435,
+              "baseMean": -18.06429,
+              "pressureMean": -44.06421,
+              "grossPositive": 231,
+              "basePositive": 80,
+              "pressurePositive": 17,
+              "lostAtBase": 151,
+              "baseMedian": -18.62194
+            },
+            "2025-09": {
+              "signals": 462,
+              "grossMean": -0.27931,
+              "baseMean": -18.27906,
+              "pressureMean": -44.27869,
+              "grossPositive": 233,
+              "basePositive": 65,
+              "pressurePositive": 12,
+              "lostAtBase": 168,
+              "baseMedian": -17.91758
+            },
+            "2025-10": {
+              "signals": 468,
+              "grossMean": -0.22686,
+              "baseMean": -18.22666,
+              "pressureMean": -44.22636,
+              "grossPositive": 225,
+              "basePositive": 98,
+              "pressurePositive": 22,
+              "lostAtBase": 127,
+              "baseMedian": -18.71973
+            },
+            "2025-11": {
+              "signals": 460,
+              "grossMean": -2.18471,
+              "baseMean": -20.18274,
+              "pressureMean": -46.1799,
+              "grossPositive": 222,
+              "basePositive": 108,
+              "pressurePositive": 25,
+              "lostAtBase": 114,
+              "baseMedian": -19.25167
+            },
+            "2025-12": {
+              "signals": 498,
+              "grossMean": 2.6552,
+              "baseMean": -15.34719,
+              "pressureMean": -41.35064,
+              "grossPositive": 263,
+              "basePositive": 102,
+              "pressurePositive": 32,
+              "lostAtBase": 161,
+              "baseMedian": -16.59325
+            }
+          },
+          "positiveBaseMonths": 0,
+          "strataAwayFromSettlementClock": {
+            "up_fast": {
+              "signals": 2015,
+              "grossMean": 0.05132,
+              "baseMean": -17.94872,
+              "pressureMean": -43.94879,
+              "grossPositive": 977,
+              "basePositive": 550,
+              "pressurePositive": 220,
+              "lostAtBase": 427,
+              "baseMedian": -19.18389
+            },
+            "up_slow": {
+              "signals": 554,
+              "grossMean": 0.03711,
+              "baseMean": -17.96293,
+              "pressureMean": -43.96298,
+              "grossPositive": 265,
+              "basePositive": 101,
+              "pressurePositive": 21,
+              "lostAtBase": 164,
+              "baseMedian": -18.8194
+            },
+            "range_fast": {
+              "signals": 3269,
+              "grossMean": -0.72982,
+              "baseMean": -18.72917,
+              "pressureMean": -44.72822,
+              "grossPositive": 1628,
+              "basePositive": 854,
+              "pressurePositive": 264,
+              "lostAtBase": 774,
+              "baseMedian": -18.13239
+            },
+            "range_slow": {
+              "signals": 4545,
+              "grossMean": -0.16379,
+              "baseMean": -18.16364,
+              "pressureMean": -44.16343,
+              "grossPositive": 2214,
+              "basePositive": 634,
+              "pressurePositive": 107,
+              "lostAtBase": 1580,
+              "baseMedian": -18.38871
+            },
+            "down_fast": {
+              "signals": 745,
+              "grossMean": 3.11182,
+              "baseMean": -14.89098,
+              "pressureMean": -40.89502,
+              "grossPositive": 413,
+              "basePositive": 244,
+              "pressurePositive": 104,
+              "lostAtBase": 169,
+              "baseMedian": -14.09393
+            },
+            "down_slow": {
+              "signals": 41,
+              "grossMean": -3.6223,
+              "baseMean": -21.61904,
+              "pressureMean": -47.61433,
+              "grossPositive": 15,
+              "basePositive": 6,
+              "pressurePositive": 0,
+              "lostAtBase": 9,
+              "baseMedian": -21.95038
+            },
+            "short_history": {
+              "signals": 14,
+              "grossMean": 3.40136,
+              "baseMean": -14.6017,
+              "pressureMean": -40.60612,
+              "grossPositive": 9,
+              "basePositive": 2,
+              "pressurePositive": 1,
+              "lostAtBase": 7,
+              "baseMedian": -12.97272
+            }
+          }
+        }
+      }
+    },
+    "2026-01..10": {
+      "blocks": 1824,
+      "coverage": {
+        "2026-01": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2026-02": {
+          "blocks": 168,
+          "continuousRuns": 1
+        },
+        "2026-03": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2026-04": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2026-05": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2026-06": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2026-07": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2026-08": {
+          "blocks": 186,
+          "continuousRuns": 1
+        },
+        "2026-09": {
+          "blocks": 180,
+          "continuousRuns": 1
+        },
+        "2026-10": {
+          "blocks": 186,
+          "continuousRuns": 1
+        }
+      },
+      "rules": {
+        "momentum_long": {
+          "all": {
+            "signals": 1618,
+            "grossMean": 0.25507,
+            "baseMean": -17.74516,
+            "pressureMean": -43.74549,
+            "grossPositive": 794,
+            "basePositive": 316,
+            "pressurePositive": 98,
+            "lostAtBase": 478,
+            "baseMedian": -18.28488
+          },
+          "includingSettlementClock": {
+            "signals": 173,
+            "grossMean": 3.93667,
+            "baseMean": -14.06687,
+            "pressureMean": -40.07198,
+            "grossPositive": 89,
+            "basePositive": 39,
+            "pressurePositive": 15,
+            "lostAtBase": 50,
+            "baseMedian": -16.22738
+          },
+          "awayFromSettlementClock": {
+            "signals": 1445,
+            "grossMean": -0.18571,
+            "baseMean": -18.18554,
+            "pressureMean": -44.1853,
+            "grossPositive": 705,
+            "basePositive": 277,
+            "pressurePositive": 83,
+            "lostAtBase": 428,
+            "baseMedian": -18.44821
+          },
+          "monthsAwayFromSettlementClock": {
+            "2026-01": {
+              "signals": 122,
+              "grossMean": 0.24718,
+              "baseMean": -17.75305,
+              "pressureMean": -43.75337,
+              "grossPositive": 63,
+              "basePositive": 25,
+              "pressurePositive": 7,
+              "lostAtBase": 38,
+              "baseMedian": -17.44901
+            },
+            "2026-02": {
+              "signals": 118,
+              "grossMean": -1.94064,
+              "baseMean": -19.9389,
+              "pressureMean": -45.93637,
+              "grossPositive": 56,
+              "basePositive": 32,
+              "pressurePositive": 14,
+              "lostAtBase": 24,
+              "baseMedian": -19.57535
+            },
+            "2026-03": {
+              "signals": 142,
+              "grossMean": -3.38765,
+              "baseMean": -21.3846,
+              "pressureMean": -47.3802,
+              "grossPositive": 64,
+              "basePositive": 26,
+              "pressurePositive": 9,
+              "lostAtBase": 38,
+              "baseMedian": -19.57533
+            },
+            "2026-04": {
+              "signals": 149,
+              "grossMean": 5.73643,
+              "baseMean": -12.26873,
+              "pressureMean": -38.27618,
+              "grossPositive": 92,
+              "basePositive": 33,
+              "pressurePositive": 12,
+              "lostAtBase": 59,
+              "baseMedian": -13.90479
+            },
+            "2026-05": {
+              "signals": 157,
+              "grossMean": 0.79047,
+              "baseMean": -17.21024,
+              "pressureMean": -43.21126,
+              "grossPositive": 84,
+              "basePositive": 30,
+              "pressurePositive": 4,
+              "lostAtBase": 54,
+              "baseMedian": -15.69727
+            },
+            "2026-06": {
+              "signals": 145,
+              "grossMean": -4.15131,
+              "baseMean": -22.14757,
+              "pressureMean": -48.14218,
+              "grossPositive": 63,
+              "basePositive": 32,
+              "pressurePositive": 8,
+              "lostAtBase": 31,
+              "baseMedian": -21.61544
+            },
+            "2026-07": {
+              "signals": 160,
+              "grossMean": -1.38536,
+              "baseMean": -19.38412,
+              "pressureMean": -45.38232,
+              "grossPositive": 75,
+              "basePositive": 23,
+              "pressurePositive": 9,
+              "lostAtBase": 52,
+              "baseMedian": -18.57617
+            },
+            "2026-08": {
+              "signals": 160,
+              "grossMean": 6.81052,
+              "baseMean": -11.19561,
+              "pressureMean": -37.20445,
+              "grossPositive": 79,
+              "basePositive": 30,
+              "pressurePositive": 7,
+              "lostAtBase": 49,
+              "baseMedian": -18.0396
+            },
+            "2026-09": {
+              "signals": 140,
+              "grossMean": -1.9539,
+              "baseMean": -19.95214,
+              "pressureMean": -45.9496,
+              "grossPositive": 64,
+              "basePositive": 29,
+              "pressurePositive": 7,
+              "lostAtBase": 35,
+              "baseMedian": -19.97812
+            },
+            "2026-10": {
+              "signals": 152,
+              "grossMean": -3.68311,
+              "baseMean": -21.6798,
+              "pressureMean": -47.67501,
+              "grossPositive": 65,
+              "basePositive": 17,
+              "pressurePositive": 6,
+              "lostAtBase": 48,
+              "baseMedian": -20.45609
+            }
+          },
+          "positiveBaseMonths": 0,
+          "strataAwayFromSettlementClock": {
+            "up_fast": {
+              "signals": 381,
+              "grossMean": -2.05252,
+              "baseMean": -20.05067,
+              "pressureMean": -46.04801,
+              "grossPositive": 176,
+              "basePositive": 97,
+              "pressurePositive": 39,
+              "lostAtBase": 79,
+              "baseMedian": -21.90473
+            },
+            "up_slow": {
+              "signals": 146,
+              "grossMean": 2.96511,
+              "baseMean": -15.03756,
+              "pressureMean": -41.04141,
+              "grossPositive": 78,
+              "basePositive": 29,
+              "pressurePositive": 6,
+              "lostAtBase": 49,
+              "baseMedian": -15.34324
+            },
+            "range_fast": {
+              "signals": 222,
+              "grossMean": -0.15455,
+              "baseMean": -18.15441,
+              "pressureMean": -44.15421,
+              "grossPositive": 117,
+              "basePositive": 48,
+              "pressurePositive": 17,
+              "lostAtBase": 69,
+              "baseMedian": -16.60079
+            },
+            "range_slow": {
+              "signals": 556,
+              "grossMean": -0.18263,
+              "baseMean": -18.18246,
+              "pressureMean": -44.18222,
+              "grossPositive": 258,
+              "basePositive": 65,
+              "pressurePositive": 12,
+              "lostAtBase": 193,
+              "baseMedian": -18.65474
+            },
+            "down_fast": {
+              "signals": 116,
+              "grossMean": 1.50016,
+              "baseMean": -16.50119,
+              "pressureMean": -42.50314,
+              "grossPositive": 64,
+              "basePositive": 32,
+              "pressurePositive": 9,
+              "lostAtBase": 32,
+              "baseMedian": -15.93496
+            },
+            "down_slow": {
+              "signals": 24,
+              "grossMean": 1.77453,
+              "baseMean": -16.22707,
+              "pressureMean": -42.22938,
+              "grossPositive": 12,
+              "basePositive": 6,
+              "pressurePositive": 0,
+              "lostAtBase": 6,
+              "baseMedian": -18.10404
+            },
+            "short_history": {
+              "signals": 0,
+              "grossMean": null,
+              "baseMean": null,
+              "pressureMean": null,
+              "grossPositive": 0,
+              "basePositive": 0,
+              "pressurePositive": 0,
+              "lostAtBase": 0,
+              "baseMedian": null
+            }
+          }
+        },
+        "reversal_long": {
+          "all": {
+            "signals": 2925,
+            "grossMean": -0.02179,
+            "baseMean": -18.02177,
+            "pressureMean": -44.02175,
+            "grossPositive": 1463,
+            "basePositive": 652,
+            "pressurePositive": 185,
+            "lostAtBase": 811,
+            "baseMedian": -17.98528
+          },
+          "includingSettlementClock": {
+            "signals": 270,
+            "grossMean": 2.7967,
+            "baseMean": -15.20582,
+            "pressureMean": -41.20945,
+            "grossPositive": 139,
+            "basePositive": 69,
+            "pressurePositive": 20,
+            "lostAtBase": 70,
+            "baseMedian": -16.52025
+          },
+          "awayFromSettlementClock": {
+            "signals": 2655,
+            "grossMean": -0.30842,
+            "baseMean": -18.30814,
+            "pressureMean": -44.30774,
+            "grossPositive": 1324,
+            "basePositive": 583,
+            "pressurePositive": 165,
+            "lostAtBase": 741,
+            "baseMedian": -18.03773
+          },
+          "monthsAwayFromSettlementClock": {
+            "2026-01": {
+              "signals": 248,
+              "grossMean": 1.00465,
+              "baseMean": -16.99626,
+              "pressureMean": -42.99756,
+              "grossPositive": 132,
+              "basePositive": 47,
+              "pressurePositive": 11,
+              "lostAtBase": 85,
+              "baseMedian": -16.98213
+            },
+            "2026-02": {
+              "signals": 275,
+              "grossMean": -3.83717,
+              "baseMean": -21.83372,
+              "pressureMean": -47.82873,
+              "grossPositive": 131,
+              "basePositive": 83,
+              "pressurePositive": 31,
+              "lostAtBase": 48,
+              "baseMedian": -19.60593
+            },
+            "2026-03": {
+              "signals": 307,
+              "grossMean": 1.4255,
+              "baseMean": -16.57578,
+              "pressureMean": -42.57763,
+              "grossPositive": 156,
+              "basePositive": 88,
+              "pressurePositive": 24,
+              "lostAtBase": 68,
+              "baseMedian": -16.4704
+            },
+            "2026-04": {
+              "signals": 275,
+              "grossMean": 1.99305,
+              "baseMean": -16.00874,
+              "pressureMean": -42.01133,
+              "grossPositive": 145,
+              "basePositive": 57,
+              "pressurePositive": 18,
+              "lostAtBase": 88,
+              "baseMedian": -15.42097
+            },
+            "2026-05": {
+              "signals": 238,
+              "grossMean": 1.03132,
+              "baseMean": -16.96961,
+              "pressureMean": -42.97095,
+              "grossPositive": 119,
+              "basePositive": 42,
+              "pressurePositive": 12,
+              "lostAtBase": 77,
+              "baseMedian": -17.81129
+            },
+            "2026-06": {
+              "signals": 315,
+              "grossMean": -0.31198,
+              "baseMean": -18.3117,
+              "pressureMean": -44.31129,
+              "grossPositive": 151,
+              "basePositive": 73,
+              "pressurePositive": 24,
+              "lostAtBase": 78,
+              "baseMedian": -19.39217
+            },
+            "2026-07": {
+              "signals": 248,
+              "grossMean": -3.21506,
+              "baseMean": -21.21216,
+              "pressureMean": -47.20799,
+              "grossPositive": 118,
+              "basePositive": 44,
+              "pressurePositive": 8,
+              "lostAtBase": 74,
+              "baseMedian": -19.32125
+            },
+            "2026-08": {
+              "signals": 247,
+              "grossMean": 2.89073,
+              "baseMean": -15.11188,
+              "pressureMean": -41.11563,
+              "grossPositive": 138,
+              "basePositive": 56,
+              "pressurePositive": 16,
+              "lostAtBase": 82,
+              "baseMedian": -15.38622
+            },
+            "2026-09": {
+              "signals": 265,
+              "grossMean": 0.66144,
+              "baseMean": -17.33916,
+              "pressureMean": -43.34002,
+              "grossPositive": 129,
+              "basePositive": 58,
+              "pressurePositive": 12,
+              "lostAtBase": 71,
+              "baseMedian": -18.87468
+            },
+            "2026-10": {
+              "signals": 237,
+              "grossMean": -5.22212,
+              "baseMean": -23.21742,
+              "pressureMean": -49.21063,
+              "grossPositive": 105,
+              "basePositive": 35,
+              "pressurePositive": 9,
+              "lostAtBase": 70,
+              "baseMedian": -20.7207
+            }
+          },
+          "positiveBaseMonths": 0,
+          "strataAwayFromSettlementClock": {
+            "up_fast": {
+              "signals": 243,
+              "grossMean": 4.0844,
+              "baseMean": -13.91928,
+              "pressureMean": -39.92459,
+              "grossPositive": 119,
+              "basePositive": 74,
+              "pressurePositive": 38,
+              "lostAtBase": 45,
+              "baseMedian": -19.33622
+            },
+            "up_slow": {
+              "signals": 31,
+              "grossMean": -3.1587,
+              "baseMean": -21.15586,
+              "pressureMean": -47.15176,
+              "grossPositive": 17,
+              "basePositive": 3,
+              "pressurePositive": 0,
+              "lostAtBase": 14,
+              "baseMedian": -17.06429
+            },
+            "range_fast": {
+              "signals": 630,
+              "grossMean": -0.37226,
+              "baseMean": -18.37192,
+              "pressureMean": -44.37144,
+              "grossPositive": 318,
+              "basePositive": 157,
+              "pressurePositive": 44,
+              "lostAtBase": 161,
+              "baseMedian": -17.33092
+            },
+            "range_slow": {
+              "signals": 1064,
+              "grossMean": -0.39392,
+              "baseMean": -18.39357,
+              "pressureMean": -44.39306,
+              "grossPositive": 531,
+              "basePositive": 159,
+              "pressurePositive": 22,
+              "lostAtBase": 372,
+              "baseMedian": -18.00592
+            },
+            "down_fast": {
+              "signals": 498,
+              "grossMean": -1.25698,
+              "baseMean": -19.25584,
+              "pressureMean": -45.25421,
+              "grossPositive": 246,
+              "basePositive": 151,
+              "pressurePositive": 55,
+              "lostAtBase": 95,
+              "baseMedian": -18.72553
+            },
+            "down_slow": {
+              "signals": 186,
+              "grossMean": -1.60368,
+              "baseMean": -19.60224,
+              "pressureMean": -45.60015,
+              "grossPositive": 93,
+              "basePositive": 39,
+              "pressurePositive": 6,
+              "lostAtBase": 54,
+              "baseMedian": -18.11134
+            },
+            "short_history": {
+              "signals": 3,
+              "grossMean": -45.17579,
+              "baseMean": -63.13515,
+              "pressureMean": -89.07645,
+              "grossPositive": 0,
+              "basePositive": 0,
+              "pressurePositive": 0,
+              "lostAtBase": 0,
+              "baseMedian": -69.07506
+            }
+          }
+        },
+        "drift_long": {
+          "all": {
+            "signals": 5110,
+            "grossMean": -0.02916,
+            "baseMean": -18.02913,
+            "pressureMean": -44.02909,
+            "grossPositive": 2562,
+            "basePositive": 929,
+            "pressurePositive": 264,
+            "lostAtBase": 1633,
+            "baseMedian": -17.96203
+          },
+          "includingSettlementClock": {
+            "signals": 509,
+            "grossMean": -0.78942,
+            "baseMean": -18.78871,
+            "pressureMean": -44.78769,
+            "grossPositive": 272,
+            "basePositive": 105,
+            "pressurePositive": 27,
+            "lostAtBase": 167,
+            "baseMedian": -16.66357
+          },
+          "awayFromSettlementClock": {
+            "signals": 4601,
+            "grossMean": 0.05495,
+            "baseMean": -17.9451,
+            "pressureMean": -43.94517,
+            "grossPositive": 2290,
+            "basePositive": 824,
+            "pressurePositive": 237,
+            "lostAtBase": 1466,
+            "baseMedian": -18.12975
+          },
+          "monthsAwayFromSettlementClock": {
+            "2026-01": {
+              "signals": 478,
+              "grossMean": -0.67828,
+              "baseMean": -18.67767,
+              "pressureMean": -44.67679,
+              "grossPositive": 240,
+              "basePositive": 68,
+              "pressurePositive": 11,
+              "lostAtBase": 172,
+              "baseMedian": -17.97236
+            },
+            "2026-02": {
+              "signals": 418,
+              "grossMean": 1.30072,
+              "baseMean": -16.70045,
+              "pressureMean": -42.70214,
+              "grossPositive": 212,
+              "basePositive": 118,
+              "pressurePositive": 53,
+              "lostAtBase": 94,
+              "baseMedian": -17.21107
+            },
+            "2026-03": {
+              "signals": 472,
+              "grossMean": -1.92009,
+              "baseMean": -19.91837,
+              "pressureMean": -45.91587,
+              "grossPositive": 224,
+              "basePositive": 115,
+              "pressurePositive": 34,
+              "lostAtBase": 109,
+              "baseMedian": -19.72762
+            },
+            "2026-04": {
+              "signals": 463,
+              "grossMean": 2.38857,
+              "baseMean": -15.61358,
+              "pressureMean": -41.61668,
+              "grossPositive": 243,
+              "basePositive": 95,
+              "pressurePositive": 30,
+              "lostAtBase": 148,
+              "baseMedian": -16.83592
+            },
+            "2026-05": {
+              "signals": 469,
+              "grossMean": -0.17034,
+              "baseMean": -18.17019,
+              "pressureMean": -44.16997,
+              "grossPositive": 237,
+              "basePositive": 59,
+              "pressurePositive": 10,
+              "lostAtBase": 178,
+              "baseMedian": -17.72931
+            },
+            "2026-06": {
+              "signals": 425,
+              "grossMean": -2.03471,
+              "baseMean": -20.03288,
+              "pressureMean": -46.03023,
+              "grossPositive": 189,
+              "basePositive": 91,
+              "pressurePositive": 31,
+              "lostAtBase": 98,
+              "baseMedian": -21.65548
+            },
+            "2026-07": {
+              "signals": 461,
+              "grossMean": -0.53015,
+              "baseMean": -18.52968,
+              "pressureMean": -44.52899,
+              "grossPositive": 225,
+              "basePositive": 66,
+              "pressurePositive": 21,
+              "lostAtBase": 159,
+              "baseMedian": -18.54266
+            },
+            "2026-08": {
+              "signals": 487,
+              "grossMean": 1.5916,
+              "baseMean": -16.40983,
+              "pressureMean": -42.4119,
+              "grossPositive": 240,
+              "basePositive": 75,
+              "pressurePositive": 18,
+              "lostAtBase": 165,
+              "baseMedian": -18.36832
+            },
+            "2026-09": {
+              "signals": 451,
+              "grossMean": 0.37202,
+              "baseMean": -17.62831,
+              "pressureMean": -43.6288,
+              "grossPositive": 232,
+              "basePositive": 69,
+              "pressurePositive": 16,
+              "lostAtBase": 163,
+              "baseMedian": -17.31035
+            },
+            "2026-10": {
+              "signals": 477,
+              "grossMean": 0.16741,
+              "baseMean": -17.83274,
+              "pressureMean": -43.83295,
+              "grossPositive": 248,
+              "basePositive": 68,
+              "pressurePositive": 13,
+              "lostAtBase": 180,
+              "baseMedian": -17.60747
+            }
+          },
+          "positiveBaseMonths": 0,
+          "strataAwayFromSettlementClock": {
+            "up_fast": {
+              "signals": 655,
+              "grossMean": 3.46309,
+              "baseMean": -14.54002,
+              "pressureMean": -40.54452,
+              "grossPositive": 322,
+              "basePositive": 198,
+              "pressurePositive": 87,
+              "lostAtBase": 124,
+              "baseMedian": -18.97939
+            },
+            "up_slow": {
+              "signals": 228,
+              "grossMean": 0.06367,
+              "baseMean": -17.93639,
+              "pressureMean": -43.93647,
+              "grossPositive": 110,
+              "basePositive": 37,
+              "pressurePositive": 7,
+              "lostAtBase": 73,
+              "baseMedian": -19.20209
+            },
+            "range_fast": {
+              "signals": 1041,
+              "grossMean": -2.39664,
+              "baseMean": -20.39448,
+              "pressureMean": -46.39137,
+              "grossPositive": 502,
+              "basePositive": 239,
+              "pressurePositive": 69,
+              "lostAtBase": 263,
+              "baseMedian": -19.02472
+            },
+            "range_slow": {
+              "signals": 2377,
+              "grossMean": 0.53105,
+              "baseMean": -17.46943,
+              "pressureMean": -43.47012,
+              "grossPositive": 1213,
+              "basePositive": 286,
+              "pressurePositive": 55,
+              "lostAtBase": 927,
+              "baseMedian": -17.6908
+            },
+            "down_fast": {
+              "signals": 272,
+              "grossMean": -2.13778,
+              "baseMean": -20.13585,
+              "pressureMean": -46.13307,
+              "grossPositive": 134,
+              "basePositive": 61,
+              "pressurePositive": 19,
+              "lostAtBase": 73,
+              "baseMedian": -18.66412
+            },
+            "down_slow": {
+              "signals": 25,
+              "grossMean": -5.9842,
+              "baseMean": -23.97881,
+              "pressureMean": -49.97104,
+              "grossPositive": 9,
+              "basePositive": 3,
+              "pressurePositive": 0,
+              "lostAtBase": 6,
+              "baseMedian": -25.697
+            },
+            "short_history": {
+              "signals": 3,
+              "grossMean": -22.11694,
+              "baseMean": -40.09704,
+              "pressureMean": -66.0683,
+              "grossPositive": 0,
+              "basePositive": 0,
+              "pressurePositive": 0,
+              "lostAtBase": 0,
+              "baseMedian": -29.60836
+            }
+          }
+        }
+      }
+    },
+    "2026-11-01..24": {
+      "blocks": 144,
+      "coverage": {
+        "2026-11": {
+          "blocks": 144,
+          "continuousRuns": 1
+        }
+      },
+      "rules": {
+        "momentum_long": {
+          "all": {
+            "signals": 117,
+            "grossMean": -1.59195,
+            "baseMean": -19.59052,
+            "pressureMean": -45.58845,
+            "grossPositive": 59,
+            "basePositive": 27,
+            "pressurePositive": 12,
+            "lostAtBase": 32,
+            "baseMedian": -17.38009
+          },
+          "includingSettlementClock": {
+            "signals": 14,
+            "grossMean": -6.22619,
+            "baseMean": -24.22059,
+            "pressureMean": -50.2125,
+            "grossPositive": 8,
+            "basePositive": 5,
+            "pressurePositive": 1,
+            "lostAtBase": 3,
+            "baseMedian": -12.60108
+          },
+          "awayFromSettlementClock": {
+            "signals": 103,
+            "grossMean": -0.96205,
+            "baseMean": -18.96119,
+            "pressureMean": -44.95994,
+            "grossPositive": 51,
+            "basePositive": 22,
+            "pressurePositive": 11,
+            "lostAtBase": 29,
+            "baseMedian": -18.74345
+          },
+          "monthsAwayFromSettlementClock": {
+            "2026-11": {
+              "signals": 103,
+              "grossMean": -0.96205,
+              "baseMean": -18.96119,
+              "pressureMean": -44.95994,
+              "grossPositive": 51,
+              "basePositive": 22,
+              "pressurePositive": 11,
+              "lostAtBase": 29,
+              "baseMedian": -18.74345
+            }
+          },
+          "positiveBaseMonths": 0,
+          "strataAwayFromSettlementClock": {
+            "up_fast": {
+              "signals": 30,
+              "grossMean": -3.94643,
+              "baseMean": -21.94288,
+              "pressureMean": -47.93775,
+              "grossPositive": 11,
+              "basePositive": 5,
+              "pressurePositive": 4,
+              "lostAtBase": 6,
+              "baseMedian": -23.50316
+            },
+            "up_slow": {
+              "signals": 5,
+              "grossMean": -12.11153,
+              "baseMean": -30.10063,
+              "pressureMean": -56.0849,
+              "grossPositive": 1,
+              "basePositive": 0,
+              "pressurePositive": 0,
+              "lostAtBase": 1,
+              "baseMedian": -23.54771
+            },
+            "range_fast": {
+              "signals": 23,
+              "grossMean": 8.52548,
+              "baseMean": -9.4822,
+              "pressureMean": -35.49327,
+              "grossPositive": 14,
+              "basePositive": 10,
+              "pressurePositive": 6,
+              "lostAtBase": 4,
+              "baseMedian": -10.07375
+            },
+            "range_slow": {
+              "signals": 25,
+              "grossMean": -1.12804,
+              "baseMean": -19.12703,
+              "pressureMean": -45.12556,
+              "grossPositive": 15,
+              "basePositive": 3,
+              "pressurePositive": 0,
+              "lostAtBase": 12,
+              "baseMedian": -15.48933
+            },
+            "down_fast": {
+              "signals": 19,
+              "grossMean": -4.86596,
+              "baseMean": -22.86158,
+              "pressureMean": -48.85526,
+              "grossPositive": 9,
+              "basePositive": 4,
+              "pressurePositive": 1,
+              "lostAtBase": 5,
+              "baseMedian": -19.45535
+            },
+            "down_slow": {
+              "signals": 1,
+              "grossMean": 4.42756,
+              "baseMean": -13.57643,
+              "pressureMean": -39.58218,
+              "grossPositive": 1,
+              "basePositive": 0,
+              "pressurePositive": 0,
+              "lostAtBase": 1,
+              "baseMedian": -13.57643
+            },
+            "short_history": {
+              "signals": 0,
+              "grossMean": null,
+              "baseMean": null,
+              "pressureMean": null,
+              "grossPositive": 0,
+              "basePositive": 0,
+              "pressurePositive": 0,
+              "lostAtBase": 0,
+              "baseMedian": null
+            }
+          }
+        },
+        "reversal_long": {
+          "all": {
+            "signals": 276,
+            "grossMean": -2.00334,
+            "baseMean": -20.00154,
+            "pressureMean": -45.99894,
+            "grossPositive": 132,
+            "basePositive": 72,
+            "pressurePositive": 17,
+            "lostAtBase": 60,
+            "baseMedian": -18.85903
+          },
+          "includingSettlementClock": {
+            "signals": 31,
+            "grossMean": 5.72741,
+            "baseMean": -12.27774,
+            "pressureMean": -38.28519,
+            "grossPositive": 20,
+            "basePositive": 14,
+            "pressurePositive": 4,
+            "lostAtBase": 6,
+            "baseMedian": -7.89626
+          },
+          "awayFromSettlementClock": {
+            "signals": 245,
+            "grossMean": -2.98152,
+            "baseMean": -20.97884,
+            "pressureMean": -46.97496,
+            "grossPositive": 112,
+            "basePositive": 58,
+            "pressurePositive": 13,
+            "lostAtBase": 54,
+            "baseMedian": -20.40654
+          },
+          "monthsAwayFromSettlementClock": {
+            "2026-11": {
+              "signals": 245,
+              "grossMean": -2.98152,
+              "baseMean": -20.97884,
+              "pressureMean": -46.97496,
+              "grossPositive": 112,
+              "basePositive": 58,
+              "pressurePositive": 13,
+              "lostAtBase": 54,
+              "baseMedian": -20.40654
+            }
+          },
+          "positiveBaseMonths": 0,
+          "strataAwayFromSettlementClock": {
+            "up_fast": {
+              "signals": 32,
+              "grossMean": 6.64595,
+              "baseMean": -11.36003,
+              "pressureMean": -37.36867,
+              "grossPositive": 17,
+              "basePositive": 7,
+              "pressurePositive": 3,
+              "lostAtBase": 10,
+              "baseMedian": -16.41409
+            },
+            "up_slow": {
+              "signals": 1,
+              "grossMean": 20.11323,
+              "baseMean": 2.09513,
+              "pressureMean": -23.93101,
+              "grossPositive": 1,
+              "basePositive": 1,
+              "pressurePositive": 0,
+              "lostAtBase": 0,
+              "baseMedian": 2.09513
+            },
+            "range_fast": {
+              "signals": 80,
+              "grossMean": -4.69997,
+              "baseMean": -22.69574,
+              "pressureMean": -48.68963,
+              "grossPositive": 35,
+              "basePositive": 19,
+              "pressurePositive": 6,
+              "lostAtBase": 16,
+              "baseMedian": -21.70354
+            },
+            "range_slow": {
+              "signals": 59,
+              "grossMean": 1.53557,
+              "baseMean": -16.46581,
+              "pressureMean": -42.46781,
+              "grossPositive": 30,
+              "basePositive": 16,
+              "pressurePositive": 2,
+              "lostAtBase": 14,
+              "baseMedian": -17.60489
+            },
+            "down_fast": {
+              "signals": 61,
+              "grossMean": -10.01498,
+              "baseMean": -28.00597,
+              "pressureMean": -53.99296,
+              "grossPositive": 25,
+              "basePositive": 12,
+              "pressurePositive": 2,
+              "lostAtBase": 13,
+              "baseMedian": -27.05558
+            },
+            "down_slow": {
+              "signals": 12,
+              "grossMean": -5.57857,
+              "baseMean": -23.57355,
+              "pressureMean": -49.5663,
+              "grossPositive": 4,
+              "basePositive": 3,
+              "pressurePositive": 0,
+              "lostAtBase": 1,
+              "baseMedian": -29.83259
+            },
+            "short_history": {
+              "signals": 0,
+              "grossMean": null,
+              "baseMean": null,
+              "pressureMean": null,
+              "grossPositive": 0,
+              "basePositive": 0,
+              "pressurePositive": 0,
+              "lostAtBase": 0,
+              "baseMedian": null
+            }
+          }
+        },
+        "drift_long": {
+          "all": {
+            "signals": 394,
+            "grossMean": 0.48252,
+            "baseMean": -17.51791,
+            "pressureMean": -43.51854,
+            "grossPositive": 199,
+            "basePositive": 96,
+            "pressurePositive": 21,
+            "lostAtBase": 103,
+            "baseMedian": -17.37736
+          },
+          "includingSettlementClock": {
+            "signals": 37,
+            "grossMean": -10.12798,
+            "baseMean": -28.11887,
+            "pressureMean": -54.10571,
+            "grossPositive": 17,
+            "basePositive": 9,
+            "pressurePositive": 0,
+            "lostAtBase": 8,
+            "baseMedian": -24.35864
+          },
+          "awayFromSettlementClock": {
+            "signals": 357,
+            "grossMean": 1.58221,
+            "baseMean": -16.41921,
+            "pressureMean": -42.42127,
+            "grossPositive": 182,
+            "basePositive": 87,
+            "pressurePositive": 21,
+            "lostAtBase": 95,
+            "baseMedian": -17.31509
+          },
+          "monthsAwayFromSettlementClock": {
+            "2026-11": {
+              "signals": 357,
+              "grossMean": 1.58221,
+              "baseMean": -16.41921,
+              "pressureMean": -42.42127,
+              "grossPositive": 182,
+              "basePositive": 87,
+              "pressurePositive": 21,
+              "lostAtBase": 95,
+              "baseMedian": -17.31509
+            }
+          },
+          "positiveBaseMonths": 0,
+          "strataAwayFromSettlementClock": {
+            "up_fast": {
+              "signals": 64,
+              "grossMean": -2.95652,
+              "baseMean": -20.95386,
+              "pressureMean": -46.95002,
+              "grossPositive": 30,
+              "basePositive": 15,
+              "pressurePositive": 6,
+              "lostAtBase": 15,
+              "baseMedian": -22.5579
+            },
+            "up_slow": {
+              "signals": 8,
+              "grossMean": -7.63712,
+              "baseMean": -25.63024,
+              "pressureMean": -51.62032,
+              "grossPositive": 2,
+              "basePositive": 1,
+              "pressurePositive": 0,
+              "lostAtBase": 1,
+              "baseMedian": -25.32769
+            },
+            "range_fast": {
+              "signals": 122,
+              "grossMean": 8.1886,
+              "baseMean": -9.81877,
+              "pressureMean": -35.82941,
+              "grossPositive": 71,
+              "basePositive": 39,
+              "pressurePositive": 9,
+              "lostAtBase": 32,
+              "baseMedian": -13.95649
+            },
+            "range_slow": {
+              "signals": 116,
+              "grossMean": -1.70843,
+              "baseMean": -19.70689,
+              "pressureMean": -45.70467,
+              "grossPositive": 55,
+              "basePositive": 18,
+              "pressurePositive": 1,
+              "lostAtBase": 37,
+              "baseMedian": -20.99644
+            },
+            "down_fast": {
+              "signals": 46,
+              "grossMean": 0.145,
+              "baseMean": -17.85513,
+              "pressureMean": -43.85532,
+              "grossPositive": 23,
+              "basePositive": 14,
+              "pressurePositive": 5,
+              "lostAtBase": 9,
+              "baseMedian": -17.64104
+            },
+            "down_slow": {
+              "signals": 0,
+              "grossMean": null,
+              "baseMean": null,
+              "pressureMean": null,
+              "grossPositive": 0,
+              "basePositive": 0,
+              "pressurePositive": 0,
+              "lostAtBase": 0,
+              "baseMedian": null
+            },
+            "short_history": {
+              "signals": 1,
+              "grossMean": 7.6616,
+              "baseMean": -10.34529,
+              "pressureMean": -36.35525,
+              "grossPositive": 1,
+              "basePositive": 0,
+              "pressurePositive": 0,
+              "lostAtBase": 1,
+              "baseMedian": -10.34529
+            }
+          }
+        }
+      }
+    }
+  },
+  "basis": "Descriptive, seen history only. 15m long rules, signal close +1 to +3. Entries suppressed until after exit within each rule. Reset at month and gaps. Cross-rule overlap. Prices are close proxies, not fills. Return bp on reference entry notional vs cash. Each side 5bp fees plus 4/17bp base/stressed slippage. Funding unverified; isolate 00/08/16 UTC including endpoints. Six regimes from last 75 completed minutes at signal: +/-35bp change, 40bp log-return norm. No optimization or promotion."
+}
