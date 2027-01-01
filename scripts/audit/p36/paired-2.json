@@ -1,0 +1,105 @@
+{
+  "registered": "2027-01-01T20:08:04.567Z",
+  "plan": {
+    "row": "P3.6-10",
+    "name": "paired-2",
+    "route": {
+      "driver": "openai-compat",
+      "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+      "model": "gpt-6.3-astra",
+      "effort": "provider_default",
+      "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+      "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+      "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+    },
+    "lock": "c82cc3e42bc10c36b3704d9cff0e64a3ece8374468e9abb8494a451088e2c2e0",
+    "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+    "source": "formation-2",
+    "sourceDecision": 16,
+    "version": "c061d617f4e5b4a1984f36c7969c1b6d9e81880c49b51bf60b27535ddb2e7da6",
+    "field": "next",
+    "indices": [
+      2,
+      5
+    ],
+    "windows": [
+      "2026-12-02T20:00:00Z",
+      "2026-12-03T08:00:00Z"
+    ],
+    "cost": {
+      "confirmed": 144,
+      "peak15": 9,
+      "peak60": 26,
+      "peakTokens": 7940,
+      "trade": {
+        "calls": 108,
+        "tokens": 1084000,
+        "output": 4400,
+        "timeoutMs": 180000
+      },
+      "review": {
+        "calls": 6,
+        "tokens": 220000,
+        "output": 4400,
+        "timeoutMs": 180000
+      }
+    },
+    "tools": [
+      "read_minutes"
+    ],
+    "holdoutAuthorized": false,
+    "guides": {
+      "reference": "13c40c6abd428232212fd701e73946223f57f6259ecba807a2cbfda1df31b939",
+      "final": "06b3ab010dc0ab56f6747c9dfcca49ba00ca52a20a653a5e2f12713b09b073a1",
+      "review": "36f4cabb1d8b4462355c06828fa205fdd07bdd47ad55dffad627c2f546575d39"
+    },
+    "method": "Independent arms at equal budgets. Each event first seals the owner's own same-clock comparison without the amendment. It never advances the portfolio. Only the final stage presents the frozen amendment to V2. Do not send any reference, clock, action or receipt between arms. No intervention. Retain every outcome.",
+    "change": "Audit all applications. Link only an explicit application with a real change in the nominated field against a valid same-event precommitment. Report timing, cost, protection and subsequent consequence. An altered field must be meaningful under the lesson context. A citation, self-assessment, difference between arms, formatting, or P&L alone does not qualify.",
+    "specificity": "For formation 2 check next against a failed downside sweep, a reclaimed bearish invalidation, absent renewed selling, time and costs. Check the latest rebound high close alert and follow-up or non-trigger versus the original deadline, including transients and late triggers. Both stages carry decision facts, without earlier narrative.",
+    "review": "After both close, independently verify both paths, all links and counterfactuals. Compare the first linked decision and all contrary evidence against the frozen rule and its refutation. Only a supported retention with independent verification can be considered for freezing. No independent sample release.",
+    "handling": "Separate trade cap for reference and final in each arm. Review cap for joint review. One same-cutoff correction for a rejected final per arm, and one format correction for the review. Stop on repeat, drift, budget, unknown or failure. Wait for in-flight receipts and never resubmit. Stop on counterexample or any conclusive verdict. Only verified insufficient evidence permits the next registered window.",
+    "files": {
+      "learning-scope.json": "164c08a1fb4a957fe411f4e1b4fa95be86623f4e11bf02d396a1ff3d019bae19",
+      "learning_run.ts": "05979f8d8b3ab766ba4a2ecf5bf4a3861143deee58b6366945dd57a26c773c24",
+      "learning_protocol.ts": "a08ff37d0ec41075f513e98978bb452fc2120d9d62c0e63fc0f349086b1c26fc",
+      "projection_guide.ts": "2bed30abc5963652e017c15ed3219c8feefb31fab88f8d258042c313261150c5",
+      "learning.py": "941d9c48422ddabe383cadcf3b88ce8b69abc6bdfae7eb9a752a76ce3dbb30e2",
+      "site.ts": "035070af6e241c909f5fd457fdea2e545d75a1ce780e6e1c14264b3d93e0bf9e",
+      "frame.py": "6fa02a8afd90201987738dbbb269c7240943680527d74ec448779be5fb002fcd",
+      "receipt.ts": "560f64025334d70d1dc84bd051de8e384870bb4f5c4c474a9972f780b61c3dd7",
+      "dialog.ts": "9abbb1c79afe0865c536c0ed6713a14c30a09f183e481ccc0b72ed7915889117",
+      "plans.py": "8040a7a29ccee56dea66690580b695da083cc3cc33a29303389f9c98f606b751",
+      "decision.py": "b17fd2d82f6a27ae709ce767efb9f241d3a5d17d7301de56c2d0d28c9c3a999b",
+      "replay.py": "19f3ad9c7160e941b947bb697a39d8a814dec2eed3166a178e1c539de791fe7b",
+      "guard.py": "f0a07bf345c4ef563ed1942e4a50e3bc4cd692609a52767ec2670c9b5f28b66a",
+      "quality.py": "cbde8e617ff7161d22e84e3267dbe7638f664b2b8a7da43dc5be1b46f00dd01e",
+      "quality.json": "d4abd299f04d3122cf0740a523d1a2ea0deac3a8aad10f3a6ac12bf1c8fc38a5",
+      "contract.json": "f31866f267ab44e40c4b3e99691af2a1f376db68d26c7bb1af801eca9ffdc76a",
+      "../../../quant/investment/replay_risk.py": "92f0a36a99c116cd07c984329dbcb92215841f775d72b31c75ffb9194ca896fe",
+      "../../../quant/investment/risk.py": "0f39f6e8834bd7155603526e58632b9ac5b67a1bebe8fc7a86f3c65005bf1169",
+      "../../../quant/services/trading_risk_policy.py": "221c5da6155a9ba6acba2e97fd0829cd65c0134c24cc75a2e577d8640caae3b9",
+      "../../../shared/account-risk.ts": "d72b533a58d70ff1b37a2dcc9dd772b9a382d8d75a87504d5685212c4bc1a955",
+      "../../../shared/agency.ts": "b5f0c682bba2739005b6a48921bfcd1091af35a44e3ce9cf29353ace07ba24e8",
+      "../../../server/agency/judgment-request.ts": "1e0dce9e41bdc01b40724a002f28015f06840af7115023ab86f66510d30d6665",
+      "../../../server/agency/account-risk.ts": "cf5c701945891fbeb63b3fd9ce39b3ee4e291521562a279fc365e151b9db325a",
+      "../../../server/agency/packet.ts": "51903d946f60c7ae6fe2d36de81a5e9fc9e0b67d15930c118f1cc7e010f0d106",
+      "../../../server/drivers/openai-professional.ts": "79be27f5f38ea6f1efca25ce051b581f87ffdd721357f486138e5e91bfaecac6",
+      "formation.ts": "960ac6509663639f8f9c36d604132d79641baabc9399720a74d1fb491b20ff4c",
+      "prospective.ts": "e03df042471bc31b0447e92226629aec9cd3e03a88b3edf887cef2398ef3589d",
+      "formation_verify.py": "977685c436e31c50f7c5521e061e1a95d23071e24d66b281e583aa48454c0be4",
+      "paired_arm.ts": "e44b991ce22d4c93781db4481a0b1c445da28c12c945f7578d5269cd7f9ebd1b",
+      "paired_decision.ts": "6839c6aa1af9ad37974fee045f98debbeb510df930980175686718d0d7ee4459",
+      "paired_dialog.ts": "cc5028a3f75abd6b968ac9371591c96519223727835ee914b0c7eea41387ca8d",
+      "paired_review.ts": "c9af1c966cfb72f3cba467a428642821eac696f25dc41296d4039ada987f2e89",
+      "development_pair.ts": "e40b29100541241f9c71b46636f55dc57389f6e246bd4080a29531106be2a04a",
+      "learning_pair_protocol.ts": "9f228d45c42efc2847d1a6da3704854a06328a4598eb66cb88c86c6dd5f99532",
+      "learning_verify.py": "d1eca7d22257778029d8fab1b0957cd243fdf3537d64cd9fc16b063e3b331d11",
+      "settlement.py": "fb22a34b349be544666d5e152ec0621d7b05ff2a971ddcff08a207deb6ad22aa",
+      "settlement_ref.py": "1694421dfa544a9042cb223a93055dc602b879296a65e22d6dde9af20c4adbbb",
+      "settlement_types.py": "17e52d0c517cccb590afa24b2060ec731597bbbda0eab8ef1199b902bba8e0be",
+      "formation-2.json": "36d0ac537d62e51f00a6de0b26b36bd7833fc9d66f91e615f1214f80d6d43a0c",
+      "formation-2-check.json": "83f9c7b09e8608ee52d4ab8d741fb8e80087345e8baafe834ceb6ebeaccb1272",
+      "formation-2-result.json": "9bed0dd6327ecc8773fd928b8d64b841da523306f3c006806b09e86bd52d0e84"
+    }
+  }
+}
