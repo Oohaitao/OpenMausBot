@@ -1,0 +1,13 @@
+{
+  "id": "P3.6-01",
+  "registeredAt": "2027-01-01T10:37:44Z",
+  "startInclusive": "2026-12-02T10:37:00Z",
+  "endExclusive": "2027-01-01T10:37:00Z",
+  "venue": "binance",
+  "symbol": "BTC",
+  "tables": [
+    "market_klines_1m",
+    "market_flow_1m"
+  ],
+  "minutes": 43200
+}

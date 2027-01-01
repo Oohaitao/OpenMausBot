@@ -1,0 +1,12 @@
+{
+  "sources": ["market_klines_1m", "market_flow_1m"],
+  "key": ["source", "symbol", "UTC minute start in milliseconds"],
+  "version": "Validate positive original versions, native millisecond receipts at or after close and no competing payloads. Keep the latest version per key. Bind the exact receipt, version and all stored fields to ordered SHA-256 digests. Abort on any drift.",
+  "late": "Count ingested_at strictly after start + 120 seconds separately. Reveal reconstructed bars only at or after start + 60 seconds.",
+  "price": "Finite positive OHLC. Low <= open and close <= high. Exact comparisons.",
+  "amount": "All four aggressor components, volume and quote volume finite and nonnegative. Signed delta finite.",
+  "checks": ["buy + sell = volume", "buy_notional + sell_notional = quote_volume", "buy - sell = cvd_delta"],
+  "tolerance": "Float64. Absolute discrepancy <= max(1e-8, 8 * 2^-52 * max(abs(buy), abs(sell), abs(total or delta))) per equality in native units. No rounding before comparison.",
+  "countercheck": "Independent server-side calculation of bounds, signs and three residuals from original columns. No prices or flows returned. Compare paired keys, per-day counts and failure counts.",
+  "reject": ["missing key", "duplicate effective key", "off-grid", "out of range", "source mismatch", "open or premature", "invalid version", "conflict", "invalid number", "residual over tolerance", "policy drift", "side effect"]
+}
