@@ -1,0 +1,20 @@
+{
+  "index": 2,
+  "result": "b5e5c3e5baeb4024e4f4b2d7f0fc3e569cfff8c75ff972636baaeb2531b71104",
+  "check": "40143a995609721b018099dbe68853834b5ccd7bbb5679e682b9a3a125465140",
+  "verdict": {
+    "decision": "insufficient",
+    "supported": false,
+    "counterexample": false,
+    "sourceDecision": null
+  },
+  "disposition": "insufficient",
+  "firstLinked": null,
+  "confirmed": {
+    "calls": 20,
+    "tokens": 93831,
+    "tools": 1,
+    "ms": 301655
+  },
+  "holdoutAuthorized": false
+}

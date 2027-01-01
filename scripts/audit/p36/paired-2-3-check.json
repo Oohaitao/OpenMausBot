@@ -1,0 +1,116 @@
+{
+  "index": 2,
+  "paths": "c188b2efb12d668f770266098b2af9e45e38752f43b5d69a33c01864cd74ac63",
+  "analysis": "00d0e58b50f6610c606ae63a446970f4697157b517ad3356b2031e98ce7b6fd7",
+  "firstLinked": null,
+  "v0": {
+    "base": {
+      "netPct": "0",
+      "drawdownPct": "0",
+      "feePct": "0",
+      "lowerPct": "0",
+      "upperPct": "0",
+      "ambiguous": 0,
+      "fills": 0,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "f97b117736dee70d3b359a5cc6310f46c89d1c40bbeed7b045752c18a1a61ff0",
+      "events": []
+    },
+    "conservative": {
+      "netPct": "0",
+      "drawdownPct": "0",
+      "feePct": "0",
+      "lowerPct": "0",
+      "upperPct": "0",
+      "ambiguous": 0,
+      "fills": 0,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "f97b117736dee70d3b359a5cc6310f46c89d1c40bbeed7b045752c18a1a61ff0",
+      "events": []
+    },
+    "exits": [],
+    "confirmed": {
+      "calls": 11,
+      "tokens": 49623,
+      "tools": 1,
+      "ms": 165968
+    },
+    "decisions": 5,
+    "actions": {
+      "wait": 4,
+      "pass": 1
+    },
+    "status": {
+      "absent": 5
+    },
+    "linkedChanges": [],
+    "closed": [],
+    "rejection": null
+  },
+  "v2": {
+    "base": {
+      "netPct": "0",
+      "drawdownPct": "0",
+      "feePct": "0",
+      "lowerPct": "0",
+      "upperPct": "0",
+      "ambiguous": 0,
+      "fills": 0,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "f97b117736dee70d3b359a5cc6310f46c89d1c40bbeed7b045752c18a1a61ff0",
+      "events": []
+    },
+    "conservative": {
+      "netPct": "0",
+      "drawdownPct": "0",
+      "feePct": "0",
+      "lowerPct": "0",
+      "upperPct": "0",
+      "ambiguous": 0,
+      "fills": 0,
+      "paths": 1,
+      "minutes": 240,
+      "equityAndInventory": "f97b117736dee70d3b359a5cc6310f46c89d1c40bbeed7b045752c18a1a61ff0",
+      "events": []
+    },
+    "exits": [],
+    "confirmed": {
+      "calls": 8,
+      "tokens": 36923,
+      "tools": 0,
+      "ms": 125190
+    },
+    "decisions": 4,
+    "actions": {
+      "wait": 3,
+      "pass": 1
+    },
+    "status": {
+      "inapplicable": 4
+    },
+    "linkedChanges": [],
+    "closed": [],
+    "rejection": null
+  },
+  "cash": {
+    "netPct": "0",
+    "drawdownPct": "0",
+    "feePct": "0",
+    "lowerPct": "0",
+    "upperPct": "0",
+    "ambiguous": 0,
+    "fills": 0,
+    "paths": 1,
+    "minutes": 240,
+    "equityAndInventory": "f97b117736dee70d3b359a5cc6310f46c89d1c40bbeed7b045752c18a1a61ff0",
+    "events": []
+  },
+  "deltaPp": {
+    "base": "0",
+    "conservative": "0"
+  },
+  "holdoutAuthorized": false
+}
