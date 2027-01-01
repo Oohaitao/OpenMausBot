@@ -99,7 +99,7 @@
 
 ### 统一账户硬控
 
-[保证金口径和相对偏差核对](NORTH_STAR_EXECUTION_STATE.md#risk-margin-return) · [七项账户边界初版](NORTH_STAR_EXECUTION_STATE.md#risk-seven)
+[保证金口径、相对偏差及发布核对](NORTH_STAR_EXECUTION_STATE.md#risk-margin-return) · [七项账户边界初版](NORTH_STAR_EXECUTION_STATE.md#risk-seven)
 
 **本人指定的唯一来源为系统设置 → 风险参数 → 当前账户的仓位与止损边界。** 全部新测试、历史回放、模拟和实盘都由 Quant 按本人、资金池和当前执行账户读取同一份有效设置。测试不得开启实盘或追逐。静态风控配置允许进入回放，禁止带入账户余额、真实持仓、订单或行情。测试初始净值只作记账单位。
 
