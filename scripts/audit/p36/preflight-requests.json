@@ -1,0 +1,131 @@
+{
+  "policyVersion": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+  "route": {
+    "driver": "openai-compat",
+    "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+    "model": "gpt-6.3-astra",
+    "effort": "provider_default",
+    "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+    "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+    "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+  },
+  "lock": "3e9c04e72eae967a5fe3d417c7dbdaea2ae60ed51378c06580e9751d9619a779",
+  "prefixes": 49,
+  "batches": [
+    {
+      "name": "preferences-1",
+      "calls": 1,
+      "tokens": 3128,
+      "ms": 15512,
+      "tools": 0,
+      "verified": "f03fcebce750aac52386045301b0958fe0b594031484751b31e4ba5fe66a8a95"
+    },
+    {
+      "name": "health-1",
+      "calls": 4,
+      "tokens": 15660,
+      "ms": 39330,
+      "tools": 2,
+      "verified": "6bfe36b5ea721b39feea292947d2293c313dea620c28188c9d1574808eb1b7a0"
+    },
+    {
+      "name": "monitors-1",
+      "calls": 3,
+      "tokens": 13114,
+      "ms": 53812,
+      "tools": 0,
+      "verified": "d9d57db429e462f56aeb062f691b211d8d388bca104cf0fa207fa208358e3745"
+    },
+    {
+      "name": "waits-1",
+      "calls": 5,
+      "tokens": 28813,
+      "ms": 124760,
+      "tools": 0,
+      "verified": "6d30688b19ede9688085601cd05ae748167d8c853d88da003b01863e69b92cb5"
+    },
+    {
+      "name": "plans-1",
+      "calls": 12,
+      "tokens": 56493,
+      "ms": 123587,
+      "tools": 3,
+      "verified": "78f2633aed005b4f3c1a1335ac4fc20ba720efb2fb493351da6185476645c404"
+    },
+    {
+      "name": "plans-2",
+      "calls": 12,
+      "tokens": 56692,
+      "ms": 146091,
+      "tools": 0,
+      "verified": "aef539ce23368cf368b889f9341e25fe9d8de823dd2acb0cbf24aff7ff324386"
+    },
+    {
+      "name": "timing-1",
+      "calls": 1,
+      "tokens": 3635,
+      "ms": 17233,
+      "tools": 0,
+      "verified": "7e30a988eeb16b2434b0c6aaa06527012a97d7c918757839cbab96c3e50486ae"
+    },
+    {
+      "name": "plans-3",
+      "calls": 19,
+      "tokens": 88775,
+      "ms": 188741,
+      "tools": 5,
+      "verified": "bb26dc56bb944fb54031dda754886d67823ac86c1f8e0d5b884371477572f18a"
+    },
+    {
+      "name": "research-1",
+      "calls": 5,
+      "tokens": 23917,
+      "ms": 48356,
+      "tools": 3,
+      "verified": "fb5e3d961d96c62720bb798bb21fddd6a349aa9de26f7924d9cadcbeeb5a34ac"
+    },
+    {
+      "name": "transfer-1",
+      "calls": 8,
+      "tokens": 29944,
+      "ms": 60799,
+      "tools": 4,
+      "verified": "bca2a0004fd7dcde04edaf311385452b8c0bb848faf0c95526a6e4d7df91b0d4"
+    }
+  ],
+  "controls": {
+    "preferences": {
+      "requests": 100,
+      "digest": "2bbf2109840d3fc941d2a3622018c3e8e8a66ccce45f86eb67c8f3ed7b7c81e2",
+      "switches": 12,
+      "negatives": 412
+    },
+    "health": "34d2c16eec9ea2e78182703360c581b63ea1cea982dab023fba5bf2f8595e56d",
+    "monitors": {
+      "cases": 7,
+      "final": "f7ca822b66ebbf8deface27c28178899100d1f833b1a6cf5b8919887e0d8d563"
+    },
+    "wait": {
+      "waits": 4,
+      "investigations": 1,
+      "closed": true,
+      "trace": "3f18d4accdd7186ec62f8fa4a17e49b95089bf83d719fa4aad6cb60d6671ecd7"
+    },
+    "templates": {
+      "guide": "7f16d67208f4e89c9cf70968b07a0aeebacb2a0872d0091a4f2b76f8dac13004",
+      "tools": "6727beca4b769437216a01e6407f7641a10215dbb0b1d90380960f882d3db45c",
+      "developmentControls": [
+        "d38dc5f28fc48aafec475fbc3573249b9eb54340695445bb7a6aa394c1d8937e",
+        "21f0d8b8482320c6f349c970cbdf4a968397f4a57c275bd4537c77fc0c654854",
+        "a91659fd1868f7c6d2dd6514621d9bbf121de4a38dd9cd6b55c4a8b0f62f2dfd"
+      ],
+      "pairedObservations": [
+        "db3f6f7a1b85c9e6079e7108106e6dcb0fa5d873a665a5185c0d9700fa6fc6d6",
+        "c21fad3e5cf1adba61fbf2ec77f82ac1787eacbf4531243f821ec6a21bd6a847"
+      ],
+      "comparisonRejects": 15,
+      "eligibleRevision": null
+    }
+  },
+  "newCalls": 0
+}
