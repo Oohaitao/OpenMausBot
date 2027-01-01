@@ -1,0 +1,119 @@
+{
+  "row": "P3.6-10",
+  "scope": "Input regression only. No replay of inference or change to sealed answers.",
+  "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "files": {
+    "trade_memory.py": "4524ddbf49a704db539963d0ad89d91dd6e96f6d90f630329503a6363211a95d",
+    "memory_audit.py": "ef3d4dcce0c76026a6595b3497674fc0481e2f84e4846e92ebb482dddba7bc0b"
+  },
+  "paths": [
+    {
+      "path": "learning-1",
+      "source": "9001c41ea4e0d2a32ca128a8240840d8faaf089bedf4010d5b2475e387fd616d",
+      "decisions": 15,
+      "closed": 1,
+      "withTrades": 4,
+      "closedHistory": "83d4e95cbe3b52d93807d443ce40a2c26bf08829aaf674ed6e5dc4ac56e4449d",
+      "stoppedPrefix": false,
+      "proof": "dd6f5cd75697cb0b09a964bf434cd13eecaab0fed9b113299c5d98c4924a527c"
+    },
+    {
+      "path": "formation-2",
+      "source": "83f9c7b09e8608ee52d4ab8d741fb8e80087345e8baafe834ceb6ebeaccb1272",
+      "decisions": 16,
+      "closed": 1,
+      "withTrades": 10,
+      "closedHistory": "c78020245ac068723501d2db2b4f63b6ff417ce3356bb08003c3cc3da6860007",
+      "stoppedPrefix": false,
+      "proof": "cce06ef8ec89deaa2f938c85f0fe3805b914eccb945e56d39645f817a2d1e608"
+    },
+    {
+      "path": "paired-2-3-v0",
+      "source": "40143a995609721b018099dbe68853834b5ccd7bbb5679e682b9a3a125465140",
+      "decisions": 5,
+      "closed": 0,
+      "withTrades": 0,
+      "closedHistory": "6bc5d78127d3e278316d5f46826f1a5a6eb1bc52ca2c05d1e8e47fa7da87fd0e",
+      "stoppedPrefix": false,
+      "proof": "6c56d00957d6e6cd4468d45ce5b613e496109119e88c3252eb2fc9297727a480"
+    },
+    {
+      "path": "paired-2-3-v2",
+      "source": "40143a995609721b018099dbe68853834b5ccd7bbb5679e682b9a3a125465140",
+      "decisions": 4,
+      "closed": 0,
+      "withTrades": 0,
+      "closedHistory": "105286e1d103ba741903867fc65decf0dfb821f5d7b7a11d3965efad84048b47",
+      "stoppedPrefix": false,
+      "proof": "320053857d9a674b60bd497485fc06aed3f7034997b091f050f497083253c515"
+    },
+    {
+      "path": "learning-pair-1-4-v0",
+      "source": "54278cfb96c04b1c02eaa6e898d90472ca9fae31feda5e14676b0e254237f109",
+      "decisions": 25,
+      "closed": 3,
+      "withTrades": 20,
+      "closedHistory": "05de5931e0ce4650a524c52e3ca59fab89c6c1d1f28fba3091bdb85d106a4459",
+      "stoppedPrefix": false,
+      "proof": "94abca76b7d869ca5986c323eede12cae1b485f9e85c2db6cfa080370be41902"
+    },
+    {
+      "path": "learning-pair-1-4-v2",
+      "source": "54278cfb96c04b1c02eaa6e898d90472ca9fae31feda5e14676b0e254237f109",
+      "decisions": 15,
+      "closed": 1,
+      "withTrades": 10,
+      "closedHistory": "7245581ddd7a14ae0196ba3dd4f59f8f6ee81accea7c7d1c1bc742c222b3187d",
+      "stoppedPrefix": false,
+      "proof": "296c66a1a11f6d6a0feacd1a3658cdbbc155ef948786cb9b0d1772dc49d3afb0"
+    },
+    {
+      "path": "learning-pair-1-5-v0",
+      "source": "c2430db3e6585f773b6892c780514abbaa0d9100d067672df884af6f6123845d",
+      "decisions": 31,
+      "closed": 4,
+      "withTrades": 21,
+      "closedHistory": "a5672645dcf022cd2a21afedf261314598e5a78cfa7eb7dd62a730fa1ab49126",
+      "stoppedPrefix": true,
+      "proof": "9d09b8655d325a02b25e8ba2ae086777a94b87b90c2c38f8d6dfaa86829f2666"
+    },
+    {
+      "path": "learning-pair-1-5-v2",
+      "source": "c2430db3e6585f773b6892c780514abbaa0d9100d067672df884af6f6123845d",
+      "decisions": 29,
+      "closed": 1,
+      "withTrades": 10,
+      "closedHistory": "4b6109182f4e61b2d8e38c20a996ed31406578abb8e01eac72746666c2e02357",
+      "stoppedPrefix": true,
+      "proof": "c643d5d6a0d7d92e8b3c8e751cf44207c491f039a7392c776c65a07648390503"
+    },
+    {
+      "path": "paired-2-6-v0",
+      "source": "13fe5b3c8abb07814fcf04c0c766232ff0b277a52f263bf5f7dc2b02c5368eb4",
+      "decisions": 1,
+      "closed": 0,
+      "withTrades": 0,
+      "closedHistory": "225fa22c0b87e7ddf5db2f05074eb8738c629228664a9821852a0c34c5ba3c04",
+      "stoppedPrefix": false,
+      "proof": "e86fb10c1f28155caad563b4df84db6463e6bdae4b2fdf4171ee92bd91a6c878"
+    },
+    {
+      "path": "paired-2-6-v2",
+      "source": "13fe5b3c8abb07814fcf04c0c766232ff0b277a52f263bf5f7dc2b02c5368eb4",
+      "decisions": 16,
+      "closed": 2,
+      "withTrades": 9,
+      "closedHistory": "a556e74dd9697151883dc4468b43f5a49960109c0632fafc88aabbe3b344de7f",
+      "stoppedPrefix": false,
+      "proof": "eafca8e067eea3277026f38cdab61f379376e299cf67335a7272d57afd8c00a7"
+    }
+  ],
+  "totals": {
+    "decisions": 157,
+    "closed": 13,
+    "withTrades": 84
+  },
+  "newCalls": 0,
+  "holdoutAuthorized": false,
+  "independentScore": null
+}

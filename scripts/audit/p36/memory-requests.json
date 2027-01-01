@@ -1,0 +1,52 @@
+{
+  "row": "P3.6-10",
+  "scope": "Existing development requests only. No new answers.",
+  "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "source": "94a6fd3af884303ea5428c5408ab5713ded130912a0aacc01bc03dbfebfd0b19",
+  "guide": "a3b01441b0cef1651e8958796ddcdb32abc435a6336d6403c5e0ec919062f6c5",
+  "files": {
+    "trade_memory.ts": "a15acefadd02bab821e7027a021f089f7ed265b5cda64962524f3bd23a426e53",
+    "trade_memory.py": "4524ddbf49a704db539963d0ad89d91dd6e96f6d90f630329503a6363211a95d",
+    "memory_preflight.ts": "1355661a519c2121cb8e58b42b100c3e3dd99f495785894bf07ffd21b92da668"
+  },
+  "evidence": [
+    {
+      "path": "formation-2",
+      "decisions": 16,
+      "closed": 1,
+      "proof": "e8253b93e4005a56fa4335fe9738e71f9ffb542a49734fef28f9a7ab704656d1"
+    },
+    {
+      "path": "paired-2-3-v0",
+      "decisions": 5,
+      "closed": 0,
+      "proof": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "path": "paired-2-3-v2",
+      "decisions": 4,
+      "closed": 0,
+      "proof": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "path": "paired-2-6-v0",
+      "decisions": 1,
+      "closed": 0,
+      "proof": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "path": "paired-2-6-v2",
+      "decisions": 16,
+      "closed": 2,
+      "proof": "7e32ec3bc544198981e899eab62baf5774223f10fbbc841656d65971feaf51e8"
+    }
+  ],
+  "questions": 71,
+  "continuations": 12,
+  "tools": 17,
+  "requests": 83,
+  "withTrades": 38,
+  "beforeAndAfter": "44fc71511e10e9319ebe1e2a4e4619ce93f4259315c645ebaadf34ab4dfe7889",
+  "newCalls": 0,
+  "holdoutAuthorized": false
+}
