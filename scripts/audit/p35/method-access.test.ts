@@ -1,6 +1,7 @@
 // Distinguish "tool available" from "this particular method was offered" on real requests.
 import {expect,it} from "vitest";
 import {paperWork,availableMethod} from "../../../server/agency/records.ts";
+import {reviewBasis,reviewTarget} from "../../../server/agency/feedback.ts";
 import {styleGuide} from "../../../server/agency/reasoning.ts";
 import {sha} from "../p3/register.ts";
 import {fixedRoute} from "./fixed-route.ts";
@@ -69,4 +70,38 @@ it("separates historical visibility from the present source filter",()=>{
   expect(current.filter(x=>x.experiment)).toHaveLength(24);
   expect(current.every(x=>x.methods.length===5)).toBe(true);
   expect([...new Set(current.flatMap(x=>x.methods.flatMap(y=>y.operations)))].sort()).toEqual(["max","min","sum"]);
+});
+
+it("traces refuted waiting theses to the actual next action, without scoring abstention as a loss",()=>{
+  const history=m.views.filter(x=>x.at<before&&!x.withdrawn&&!x.scenario);
+  const waits=history.filter(x=>x.action==="wait");
+  expect(waits).toHaveLength(393);
+  expect(waits.filter(x=>x.outcome?.status==="MARKET_ONLY"&&x.outcome.assessedAt<before)).toHaveLength(335);
+  const reviews=history.flatMap(later=>(later.assessments??[]).flatMap(a=>{
+    const prior=reviewTarget(m,a.ref);
+    return prior?.action==="wait"&&prior.at<later.at?[{prior,later,a}]:[];
+  }));
+  expect(reviews.every(x=>x.prior.outcome?.status==="MARKET_ONLY"&&
+      x.prior.outcome.assessedAt<=x.later.at)).toBe(true);
+  expect(new Set(reviews.map(x=>x.prior.id)).size).toBe(296);
+  expect(["supported","refuted","inconclusive"].map(key=>reviews.filter(x=>x.a.result===key).length))
+    .toEqual([120,32,148]);
+  const negative=reviews.filter(x=>x.a.result==="refuted");
+  const linked=negative.filter(x=>reviewBasis(x.prior,source.original(x.later.snapshot!))?.kind==="market");
+  expect(linked).toHaveLength(30);
+  expect(negative.filter(x=>!linked.includes(x)).map(x=>m.views.indexOf(x.later)+1)).toEqual([120,121]);
+  const cases=[...new Set(negative.map(x=>x.later))];
+  expect(cases).toHaveLength(31);
+  expect(cases.filter(x=>x.action==="wait")).toHaveLength(30);
+  expect(cases.filter(x=>x.action==="hold")).toHaveLength(1);
+  const parents=new Set(cases.map(x=>x.work));
+  const children=m.work.filter(w=>w.at<before&&w.parent&&parents.has(w.parent));
+  expect(children.some(w=>w.stage==="skill"||w.stage==="research"||
+    (w.stage==="nautilus_sim"&&((w.inputs?.request as {action:string}).action==="backtest")))).toBe(false);
+  const completed=children.filter(w=>w.stage==="program"&&w.state==="done"&&w.finished!<before);
+  expect(completed).toHaveLength(15);
+  expect(completed.every(w=>source.original<{independent_validation:boolean}>(w.artifact!).independent_validation===false)).toBe(true);
+  const frozen=m.receipts.filter(r=>r.at<before&&parents.has(r.work)&&r.action==="冻结研究方法");
+  expect(frozen).toHaveLength(7);
+  expect(frozen.every(r=>source.original<{criterion:string}>(r.result!).criterion==="recomputable_output_only_v1")).toBe(true);
 });
