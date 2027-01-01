@@ -3,7 +3,8 @@ import {readdirSync,writeFileSync} from "node:fs";
 import {proofHash} from "../../../server/agency/independence.ts";
 import {requireProof as check} from "../p3/native.ts";
 import {archive,horizon,path,privateRoot,read} from "./partition.ts";
-import {lock,original} from "./context.ts";
+import {fixedRoute} from "./fixed-route.ts";
+import {lock} from "./context.ts";
 import {counts} from "./diagnostic.ts";
 import {trial} from "./run.ts";
 
@@ -21,7 +22,7 @@ function reason(raw:unknown){
 }
 export function history(){
   const end=read(archive(trial+"-completed.json")),start=read(archive(trial+"-start.json"));
-  const {book,b}=original(),m=book.m;
+  const {book,b}=fixedRoute(),m=book.m;
   const until=end.at,from=start.checked;
   check(typeof until==="number"&&until<=Date.now()&&end.root===read(path("results.json")).batch.finish.root,"not sealed");
   const tickets=readdirSync(privateRoot).filter(n=>n.startsWith(trial+"-")&&n.endsWith(".request")).map(n=>read(archive(n)));

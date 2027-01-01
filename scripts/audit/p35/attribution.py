@@ -42,8 +42,8 @@ def windows():
 def proposals():
     # No raw amounts, account identifiers, messages, contacts or private intent fields in the summary.
     src="""
-    import {original} from './scripts/audit/p35/context.ts';
-    const {book:{m,rows}}=original(), records=[];
+    import {fixedRoute} from './scripts/audit/p35/fixed-route.ts';
+    const {book:{m}}=fixedRoute(), records=[];
     const known=new Set(['INTENT_EXPIRED','STOP_DIRECTION_OR_DISTANCE_INVALID','CAPITAL_CHANGED',
                           'LOSS_BOUND_OR_EXIT_MISSING']);
     for (const [i,v] of m.views.slice(0,462).entries()){

@@ -1,3 +1,4 @@
+import {fixedRoute} from "./fixed-route.ts";
 // Development only. Execution, notification and business memory writers are not part of this path.
 import {existsSync,writeFileSync} from "node:fs";
 import {isDeepStrictEqual as same} from "node:util";
@@ -48,7 +49,7 @@ export async function collect(send=false){
   const rows=[],sessions=new Set<string>(),protocol=read(path("protocol.json"));
   let after=start.at;
   for(const i of indices){
-    const setup=Date.now(),{book,b,system}=original(),w=windows[i];
+    const setup=Date.now(),{book,b,system}=(send?original():fixedRoute()),w=windows[i];
     const policy=context(book,w.steps[0]),lessons=await memory(book,w.steps[0]);
     const identity=contextDigest(policy,lessons);
     check(identity===protocol.contexts[i].hash&&same(fixed.route,b.route),"policy changed");

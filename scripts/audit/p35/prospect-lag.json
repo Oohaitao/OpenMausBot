@@ -1,0 +1,278 @@
+{
+  "source": "c55aff335637ff2f531f6921bb4aaf2b1825279ee98ab9640ac4d24f4cef8766",
+  "method": "b1e6c65b715fce51e8b90318d87aaaf8df0da5a72ee21578f08c431953342d1b",
+  "cells": [
+    {
+      "step": 0,
+      "side": "long",
+      "early": {
+        "n": 4381,
+        "signals": 1841,
+        "headroom": [
+          3.040852,
+          8.80829,
+          17.6493
+        ],
+        "minutes": [
+          9.0,
+          18.0,
+          27.0
+        ],
+        "move15": [
+          -12.361778,
+          -1.449167,
+          9.954639
+        ],
+        "hash": "fa95e663a2de6cc995bec35c01f22ee4d23b678f718b8b511aef2c5ad21da673"
+      },
+      "recent": {
+        "n": 1824,
+        "signals": 721,
+        "headroom": [
+          2.958378,
+          8.071253,
+          15.064737
+        ],
+        "minutes": [
+          9.0,
+          18.0,
+          27.0
+        ],
+        "move15": [
+          -12.057439,
+          -1.19978,
+          8.980904
+        ],
+        "hash": "07b624341b61d71ac6b136e697ad513d0af986595a4ae2a45f93772c24d5cbef"
+      },
+      "tolerance": 22
+    },
+    {
+      "step": 0,
+      "side": "short",
+      "early": {
+        "n": 4381,
+        "signals": 1831,
+        "headroom": [
+          3.120736,
+          8.574041,
+          16.565825
+        ],
+        "minutes": [
+          9.0,
+          18.0,
+          27.0
+        ],
+        "move15": [
+          -14.396341,
+          -1.775185,
+          10.205058
+        ],
+        "hash": "f3beb4f8254541a367d01037f73786292e7924271b89463fdb2f4dd4a08d9355"
+      },
+      "recent": {
+        "n": 1824,
+        "signals": 805,
+        "headroom": [
+          2.792642,
+          8.16058,
+          16.997642
+        ],
+        "minutes": [
+          9.0,
+          18.0,
+          27.0
+        ],
+        "move15": [
+          -11.978889,
+          -1.234572,
+          10.128185
+        ],
+        "hash": "ba3f780d208efb6a97ca8efc08bcc1e8c41f16e9c520c7bc959b6d458e4c9ccc"
+      },
+      "tolerance": 21
+    },
+    {
+      "step": 1,
+      "side": "long",
+      "early": {
+        "n": 4381,
+        "signals": 1906,
+        "headroom": [
+          3.635485,
+          9.17236,
+          17.750991
+        ],
+        "minutes": [
+          9.0,
+          15.0,
+          27.0
+        ],
+        "move15": [
+          -12.079629,
+          -0.974177,
+          9.420863
+        ],
+        "hash": "05b1f7eb09453ca7940212a923fc42bdcaf31f881155ffda88fd8325899945d3"
+      },
+      "recent": {
+        "n": 1824,
+        "signals": 731,
+        "headroom": [
+          2.556475,
+          7.836036,
+          15.867005
+        ],
+        "minutes": [
+          9.0,
+          18.0,
+          27.0
+        ],
+        "move15": [
+          -11.063557,
+          -0.842731,
+          7.815341
+        ],
+        "hash": "1ea151953233ef2ab670f31d4d765e5d5727344914de8539c55dc5e42edf61f4"
+      },
+      "tolerance": 22
+    },
+    {
+      "step": 1,
+      "side": "short",
+      "early": {
+        "n": 4381,
+        "signals": 1841,
+        "headroom": [
+          3.142957,
+          8.292155,
+          17.045855
+        ],
+        "minutes": [
+          9.0,
+          15.0,
+          27.0
+        ],
+        "move15": [
+          -13.285886,
+          -1.360342,
+          9.641749
+        ],
+        "hash": "ed6f802c8da6c9cde1efd65c5c3aefb5a5781096840013183f34705acc33dc3f"
+      },
+      "recent": {
+        "n": 1824,
+        "signals": 838,
+        "headroom": [
+          2.664299,
+          8.30319,
+          16.947985
+        ],
+        "minutes": [
+          9.0,
+          18.0,
+          27.0
+        ],
+        "move15": [
+          -10.750058,
+          -0.662358,
+          9.387028
+        ],
+        "hash": "10ed4ff34cf0a48070ec2e4130121932cd90c66e06a438a9aa7f8a00b5aa5693"
+      },
+      "tolerance": 22
+    },
+    {
+      "step": 2,
+      "side": "long",
+      "early": {
+        "n": 4381,
+        "signals": 1799,
+        "headroom": [
+          3.039077,
+          8.104322,
+          16.526967
+        ],
+        "minutes": [
+          9.0,
+          18.0,
+          27.0
+        ],
+        "move15": [
+          -12.381307,
+          -0.749238,
+          9.829929
+        ],
+        "hash": "d44f2aea6bc67a9cd4b5f962dcad0f32f298904347230d007a989578096ad378"
+      },
+      "recent": {
+        "n": 1824,
+        "signals": 711,
+        "headroom": [
+          3.008637,
+          7.751735,
+          15.261411
+        ],
+        "minutes": [
+          9.0,
+          18.0,
+          30.0
+        ],
+        "move15": [
+          -10.841697,
+          -0.418532,
+          8.048432
+        ],
+        "hash": "f56f465046c17e1e960a80d26f950af0c3ba5a8beabfd66c07d0b473d36b9875"
+      },
+      "tolerance": 21
+    },
+    {
+      "step": 2,
+      "side": "short",
+      "early": {
+        "n": 4381,
+        "signals": 1757,
+        "headroom": [
+          2.964221,
+          8.300092,
+          17.212106
+        ],
+        "minutes": [
+          9.0,
+          18.0,
+          27.0
+        ],
+        "move15": [
+          -12.53805,
+          -1.349695,
+          9.746589
+        ],
+        "hash": "29fb13a470be7de26e2e655e30587d2d58da83caa17d89a7f2b893a8a89ea48e"
+      },
+      "recent": {
+        "n": 1824,
+        "signals": 754,
+        "headroom": [
+          2.501949,
+          7.015948,
+          15.352284
+        ],
+        "minutes": [
+          9.0,
+          18.0,
+          27.0
+        ],
+        "move15": [
+          -11.755435,
+          -1.63949,
+          7.170242
+        ],
+        "hash": "f163bbec085963fbf959ac8f2c3ac66ffd8f7ffb952e9983aa936cc5b436ab34"
+      },
+      "tolerance": 22
+    }
+  ],
+  "definition": "Same Binance futures contract. At elapsed minutes 75, 120, 165 take the highest high / lowest low of the last 5 closed 3m bars. First strict 3m closing break from +6m to +42m with volume above prior 20-bar mean and taker buy share >55% for longs, <45% for shorts. Minutes to confirmation, signed next 1m close displacement from trigger and following 15m move in bp: quartiles conditional on a break. Dependent cuts. No execution or profit implied.",
+  "price": "Optional limit tolerance in bp = max(1,ceil(2024-25 signed displacement Q75 + 4bp allowance)). Jan-Oct 2026 is a separate descriptive check, never used to fit that limit. Prices rounded to nearest tick. No forced use."
+}

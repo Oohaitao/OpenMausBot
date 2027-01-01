@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {original} from "./context.ts";
+import {fixedRoute} from "./fixed-route.ts";
 import {schema} from "./decision.ts";
 import {jsonSchema} from "./blind-attempt.ts";
 import {windows} from "./partition.ts";
@@ -8,7 +8,7 @@ import {proofHash} from "../../../server/agency/independence.ts";
 
 describe("time-bound investment goal",()=>{
   it("does not inject an owner instruction into an earlier window or change the answer shape",()=>{
-    const {book,system}=original();
+    const {book,system}=fixedRoute();
     const source=actualGoal(book);
     expect(system.includes(source.goal)).toBe(false);
     expect(()=>goalAt(book,Math.floor(source.at/1000))).toThrow();
@@ -30,7 +30,7 @@ describe("time-bound investment goal",()=>{
     expect(()=>previousControl(9,3)).toThrow();
   });
   it("distinguishes system from the owner goal in the actual user-role packet",()=>{
-    const {book}=original(),audit=sourceEvidence(book);
+    const {book}=fixedRoute(),audit=sourceEvidence(book);
     expect(audit.n).toBe(83);
     expect(audit.sameGoal).toBe(audit.n);
     expect(audit.gemini).toMatchObject({n:27,eligible:0,wait:27});

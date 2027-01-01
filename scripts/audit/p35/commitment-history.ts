@@ -4,10 +4,10 @@ import type {Observation} from "../../../shared/agency.ts";
 import {visibleBars,volumeEvidence} from "../../../server/agency/bar-evidence.ts";
 import {opportunityContext,reviewIdeas} from "../../../server/agency/opportunities.ts";
 import {requireProof as check} from "../p3/native.ts";
-import {original} from "./context.ts";
+import {fixedRoute} from "./fixed-route.ts";
 
 export function historicalAction(){
-  const {book}=original(),{m,source}=book;
+  const {book}=fixedRoute(),{m,source}=book;
   const earlier=book.decision(401),signal=book.decision(408),follow=book.decision(410);
   const view=m.views[408],w=m.work.find(x=>x.id===view.work)!;
   const rows=book.rows(w),model=rows.filter(r=>r.kind==="model"&&r.trigger!=="intake"),last=model.at(-1)!;

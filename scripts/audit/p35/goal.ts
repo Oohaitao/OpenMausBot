@@ -1,3 +1,4 @@
+import {fixedRoute} from "./fixed-route.ts";
 // P3.5-06 development attribution, never a substitute for unseen paired returns.
 // No owner text or raw replies are written to the published audit.
 import {existsSync,readdirSync,writeFileSync} from "node:fs";
@@ -104,7 +105,7 @@ export async function run(send:boolean){
   const filesNow=new Set(readdirSync(privateRoot));
   check(!send||![...filesNow].some(x=>x.endsWith(".request")&&!filesNow.has(x.replace(/\.request$/,".result"))),"in flight");
   const {start,end,fixed}=openRound(name,"P3.5-06",files,send);
-  const {book,b,system}=original();
+  const {book,b,system}=(send?original():fixedRoute());
   check(same(fixed.evidence,manifest(book))&&same(fixed.route,b.route)&&fixed.system===fixedGuide,"source changed");
   const sessions=new Set<string>(),rows=[];
   let after=start.at;

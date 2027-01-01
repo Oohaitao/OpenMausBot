@@ -1,7 +1,8 @@
 import {expect,it} from "vitest";
 import {execFileSync} from "node:child_process";
 import {advanceTrack,apply,confirmation,diagnostics,task,termsIssue,type Answer,type Plan,type Track} from "./decision.ts";
-import {checkFrame,context,frame,memory,original,visible} from "./context.ts";
+import {fixedRoute} from "./fixed-route.ts";
+import {checkFrame,context,frame,memory,visible} from "./context.ts";
 import {path,read,windows} from "./partition.ts";
 
 const site=it.runIf(process.env.OMB_L4_AUDIT_DB && process.env.GBRAIN_INTERNAL_READ_ONLY==="true");
@@ -56,7 +57,7 @@ site("a minute touch alone has no fill; ambiguous paths are not resolved in the 
     .toEqual(["triggered","fill_uncertain"]);
 });
 site("uses the same model guide, memory and cutoff for all three arms, changing only the assigned intervention",async()=>{
-  const {book}=original(),f=frame(0,0),c=context(book,f.cutoff);
+  const {book}=fixedRoute(),f=frame(0,0),c=context(book,f.cutoff);
   const lessons=await memory(book,f.cutoff);
   expect(lessons).toHaveLength(0);
   const [a,b,d]=(["D0","D1","D2"] as const).map(x=>task(x,f,c,lessons,undefined,undefined));

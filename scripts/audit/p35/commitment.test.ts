@@ -1,13 +1,14 @@
 import {expect,it} from "vitest";
 import {existsSync} from "node:fs";
-import {context,frame,memory,original} from "./context.ts";
+import {fixedRoute} from "./fixed-route.ts";
+import {context,frame,memory} from "./context.ts";
 import {archive,read} from "./partition.ts";
 import {settle} from "./blind-attempt.ts";
 import {study,exam,prepare,collect,indices} from "./commitment.ts";
 
 const site=it.runIf(process.env.OMB_L4_AUDIT_DB && process.env.GBRAIN_INTERNAL_READ_ONLY==="true");
 site("selects development only, sends a clean prompt and rejects the old non-cold receipt",async()=>{
-  const {book,b}=original();
+  const {book,b}=fixedRoute();
   const f=frame(indices[0],0);
   expect(indices).toEqual([2,6,7,9,10,11]);
   const policy=context(book,f.cutoff);

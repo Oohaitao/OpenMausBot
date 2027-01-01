@@ -1,3 +1,4 @@
+import {fixedRoute} from "./fixed-route.ts";
 // A distinct development probe of early choice. No supplementation of earlier answers.
 import {existsSync,writeFileSync} from "node:fs";
 import {isDeepStrictEqual as same} from "node:util";
@@ -40,7 +41,7 @@ export async function run(send:boolean){
   const sessions=new Set<string>(),rows=[],protocol=read(path("protocol.json"));
   let after=start.at;
   for(const i of selection){
-    const w=windows[i],setup=Date.now(),{book,b,system}=original();
+    const w=windows[i],setup=Date.now(),{book,b,system}=(send?original():fixedRoute());
     const lessons=await memory(book,w.steps[0]),identity=contextDigest(context(book,w.steps[0]),lessons);
     check(identity===protocol.contexts[i].hash&&same(fixed.route,b.route),"selection changed");
     const setupMs=Date.now()-setup;

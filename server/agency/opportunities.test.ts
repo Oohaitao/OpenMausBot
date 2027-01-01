@@ -1,6 +1,7 @@
 import {expect,it} from "vitest";
 import {atDecision,reviewIdeas,quote,makeCase,readIdeas,opportunityContext,promptForIdeas,sourceScope,type IdeaInput} from "./opportunities.ts";
-import {frame,original} from "../../scripts/audit/p35/context.ts";
+import {frame} from "../../scripts/audit/p35/context.ts";
+import {fixedRoute} from "../../scripts/audit/p35/fixed-route.ts";
 import type {Observation} from "../../shared/agency.ts";
 
 const site=it.runIf(process.env.OMB_L4_AUDIT_DB&&process.env.GBRAIN_INTERNAL_READ_ONLY==="true");
@@ -58,7 +59,7 @@ site("replays two successive confirmed breakdowns, pricing, unchanged commitment
   expect(reviewIdeas(empty,[{...input,baseline:{...b,stop:b.entry-1}}]).rows[0].state).toBe("evaluating");
 });
 site("excludes private history across mandates, working scopes and future observations",()=>{
-  const {book}=original(),m=book.m;
+  const {book}=fixedRoute(),m=book.m;
   const v=m.views[395],w=m.work.find(w=>w.id===v.work)!,o=book.source.original<Observation>(v.snapshot!);
   const scope=sourceScope(m,w,o);
   expect(scope).toBeTruthy();
@@ -96,7 +97,7 @@ site("retains the first hit across a skipped turn and a reversal; refuses same-c
 });
 
 site("rebuilds the open obligation from original snapshots, hides withdrawn history and protects working orders",()=>{
-  const {book}=original(),m=book.m;
+  const {book}=fixedRoute(),m=book.m;
   const [before,after]=m.views.slice(395,397);
   const load=(v:typeof before)=>book.source.original<Observation>(v.snapshot!);
   const work=(v:typeof before)=>m.work.find(w=>w.id===v.work)!;
@@ -122,7 +123,7 @@ site("rebuilds the open obligation from original snapshots, hides withdrawn hist
 });
 
 site("starts a real commitment at decision time, not at the earlier snapshot, and scopes the selected account",()=>{
-  const {book}=original(),m=book.m;
+  const {book}=fixedRoute(),m=book.m;
   const [before,after]=m.views.slice(449,451);
   const at=book.source.original<Observation>(before.snapshot!),o=book.source.original<Observation>(after.snapshot!);
   const work=(v:typeof before)=>m.work.find(w=>w.id===v.work)!;

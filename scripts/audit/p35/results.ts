@@ -3,7 +3,8 @@ import {writeFileSync} from "node:fs";
 import {isDeepStrictEqual as same} from "node:util";
 import {proofHash} from "../../../server/agency/independence.ts";
 import {requireProof as check} from "../p3/native.ts";
-import {context,contextDigest,frame,lock,memory,original,type Frame} from "./context.ts";
+import {fixedRoute} from "./fixed-route.ts";
+import {context,contextDigest,frame,lock,memory,type Frame} from "./context.ts";
 import {advanceTrack,apply,task,type Answer,type Track,type Status} from "./decision.ts";
 import {arms,order,path,plan,read,windows,type Arm} from "./partition.ts";
 import {comparison,conditions,counts,excursion,reviews,round,summarizeChoice,type Decision} from "./diagnostic.ts";
@@ -18,7 +19,7 @@ const sum=(ns:number[])=>ns.reduce((s,x)=>s+x,0);
 
 async function episode(i:number,collector:ReturnType<typeof openEvidence>,records:RecordRow[]){
   const w=windows[i],p=read(path("protocol.json")).contexts[i];
-  const {book,b,system}=original(),facts=context(book,w.steps[0]),lessons=await memory(book,w.steps[0]);
+  const {book,b,system}=fixedRoute(),facts=context(book,w.steps[0]),lessons=await memory(book,w.steps[0]);
   check(p.id===w.id&&contextDigest(facts,lessons)===p.hash&&facts.eligible===p.eligible,"episode policy changed");
   let track:Track|undefined;
   const previous:Entry={},choices:Entry[]=[],frames:Frame[]=[],events:Event[]=[],errors:(string|undefined)[]=[];
