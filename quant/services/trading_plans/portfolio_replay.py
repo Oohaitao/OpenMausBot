@@ -182,7 +182,7 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     price = price_for(at, bar['open'], sign, leverage, opening=True)
                     if price <= 0:
                         raise ValueError('REPLAY_FILL_PRICE_INVALID')
-                    verify_exit_prices(sign, stop, take, price, entry_limits=limits)
+                    verify_exit_prices(sign, stop, take, price, leverage=leverage, entry_limits=limits)
                     if position and (stop-decimal(position['stop_loss']))*sign < 0:
                         raise ValueError('REPLAY_STOP_WIDENING')
                     old_size = abs(decimal(position['quantity'])) if position else decimal(0)
@@ -202,12 +202,12 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                         increment/balance,entry_ready=decision['entry_ready'])
                     if (not limits.min_leverage <= leverage <= min(policy['leverage_cap'], limits.max_leverage)
                             or exceeds_portion_limit(margin/balance, policy['max_position_portion'])
-                            or increment > balance * limits.entry_margin_ratio
-                            or margin > balance * decimal(limits.margin_total)):
+                            or increment > balance * limits.entry_margin_cap
+                            or margin > balance * min(decimal(1), limits.total_margin_cap)):
                         raise ValueError('REPLAY_POSITION_RISK_EXCEEDED')
                     loss = (abs(price-stop)*target + fee_for(target, price, leverage)
                             + fee_for(target, stop, leverage))
-                    if loss > margin * decimal(limits.stop_risk):
+                    if loss > margin * limits.stop_risk_cap:
                         raise ValueError('REPLAY_STOP_RISK_LIMIT')
                     check_limits(risk_policy,equity=balance,margin_used=0,positions=[],reservations=[],
                         proposed={'symbol':strategies[source]['definition']['symbols'][0],

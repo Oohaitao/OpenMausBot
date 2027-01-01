@@ -104,7 +104,7 @@ def authorize_action(position, action, source_id, policy, at, *, entry_ready=Fal
 
 
 def exceeds_portion_limit(portion, limit):
-    """The nominal limit is inclusive. Never expand it."""
+    """Inclusive comparison. The caller supplies the effective account cap or the original strategy limit."""
     return decimal(portion) > decimal(limit)
 
 

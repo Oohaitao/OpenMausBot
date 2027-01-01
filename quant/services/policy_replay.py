@@ -20,7 +20,7 @@ def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_
         raise ValueError('TRADER_RISK_CONSTRAINTS_REQUIRED')
     from services.trading_risk_policy import RiskLimits
     limits = RiskLimits.model_validate(risk_policy)
-    if not limits.min_leverage <= policy['leverage_cap'] <= limits.max_leverage or policy['max_position_portion'] > limits.margin_total:
+    if not limits.min_leverage <= policy['leverage_cap'] <= limits.max_leverage or decimal(policy['max_position_portion']) > limits.total_margin_cap:
         raise ValueError('HOLDING_POLICY_EXCEEDS_TRADER_RISK')
     identity=digest(dsl.model_dump())
     width=TIMEFRAMES[dsl.signal_timeframe or dsl.execution_timeframe]

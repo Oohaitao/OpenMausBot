@@ -3,14 +3,14 @@ from services.trading_plans.position_kernel import decimal
 
 
 def available_entry_margin(*, equity, cash, margin_used, entry_limit, total_ratio, reserved_margin=0):
-    """The same margin budget for real and simulated account sizing.
+    """Account equity is total margin equity, not the available balance.
 
     cash is already net of venue holds or local pending reservations.
     Reserved margin affects the total margin cap, not cash a second time.
     """
     equity,cash,used,entry,total,reserved=map(decimal,
         (equity,cash,margin_used,entry_limit,total_ratio,reserved_margin))
-    return max(decimal(0),min(cash,entry,equity*total-used-reserved))
+    return max(decimal(0),min(cash,entry,equity*min(decimal(1),total)-used-reserved))
 
 
 def check_limits(policy, *, equity, margin_used, positions, reservations, proposed, spot_usd=None, observation=False):
@@ -51,7 +51,7 @@ def check_limits(policy, *, equity, margin_used, positions, reservations, propos
         raise ValueError('ACCOUNT_MARGIN_EVIDENCE_INVALID')
     margin = sum(margins, decimal(0))
     checks = {'ACCOUNT_GROSS_EXPOSURE_LIMIT': gross <= equity*decimal(policy.max_gross_exposure_ratio),
-        'ACCOUNT_MARGIN_LIMIT': margin <= equity*decimal(policy.max_margin_ratio),
+        'ACCOUNT_MARGIN_LIMIT': margin <= equity*min(decimal(1),decimal(policy.max_margin_ratio)),
         'ACCOUNT_STOP_RISK_LIMIT': risk <= equity*decimal(policy.max_stop_risk_ratio),
         'ACCOUNT_SYMBOL_CONCENTRATION_LIMIT': all(v <= equity*decimal(policy.max_symbol_exposure_ratio) for v in by_symbol.values())}
     for reason, passed in checks.items():

@@ -186,10 +186,10 @@ def independent(tape,result,limits):
             prior_funding=sum((charge for at,charge in charges.items() if at<=q.visible_ms),D(0))
             equity=tape.equity+cash+before*q.mid-fees-prior_funding
             margin_unit=px/limits.max_leverage
-            incremental=D(str(limits.margin_per_entry))
+            incremental=D(str(limits.margin_per_entry))*D("1.01")
             verify((raw_exit-D(f["stop"]))*position>0 and
                    abs(amount)*margin_unit<=equity*incremental and
-                   abs(position)*margin_unit<=equity*D(str(limits.margin_total)),"raw price admission")
+                   abs(position)*margin_unit<=equity*min(D(1),D(str(limits.margin_total))*D("1.01")),"raw price admission")
         spread+=abs(amount)*(q.ask-q.bid)/2
         impact+=amount*(px-(q.ask if amount>0 else q.bid))
         fees+=abs(px*amount)*D("0.0005")

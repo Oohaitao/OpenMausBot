@@ -130,7 +130,7 @@ export const executionReasons:Record<string,string>={
   FILL_FEES_UNCONFIRMED:"费用未核对，暂停增险",POSITION_UNCONFIRMED:"剩余持仓尚未核实",
   SINGLE_NOTIONAL_LIMIT:"超过单笔名义金额上限",DAILY_NOTIONAL_LIMIT:"超过今日剩余名义额度",DAILY_ORDER_LIMIT:"超过今日剩余下单笔数",
   VENUE_LEVERAGE_LIMIT:"交易所杠杆不在账户允许范围内或未核实",VENUE_LOT_OR_NOTIONAL_LIMIT:"数量或名义金额不符合交易所最小下单要求",
-  STOP_DISTANCE_TOO_SMALL:"止损距离小于账户最小止损百分比",TAKE_PROFIT_DISTANCE_TOO_SMALL:"止盈距离小于账户最小止盈百分比",
+  STOP_DISTANCE_TOO_SMALL:"止损对应的保证金亏损比例低于账户下限",TAKE_PROFIT_DISTANCE_TOO_SMALL:"止盈对应的保证金收益率低于账户下限",
   TAKE_PROFIT_REFERENCE_UNAVAILABLE:"未核实持仓入场价，无法校验止盈距离",
   STOP_DIRECTION_INVALID:"止损价方向不正确",TAKE_PROFIT_DIRECTION_INVALID:"止盈价方向不正确",
   INTENT_OR_SNAPSHOT_STALE:"提案或资金行情快照已过期",

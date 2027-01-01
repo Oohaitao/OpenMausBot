@@ -1,5 +1,6 @@
 """Read and write the per-account risk settings used by investment mandates."""
 import os
+import json
 from functools import cache
 
 from fastapi import HTTPException
@@ -7,7 +8,7 @@ from sqlalchemy import create_engine, text
 from database.connection import read_engine, source_pool_options
 
 from services.account_scope import require_owned_account
-from services.trading_risk_policy import RiskConfigurationError, RiskLimits, configured_limits, stored_fields
+from services.trading_risk_policy import RISK_BASIS, RiskConfigurationError, RiskLimits, configured_limits, stored_fields
 
 
 @cache
@@ -40,7 +41,7 @@ def read_risk_settings(owner, account_id, market_type):
                 try:
                     raw = stored_fields(connection, account_id)
                     result['saved_fields'] = {key: raw[key] for key in RiskLimits.model_fields
-                                              if type(raw.get(key)) in (int, float) and 0 < raw[key] <= 100}
+                                              if type(raw.get(key)) in (int, float) and 0 < raw[key] < float('inf')}
                 except RiskConfigurationError:
                     pass
         return result
@@ -56,7 +57,7 @@ def save_risk_limits(owner, account_id, limits, market_type='CRYPTO'):
         connection.execute(text('''
             INSERT INTO system_configs (key, value) VALUES (:key, :value)
             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP
-        '''), {**scope, 'value': limits.model_dump_json()})
+        '''), {**scope, 'value': json.dumps(dict(basis=RISK_BASIS, **limits.model_dump()))})
         try:
             persisted = configured_limits(connection, account_id)
         except RiskConfigurationError as error:

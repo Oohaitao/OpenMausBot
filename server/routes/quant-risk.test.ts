@@ -6,7 +6,11 @@ it("accepts exactly the seven account controls for either account market",()=>{
   const limits={min_leverage:2,max_leverage:4,stop_min:.0045,take_profit_min:.04,margin_per_entry:.07,margin_total:.28,stop_risk:.32};
   expect(Object.keys(limits)).toEqual(accountRiskFields);
   for(const market_type of ["CRYPTO","US_EQUITY"]){
-    const draft={account_id:1,market_type,limits};
+    const draft={account_id:1,market_type,basis:"margin_return_v1",limits};
+    expect(tradingRiskSettings.safeParse({...draft,limits:{...limits,take_profit_min:1.2}}).success).toBe(true);
+    expect(tradingRiskSettings.safeParse({...draft,basis:undefined}).success).toBe(false);
+    expect(tradingRiskSettings.safeParse({...draft,limits:{...limits,stop_min:.2,take_profit_min:.1}}).success).toBe(true);
+    expect(tradingRiskSettings.safeParse({...draft,limits:{...limits,stop_min:.33}}).success).toBe(false);
     expect(tradingRiskSettings.parse(draft)).toEqual(draft);
     for(const key of accountRiskFields)
       expect(tradingRiskSettings.safeParse({...draft,limits:{...limits,[key]:undefined}}).success).toBe(false);

@@ -84,10 +84,11 @@ class TestReplay(unittest.TestCase):
         policy = self.policy
         l = policy.limits
         equity, price = D(10000), D(100)
-        entry, total = D(str(l.margin_per_entry)), D(str(l.margin_total))
+        entry, total = l.entry_margin_cap, min(D(1),l.total_margin_cap)
         self.assertEqual(set(l.model_dump()), {"min_leverage","max_leverage","stop_min","take_profit_min","margin_per_entry","margin_total","stop_risk"})
         args = dict(equity=equity,held=D(0),price=price,fee=D(0),
-                    stop=price*(1-D(str(l.stop_min))),take=price*(1+D(str(l.take_profit_min))))
+                    stop=price*(1-D(str(l.stop_min))*D(".99")/l.max_leverage),
+                    take=price*(1+D(str(l.take_profit_min))*D(".99")/l.max_leverage))
         quantity = equity*min(entry,total)/(price/l.max_leverage)
         self.assertEqual(policy.max_target(equity,D(0),price),quantity)
         full = equity*total/(price/l.max_leverage)
@@ -99,7 +100,7 @@ class TestReplay(unittest.TestCase):
             (dict(take=args["take"]-D(".000001")),"TAKE_PROFIT_DISTANCE_TOO_SMALL"),
             (dict(stop=price),"STOP_DIRECTION_INVALID"),
             (dict(take=price),"TAKE_PROFIT_DIRECTION_INVALID"),
-            (dict(stop=price*(1-D(str(l.stop_risk))/l.max_leverage)-D(".000001")),"ACCOUNT_STOP_RISK_LIMIT"),
+            (dict(stop=price*(1-l.stop_risk_cap/l.max_leverage)-D(".000001")),"ACCOUNT_STOP_RISK_LIMIT"),
         ]:
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError,reason):
                 policy.check_entry(**{**args,"target":quantity,**change})
@@ -247,7 +248,7 @@ class TestReplay(unittest.TestCase):
     def test_nontradable_size_and_tiny_equity_do_not_become_one_lot(self):
         data=study([terms(target=".001",stop="50090"),sample(105,"50091"),sample(404)])
         limits = self.policy.limits
-        required = D(".001") * D("50091.1") / limits.max_leverage / limits.entry_margin_ratio
+        required = D(".001") * D("50091.1") / limits.max_leverage / limits.entry_margin_cap
         result=replay(data.model_copy(update={"equity":required/2}),"optimistic")
         self.assertFalse(result["orders"])
 

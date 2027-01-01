@@ -129,7 +129,7 @@ def entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,req
         old_stop=decimal(held['payload']['position']['stop_loss'])
         stop=max(stop,old_stop) if sign>0 else min(stop,old_stop)
     from investment.risk import verify_exit_prices
-    verify_exit_prices(sign,stop,take,fill,entry_limits=limits)
+    verify_exit_prices(sign,stop,take,fill,leverage=leverage,entry_limits=limits)
     return shadow.EquityShadowIntent(account_id=account,request_id=request_id,strategy_version_id=version,
            instrument_id=item['instrument_id'],quantity=float(quantity),leverage=leverage,
            stop_loss=float(stop),take_profit=float(take))

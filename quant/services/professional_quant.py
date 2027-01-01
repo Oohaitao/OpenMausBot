@@ -166,8 +166,8 @@ def _professional_messages(instructions, facts):
                 raise ValueError('ACCOUNT_RISK_INVALID') from None
             shown[key][name] = format(percent.normalize(), 'f') + '%'
     if projected:
-        instructions += ('\nAccount limits marked % are percentages. min_leverage and max_leverage are multiples. stop_min and take_profit_min are distances from entry price. '
-                         'Margin caps are percentages of equity. stop_risk is a percentage of position margin. '
+        instructions += ('\nAccount limits marked % are percentages. min_leverage and max_leverage are multiples. stop_min and take_profit_min are absolute gross returns on position margin (price move fraction times leverage). '
+                         'Use total account margin equity for both margin caps and include used and reserved margin once. stop_risk includes fees as a percentage of position margin. Plan with nominal limits. Quant applies 1% relative tolerance once (floors x0.99, caps x1.01), never to leverage. '
                          'Use the response schema units.')
     return [{'role': 'system', 'content': instructions},
             {'role': 'user', 'content': canonical_json(shown)}]

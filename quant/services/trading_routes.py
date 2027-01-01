@@ -34,6 +34,7 @@ class RiskSettingsWrite(BaseModel):
     model_config = ConfigDict(extra='forbid')
     account_id: int = Field(gt=0, le=2147483647)
     limits: RiskLimits
+    basis: Literal["margin_return_v1"]
     market_type: Literal['CRYPTO','US_EQUITY'] = 'CRYPTO'
 
 

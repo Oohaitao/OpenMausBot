@@ -1,5 +1,5 @@
 import { QUANT_MARKET_TYPES, QUANT_SOURCES } from "../../shared/quant-market.ts";
-import { accountRiskFields, isLeverage, isRetiredRiskField, riskInput } from "../../shared/account-risk.ts";
+import { accountRiskFields, accountRiskGuide, isLeverage, isRetiredRiskField, riskInput } from "../../shared/account-risk.ts";
 import { limitsForAgent } from "../agency/account-risk.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
@@ -118,7 +118,7 @@ export async function callQuantWorkbenchTool(args: Json, context: ToolCallContex
   if (!ok) return { text: String(body.error ?? "Quant workbench is unavailable."), isError: true };
   const shown = args.action === "risk" ? {
     ...body, limits: limitsForAgent(body.limits),
-    limits_scope: "Use only limits for the current account's position and stop boundaries. stop_risk is a percentage of margin. stop_min and take_profit_min are minimum price distances from entry. Use min_leverage through max_leverage inclusive. Runtime ratios are derived. Mandate terms restrict authorization.",
+    limits_scope: `Use only limits for the current account. ${accountRiskGuide} Runtime ratios are derived. Mandate terms restrict authorization.`,
   } : body;
   return { text: JSON.stringify(shown, workbenchValue) };
 }

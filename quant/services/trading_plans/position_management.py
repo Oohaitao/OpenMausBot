@@ -69,7 +69,7 @@ def apply_management(connection,owner,account,plan,version,decision,limits,*,sna
             take=intent.take_profit.price
             if take is None or (take-price)*sign<=0:
                 raise ValueError('INVALID_TAKE_PROFIT')
-            result=take_profit_check(position['entry_price'],take,sign>0,minimum=limits.take_profit_min)
+            result=take_profit_check(position['entry_price'],take,sign>0,minimum=limits.take_profit_min,leverage=position['leverage'])
             if not result['approved']:
                 raise ValueError(result['reason'])
             updated['take_profit']=take
@@ -101,8 +101,8 @@ def apply_management(connection,owner,account,plan,version,decision,limits,*,sna
         from investment.risk import verify_exit_prices, dec
         take = intent.take_profit.price if intent.take_profit.price is not None else position.get('take_profit')
         verify_exit_prices(sign, dec(intent.stop_loss.price), dec(take) if take is not None else None,
-                           dec(price), entry_limits=limits)
-        if exceeds_portion_limit(portion,limits.margin_per_entry):
+                           dec(price), leverage=position['leverage'], entry_limits=limits)
+        if exceeds_portion_limit(portion,limits.entry_margin_cap):
             raise ValueError('ENTRY_MARGIN_LIMIT')
     elif intent.operation!='close':
         raise ValueError('REDUCE_REQUIRES_CLOSE_OPERATION')

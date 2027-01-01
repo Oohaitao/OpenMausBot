@@ -75,7 +75,7 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
         if (proposed-decimal(effective))*sign<0 or (price-proposed)*sign<=0:
             raise ValueError('LIVE_STOP_MUST_REDUCE_RISK')
     else:
-        if (proposed-price)*sign<=0 or not take_profit_check(position['entry_price'],proposed,sign>0,minimum=trader.take_profit_min)['approved']:
+        if (proposed-price)*sign<=0 or not take_profit_check(position['entry_price'],proposed,sign>0,minimum=trader.take_profit_min,leverage=position.get('leverage'))['approved']:
             raise ValueError('LIVE_TARGET_INVALID')
     merged[field]=str(proposed)
     payload={'intent':merged,'management_action':action,'closing':True,'parent_id':root['id'],

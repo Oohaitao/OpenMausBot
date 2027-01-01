@@ -15,24 +15,49 @@ RETIRED_RISK_FIELDS = frozenset({
 })
 
 
+# One relative tolerance on the five account percentages. Never apply to leverage,
+# cash, explicit order terms, venue precision or existing protection.
+RELATIVE_TOLERANCE = Decimal("0.01")
+
+
+def upper_bound(ratio):
+    return Decimal(str(ratio)) * (1 + RELATIVE_TOLERANCE)
+
+
+def lower_bound(ratio):
+    return Decimal(str(ratio)) * (1 - RELATIVE_TOLERANCE)
+
+
+def meets_margin_floor(move, entry, leverage, minimum):
+    """Signed favorable move (or adverse stop move) / initial margin per unit.
+    Cross multiply to preserve an inclusive boundary even at e.g. 3x leverage.
+    Fees belong to the separate loss cap, never to the minimum trigger distance.
+    """
+    move, entry, multiple, floor = (Decimal(str(v)) for v in (move, entry, leverage, minimum))
+    return (all(v.is_finite() for v in (move, entry, multiple, floor))
+            and min(entry, multiple, floor) > 0 and move * multiple >= entry * lower_bound(floor))
+
+
 class RiskConfigurationError(ValueError):
     """A missing or invalid account policy is never a trading default."""
 
 
 class RiskLimits(BaseModel):
-    """Stored fractions of equity, margin or entry price. Leverage is a multiple."""
+    """Account margin fractions and position returns on margin. Leverage is a multiple."""
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False, strict=True)
 
     min_leverage: int = Field(ge=1, le=100)
     max_leverage: int = Field(ge=1, le=100)
-    stop_min: float = Field(gt=0, le=.1)
-    take_profit_min: float = Field(gt=0, le=1)
+    stop_min: float = Field(gt=0, le=.4)
+    take_profit_min: float = Field(gt=0)
     margin_per_entry: float = Field(gt=0, le=1)
     margin_total: float = Field(gt=0, le=1)
     stop_risk: float = Field(gt=0, le=.4)
 
     @model_validator(mode='after')
     def check_budget(self):
+        if self.stop_min > self.stop_risk:
+            raise ValueError('STOP_MIN_EXCEEDS_RISK')
         if self.min_leverage > self.max_leverage:
             raise ValueError('ACCOUNT_LEVERAGE_RANGE')
         if self.margin_per_entry > self.margin_total:
@@ -40,8 +65,20 @@ class RiskLimits(BaseModel):
         return self
 
     @property
-    def entry_margin_ratio(self) -> Decimal:
-        return Decimal(str(self.margin_per_entry))
+    def entry_margin_cap(self) -> Decimal:
+        return upper_bound(self.margin_per_entry)
+
+    @property
+    def total_margin_cap(self) -> Decimal:
+        return upper_bound(self.margin_total)
+
+    @property
+    def stop_risk_cap(self) -> Decimal:
+        return upper_bound(self.stop_risk)
+
+
+# Storage metadata only. Old price fractions cannot be converted without the original leverage.
+RISK_BASIS = "margin_return_v1"
 
 
 def stored_fields(connection, account_id):
@@ -64,6 +101,9 @@ def stored_fields(connection, account_id):
         values = json.loads(saved['value'])
         if not isinstance(values, dict):
             raise ValueError('Invalid account risk object')
+        if values.pop("basis", None) != RISK_BASIS:
+            values.pop("stop_min", None)
+            values.pop("take_profit_min", None)
         for field in RETIRED_RISK_FIELDS:
             values.pop(field, None)
         if 'max_leverage' not in values:
@@ -92,7 +132,7 @@ class RiskRuntimePolicy(BaseModel):
     exchange_request_timeout_seconds: float = Field(gt=0, le=3600)
     recovery_retry_limit: int = Field(ge=0)
     max_gross_exposure_ratio: float = Field(gt=0)
-    max_margin_ratio: float = Field(gt=0, le=1)
+    max_margin_ratio: float = Field(gt=0, le=1.01)
     max_stop_risk_ratio: float = Field(gt=0, le=1)
     max_symbol_exposure_ratio: float = Field(gt=0)
     leverage_floor: int = Field(ge=1)
@@ -120,14 +160,14 @@ def runtime_policy(limits, account_leverage=None):
         reconcile_interval_seconds=float(os.getenv('ADAPTIVE_RECONCILE_SECONDS', '10')),
         exchange_request_timeout_seconds=float(os.getenv('ADAPTIVE_EXCHANGE_TIMEOUT_SECONDS', '10')),
         recovery_retry_limit=int(os.getenv('ADAPTIVE_RISK_RECOVERY_RETRIES', '1')),
-        max_gross_exposure_ratio=float(Decimal(str(limits.margin_total)) * leverage), max_margin_ratio=limits.margin_total,
-        max_stop_risk_ratio=float(Decimal(str(limits.margin_total)) * Decimal(str(limits.stop_risk))),
-        max_symbol_exposure_ratio=float(Decimal(str(limits.margin_total)) * leverage), leverage_floor=limits.min_leverage, leverage_cap=leverage,
+        max_gross_exposure_ratio=float(limits.total_margin_cap * leverage), max_margin_ratio=float(limits.total_margin_cap),
+        max_stop_risk_ratio=float(limits.total_margin_cap * limits.stop_risk_cap),
+        max_symbol_exposure_ratio=float(limits.total_margin_cap * leverage), leverage_floor=limits.min_leverage, leverage_cap=leverage,
     )
 
 def equity_entry_limits(connection, account_id, instrument, *, equity, cash, margin_used,
                         positions, reservations, quantity, price, stop, take, leverage,
-                        quote_to_usd, session_status, stale, basis_status):
+                        quote_to_usd, session_status, stale, basis_status, entry_fee_usd):
     """Shared deterministic check for a future EQ-15 shadow entry.
 
     Values supplied by the server-side ledger and market reader, not by an
@@ -162,16 +202,23 @@ def equity_entry_limits(connection, account_id, instrument, *, equity, cash, mar
         raise ValueError('ACCOUNT_LEVERAGE_LIMIT')
     if (q>0 and sl>=p) or (q<0 and sl<=p):
         raise ValueError('EQUITY_STOP_DIRECTION')
-    if take is not None and ((decimal(take)-p)*(1 if q>0 else -1)<p*decimal(limits.take_profit_min) or decimal(take)<=0):
+    if take is not None and (decimal(take)<=0 or not meets_margin_floor(
+            (decimal(take)-p)*(1 if q>0 else -1), p, leverage, limits.take_profit_min)):
         raise ValueError('EQUITY_TAKE_PROFIT_INVALID')
     # Products accepted here are priced per native unit. Do not interpret
     # token redemption ratio as an additional multiplier of traded notional.
     if kind=='PERPETUAL' and instrument.get('contract_multiplier')!=1:
         raise ValueError('EQUITY_CONTRACT_UNIT_UNCONFIRMED')
     margin=abs(q)*p*fx/decimal(leverage)
-    if margin>decimal(cash) or margin>decimal(equity)*limits.entry_margin_ratio:
+    if margin>decimal(cash) or margin>decimal(equity)*limits.entry_margin_cap:
         raise ValueError('ACCOUNT_ENTRY_MARGIN_LIMIT')
-    if abs(p-sl)<p*decimal(limits.stop_min) or abs(p-sl)/p*decimal(leverage)>decimal(limits.stop_risk):
+    # Equity fees use traded notional. Apply the same rate at the stop.
+    fee = decimal(entry_fee_usd)
+    if not fee.is_finite() or fee < 0:
+        raise ValueError('EQUITY_FEE_INVALID')
+    loss = abs(q)*abs(p-sl)*fx + fee*(1+sl/p)
+    if (not meets_margin_floor(abs(p-sl), p, leverage, limits.stop_min)
+            or loss > margin*limits.stop_risk_cap):
         raise ValueError('ACCOUNT_ENTRY_STOP_LIMIT')
     # Aggregate by verified underlying across venues, not by ticker aliases.
     key=instrument['underlying_id']

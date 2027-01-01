@@ -70,9 +70,9 @@ class ProfessionalAccountLimitsTest(TestCase):
             limits = policy.limits
             account = int(read_grant(policy.owner, policy.pool)['binding'].split(':')[1])
             payload = dict(risk_policy_version=digest(limits.model_dump()), fee_rate=0)
-            margin = Decimal(100)*limits.entry_margin_ratio
-            price, loss = Decimal(100), Decimal(100)*Decimal(str(limits.stop_risk))/limits.min_leverage
-            args = dict(margin=margin, equity=100, price=price, stop=price-loss, take=price*2, sign=1, leverage=limits.min_leverage)
+            margin = Decimal(100)*limits.entry_margin_cap
+            price, loss = Decimal(100), Decimal(100)*limits.stop_risk_cap/limits.min_leverage
+            args = dict(margin=margin, equity=100, price=price, stop=price-loss, take=price*(1+Decimal(str(limits.take_profit_min))), sign=1, leverage=limits.min_leverage)
             with read_engine().connect() as connection:
                 connection.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
                 check_fill_limits(connection, account, payload, **args)

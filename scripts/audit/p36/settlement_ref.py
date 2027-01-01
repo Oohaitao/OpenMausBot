@@ -44,7 +44,7 @@ def calculate(tape,policy,commands,equity,slip,favorable):
         if p*qty<filters["min_notional"]:
             return "BELOW_MIN_NOTIONAL"
         margin=p*qty/limits.max_leverage
-        if any(margin>cash*Q(str(getattr(limits,k))) for k in ("margin_per_entry","margin_total")):
+        if margin>cash or any(margin>cash*Q(101,100)*Q(str(getattr(limits,k))) for k in ("margin_per_entry","margin_total")):
             return "ACCOUNT_MARGIN_LIMIT"
         loss_price=Q(plan["stop"])
         diff=direction*(p-loss_price)
@@ -52,11 +52,11 @@ def calculate(tape,policy,commands,equity,slip,favorable):
             return "STOP_DIRECTION_INVALID"
         if plan.get("take") is not None and direction*(Q(plan["take"])-p)<=0:
             return "TAKE_PROFIT_DIRECTION_INVALID"
-        if diff<p*Q(str(limits.stop_min)):
+        if diff*limits.max_leverage<p*Q(99,100)*Q(str(limits.stop_min)):
             return "STOP_DISTANCE_TOO_SMALL"
-        if plan.get("take") is not None and abs(Q(plan["take"])-p)<p*Q(str(limits.take_profit_min)):
+        if plan.get("take") is not None and abs(Q(plan["take"])-p)*limits.max_leverage<p*Q(99,100)*Q(str(limits.take_profit_min)):
             return "TAKE_PROFIT_DISTANCE_TOO_SMALL"
-        if (diff+(loss_price+p)*fee)*qty>Q(str(limits.stop_risk))*margin:
+        if (diff+(loss_price+p)*fee)*qty>Q(101,100)*Q(str(limits.stop_risk))*margin:
             return "ACCOUNT_STOP_RISK_LIMIT"
         return ""
 

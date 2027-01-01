@@ -5,6 +5,8 @@ export const accountRiskFields = [
 ] as const;
 export type RiskField = typeof accountRiskFields[number];
 
+export const accountRiskGuide = "Entry and total margin caps use total account margin equity. Count used and reserved margin once. stop_min and optional take_profit_min are absolute gross returns on position margin (price move fraction times leverage). stop_risk is the maximum loss including fees as a percentage of margin. Use saved values to plan. Quant allows 1% relative tolerance once on all five percentages (floors x0.99, caps x1.01). Leverage bounds are strict.";
+
 // Redact obsolete fields when projecting old evidence. Keep the original receipt intact.
 const retiredRiskFields = new Set([
   "entry_deviation", "position_portion_tolerance",

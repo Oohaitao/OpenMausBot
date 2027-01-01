@@ -8,7 +8,7 @@ from typing import Annotated
 from pydantic import Field
 
 from services.trading_plans.portfolio_risk import available_entry_margin, check_limits
-from services.trading_risk_policy import RiskLimits, runtime_policy
+from services.trading_risk_policy import RiskLimits, runtime_policy, meets_margin_floor
 from services.trading_plans.position_kernel import decimal
 
 
@@ -31,22 +31,23 @@ def dec(value):
     return n
 
 
-def verify_take_distance(target, take, reference, limits):
+def verify_take_distance(target, take, reference, limits, leverage):
     require(reference is not None and dec(reference) > 0, "TAKE_PROFIT_REFERENCE_UNAVAILABLE")
     entry = dec(reference)
-    require((take-entry)*(1 if target>0 else -1) >= entry*dec(limits.take_profit_min),
+    require(meets_margin_floor((take-entry)*(1 if target>0 else -1), entry, leverage, limits.take_profit_min),
             "TAKE_PROFIT_DISTANCE_TOO_SMALL")
 
 
-def verify_exit_prices(target, stop, take, reference, *, entry_limits=None):
+def verify_exit_prices(target, stop, take, reference, *, leverage, entry_limits=None):
     """Entry floors apply to new exposure only. Never prevent a tighter trailing stop."""
     require(stop > 0 and (reference-stop)*target > 0, "STOP_DIRECTION_INVALID")
     if take is not None:
         require(take > 0 and (take-reference)*target > 0, "TAKE_PROFIT_DIRECTION_INVALID")
     if entry_limits is not None:
-        require(abs(reference-stop) >= reference*dec(entry_limits.stop_min), "STOP_DISTANCE_TOO_SMALL")
+        require(meets_margin_floor(abs(reference-stop), reference, leverage, entry_limits.stop_min),
+                "STOP_DISTANCE_TOO_SMALL")
         if take is not None:
-            verify_take_distance(target, take, reference, entry_limits)
+            verify_take_distance(target, take, reference, entry_limits, leverage)
     return reference
 
 
@@ -295,7 +296,7 @@ def assess(snapshot, request):
     reserve = max(equity * D(str(request.reserve)), D(str(request.reserve_usd)))
     cash = available-reserve
     room = available_entry_margin(equity=equity, cash=cash, margin_used=margin,
-        entry_limit=equity * limits.entry_margin_ratio, total_ratio=limits.margin_total)
+        entry_limit=equity * limits.entry_margin_cap, total_ratio=limits.total_margin_cap)
     if equity <= 0 and account["status"] not in ("MISSING", "UNAVAILABLE"):
         blockers.append("EQUITY_UNAVAILABLE")
     if capital_known and cash < 0:
@@ -529,12 +530,12 @@ def assess(snapshot, request):
         elif size:
             take = dec(target.take_profit) if getattr(target, "take_profit", None) is not None else None
             try:
-                verify_exit_prices(size, stop, take, price, entry_limits=limits if added else None)
+                verify_exit_prices(size, stop, take, price, leverage=leverage, entry_limits=limits if added else None)
                 if not added and take is not None:
-                    verify_take_distance(size, take, (held_row or {}).get("entry_price"), limits)
+                    verify_take_distance(size, take, (held_row or {}).get("entry_price"), limits, leverage)
             except Refused as error:
                 blockers.append(str(error))
-        if loss is not None and loss > proposed_margin * D(str(limits.stop_risk)):
+        if loss is not None and loss > proposed_margin * limits.stop_risk_cap:
             blockers.append("ACCOUNT_STOP_RISK_LIMIT")
         if incremental > room:
             blockers.append("ENTRY_MARGIN_LIMIT")

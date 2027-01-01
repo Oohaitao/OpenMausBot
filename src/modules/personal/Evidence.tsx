@@ -441,7 +441,7 @@ const riskReason:Record<string,string>={
   PRICE_MISSING_OR_STALE:"有效价格缺失或过期。",FX_MISSING_OR_STALE:"缺少当前可用的美元换算价。",PRODUCT_TERMS_UNCONFIRMED:"合约条款或单位尚未核实。",
   ACCOUNT_GROSS_EXPOSURE_LIMIT:"总敞口超过账户上限。",ACCOUNT_MARGIN_LIMIT:"保证金占用超过账户上限。",
   VENUE_LEVERAGE_LIMIT:"交易所杠杆不在账户允许范围内或未核实。",
-  STOP_DISTANCE_TOO_SMALL:"止损距离小于账户最小止损百分比。",TAKE_PROFIT_DISTANCE_TOO_SMALL:"止盈距离小于账户最小止盈百分比。",
+  STOP_DISTANCE_TOO_SMALL:"止损对应的保证金亏损比例低于账户下限。",TAKE_PROFIT_DISTANCE_TOO_SMALL:"止盈对应的保证金收益率低于账户下限。",
   TAKE_PROFIT_REFERENCE_UNAVAILABLE:"缺少持仓入场价，无法校验止盈距离。",
   ACCOUNT_STOP_RISK_LIMIT:"止损风险合计超过账户上限。",ACCOUNT_SYMBOL_CONCENTRATION_LIMIT:"单一标的敞口超过账户上限。",
   TARGET_OUTSIDE_OWNER_LIST:"目标超出本人指定范围，只允许降低已有敞口。",

@@ -19,15 +19,15 @@ def check_fill_limits(connection, account, payload, *, margin, equity, price, st
         raise ValueError('RISK_POLICY_VERSION_CHANGED_REVALIDATION_REQUIRED')
     if not limits.min_leverage <= leverage <= limits.max_leverage:
         raise ValueError('ACCOUNT_LEVERAGE_LIMIT')
-    if not 0 < decimal(margin) <= decimal(equity)*limits.entry_margin_ratio:
+    if not 0 < decimal(margin) <= decimal(equity)*limits.entry_margin_cap:
         raise ValueError('ACCOUNT_ENTRY_MARGIN_LIMIT')
     if payload.get('fee_rate') is None or decimal(payload['fee_rate']) < 0:
         raise ValueError('REPLAY_ENTRY_FEE_UNAVAILABLE')
     price, stop = decimal(price), decimal(stop)
     from investment.risk import verify_exit_prices
-    verify_exit_prices(sign, stop, decimal(take) if take is not None else None, price, entry_limits=limits)
+    verify_exit_prices(sign, stop, decimal(take) if take is not None else None, price, leverage=leverage, entry_limits=limits)
     loss = abs(price - stop)*decimal(leverage) + (price + stop)*decimal(payload['fee_rate'])
-    if loss > price*decimal(limits.stop_risk):
+    if loss > price*limits.stop_risk_cap:
         raise ValueError('ACCOUNT_ENTRY_STOP_LIMIT')
 
 

@@ -57,8 +57,8 @@ class QualityTest(unittest.TestCase):
             equity = Decimal(10000)
             # A unit conversion check, with the same source as the deployed preflight.
             price = Decimal(limits.max_leverage)
-            one = Decimal(str(limits.margin_per_entry)) * equity
-            total = Decimal(str(limits.margin_total)) * equity
+            one = min(equity, Decimal(str(limits.margin_per_entry)) * Decimal("1.01") * equity)
+            total = min(equity, Decimal(str(limits.margin_total)) * Decimal("1.01") * equity)
             self.assertEqual(policy.max_target(equity, Decimal(0), price), one)
             self.assertEqual(policy.max_target(equity, total, price), total)
             for held, bound in [(Decimal(0), one), (total, total)]:

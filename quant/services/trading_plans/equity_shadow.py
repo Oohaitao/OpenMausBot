@@ -159,7 +159,7 @@ def risk_check(connection,account,item,plans,q,price,stop,take,leverage,fx,fee,n
     risk=equity_entry_limits(connection,account['id'],item,equity=assets['equity'],
         cash=assets['cash'],margin_used=assets['position_margin_usd'],positions=facts,
         reservations=assets['reservations'],quantity=q,price=price,stop=stop,take=take,leverage=leverage,
-        quote_to_usd=fx,session_status=session,stale=False,basis_status=basis)
+        quote_to_usd=fx,session_status=session,stale=False,basis_status=basis,entry_fee_usd=fee)
     return {**risk,'budget_equity_usd':assets['equity'],'budget_cash_usd':assets['cash'],
             'budget_as_of':now,'funding_accounting_as_of':assets['funding_accounting_as_of'],
             'pending_reserved_usd':assets['pending_reserved_usd']}
@@ -246,7 +246,7 @@ def protection_values(position,ledger,action,price,reference,fx,minimum=None):
         stop=price
     elif action=='ADJUST_TAKE_PROFIT':
         if (price-reference)*sign<=0 or not take_profit_check(
-                ledger['avg_cost'],price*fx,sign>0,minimum=minimum)['approved']:
+                ledger['avg_cost'],price*fx,sign>0,minimum=minimum,leverage=position['leverage'])['approved']:
             raise ValueError('EQUITY_TAKE_PROFIT_INVALID')
         take=price
     else:
@@ -328,7 +328,7 @@ def addition_budget(connection,account,item,plan,plans,q,price,fx,fee,now,sessio
     if margin>equity*decimal(definition['management_rules']['addition_portion']) or used+margin>equity*decimal(p['holding_policy']['max_position_portion']):
         raise ValueError('EQUITY_ADD_POSITION_LIMIT')
     from services.trading_risk_engine import take_profit_check
-    if take is not None and not take_profit_check(price*fx,take*fx,sign>0,quantity=abs(q),
+    if take is not None and not take_profit_check(price*fx,take*fx,sign>0,leverage=leverage,quantity=abs(q),
            minimum=configured_limits(connection,account['id']).take_profit_min,
            position={'quantity':held,'avg_cost':ledger['avg_cost']})['approved']:
         raise ValueError('EQUITY_ADD_TARGET_DIRECTION')

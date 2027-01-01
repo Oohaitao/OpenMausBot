@@ -65,7 +65,7 @@ it("shows only seven controls, rejects empty margin and checks a same-account re
   expect(api).toHaveBeenCalledTimes(2);
   expect(api.mock.calls[0][0]).toBe("/api/quant/trading/risk-settings");
   expect(api.mock.calls[0][1].method).toBe("POST");
-  expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({account_id:7,market_type:"CRYPTO",limits:edited});
+  expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({account_id:7,market_type:"CRYPTO",basis:"margin_return_v1",limits:edited});
   expect(api.mock.calls[1][0]).toBe("/api/quant/trading/risk-settings?market_type=CRYPTO&account_id=7");
   expect(host.textContent).toContain(t("trading.riskSaved"));
   expect(field("margin_per_entry").value).toBe("3.125");
@@ -83,7 +83,7 @@ it("drops the previous draft when switching to an unconfigured account and requi
   expect(save().disabled).toBe(false);
   api.mockResolvedValueOnce({limits}).mockResolvedValueOnce({limits:null});
   await act(async()=>save().click());
-  expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({account_id:3,market_type:"US_EQUITY",limits});
+  expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({account_id:3,market_type:"US_EQUITY",basis:"margin_return_v1",limits});
   expect(api.mock.calls[1][0]).toBe("/api/quant/trading/risk-settings?market_type=US_EQUITY&account_id=3");
   expect(host.textContent).not.toContain(t("trading.riskSaved"));
   expect(host.querySelector('[role="alert"]')).toBeTruthy();
@@ -104,6 +104,26 @@ it("preserves this account's saved fields and never enables a partial policy",as
   api.mockResolvedValueOnce({limits}).mockResolvedValueOnce({limits});
   await act(async()=>save().click());
   expect(JSON.parse(api.mock.calls[0][1].body).limits).toEqual(limits);
+});
+
+it("saves margin returns and shows one relative tolerance without changing the posted values",async()=>{
+  const policy={min_leverage:1,max_leverage:10,margin_per_entry:.1,margin_total:.3,stop_risk:.4,stop_min:.2,take_profit_min:.1};
+  const saved_fields={max_leverage:10,margin_per_entry:.1,margin_total:.3,stop_risk:.4};
+  await act(async()=>root.render(createElement(AccountRiskEditor,{account:7,market:"CRYPTO",
+    settings:{limits:null,saved_fields,engine_type:"",mandate:null,risk_error:"ACCOUNT_RISK_INVALID"},onSaved:refresh})));
+  enter("stop_min","20");
+  enter("take_profit_min","10");
+  expect(save().disabled).toBe(true);
+  expect([...host.querySelectorAll('[role="status"]')].some(p=>p.textContent?.includes(t("trading.minLeverage")))).toBe(true);
+  enter("min_leverage","1");
+  expect(save().disabled).toBe(false);
+  for (const edge of ["≥ 19.8%","≥ 9.9%","≤ 40.4%","≤ 10.1%","≤ 30.3%"])
+    expect(host.textContent).toContain(edge);
+  api.mockResolvedValueOnce({limits:policy}).mockResolvedValueOnce({limits:policy});
+  await act(async()=>save().click());
+  expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({account_id:7,market_type:"CRYPTO",basis:"margin_return_v1",limits:policy});
+  expect(field("stop_min").value).toBe("20");
+  expect(field("take_profit_min").value).toBe("10");
 });
 
 it("blocks a stale draft and keeps historical account constraints in the same units",async()=>{

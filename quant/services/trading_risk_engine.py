@@ -4,6 +4,8 @@ from decimal import Decimal, InvalidOperation
 
 from pydantic import BaseModel, Field
 
+from services.trading_risk_policy import meets_margin_floor
+
 
 class RiskResult(BaseModel):
     approved: bool
@@ -11,7 +13,7 @@ class RiskResult(BaseModel):
     decision: dict = Field(default_factory=dict)
 
 
-def take_profit_check(entry, target, is_long, *, minimum, quantity=None, position=None):
+def take_profit_check(entry, target, is_long, *, minimum, leverage, quantity=None, position=None):
     """Check the account floor on entry and, on adds, the blended cost."""
     result = {'approved': False, 'reason': 'take_profit_direction',
               'entry_reference': entry, 'take_profit_price': target}
@@ -23,7 +25,7 @@ def take_profit_check(entry, target, is_long, *, minimum, quantity=None, positio
         floor = Decimal(str(minimum))
         if not floor.is_finite() or floor <= 0:
             raise ValueError('missing_take_profit_minimum')
-        passes = sign * (target - entry) >= entry * floor
+        passes = meets_margin_floor(sign * (target - entry), entry, leverage, floor)
         if position:
             old_qty = Decimal(str(position.get('quantity', position.get('szi', position.get('size', 0)))))
             old_entry = Decimal(str(next((position[k] for k in
@@ -35,7 +37,7 @@ def take_profit_check(entry, target, is_long, *, minimum, quantity=None, positio
                 raise ValueError('position_direction_mismatch')
             blended = (abs(old_qty) * old_entry + qty * entry) / (abs(old_qty) + qty)
             result['combined_entry_reference'] = float(blended)
-            passes = passes and sign * (target - blended) >= blended * floor
+            passes = passes and meets_margin_floor(sign * (target - blended), blended, leverage, floor)
         result.update(approved=passes, reason='approved' if passes else 'take_profit_distance')
     except (InvalidOperation, ValueError, TypeError, ZeroDivisionError) as exc:
         result['reason'] = 'take_profit_reference_unavailable'
@@ -93,10 +95,17 @@ class RiskEngine:
             return reject('insufficient_balance_or_quote')
         leverage = decision['leverage']
         binance = risk_state.get('execution_exchange') == 'binance'
-        if not 0 < intent.requested_risk.target_portion <= limits.margin_per_entry:
+        portion = Decimal(str(intent.requested_risk.target_portion))
+        if not 0 < portion <= limits.entry_margin_cap:
             return reject('entry_margin_limit')
-        margin = min((equity if binance else available) * intent.requested_risk.target_portion,
-                     available, equity * float(limits.entry_margin_ratio), max(0, equity * limits.margin_total - used))
+        # Size from total margin equity on every venue. Free funds constrain, never define, the allocation.
+        capital = Decimal(str(equity))
+        margin = capital * portion
+        if margin + Decimal(str(used)) > capital * min(Decimal(1), limits.total_margin_cap):
+            return reject('total_margin_limit')
+        if margin > Decimal(str(available)):
+            return reject('insufficient_balance_or_quote')
+        margin = float(margin)
         minimum = risk_state.get('min_notional')
         if margin <= 0 or minimum is not None and margin * leverage < float(minimum):
             return reject('margin_or_minimum_order')
@@ -110,13 +119,14 @@ class RiskEngine:
             return reject('stop_loss_boundary')
         reference = Decimal(str(entry))
         distance = (reference - Decimal(str(stop))) * (1 if long else -1)
-        if distance < reference * Decimal(str(limits.stop_min)) or distance * leverage > reference * Decimal(str(limits.stop_risk)):
+        if (not meets_margin_floor(distance, reference, leverage, limits.stop_min)
+                or distance * leverage > reference * limits.stop_risk_cap):
             return reject('stop_loss_boundary')
         check = None if take is None else take_profit_check(
-            entry, take, long, minimum=limits.take_profit_min, quantity=margin * leverage / entry, position=position)
+            entry, take, long, minimum=limits.take_profit_min, leverage=leverage, quantity=margin * leverage / entry, position=position)
         if check is not None and not check['approved']:
             return RiskResult(approved=False, reason=check['reason'], decision={'take_profit_check': check})
-        decision.update(target_portion_of_balance=margin / (equity if binance else available),
+        decision.update(target_portion_of_balance=float(portion),
                         stop_loss_price=stop, take_profit_price=take,
                         time_in_force='Gtc' if intent.entry_plan.type == 'limit' else 'Ioc',
                         max_price=entry if long else None, min_price=None if long else entry,

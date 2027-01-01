@@ -172,7 +172,7 @@ class EquityShadowTest(unittest.TestCase):
         self.assertIsNone(equity_review_evidence(closed)['net_pnl_usd'])
 
     def test_protection_tightens_and_uses_blended_usd_cost(self):
-        pos={'stop_loss':90,'take_profit':120}
+        pos={'stop_loss':90,'take_profit':120,'leverage':1}
         ledger={'quantity':'2','avg_cost':'100'}
         self.assertEqual(s.protection_values(pos,ledger,'MOVE_STOP',95,100,1),
                          {'stop_loss':95.,'take_profit':120.})

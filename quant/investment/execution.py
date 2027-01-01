@@ -168,7 +168,7 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
         unit = limit*rate
         # Use the venue leverage for cash; the settings are bounds, never a request to change it.
         need = added*unit/leverage
-        require(need <= equity*limits.entry_margin_ratio, "ENTRY_MARGIN_LIMIT")
+        require(need <= equity*limits.entry_margin_cap, "ENTRY_MARGIN_LIMIT")
         stop = take = old_take = None
         coverage = protected_stop(position, account["orders"]) if position else None
         old_stop = protected_stop(position, account["orders"], tightest=True) if position else None
@@ -197,14 +197,14 @@ def build_orders(j, work, snapshot, report, client, *, wallet, verified_reversal
             if take is not None:
                 take = dec(take)
                 require(take == client._round_price(take, precision["tick_size"]), "INTENT_PRICE_PRECISION")
-            verify_exit_prices(target, stop, take, mark, entry_limits=limits if added else None)
+            verify_exit_prices(target, stop, take, mark, leverage=leverage, entry_limits=limits if added else None)
             if added:
-                verify_exit_prices(target, stop, take, limit, entry_limits=limits)
+                verify_exit_prices(target, stop, take, limit, leverage=leverage, entry_limits=limits)
             elif row.get("take_profit") is not None:
-                verify_take_distance(target, take, (position or {}).get("entry_price"), limits)
+                verify_take_distance(target, take, (position or {}).get("entry_price"), limits, leverage)
             require(not added or not previous or previous*target < 0 or coverage, "POSITION_PROTECTION_UNVERIFIED")
             loss = (abs(limit-stop)+fee*(limit+stop))*rate*abs(target)
-            require(loss <= abs(target)*unit/leverage*dec(limits.stop_risk), "ACCOUNT_STOP_RISK_LIMIT")
+            require(loss <= abs(target)*unit/leverage*limits.stop_risk_cap, "ACCOUNT_STOP_RISK_LIMIT")
         reservations.append(dict(symbol=symbol, quantity=target, reference_price=unit, margin=need,
                                  stop_loss=stop*rate if stop else None))
         legs = [(True, reduction, -previous), (False, added, target)]

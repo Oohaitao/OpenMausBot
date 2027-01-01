@@ -216,8 +216,9 @@ function RiskPanel({active,pool}:{active?:Summary;pool:Pool}){
     {item && !limits && <p role="alert">账户边界未配置或无效，请到系统设置核对。</p>}
     {limits && <dl className="tx-limits">
       <dt>最小 / 最大杠杆</dt><dd>{formatLimit("min_leverage",limits.min_leverage)} / {formatLimit("max_leverage",limits.max_leverage)}</dd>
-      <dt>单次 / 累计保证金上限</dt><dd>净值的 {formatLimit("margin_per_entry",limits.margin_per_entry)} / {formatLimit("margin_total",limits.margin_total)}</dd>
-      <dt>最小止损 / 止盈</dt><dd>入场价的 {formatLimit("stop_min",limits.stop_min)} / {formatLimit("take_profit_min",limits.take_profit_min)}</dd>
+      <dt>单次 / 累计保证金上限</dt><dd>账户总保证金权益的 {formatLimit("margin_per_entry",limits.margin_per_entry)} / {formatLimit("margin_total",limits.margin_total)}</dd>
+      <dt>最小止损 / 止盈</dt><dd>仓位保证金的 {formatLimit("stop_min",limits.stop_min)} / {formatLimit("take_profit_min",limits.take_profit_min)}</dd>
+      <dt>校验容差</dt><dd>五项比例按设定值的 1% 相对偏差，杠杆无容差</dd>
       <dt>单笔止损风险上限</dt><dd>保证金的 {formatLimit("stop_risk",limits.stop_risk)}</dd>
       <dt>最低现金</dt><dd>{p?.reserveUntil && p.reserveUntil<Date.now()?"已到期":num((p?.reserve??0)*100)+"% · "+usdReserve(p?.reserveUsd)}</dd>
     </dl>}

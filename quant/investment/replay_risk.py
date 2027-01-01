@@ -29,11 +29,11 @@ class ReplayRisk:
             raise ValueError("ACCOUNT_RISK_CHANGED")
 
     def max_target(self, equity, held, price):
-        """Strict caps on added margin and total margin at the estimated fill."""
+        """Apply the effective margin caps at the estimated fill, without creating spendable funds."""
         limits = self.limits
         unit = price / limits.max_leverage
-        return min(abs(held) + equity * limits.entry_margin_ratio / unit,
-                   equity * D(str(limits.margin_total)) / unit)
+        return min(abs(held) + equity * limits.entry_margin_cap / unit,
+                   equity * min(D(1), limits.total_margin_cap) / unit)
 
     def check_entry(self, *, equity, held, target, price, stop, take, fee):
         if (min(equity, price) <= 0 or fee < 0 or not target
@@ -41,10 +41,10 @@ class ReplayRisk:
             raise ValueError("INVALID_ENTRY")
         if abs(target) > self.max_target(equity, held, price):
             raise ValueError("ACCOUNT_MARGIN_LIMIT")
-        verify_exit_prices(target, stop, take, price, entry_limits=self.limits)
+        verify_exit_prices(target, stop, take, price, leverage=self.limits.max_leverage, entry_limits=self.limits)
         loss = (abs(price - stop) + fee * (price + stop)) * abs(target)
         margin = abs(target) * price / self.limits.max_leverage
-        if loss > margin * D(str(self.limits.stop_risk)):
+        if loss > margin * self.limits.stop_risk_cap:
             raise ValueError("ACCOUNT_STOP_RISK_LIMIT")
 
 

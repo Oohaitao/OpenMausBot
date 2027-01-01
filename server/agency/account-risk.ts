@@ -13,8 +13,8 @@ export function completeAccountRisk(value:unknown):value is Limits {
     const n=limits[k];
     if(!Number.isFinite(n))return false;
     if(isLeverage(k))return Number.isInteger(n) && n>0 && n<=100;
-    return n>0 && n <= (k==="stop_risk" ? .4 : k==="stop_min" ? .1 : 1);
-  }) && limits.min_leverage<=limits.max_leverage && limits.margin_per_entry<=limits.margin_total;
+    return n>0 && (k==="take_profit_min" ? Number.isFinite(riskInput(k,n)) : n <= (k==="stop_risk" || k==="stop_min" ? .4 : 1));
+  }) && limits.stop_min<=limits.stop_risk && limits.min_leverage<=limits.max_leverage && limits.margin_per_entry<=limits.margin_total;
 }
 
 /** Keep the original fractions in Quant and the ledger. Project once at the model boundary. */

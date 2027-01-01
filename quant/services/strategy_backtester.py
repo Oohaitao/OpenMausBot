@@ -186,8 +186,8 @@ def replay(dsl, bars, features, *, fee_rate=None, slippage=None, initial=None,
                 take=price + sign * atr * dsl.risk.take_profit_atr, funding=0., leverage=leverage,
                 entry_fee=float(fee_amount(size, price, fee_rate, leverage)))
             ref, stop, take = map(decimal, (price, position['stop'], position['take']))
-            verify_exit_prices(sign, stop, take, ref, entry_limits=limits)
-            if abs(ref-stop)*leverage + (ref+stop)*decimal(fee_rate) > ref*decimal(limits.stop_risk):
+            verify_exit_prices(sign, stop, take, ref, leverage=leverage, entry_limits=limits)
+            if abs(ref-stop)*leverage + (ref+stop)*decimal(fee_rate) > ref*limits.stop_risk_cap:
                 raise ValueError('REPLAY_STOP_RISK_LIMIT')
             position['source_id'] = digest(dsl.model_dump())
             position['ledger'] = apply_fill({'direction': sign, 'leverage':str(leverage)}, action='OPEN', quantity=size, price=price,

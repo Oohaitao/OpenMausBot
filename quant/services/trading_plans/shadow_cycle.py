@@ -190,7 +190,7 @@ def execution_context(assets, market, limits, *, owned, pending=False, entry_rea
     if capital != 'CAPITAL_GAP':
         margin = available_entry_margin(
             equity=assets['total_assets'], cash=assets['cash'], margin_used=assets['frozen_cash'],
-            entry_limit=decimal(assets['total_assets']) * limits.entry_margin_ratio,
+            entry_limit=decimal(assets['total_assets']) * decimal(limits.margin_per_entry),
             total_ratio=limits.margin_total)
         if not margin:
             capital = 'NO_FREE_CAPITAL'

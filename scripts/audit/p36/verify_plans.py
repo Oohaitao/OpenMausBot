@@ -89,10 +89,10 @@ def audit_risk(policy,cash,order,p):
     t=D(order["take"]) if order.get("take") is not None else None
     sign=1 if order["side"]=="long" else -1
     require(sign*(p-s)>0 and (t is None or sign*(t-p)>0),"DIRECTION")
-    require(abs(s-p)>=p*D(str(l.stop_min)) and (t is None or abs(t-p)>=p*D(str(l.take_profit_min))), "ACCOUNT_DISTANCE")
+    require(abs(s-p)*l.max_leverage>=p*D(".99")*D(str(l.stop_min)) and (t is None or abs(t-p)*l.max_leverage>=p*D(".99")*D(str(l.take_profit_min))), "ACCOUNT_DISTANCE")
     margin=q*p/l.max_leverage
-    require(margin<=cash*D(str(l.margin_per_entry)) and margin<=cash*D(str(l.margin_total)) and
-            q*(abs(s-p)+(p+s)/2000)<=margin*D(str(l.stop_risk)),"ACCOUNT_LIMIT")
+    require(margin<=cash and margin<=cash*D("1.01")*D(str(l.margin_per_entry)) and margin<=cash*D("1.01")*D(str(l.margin_total)) and
+            q*(abs(s-p)+(p+s)/2000)<=margin*D("1.01")*D(str(l.stop_risk)),"ACCOUNT_LIMIT")
     terms=load(ROOT/"contract.json")["filters"]
     require(q>=D(terms["min_qty"]) and not q%D(terms["step_size"]) and p*q>=D(terms["min_notional"])
             and all(D(order[k])%D(terms["tick_size"])==0 for k in ("worst","stop","take") if k!="take" or t is not None),"INSTRUMENT")
