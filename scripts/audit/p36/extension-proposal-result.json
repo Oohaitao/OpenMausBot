@@ -1,0 +1,89 @@
+{
+  "registration": "d5d0c15efa5647bd61f9e22151a9c903bb1e38a2dfbffdc642b3cd2c18b1fcd8",
+  "receipt": "e0bab67fadaefd704bb34d782424e5d9c456ba1ad21b60492066f9a29ab1fb76",
+  "version": "83feec6fb9a00c59b0ebddc3c57267fb15c8bf20c768f6034dc69ebe917b02f3",
+  "decision": 9,
+  "attempts": [
+    {
+      "request": "e1d4c88661b00c5404d6f3e7f4429d99125621d3186f5ffa12611e4768539437",
+      "receipt": "98e3fcd41f5e866e2a197f0f04a3bc02704f6b8598749c0d9c4d1c8ae03a4e23",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "78648a3f0724a8b103def7e84aa3c18af3cc3b6763748a52eb5007e3df6fcfc0",
+      "usage": {
+        "input": 9764,
+        "output": 42
+      },
+      "costUsd": null,
+      "elapsedMs": 4713,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "read_minutes"
+      ]
+    },
+    {
+      "request": "1ba189c607ea338d9f201d7216025faaf244717e482853c547c84a24a958639a",
+      "receipt": "be985c529f7091a24c886293d90d2ab0177803b8a8011d7f6a051a03d3fc9c02",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "9ec556f7e204a9e7a9aa384e4a0691ebe460f07f8aff0776bc5245fe91182f17",
+      "usage": {
+        "input": 11237,
+        "output": 40,
+        "cachedInput": 9761
+      },
+      "costUsd": null,
+      "elapsedMs": 2604,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "read_minutes"
+      ]
+    },
+    {
+      "request": "53e58db617c31b83fee4629586e5a0c0019e287809ad7be46a0082c7a9ae7cbe",
+      "receipt": "6b0b53b5a743caf8925a39747a6118af043a46b056fbf5354f5fd8e37f4e106c",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "a91c96d6271c6b11e7d9cabf93d6958227cdc3b80ed98ff14a66bb014bc85639",
+      "usage": {
+        "input": 11869,
+        "output": 77,
+        "reasoning": 33,
+        "cachedInput": 11234
+      },
+      "costUsd": null,
+      "elapsedMs": 4030,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "read_minutes"
+      ]
+    },
+    {
+      "request": "495344500115de6388670fc1676b6b573ecacfe7c71b6ebf2adbe6e41d3f5bb5",
+      "receipt": "e0bab67fadaefd704bb34d782424e5d9c456ba1ad21b60492066f9a29ab1fb76",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "9b89b6d7c0b5ef736733234f4d660420f6cb331de3b7fefbfd75c43a8f307f07",
+      "usage": {
+        "input": 12127,
+        "output": 960,
+        "reasoning": 26,
+        "cachedInput": 11866
+      },
+      "costUsd": null,
+      "elapsedMs": 24679,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    }
+  ],
+  "tools": [
+    "5283e1cf4659c4700e9dccaf832f003159178755a32d95de965fd9a0832b5d6d",
+    "db0f0ad6dedc83b22507191c97a7263a89cc74d6aa07231f0932a7e1ce6dc696",
+    "3deed670926f1c4e18473c7f6d86acfd6c14de1071e65abb762b986999d0c96c"
+  ],
+  "spent": {
+    "calls": 4,
+    "tokens": 46116
+  },
+  "holdoutAuthorized": false
+}

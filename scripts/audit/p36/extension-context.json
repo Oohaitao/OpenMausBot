@@ -1,0 +1,23 @@
+{
+  "row": "P3.6-10",
+  "source": "55a7de4d615385ec1a869a61233c7fdffa2ec10d3e56c6f7e14726d873cec9ba",
+  "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "atSubmission": {
+    "minute": 115,
+    "flowSign": -1,
+    "lowerLow": true,
+    "volumeRank": 2,
+    "closeLocation": "0.9998574076714672750606017396",
+    "breaks": {
+      "5": true,
+      "15": true,
+      "30": true
+    }
+  },
+  "triggerMinute": 123,
+  "closeReached": true,
+  "positiveDeltaAtTrigger": true,
+  "filled": true,
+  "scope": "Facts about the sealed path only. No retest of this window or assumed alternative return.",
+  "holdoutAuthorized": false
+}

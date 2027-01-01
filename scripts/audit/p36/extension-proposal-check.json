@@ -1,0 +1,20 @@
+{
+  "row": "P3.6-10",
+  "sourceWindow": 6,
+  "registration": "d5d0c15efa5647bd61f9e22151a9c903bb1e38a2dfbffdc642b3cd2c18b1fcd8",
+  "result": "6b9bdbb1cc2f481321c522b53e454541d6ed9ace8f8b0faeb18ce0776d0a015c",
+  "source": {
+    "decision": 9,
+    "minute": 115,
+    "action": "submit",
+    "receipt": "1f245f40edd0640b656fde2028bf20b1b6968d9ec6552109eb9bdb0255dc2aa4",
+    "field": "trigger",
+    "version": "83feec6fb9a00c59b0ebddc3c57267fb15c8bf20c768f6034dc69ebe917b02f3"
+  },
+  "calls": 4,
+  "tokens": 46116,
+  "ms": 36026,
+  "tools": 3,
+  "correction": false,
+  "holdoutAuthorized": false
+}

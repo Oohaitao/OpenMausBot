@@ -31,3 +31,12 @@ class Proposal(unittest.TestCase):
             with self.assertRaises(ValueError):
                 portable(bad,16)
         self.assertIsNone(portable(dict(claim="不保留",review="Insufficient",decision="none"),16))
+
+    def test_actual_proposal_and_signed_context(self):
+        from extension_context import audit
+        documented=load(ROOT/"extension-context.json")
+        self.assertEqual(audit(), documented)
+        self.assertEqual(documented["atSubmission"]["volumeRank"],2)
+        self.assertTrue(documented["atSubmission"]["lowerLow"])
+        self.assertTrue(documented["positiveDeltaAtTrigger"])
+        self.assertFalse(documented["holdoutAuthorized"])
