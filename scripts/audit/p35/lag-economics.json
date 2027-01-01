@@ -1,0 +1,32 @@
+{
+  "registered": "2027-01-01T04:50:49.805744+00:00",
+  "terms": {
+    "cut": 75,
+    "approval": 78,
+    "triggerLast": 117,
+    "exit": 230,
+    "stop": 70,
+    "take": 110,
+    "fee": 5,
+    "range": 4,
+    "now": 22,
+    "calibrated": {
+      "long": 22,
+      "short": 21
+    },
+    "base": 4,
+    "pressure": 17
+  },
+  "files": {
+    "prospect-1.json": "d2069d0cefbe05ae988cf2af26be52658cae92d4c672449063e5f7dcb5cc1ee0",
+    "prospect-lag.json": "907573837d5aac788e73c0e7818846aa43cf2c5c9b2b5d4779d053a83dc924c2",
+    "lag_economics.py": "09ef8812886be128653dc7b44afc7f0f3bcc00eaee6edd35370834d810b5e100",
+    "conditional_odds.py": "67144d507537f847897f91bb049e948947d7d99260b4a11ddc069dce6e521738",
+    "flow_external.py": "f5399ccd616ccb8732038c658953202de4279e879746f77dc8770f5f771f6f89",
+    "flow-history.json": "c55aff335637ff2f531f6921bb4aaf2b1825279ee98ab9640ac4d24f4cef8766"
+  },
+  "task": "Descriptive pre-specified extension of the already seen public data. Test whether price availability alone supports taking risk. No new model calls, private data, prospective price or score access. No changes to paired study, admission or advancement. Never a source for this batch's prompts.",
+  "episodes": "All previously disclosed nonoverlapping 4h sessions without zero-volume minutes. Report 2024-25, Jan-Oct 2026 and Nov 1-24 separately. The first cohort was used to estimate delay. All are exposed. Use the first cut only in each, six dependent side and timing paths per session, no selection or aggregation across alternatives.",
+  "rules": "Last completed minute close proxy at minute 75 for immediate, 15m high/low range for both confirmed versions. Offset stop, target and worst entry as registered. Activate at minute 78. First strict completed 3m range break above prior 20 volumes on average with taker buyers >55% long or <45% short; crossing either exit first on a trigger close invalidates. At either of the next two full-minute closes attempt with the same indicated per-leg slippage. Exit on a subsequent 1m close at stop, target, or minute 230. Both fees on slipped prices. No usable minute means cash. No funding slots. Not a quote, executable fill, lead decision or portfolio result.",
+  "measure": "By direction, period, base and pressure: raw vs net positives, cost-erased positives, termination, gross move and both cost components per entry, mean net including cash, number and marginal net change of newly eligible and repriced proxies. Basis points of unslipped entry notional. No promotion threshold. Report all signs, no retuning."
+}
