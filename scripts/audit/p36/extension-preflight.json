@@ -1,0 +1,25 @@
+{
+  "row": "P3.6-10",
+  "source": "83feec6fb9a00c59b0ebddc3c57267fb15c8bf20c768f6034dc69ebe917b02f3",
+  "scope": "657e6a0ff5b2de4ee7a70d7f2c588cdc6e0633d532ff5a3f26b3d849a3c9b40b",
+  "lock": "c82cc3e42bc10c36b3704d9cff0e64a3ece8374468e9abb8494a451088e2c2e0",
+  "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "initial": "162f281debfbfc227bf04d617085cac38bf8e0da5a297c83be1bef4fbab03a85",
+  "comparison": [
+    "d05d2ab9ab11444cddd7a508f352c699eea613ecc779071af9b7fb2b81130569",
+    "245f59e406e34ba2c58587860da77150481cc90777c714f0f0aa991a4b8eb9ed"
+  ],
+  "files": {
+    "extension_preflight.ts": "fc11d2bbf2c95a7e44135b068351b2445c7a16bb4c668b595281a4c75d6dfc05",
+    "extension_host.ts": "39cba38faf521d864f3f130c7a3a0161c390688ae5e7a40939d025f751b97221",
+    "extension_arms.ts": "8ae46230f8f4f0a1658208d7a29f95d13133e2c559ce034db0b0605ae77a7509",
+    "extension_book.py": "f10fcffe153976315f5576905d52460b61de408acaab04424b132f6c9c3c6ce9",
+    "extension_engine.py": "e9d0b2e0c7af2dfcf25f897f04fb4dec33a30dab3ef5d311ec931348f324a6a6",
+    "extension_tape.py": "7c000dc25ca9795f0baad3d5da25dc8565be4a4d0f8801325a7f3bc6cba12933",
+    "extension_settlement.py": "88fe21ed0461eb04cd06c5afe1362e341a496061fbccd21730dfdc1451928afc",
+    "extension_reference.py": "e26f752d1ae6e2bbc9e6820046958318db2bb03ca5b1b7cac3f72070f2474f01"
+  },
+  "scopeCheck": "Initial warmup only. Non-executable marker in final packet comparison, no model or dispatch.",
+  "newCalls": 0,
+  "holdoutAuthorized": false
+}
