@@ -1,0 +1,88 @@
+{
+  "registered": "2027-01-01T19:58:02.164Z",
+  "plan": {
+    "row": "P3.6-10",
+    "name": "formation-2",
+    "index": 1,
+    "route": {
+      "driver": "openai-compat",
+      "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+      "model": "gpt-6.3-astra",
+      "effort": "provider_default",
+      "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+      "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+      "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+    },
+    "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+    "lock": "c82cc3e42bc10c36b3704d9cff0e64a3ece8374468e9abb8494a451088e2c2e0",
+    "window": 1796227200,
+    "tools": [
+      "read_minutes"
+    ],
+    "stages": [
+      "development_trade",
+      "development_review"
+    ],
+    "initial": "6de9cd5595dcc8230c11a36ec4ddb1d664a443e1bab5d8fa777104ec7d7ea92c",
+    "cost": {
+      "confirmed": 144,
+      "peak15": 9,
+      "peak60": 26,
+      "peakTokens": 7940,
+      "trade": {
+        "calls": 108,
+        "tokens": 1084000,
+        "output": 4400,
+        "timeoutMs": 180000
+      },
+      "review": {
+        "calls": 6,
+        "tokens": 220000,
+        "output": 4400,
+        "timeoutMs": 180000
+      }
+    },
+    "tradeGuide": "074b737a26afde92d48cf20997506b363d311dc59f181e31efa68e7a7131f1aa",
+    "reviewGuide": "4e5939903a6aa7cdd1830a12da80b545c98a9a22ac8e4d39a1a36769a1647af0",
+    "holdoutAuthorized": false,
+    "scope": "New counterexample only. Formation 2, then separately register paired development 3 and if needed 6. If no lesson at 2, formation 3 may precede pair 6. No use of any past answer, lesson or later result. Do not repeat 1, 4 or 5.",
+    "method": "Sign and manage virtual decisions autonomously. No minimum activity. Close before review. At most one portable falsifiable revision grounded in this window and distinct from closed or retired work. Later use requires source verification, unamended proposal and signed decision evidence at the same cutoff.",
+    "handling": "One same-cutoff trade correction, one review format correction. Stop on repeat, unknown response, overrun, drift or failure. Preserve all receipts; no restarts, no substitution or retries.",
+    "files": {
+      "learning-scope.json": "164c08a1fb4a957fe411f4e1b4fa95be86623f4e11bf02d396a1ff3d019bae19",
+      "learning_run.ts": "05979f8d8b3ab766ba4a2ecf5bf4a3861143deee58b6366945dd57a26c773c24",
+      "learning_protocol.ts": "a08ff37d0ec41075f513e98978bb452fc2120d9d62c0e63fc0f349086b1c26fc",
+      "projection_guide.ts": "2bed30abc5963652e017c15ed3219c8feefb31fab88f8d258042c313261150c5",
+      "learning.py": "941d9c48422ddabe383cadcf3b88ce8b69abc6bdfae7eb9a752a76ce3dbb30e2",
+      "site.ts": "035070af6e241c909f5fd457fdea2e545d75a1ce780e6e1c14264b3d93e0bf9e",
+      "frame.py": "6fa02a8afd90201987738dbbb269c7240943680527d74ec448779be5fb002fcd",
+      "receipt.ts": "560f64025334d70d1dc84bd051de8e384870bb4f5c4c474a9972f780b61c3dd7",
+      "dialog.ts": "9abbb1c79afe0865c536c0ed6713a14c30a09f183e481ccc0b72ed7915889117",
+      "plans.py": "8040a7a29ccee56dea66690580b695da083cc3cc33a29303389f9c98f606b751",
+      "decision.py": "b17fd2d82f6a27ae709ce767efb9f241d3a5d17d7301de56c2d0d28c9c3a999b",
+      "replay.py": "19f3ad9c7160e941b947bb697a39d8a814dec2eed3166a178e1c539de791fe7b",
+      "guard.py": "f0a07bf345c4ef563ed1942e4a50e3bc4cd692609a52767ec2670c9b5f28b66a",
+      "quality.py": "cbde8e617ff7161d22e84e3267dbe7638f664b2b8a7da43dc5be1b46f00dd01e",
+      "quality.json": "d4abd299f04d3122cf0740a523d1a2ea0deac3a8aad10f3a6ac12bf1c8fc38a5",
+      "contract.json": "f31866f267ab44e40c4b3e99691af2a1f376db68d26c7bb1af801eca9ffdc76a",
+      "../../../quant/investment/replay_risk.py": "92f0a36a99c116cd07c984329dbcb92215841f775d72b31c75ffb9194ca896fe",
+      "../../../quant/investment/risk.py": "0f39f6e8834bd7155603526e58632b9ac5b67a1bebe8fc7a86f3c65005bf1169",
+      "../../../quant/services/trading_risk_policy.py": "221c5da6155a9ba6acba2e97fd0829cd65c0134c24cc75a2e577d8640caae3b9",
+      "../../../shared/account-risk.ts": "d72b533a58d70ff1b37a2dcc9dd772b9a382d8d75a87504d5685212c4bc1a955",
+      "../../../shared/agency.ts": "b5f0c682bba2739005b6a48921bfcd1091af35a44e3ce9cf29353ace07ba24e8",
+      "../../../server/agency/judgment-request.ts": "1e0dce9e41bdc01b40724a002f28015f06840af7115023ab86f66510d30d6665",
+      "../../../server/agency/account-risk.ts": "cf5c701945891fbeb63b3fd9ce39b3ee4e291521562a279fc365e151b9db325a",
+      "../../../server/agency/packet.ts": "51903d946f60c7ae6fe2d36de81a5e9fc9e0b67d15930c118f1cc7e010f0d106",
+      "../../../server/drivers/openai-professional.ts": "79be27f5f38ea6f1efca25ce051b581f87ffdd721357f486138e5e91bfaecac6",
+      "formation.ts": "960ac6509663639f8f9c36d604132d79641baabc9399720a74d1fb491b20ff4c",
+      "prospective.ts": "e03df042471bc31b0447e92226629aec9cd3e03a88b3edf887cef2398ef3589d",
+      "learning-1.json": "f511783a5356c6829c4bae272151f1846eeda093a0df0a7e20bad48819c901c4",
+      "learning-pair-1-closed.json": "977f43ad82e217d0c3656311939a30781566ca8145927b97abd412275e94fb06",
+      "learning-controls.json": "00254557f61617f02d8f8c46302e4eb36ecb214f7f13625a620b6be70417ae69",
+      "learning_verify.py": "d1eca7d22257778029d8fab1b0957cd243fdf3537d64cd9fc16b063e3b331d11",
+      "settlement.py": "fb22a34b349be544666d5e152ec0621d7b05ff2a971ddcff08a207deb6ad22aa",
+      "settlement_ref.py": "1694421dfa544a9042cb223a93055dc602b879296a65e22d6dde9af20c4adbbb",
+      "settlement_types.py": "17e52d0c517cccb590afa24b2060ec731597bbbda0eab8ef1199b902bba8e0be"
+    }
+  }
+}
