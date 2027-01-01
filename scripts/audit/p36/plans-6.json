@@ -1,0 +1,66 @@
+{
+  "registered": "2027-01-01T12:03:44.869Z",
+  "plan": {
+    "name": "plans-6",
+    "row": "P3.6-07",
+    "route": {
+      "driver": "openai-compat",
+      "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+      "model": "gpt-6.3-astra",
+      "effort": "provider_default",
+      "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+      "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+      "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+    },
+    "lock": "3e9c04e72eae967a5fe3d417c7dbdaea2ae60ed51378c06580e9751d9619a779",
+    "policyVersion": "a0f73939ab17a625971f915400b6f573f6474b8ac4ab94e497e10edb3567dd13",
+    "window": 1796284800,
+    "cutoff": 1796288400,
+    "method": "Independent lead. New conversation per mode. No comparison arm or supplied trade strategy. No order outside process. Only signed versioned arithmetic in projection, base costs and current limits.",
+    "modes": [
+      "projection"
+    ],
+    "timing": "Start at minute 60, then only lead reviews or state changes. Finish on explicit observe/pass or cutoff. No carry.",
+    "tools": [
+      "read_minutes"
+    ],
+    "sources": [
+      "market_klines_1m",
+      "market_flow_1m"
+    ],
+    "maxEventsPerMode": 16,
+    "budgetPerMode": {
+      "calls": 24,
+      "tokens": 400000,
+      "output": 4400,
+      "timeoutMs": 180000
+    },
+    "handling": "Up to four tool reads per reply. One schema or semantic correction per mode, same clock and original included. Stop on provider error, uncertainty, recurrence, scope or budget failure. Preserve every attempt and every no-trade decision. No selection.",
+    "initial": "4fa2e27241876b030660a79de31ffd583903b15347baf3bdad8c5f671349e6c3",
+    "initialByMode": [
+      "4fa2e27241876b030660a79de31ffd583903b15347baf3bdad8c5f671349e6c3"
+    ],
+    "files": {
+      "site.ts": "8809b6d323d06f52c1be91ad11120731db9308f86ec5f600c98688a0052798e9",
+      "frame.py": "973ae9a7ada3098cb521e1501b2dda39f5f6ebacc1b437486d5eb44298ccecd4",
+      "receipt.ts": "f5bf1bfc0388c8adc5419f41e5942e9a08c3cd098233e93325f44dd9d72d83bf",
+      "dialog.ts": "d4fc0c0ee7e61cf1f94b8df73f4c1cf3896c56c1b4bf112d2b3100f2114508e6",
+      "plan_run.ts": "7719b25afb8de41153d7bb2bf84fb5a8a183d765ae9271e7e0e926076575b3cb",
+      "plans.py": "77b408d9e73ae0d4f46897c7599e1727135aaaf1aea1aef053dc673cf56eb26a",
+      "decision.py": "f2d3a713a22588d0b2f040ac1b5f23a33ef80b9204ff75ffcdadae75b7a26918",
+      "replay.py": "848bf44e7297cfb8737b549a1f5b8a218723d0382d58c2db5da4f93457269fb2",
+      "guard.py": "f0a07bf345c4ef563ed1942e4a50e3bc4cd692609a52767ec2670c9b5f28b66a",
+      "product_rules.py": "3016098cb123348a5c44eed00037f2145c29f4b7eaf4a4c925f548363bb3d604",
+      "contract.json": "f31866f267ab44e40c4b3e99691af2a1f376db68d26c7bb1af801eca9ffdc76a",
+      "quality.json": "d4abd299f04d3122cf0740a523d1a2ea0deac3a8aad10f3a6ac12bf1c8fc38a5",
+      "../../../quant/investment/replay_risk.py": "643f8a38ca68ee99bd2359e371d95981033608ef3717bbf7c4b70e637568095f",
+      "../../../quant/investment/risk.py": "e1c9ca508bd5ec793902e676a3311ad2a821eac97744c24c9e0bd7e020a7bdbc",
+      "../../../shared/agency.ts": "51d815e07c6a670b5e5183e171812c137fe05e3afa3810b447ed882ebce8b625",
+      "../../../server/agency/ledger.ts": "267c6433c8cac5ecf8e531b282b17324e07158e45194e4a2a405152d52c777e3",
+      "../../../server/agency/account-risk.ts": "8ae32387c83542919df44b2e85834b0e64495ff7282e36aba7e1eb85d40fe761",
+      "../../../server/agency/judgment-request.ts": "1e0dce9e41bdc01b40724a002f28015f06840af7115023ab86f66510d30d6665",
+      "../../../server/agency/packet.ts": "410f5a97095c990db2f4a9102cbcc1c43b1e3f878c81f20c117e15e628840931",
+      "../../../server/drivers/openai-professional.ts": "79be27f5f38ea6f1efca25ce051b581f87ffdd721357f486138e5e91bfaecac6"
+    }
+  }
+}
