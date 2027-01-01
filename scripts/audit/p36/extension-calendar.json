@@ -1,0 +1,196 @@
+{
+  "row": "P3.6-10",
+  "priorCommit": "f7d63a0ef42b3f223164da3addb3cdf4a377553e",
+  "policyVersion": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "ownerScope": "Two previously unselected development windows only. Prior holdouts never enter development. Preserve all past results, clocks, quality, scoring and gates. No independent admission here.",
+  "clock": "fc57b9eca82d3d7d0ec49b8f0c5a225d25b0a2f1154b143ee700133cd3c19776",
+  "calendar": "e1a7f397217ed9981d748fc4641ac8e7009adde15d19ab816a4c339cfeedc8b4",
+  "quality": "d4abd299f04d3122cf0740a523d1a2ea0deac3a8aad10f3a6ac12bf1c8fc38a5",
+  "inventory": "0970fdb85fe457db58dc037ea97d9b4659f80968ab09ea61cbc5cf43b4bf9441",
+  "oldDevelopment": [
+    "2026-12-02T12:00:00Z",
+    "2026-12-02T16:00:00Z",
+    "2026-12-02T20:00:00Z",
+    "2026-12-03T00:00:00Z",
+    "2026-12-03T04:00:00Z",
+    "2026-12-03T08:00:00Z"
+  ],
+  "preserved": {
+    "learning-pair-1-closed.json": "977f43ad82e217d0c3656311939a30781566ca8145927b97abd412275e94fb06",
+    "paired-2-closed.json": "94a6fd3af884303ea5428c5408ab5713ded130912a0aacc01bc03dbfebfd0b19",
+    "memory-facts.json": "c336377175d13d26e6829d4abc67b2f6ff750646e86f5d440a8d226f0ee10ea8",
+    "memory-requests.json": "7174041cb72d91e0e11db607b80433d2df539d2bec1ba072ded157b315373a83",
+    "management-check.json": "fc67273d1427baa35ed50c1414126fc9861ee00fbb5d69eaf19825c2bcb65c72",
+    "score.py": "132198896ad876bddf0d2406685473758696ef6bad5a955e8724813d759458ba",
+    "score_reference.py": "b3456cbf603fcfd8d58593a18715812d2146ba93862d71d874ae665ce5b02c21"
+  },
+  "development": [
+    "2026-12-03T20:00:00Z",
+    "2026-12-04T04:00:00Z"
+  ],
+  "researchEndExclusive": "2026-12-04T08:00:00Z",
+  "M": 17,
+  "N": 12,
+  "formula": "floor(i * (M - 1) / 11), i=0..11",
+  "indices": [
+    0,
+    1,
+    2,
+    4,
+    5,
+    7,
+    8,
+    10,
+    11,
+    13,
+    14,
+    16
+  ],
+  "holdout": [
+    "2026-12-04T08:00:00Z",
+    "2026-12-04T12:00:00Z",
+    "2026-12-04T16:00:00Z",
+    "2026-12-05T00:00:00Z",
+    "2026-12-05T04:00:00Z",
+    "2026-12-05T12:00:00Z",
+    "2026-12-05T16:00:00Z",
+    "2026-12-13T00:00:00Z",
+    "2026-12-13T04:00:00Z",
+    "2026-12-13T20:00:00Z",
+    "2026-12-14T00:00:00Z",
+    "2026-12-15T00:00:00Z"
+  ],
+  "windows": [
+    {
+      "start": "2026-12-03T12:00:00Z",
+      "original": "holdout",
+      "status": "NOT_LATER_KEEP_SEALED"
+    },
+    {
+      "start": "2026-12-03T16:00:00Z",
+      "original": "holdout",
+      "status": "NOT_LATER_KEEP_SEALED"
+    },
+    {
+      "start": "2026-12-03T20:00:00Z",
+      "original": "unselected",
+      "status": "ADDITIONAL_DEVELOPMENT"
+    },
+    {
+      "start": "2026-12-04T00:00:00Z",
+      "original": "holdout",
+      "status": "NOT_LATER_KEEP_SEALED"
+    },
+    {
+      "start": "2026-12-04T04:00:00Z",
+      "original": "unselected",
+      "status": "ADDITIONAL_DEVELOPMENT"
+    },
+    {
+      "start": "2026-12-04T08:00:00Z",
+      "original": "holdout",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-04T12:00:00Z",
+      "original": "unselected",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-04T16:00:00Z",
+      "original": "holdout",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-04T20:00:00Z",
+      "original": "unselected",
+      "status": "UNSELECTED_KEEP_SEALED"
+    },
+    {
+      "start": "2026-12-05T00:00:00Z",
+      "original": "holdout",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-05T04:00:00Z",
+      "original": "unselected",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-05T08:00:00Z",
+      "original": "holdout",
+      "status": "UNSELECTED_KEEP_SEALED"
+    },
+    {
+      "start": "2026-12-05T12:00:00Z",
+      "original": "unselected",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-05T16:00:00Z",
+      "original": "holdout",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-05T20:00:00Z",
+      "original": "unselected",
+      "status": "UNSELECTED_KEEP_SEALED"
+    },
+    {
+      "start": "2026-12-13T00:00:00Z",
+      "original": "holdout",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-13T04:00:00Z",
+      "original": "unselected",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-13T16:00:00Z",
+      "original": "holdout",
+      "status": "UNSELECTED_KEEP_SEALED"
+    },
+    {
+      "start": "2026-12-13T20:00:00Z",
+      "original": "unselected",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-14T00:00:00Z",
+      "original": "holdout",
+      "status": "FORMULA_HOLDOUT"
+    },
+    {
+      "start": "2026-12-14T04:00:00Z",
+      "original": "unselected",
+      "status": "UNSELECTED_KEEP_SEALED"
+    },
+    {
+      "start": "2026-12-15T00:00:00Z",
+      "original": "holdout",
+      "status": "FORMULA_HOLDOUT"
+    }
+  ],
+  "minutesPerWindow": 240,
+  "warmupMinutes": 60,
+  "versions": {
+    "2026-12-03T20:00:00Z": "88463400da7e039aff2aae379210cbcd595ccc03d77d731c11c159f4e7fa1bb2",
+    "2026-12-04T04:00:00Z": "379a723e38d50a74f561d6554fe29120ab584d990c48917eb8e5aaa304094c67",
+    "2026-12-04T08:00:00Z": "154135ab59974d237406356e9e149a0384580a614ceefa3e5aa9542d42de3398",
+    "2026-12-04T12:00:00Z": "47f78d9916cfb16183405e21382e4992e37c0f1b6e3313db82154fe0c7315068",
+    "2026-12-04T16:00:00Z": "829bf2d867c66c5372986c1e73622c3e938d40aea99779ad9df2be81c92da01c",
+    "2026-12-05T00:00:00Z": "9f28e9984afd363cdf4afda777410be6b0e2b43f3446edcbb55c18be15dd7e11",
+    "2026-12-05T04:00:00Z": "93166ce9fbdca9fd77e2e08baf2295c4d421be9540385828f35bcc4fc895440a",
+    "2026-12-05T12:00:00Z": "bb9d379492bea8624b7714ebaa778751234cd9a5c06123c140942d3858559087",
+    "2026-12-05T16:00:00Z": "d9d958ca7e38ef48ec6ac5e6cf043f87ee8b3bf589e31f1d4892ef8b13e6dcd7",
+    "2026-12-13T00:00:00Z": "ffc5eb53a253eadb1703007d8fef1e842ef6f270339a73b6ce739eaa1ac9a8f3",
+    "2026-12-13T04:00:00Z": "bd5212ec6079d096d2fad170178cc7c73af331c5bc839ba7607374d78d3729d7",
+    "2026-12-13T20:00:00Z": "f729ed07f2cbb97ff7df6eda8bc19a43b83c199c398cbaada8507a5be95d34fb",
+    "2026-12-14T00:00:00Z": "bc11f06cd3506614dbbeddaed70b6969270d1d567d71ce8910fc2631fd36c874",
+    "2026-12-15T00:00:00Z": "9509371b9aee4bafed01853fbfcd6cfddfe86ec99305eef4d4b4b33d49df12ef"
+  },
+  "minimumChanged": 3,
+  "holdoutAuthorized": false,
+  "independentPricesRead": 0
+}
