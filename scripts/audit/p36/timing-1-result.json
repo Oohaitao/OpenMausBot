@@ -1,0 +1,31 @@
+{
+  "row": "P3.6-08",
+  "registration": "02432b26ae6f94de4bfabcfd19bd245a695c8450499bcaaba60d12764f0695bc",
+  "attempts": [
+    {
+      "request": "4e563e42bf3f53a2fa8d6ec061eb62dc8a96e8b6aef3de2b3109604d630b29e8",
+      "receipt": "2e0680a02e3e0b4f4f5d8ea3a37f1950ba7c31a3b085d97ded9016e6c337ed7a",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "6876f61bec752c6fbc6fdb6f50e8c9e57b09824d59e899beb7f0e4487063ce7c",
+      "usage": {
+        "input": 2967,
+        "output": 668,
+        "reasoning": 43
+      },
+      "costUsd": null,
+      "elapsedMs": 17233,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    }
+  ],
+  "tools": [],
+  "spent": {
+    "calls": 1,
+    "tokens": 3635
+  },
+  "fixes": [],
+  "choice": "compare",
+  "receipt": "2e0680a02e3e0b4f4f5d8ea3a37f1950ba7c31a3b085d97ded9016e6c337ed7a",
+  "input": "27e4638aa831fa6cd97ff5e8bd1b181132fc5c9cc7f4e722e867eee3c0c2d746"
+}

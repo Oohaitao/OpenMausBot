@@ -1,0 +1,535 @@
+{
+  "row": "P3.6-07",
+  "registration": "096cfec09061776567a1b629739daa684d105fd4595197c7273f045520cf29dd",
+  "attempts": [
+    {
+      "request": "a91659fd1868f7c6d2dd6514621d9bbf121de4a38dd9cd6b55c4a8b0f62f2dfd",
+      "receipt": "e2c51045f61c80e8ac42058c666780a0d7a11e4c7c3659384f89b53e32728d1f",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "c08eaef8d2dfb77ed0db7952d5c4a857dc531c920f3cbd661efa169f76424aa8",
+      "usage": {
+        "input": 3241,
+        "output": 442
+      },
+      "costUsd": null,
+      "elapsedMs": 10940,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "28878a308a2916be9e258d75537d2f8d17a69a87a24f733c556ac6e9b2682544",
+      "receipt": "14e1f5148ca2ca09b1617d98eea4eb04bb99b5f690dbd036783c3d44d58f3772",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "9c49f3001fc3758f1b54d4e32bb1279f727be50ab5ab72109d2b1b51de2049ad",
+      "usage": {
+        "input": 3538,
+        "output": 533,
+        "reasoning": 65
+      },
+      "costUsd": null,
+      "elapsedMs": 12399,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "d6e02eb58cbd68343815d26bc23f7c335fd42cf3a93e62fd8caae775c9db4242",
+      "receipt": "6853f7148614adddca15162d2737ddfa66cd26e78b159849e29dc7fc02c6a461",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "a1852790e0b82da633da674caae76072e2ddf03f88f9b3930248621695888b65",
+      "usage": {
+        "input": 3992,
+        "output": 430
+      },
+      "costUsd": null,
+      "elapsedMs": 10705,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "9ad41bc8306acefa0392343334864c2ace601a6bb3514c60f99e8962e6416505",
+      "receipt": "2b64f33da05cb4153e0578882b29e95b6fea50b6a544a9de9496ddc492c927e6",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "1f1c7ca36c1d102bb04311943f9cf060549fdda8f3eeb96048991275ddb746c9",
+      "usage": {
+        "input": 4265,
+        "output": 59,
+        "reasoning": 15
+      },
+      "costUsd": null,
+      "elapsedMs": 3053,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "read_minutes"
+      ]
+    },
+    {
+      "request": "a1b552176ac04ff540ef203b86910f80e02ef7e965e4a26c75b1abd84364aaea",
+      "receipt": "c991009d681bc56e726be15de97c02a48f3f9745f2978f24a748d582c3e76377",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "b8006c0af29596a7219d72a9bd827f8e5207d0178a70f09a857b0dfa88cead43",
+      "usage": {
+        "input": 4898,
+        "output": 443,
+        "reasoning": 14,
+        "cachedInput": 4262
+      },
+      "costUsd": null,
+      "elapsedMs": 11018,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "0011479f0c1e52c30fc2307e0fe5f4a5889f701d82495cd23be9a40427f8482b",
+      "receipt": "35208af61467c41a9537fdf18e5835b1339322ddcb25929201e555a9271598ce",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "727847dc21ae9d00e60e89e0f43c4065f107853d03a8b95dcf4ff978daba2f14",
+      "usage": {
+        "input": 4274,
+        "output": 439
+      },
+      "costUsd": null,
+      "elapsedMs": 11262,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "43355cd2f04fa786f5154c7df83dab10138b7230040a2f376fd5091a7935abfc",
+      "receipt": "d5e2bf105d391cfb39d2a7c92822592b6ca57c4167194c6c7758c3fcf154e8bb",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "783573152c86b437525888a3110f5c7f85413f861b0f99f83b3d73c29efcd469",
+      "usage": {
+        "input": 4227,
+        "output": 412,
+        "reasoning": 18
+      },
+      "costUsd": null,
+      "elapsedMs": 10949,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "fbea0b9a9f2e5489de123e574cfaadb7e2df68b0083bbd4a62a6d29dfe413bdf",
+      "receipt": "b6299b5455161f97d43b1b01cdfc3e5136a2dfddc477b84d530bce20941a39db",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "404253fc443072c7043533bc050572f79b3209bec41ce80cca4f57c91c2dbb27",
+      "usage": {
+        "input": 4246,
+        "output": 413,
+        "reasoning": 15
+      },
+      "costUsd": null,
+      "elapsedMs": 10329,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "39cd3a99d460a2ae66fc823bb481497e4096a6052588f78528fe8f6205eaca81",
+      "receipt": "b0829c9a58429fa2b2c8640c13f7b7d02b8485d3d9be77991716f866bcfa698f",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "c9a2b8987f06b9e91b3f99bde0e2977e650190be70d519a259becc08b379e08b",
+      "usage": {
+        "input": 4245,
+        "output": 94
+      },
+      "costUsd": null,
+      "elapsedMs": 3794,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "read_minutes",
+        "read_minutes"
+      ]
+    },
+    {
+      "request": "80d05deeb454bd05eee61405c8169a4cd46c8079c742e20bc8850210000622a3",
+      "receipt": "2c16bca806a617128c4a36799bbf6561292060094920f777ed4d7dc70b96f3f2",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "0cdbf7511cc2b4e662be719d704181cf95ec5761d0788bbf9604d21f32757a12",
+      "usage": {
+        "input": 4860,
+        "output": 442,
+        "reasoning": 34,
+        "cachedInput": 4242
+      },
+      "costUsd": null,
+      "elapsedMs": 11504,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "2e03daa233184d8baa80f52a00499e917fd6dc7c865f90a77fd910b776c2ff71",
+      "receipt": "542ae3620b8d4734998b7c3a45e3c8737606683698ac26c6db4f43c03467be12",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "5339278a1d76ef147c548970056c38c851b2e3d42cb68c74479b937dc9463cb7",
+      "usage": {
+        "input": 4231,
+        "output": 444,
+        "reasoning": 58
+      },
+      "costUsd": null,
+      "elapsedMs": 11311,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "6ac1d57824ef8786abe15f8f1221f27ce95a7e32c18b20403db5b5ce40cc572b",
+      "receipt": "803502b955ea3f4611cb29d287f33cc1022cd52e78f2ca76fe6ad4d3301f8adc",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "9c5e43285c688374a6800cafd6d113faae65987edda03c77c6d2b2fc7fc85bdc",
+      "usage": {
+        "input": 4173,
+        "output": 417
+      },
+      "costUsd": null,
+      "elapsedMs": 10240,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "fae6230ea7ae184ddfe5a1bb20f4077bee94574473d2dd1f03ea843078fbe16f",
+      "receipt": "d079c09acbe424b8204c83037c587833f393d0a695b055b3a4b607d4206effef",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "cf60720cc604a00d2272b2769dbbc9a3df97021d369243a5a410f63b23912d72",
+      "usage": {
+        "input": 4246,
+        "output": 407,
+        "reasoning": 11
+      },
+      "costUsd": null,
+      "elapsedMs": 10104,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "966d0dfcc2b10809fc58036ef0c93b351b11968aa5bc75e05e979106038a8e30",
+      "receipt": "a19dd5c7eb526414027cccf234c825a81626967c9cac1ee3f6cbda6e63573235",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "4ae48d895dc166e8f5cf41d5e9a2edbb55b955bc6848951f2e7b954d2ff3af5d",
+      "usage": {
+        "input": 4295,
+        "output": 569,
+        "reasoning": 40
+      },
+      "costUsd": null,
+      "elapsedMs": 13231,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "51202ec217d1339a9783791951ce282fcd54d32a823d204a8de8262249d8da1b",
+      "receipt": "d0d34694b43aa40be79d85630a8643943d229464dbc2f6e118eb33e4b02931aa",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "2655682e407ad3e5283f8386484ec616bf42d43c2f57552578249927635cb62f",
+      "usage": {
+        "input": 4478,
+        "output": 94
+      },
+      "costUsd": null,
+      "elapsedMs": 3487,
+      "error": null,
+      "finish": "tool_calls",
+      "tools": [
+        "read_minutes",
+        "read_minutes"
+      ]
+    },
+    {
+      "request": "c47dd2de96111e9a49b3fcbda34bd79f44aa757bcbd2203bb12d153ffe59c6e4",
+      "receipt": "ebfed23660c9dfef0320bd7fa50d895cac2f7db3c52632953665c00ebae80196",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "bdd881bfde26abc26bf974fe925ef2b411b9731fff85615ecbb05b11f8759e31",
+      "usage": {
+        "input": 5088,
+        "output": 415,
+        "cachedInput": 4475
+      },
+      "costUsd": null,
+      "elapsedMs": 10437,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "40576a74cdeba85a26a445ffe2056117c42b2b7c11ad8eca65e1c2437684c2ba",
+      "receipt": "5f42ca829e5b07934ed360704a4d7fd8dd14d22e9355c5b8151b33a6c8f05ad2",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "f9f8e1b510aa391894f3c01299c382eb68a1ad06025719c31d8877478812c78d",
+      "usage": {
+        "input": 4422,
+        "output": 409
+      },
+      "costUsd": null,
+      "elapsedMs": 10450,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "f5e9c8207d78cf86ecdfc4fb6067477da47850053e9eaa5b3d41dcc613a849b5",
+      "receipt": "04f9563c1bb8668a346142948a3ca129466dea3537f2de1a9a2853a0fb84b788",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "8b494affa28f455420ac4fdf5e6ab7706245fc1f93a9d3dda540d167336d69d3",
+      "usage": {
+        "input": 4320,
+        "output": 479
+      },
+      "costUsd": null,
+      "elapsedMs": 11521,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    },
+    {
+      "request": "32490e5fa7b696d059f6f80f4ab09d531419913b312f3434873730f8dcb61869",
+      "receipt": "bdebf6962922a5d0b6f205fd8619bd31069c511c86be255d6af12cae085f402a",
+      "reportedModel": "gpt-6.3-astra",
+      "ref": "13b0ef5b4923e0b57384a843401ea99f8bf068e8b20f7ff851a73a61cfbd2f30",
+      "usage": {
+        "input": 4302,
+        "output": 493,
+        "reasoning": 14
+      },
+      "costUsd": null,
+      "elapsedMs": 12007,
+      "error": null,
+      "finish": "stop",
+      "tools": []
+    }
+  ],
+  "tools": [
+    "d7ba6f2232e59a4dde56e9d4af6e25f2818a544d20ff761fd0ebd18a8f590e88",
+    "5b3220d2c0c774abcd2186ce894ee30ae187c70eec0e26afbf862dc9bf66e234",
+    "281744024f853d3164cf5b88f24441ce9c36ca41747a6da020b31cc864213bd5",
+    "af4cb6bfe647dc349552f4ea150cd8796de2396cc5b105b2f80ba0c5780c8c35",
+    "9c12fd818cb89307f88b8bc9456d70d0d4cc75ee40aaadef16a1024c7ed0b12e"
+  ],
+  "spent": {
+    "calls": 19,
+    "tokens": 88775
+  },
+  "traces": [
+    {
+      "mode": "projection",
+      "n": 60,
+      "event": "177219344856cacaf0dd3557febf3aff1afa4860495e1cd7de292f8f15f5d2f8",
+      "kind": "warmup",
+      "asOf": 1796245200,
+      "market": "27e4638aa831fa6cd97ff5e8bd1b181132fc5c9cc7f4e722e867eee3c0c2d746",
+      "request": "a91659fd1868f7c6d2dd6514621d9bbf121de4a38dd9cd6b55c4a8b0f62f2dfd",
+      "receipt": "e2c51045f61c80e8ac42058c666780a0d7a11e4c7c3659384f89b53e32728d1f",
+      "action": "wait",
+      "signed": false,
+      "proof": "073524e9415ec5f0b59b0d3eeb10122597e2b925bd747efd58bfec25c2b92bf6"
+    },
+    {
+      "mode": "projection",
+      "n": 61,
+      "event": "3176ce95600f383b912bbe48814c3422a02e0169a6673c9510df2418286e968d",
+      "kind": "condition",
+      "asOf": 1796245260,
+      "market": "9d33543bb656b41743b25957984433870817f5612dfb926e8f305ea06c1a8cb5",
+      "request": "28878a308a2916be9e258d75537d2f8d17a69a87a24f733c556ac6e9b2682544",
+      "receipt": "14e1f5148ca2ca09b1617d98eea4eb04bb99b5f690dbd036783c3d44d58f3772",
+      "action": "submit",
+      "signed": true,
+      "proof": "617c9c214f8d1ab3dcad944d9b5c5f24a0b13992eb4a62d90f6a3f4f779fc723"
+    },
+    {
+      "mode": "projection",
+      "n": 62,
+      "event": "3b9bc79a0f1254d78cfcb7be8ab7991356da6c12645b130cbcda7864982bd889",
+      "kind": "entered",
+      "asOf": 1796245320,
+      "market": "479a65730c8c2c4c82032ec146189a95f98bdf0c66575485311f2e50d2809c16",
+      "request": "d6e02eb58cbd68343815d26bc23f7c335fd42cf3a93e62fd8caae775c9db4242",
+      "receipt": "6853f7148614adddca15162d2737ddfa66cd26e78b159849e29dc7fc02c6a461",
+      "action": "hold",
+      "signed": true,
+      "proof": "d86dce970ce5f4fe6c3088066f343d372cd25a68849493fc27a2e602e3ea7dba"
+    },
+    {
+      "mode": "projection",
+      "n": 70,
+      "event": "b37d976ee052a372bf34bfefa9926897cf6f303e0b9cad77c1afc3755640e4fd",
+      "kind": "deadline",
+      "asOf": 1796245800,
+      "market": "ea851b5c08d1e16cfa2cc943ba90130e25d680d9c98b493bf5a592d8bdbeff95",
+      "request": "a1b552176ac04ff540ef203b86910f80e02ef7e965e4a26c75b1abd84364aaea",
+      "receipt": "c991009d681bc56e726be15de97c02a48f3f9745f2978f24a748d582c3e76377",
+      "action": "protect",
+      "signed": true,
+      "proof": "0a1563c718e6e1ab9a2fe510dddb9d2048b884e479790cdd256d7ae8e43a8add"
+    },
+    {
+      "mode": "projection",
+      "n": 80,
+      "event": "4a5aa0d5e0c90f37162108182cfa36c1acda69606acb25758365fdc50d89567a",
+      "kind": "deadline",
+      "asOf": 1796246400,
+      "market": "2678eb121ff8fd3295fe9c61e12f81637bfd25ec7f0dc57f527b5172f083b0fb",
+      "request": "0011479f0c1e52c30fc2307e0fe5f4a5889f701d82495cd23be9a40427f8482b",
+      "receipt": "35208af61467c41a9537fdf18e5835b1339322ddcb25929201e555a9271598ce",
+      "action": "hold",
+      "signed": true,
+      "proof": "972771bcc31a205c39178a6865f5993d2edb9dfc3204e321b0d2180be3de7900"
+    },
+    {
+      "mode": "projection",
+      "n": 90,
+      "event": "5bd1fa00840bd710449b87a932d7d8fe9218f19102ada1367753ddfc9c09b836",
+      "kind": "deadline",
+      "asOf": 1796247000,
+      "market": "37847cb24b7f3a13c25539348a80a5258f2f19a6f173f3ab09bce9fae7ed4230",
+      "request": "43355cd2f04fa786f5154c7df83dab10138b7230040a2f376fd5091a7935abfc",
+      "receipt": "d5e2bf105d391cfb39d2a7c92822592b6ca57c4167194c6c7758c3fcf154e8bb",
+      "action": "protect",
+      "signed": true,
+      "proof": "843229923db0da02be2db65a70a56c47e7eb7bc758069ffefa607e1c8dda0039"
+    },
+    {
+      "mode": "projection",
+      "n": 92,
+      "event": "f9b154b0c09ef1573c46022788336c010279ae486029e392f595c53f7f7e3509",
+      "kind": "condition",
+      "asOf": 1796247120,
+      "market": "256c007738f2c59fa11812739dfa41eeb669b39825bae267855b3f1416c1f984",
+      "request": "fbea0b9a9f2e5489de123e574cfaadb7e2df68b0083bbd4a62a6d29dfe413bdf",
+      "receipt": "b6299b5455161f97d43b1b01cdfc3e5136a2dfddc477b84d530bce20941a39db",
+      "action": "protect",
+      "signed": true,
+      "proof": "ca0e53a24ae1382cd581a128f67d3686ccef4e5b2378d2a99bb8e9322757e406"
+    },
+    {
+      "mode": "projection",
+      "n": 94,
+      "event": "31acc823f46eedc8f516472d767ee76416df1a7269a3fd0df965b21c19f82305",
+      "kind": "condition",
+      "asOf": 1796247240,
+      "market": "6937772a471241493d29319b9ebd4997c5e4ebf458a2bc9ef53a68177cf5ceea",
+      "request": "80d05deeb454bd05eee61405c8169a4cd46c8079c742e20bc8850210000622a3",
+      "receipt": "2c16bca806a617128c4a36799bbf6561292060094920f777ed4d7dc70b96f3f2",
+      "action": "protect",
+      "signed": true,
+      "proof": "23fecd749cf441cb06843481d0cc4b56eae70697ef5d573c71a96799ae18023f"
+    },
+    {
+      "mode": "projection",
+      "n": 95,
+      "event": "9fd6adb6a91f6648512ef662808121da10fabfe9c1fe06f608e03f23c832f2af",
+      "kind": "condition",
+      "asOf": 1796247300,
+      "market": "037575d7a5bae875046d2e45d8eabe1588dc51dfbe427c5eedb11f04bce2009a",
+      "request": "2e03daa233184d8baa80f52a00499e917fd6dc7c865f90a77fd910b776c2ff71",
+      "receipt": "542ae3620b8d4734998b7c3a45e3c8737606683698ac26c6db4f43c03467be12",
+      "action": "protect",
+      "signed": true,
+      "proof": "a786858f2a2d79dc5a8f5582d8b7936127b395457df8a7b0fffc56f77a9c46b0"
+    },
+    {
+      "mode": "projection",
+      "n": 96,
+      "event": "4d2b82f08c9872775d1fc2fdda22a621b82df56f2069ba0279a630cc1a78dda3",
+      "kind": "exited",
+      "asOf": 1796247360,
+      "market": "6df131ff941354f486d7d47fc23fd1988f42173143fc1ad96058e009cf2cb48c",
+      "request": "6ac1d57824ef8786abe15f8f1221f27ce95a7e32c18b20403db5b5ce40cc572b",
+      "receipt": "803502b955ea3f4611cb29d287f33cc1022cd52e78f2ca76fe6ad4d3301f8adc",
+      "action": "wait",
+      "signed": false,
+      "proof": "8edbdebcfa2435c0eef73e00c0e4f98d7926a7075dd075672abf6698f3bc9820"
+    },
+    {
+      "mode": "projection",
+      "n": 101,
+      "event": "7355f6693a393c05a03e851b9e4e1d8b21064229b95102a7f2f200b3602b123c",
+      "kind": "deadline",
+      "asOf": 1796247660,
+      "market": "0b053938ee83acd502dce52904810e7f4d1c66783f5d7d6361b71f54c4ac1310",
+      "request": "fae6230ea7ae184ddfe5a1bb20f4077bee94574473d2dd1f03ea843078fbe16f",
+      "receipt": "d079c09acbe424b8204c83037c587833f393d0a695b055b3a4b607d4206effef",
+      "action": "wait",
+      "signed": false,
+      "proof": "9e7e91043d245adb8ad92035857460df191927d3f0a1121cd45df596a575c9fd"
+    },
+    {
+      "mode": "projection",
+      "n": 106,
+      "event": "6efca16ca5b1483b09ca0b9c212111810849c1e16a39803a9f48d55f6de8c64a",
+      "kind": "condition",
+      "asOf": 1796247960,
+      "market": "1904e123e01bc190c51b5d08d519a32f906144f18fec2eeb8ffdd498fb8216f6",
+      "request": "966d0dfcc2b10809fc58036ef0c93b351b11968aa5bc75e05e979106038a8e30",
+      "receipt": "a19dd5c7eb526414027cccf234c825a81626967c9cac1ee3f6cbda6e63573235",
+      "action": "submit",
+      "signed": true,
+      "proof": "db4f7abbaaf02af0b5ababf2d5c6e56c4b25c91d1da6d7f46205cd45bdac7ce0"
+    },
+    {
+      "mode": "projection",
+      "n": 109,
+      "event": "847f6ce8b40e8dc8dcb090d3ea4c67d1d02cb4bc2eb88a979383772ac9f8cdc9",
+      "kind": "entered",
+      "asOf": 1796248140,
+      "market": "769253f3ad5de8329ee45b8b4e14964b466741f0a3839cf867284d323e21e2a8",
+      "request": "c47dd2de96111e9a49b3fcbda34bd79f44aa757bcbd2203bb12d153ffe59c6e4",
+      "receipt": "ebfed23660c9dfef0320bd7fa50d895cac2f7db3c52632953665c00ebae80196",
+      "action": "hold",
+      "signed": true,
+      "proof": "4c174ffec4f238894fc4c73f705ccfbd8de0da0410c1f1e85311a13dd65318b9"
+    },
+    {
+      "mode": "projection",
+      "n": 110,
+      "event": "27022ed030f8b7e9b74c0e8b598798b72ad5ce3db960e2fcb3b710a74ce152c7",
+      "kind": "condition",
+      "asOf": 1796248200,
+      "market": "adedcb33c98921f05e933f84fdde1dc73cb56a7b251826a7ac0cf8a22c5995b4",
+      "request": "40576a74cdeba85a26a445ffe2056117c42b2b7c11ad8eca65e1c2437684c2ba",
+      "receipt": "5f42ca829e5b07934ed360704a4d7fd8dd14d22e9355c5b8151b33a6c8f05ad2",
+      "action": "exit",
+      "signed": true,
+      "proof": "787ce69687cee191eb2b5a6df5839fd18ad548367623781704a48c6e520db111"
+    },
+    {
+      "mode": "projection",
+      "n": 111,
+      "event": "ac10e9878f115c57f4365839d75048381c4f3a36626b1955613f5c2c37ef6e28",
+      "kind": "exited",
+      "asOf": 1796248260,
+      "market": "85fe9cd90d2774bab8d976917d7fb46010db45874ad865ed50917ee2cdd42b3a",
+      "request": "f5e9c8207d78cf86ecdfc4fb6067477da47850053e9eaa5b3d41dcc613a849b5",
+      "receipt": "04f9563c1bb8668a346142948a3ca129466dea3537f2de1a9a2853a0fb84b788",
+      "action": "wait",
+      "signed": false,
+      "proof": "4a2edb6cb31ea99b57df98e2856b89956b000265f9d1ca3196b6c27d67ab723e"
+    },
+    {
+      "mode": "projection",
+      "n": 113,
+      "event": "9a3f948f74eda598ab1a3de9af765c55feaff391f40fae61980b49923ea5df4a",
+      "kind": "condition",
+      "asOf": 1796248380,
+      "market": "59460a8618b797660c9940eeaa1af7ebc7088d0e60793aa28b37018e8906b7ec",
+      "request": "32490e5fa7b696d059f6f80f4ab09d531419913b312f3434873730f8dcb61869",
+      "receipt": "bdebf6962922a5d0b6f205fd8619bd31069c511c86be255d6af12cae085f402a",
+      "action": "wait",
+      "signed": false,
+      "proof": "ed43b263739ceea592f31b76a3fac81ec966c8d7d0822c1207d4aec0771875f7"
+    }
+  ],
+  "fixes": [],
+  "results": []
+}
