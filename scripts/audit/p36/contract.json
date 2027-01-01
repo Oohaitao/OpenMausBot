@@ -1,0 +1,13 @@
+{
+  "product": "CRYPTO/binance/PERPETUAL/BTCUSDT",
+  "filters": {
+    "tick_size": "0.10",
+    "step_size": "0.001",
+    "min_qty": "0.001",
+    "min_notional": "50"
+  },
+  "observations": 42,
+  "versions": 12,
+  "digest": "aa64fe99814b27623638a27631cb75e7158bac558f0140f22695bdad0d908895",
+  "source": "Quant public instrument filters only, fixed before registration. Not a historical precision series."
+}
