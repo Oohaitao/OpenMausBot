@@ -9,6 +9,7 @@ import {memoryEpoch,memoryStartMs} from "./memory-epoch.ts";
 import {redactSecretsInText} from "./redact.ts";
 import {englishCue,memoryFailure,type createSharedMemory} from "./shared-memory.ts";
 import {jsonPayload,type CaptureTurn} from "./memory-capture.ts";
+import {trainingHead,trainingProof} from "./agency/training-experience.ts";
 import {isEnglishMemory} from "./memory-language.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
@@ -99,7 +100,11 @@ export function experienceWindows(at:number,zone:string){
 }
 
 // Local receipts hold source links and outstanding writes only. A committed body must come from GBrain.
-export function agentExperience(client:Client,root:string,enabled:Subject,sources?:Sources){
+export function agentExperience(client:Client,root:string,enabled:Subject,sources?:Sources,
+  training?:{source:string}){
+  // A standalone post-review writer may submit only its sealed source. It
+  // never flushes live work, writes the host index or schedules consolidation.
+  const restoredHead=new Map<string,string|undefined>();
   const books=new Map<string,Entry[]>();
   const running=new Map<string,Promise<void>>();
   const subject=(bot:string)=>"openmausbot-self-"+hash(memoryEpoch+":"+bot).slice(0,28);
@@ -113,6 +118,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     return books.get(bot)!;
   }
   function save(bot:string){
+    if(training || !client.writable)return;
     mkdirSync(join(root,"bots",bot),{recursive:true});
     writeFileAtomic(file(bot),JSON.stringify(book(bot)),{mode:0o600});
   }
@@ -146,6 +152,11 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     if(quote && hash(quote)===digest)return quote;
   }
   function sourceValid(bot:string,row:Entry){
+    if(row.source.startsWith("training/")){
+      const proof=trainingProof(root,row.source);
+      return !!proof && proof.bot===bot && proof.at===row.at && proof.version===row.hash &&
+        row.kind==="revision" && row.category==="method" && !row.application && !row.parents && !row.replaces;
+    }
     if(!sources)return true;
     if(row.kind==="summary")return !!row.parents?.length && !!row.window && row.source.startsWith("summary/");
     if(row.kind==="experience" && row.source.startsWith("business/"))return !!sources.business?.(bot,row.source);
@@ -220,10 +231,12 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     reconciled.add(bot);
   }
   function restore(bot:string){
-    if(!enabled(bot) || !client.configured || !client.personalShards || reconciled.has(bot))return Promise.resolve();
+    if(!enabled(bot) || !client.configured || !client.personalShards)return Promise.resolve();
+    const head=trainingHead(root,bot);
+    if(reconciled.has(bot) && restoredHead.get(bot)===head)return Promise.resolve();
     const active=inventory.get(bot);
     if(active)return active;
-    const job=reconcile(bot).finally(()=>inventory.delete(bot));
+    const job=reconcile(bot).then(()=>{restoredHead.set(bot,head);}).finally(()=>inventory.delete(bot));
     inventory.set(bot,job);
     return job;
   }
@@ -249,6 +262,7 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     if(book(bot).some(e=>e.staged))await bounded(restore(bot));
     for(const row of book(bot)){
       if(!enabled(bot) || !client.writable)return;
+      if(training && (row.source!==training.source || row.withdrawn || !sourceValid(bot,row)))continue;
       if(row.staged || row.expired || row.failed || (row.retryAt??0)>Date.now())continue;
       try{
         if(!row.remote && (row.pending || row.withdrawn && row.attempted)){
@@ -344,6 +358,9 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
   function stage(bot:string,event:Event,staged=false,reject?:(reason:string)=>void){
     const denied=(reason:string)=>{reject?.(reason);return undefined;};
     if(!enabled(bot) || !client.writable)return denied("memory_disabled");
+    if((training || event.source.startsWith("training/")) && (!training || event.source!==training.source ||
+      !event.source.startsWith("training/") || event.replaces || event.parents || event.kind!=="revision"))
+      return denied("invalid_training_source");
     if(event.at<memoryStartMs || !Number.isSafeInteger(event.at) || event.at>Date.now())return denied("invalid_time");
     if(!isEnglishMemory(event.text))return denied("invalid_language");
     if(event.text.trim().length<12 || event.text.length>1600)return denied("invalid_length");

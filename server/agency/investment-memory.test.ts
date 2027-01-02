@@ -216,7 +216,7 @@ it("offers fresh counterevidence to idle review even before a first self memory,
     expect(ask.mock.calls[0]?.[0]).toContain("Later evidence disagreed.");
     expect(ask.mock.calls[0]?.[0]).toContain(JSON.stringify(profile));
     expect(ask.mock.calls[0]?.[0]).toContain("Never infer permissions");
-    expect(add).toHaveBeenCalledWith("i",expect.objectContaining({kind:"revision",category:"incident",source:"work/after/view/check/v1/before"}));
+    expect(add).toHaveBeenCalledWith("i",expect.objectContaining({kind:"revision",category:"incident",source:"work/after/view/check/v1/before"}),expect.any(Function));
     const after=newLedger(root);
     await reviewWork(after.all(),after,memory,"i",Date.now(),ask);
     expect(ask).toHaveBeenCalledOnce();
@@ -623,6 +623,7 @@ it("replays a selected skill once, preserves it on sample gaps and suspends a ch
   try{
     const {ledger,m,w}=fixture(root);
     const {researchJobs}=await import("./research-jobs.ts");
+    w.once=false; // A one-off study may not publish a reusable skill.
     const code="result={'rows': 1}",source=createHash("sha256").update(code).digest("hex");
     const result={status:"COMPLETED",code_hash:source,dataset_hash:"d1",version:"program-v1",
       runtime:{revision:1},signature:{currency:"USDT"},products:["BTC"],result:{rows:1}};

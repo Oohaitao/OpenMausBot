@@ -1,0 +1,57 @@
+{
+  "name": "admission-1",
+  "row": "P3.7-01",
+  "purpose": "Boundary check only. No full-day coverage or independent score.",
+  "run": "d2dcf77804abab1bac137d94e57a775dd69f3b5187aca6d3026512f6436c117d",
+  "lock": "32409c78ef07ac5a1f91a8200b8c5b69c2ce2f6356321b8a2a2788c93d3cdb50",
+  "policy": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "route": {
+    "driver": "openai-compat",
+    "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+    "model": "gpt-6.3-astra",
+    "effort": "provider_default",
+    "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+    "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+    "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+  },
+  "observedAt": 1796230800,
+  "cutoff": 1796256000,
+  "budget": {
+    "calls": 22,
+    "tokens": 420000,
+    "timeoutMs": 180000,
+    "output": 3500
+  },
+  "ordinary": {
+    "originalRequest": "4e4411dc53e289db407faea9b909143166c12b54f9ba69ca1f48afffce12474f",
+    "originalResponse": "d9dbc530fa95c0be8074518a8d8087bad5fc514c0a223e19f24bb3c6f6a3b27b",
+    "originalTools": "634d65067f76fc2bebfeec85f9051277b0b5d0b4ed26aaa7c3fe31319462cbb7",
+    "originalModelMatches": false,
+    "projected": "2e329ead82011e7a5c5c86e2e0072c5d28c558d31b2b01409604d5c75814b289",
+    "observation": "f0cad41ea593c94d6d93f06a27116d237bc1117bebe0f68cb7a0ff9ef4c25ce0",
+    "roleAndIdentityMatch": true,
+    "contracts": [
+      "evidence",
+      "discover",
+      "fields",
+      "study",
+      "memory_search",
+      "memory_read"
+    ]
+  },
+  "proofs": [
+    "f531c55e9fd8d08b26ed4a6b0f76ebe2f21ef8554299ba8ca9b2b49ab322ecdf",
+    "ce8bebf57e07bee6b324c67a54d15dc215c3136a80bf53ef6750dbcd20f987fe"
+  ],
+  "review": "6cc65557eb9b5e8bed550fb8a6ee90a39960b81d58eff418797be859e3c60a23",
+  "handling": "Same initial observation twice. No order, forced answer, replacement or unknown resubmission. One confirmed provisional private revision only if warranted by the sealed record.",
+  "files": {
+    "admit.ts": "361fe2b445afd79ac8246df6932a50600fbe1429edbe0cdfadb900fe9d65f37d",
+    "entry.ts": "0dcedc604def6af37f2a8fc607a3c5e7225e7a3ec6c3c9f4aaa9cbefe9528b94",
+    "memory.ts": "5b6c95a0e91dee5c5fd6a15d6a09356a733d260289f9f120eea9ecb7c1987bfd",
+    "access.py": "96ce2e86ba5008ea50ad828ed042412ab03e8657c9eee0ca3a4a30e729d65ef7",
+    "registration.json": "f17084729662f6cbd08b388f775a0d7a6a0072e00bcc876f22c3b5782aa6a330",
+    "../../../server/agency/training-experience.ts": "333fc0ae11be3e9ae7e341362098199b46f389129747dd8e349dcded0bf0207f",
+    "../../../server/agent-experience.ts": "886a6aeaaaba7120fca1fde7db43c00513459dea8c39e9cfb968bcd18e1c2f16"
+  }
+}
