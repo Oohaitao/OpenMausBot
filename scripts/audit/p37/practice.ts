@@ -40,6 +40,10 @@ export async function registration(h:Clock){
   const patch=read(join(root,"daily-1-worker.json"));
   ensure(patch.file==="practice_host.py" && patch.corrected===files[patch.file],"Unregistered worker");
   files[patch.file]=patch.original;
+  const denial=read(join(root,"daily-1-tool-denial.json"));
+  ensure(denial.run===patch.run && denial.files["entry.ts"]===files["entry.ts"] &&
+    denial.base===sha(registrationPath),"Unregistered tool denial");
+  files["entry.ts"]=denial.original;
   const guide=hash(practiceGuide);
   const decisions={
     scope:"Every admitted minute on the locked grid including the appended date. Separate paths at each gap. No score for sealed days.",

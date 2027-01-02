@@ -8,7 +8,7 @@ import {lock,type Budget} from "../p36/receipt.ts";
 import type {ProfessionalInferenceResult} from "../../../server/professional-task.ts";
 import type {Turn} from "../../../server/agency/review-evidence.ts";
 import type {Job} from "../../../server/agency/reasoning.ts";
-import {allowedTools,directory,emptySpend,makeRequest,parseJob,setup,type Prompt} from "./entry.ts";
+import {allowedTools,checkedJob,deniedResult,directory,emptySpend,makeRequest,setup,type Prompt} from "./entry.ts";
 import {retrieval,type LessonReceipt} from "./memory.ts";
 import {dayOf,tradePacket,type Point,type Clock,type Scope} from "./clock.ts";
 
@@ -59,12 +59,13 @@ export async function verifyTurn(path:string,s:Setup,q:Prompt,budget:Budget,scop
       ({id,name,arguments:args})=>({id,type:"function",function:{name,arguments:args}}))}];
     for(const [j,call] of reply.toolCalls.entries()){
       const raw=read(file+"-tool-"+j+".json");
-      const job=parseJob(call,q.tools??allowedTools);
-      const actual=job.kind==="memory_search"?await memory.search(job.query):
+      const job=checkedJob(call,q.tools??allowedTools);
+      const actual=job.kind==="denied"?deniedResult(job.reason):job.kind==="memory_search"?await memory.search(job.query):
         job.kind==="memory_read"?await memory.open(job.ref):await get(job);
       ensure(call.id && raw.cutoff===scope.asOf && same(job,raw.job) && same(raw.result,actual),
         "Tool evidence changed");
       if(queries.has(hash(job)))a.repeated++;
+      if(job.kind==="denied")a.errors.push(job.reason);
       queries.add(hash(job));
       tools.push(job.kind);a.tools.push(job.kind);
       a.spent.tools++;toolCount++;

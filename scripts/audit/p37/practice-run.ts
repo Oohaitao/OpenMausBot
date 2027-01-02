@@ -97,11 +97,15 @@ export async function run(maxDays=grid.days.length){
     const reviewLock=read(join(root,"daily-1-review.json"));
     const fix=read(join(root,"daily-1-report-format.json"));
     const amended=["close-review.ts","practice-run.ts"];
+    const denial=read(join(root,"daily-1-tool-denial.json"));
+    const changed=["check-receipts.ts","entry.ts","practice-run.ts","practice.ts"];
     ensure(reviewLock.run===plan.run && reviewLock.guide===hash(dailyReview) &&
       fix.run===plan.run && fix.base===sha(join(root,"daily-1-review.json")) &&
+      denial.run===plan.run && denial.prior===sha(join(root,"daily-1-report-format.json")) &&
+      same(Object.keys(denial.files).sort(),changed) &&
       same(Object.keys(fix.files).sort(),amended) &&
       Object.entries(reviewLock.files).every(([file,digest])=>sha(join(root,file))===
-        (amended.includes(file)?fix.files[file]:digest)),
+        (changed.includes(file)?denial.files[file]:amended.includes(file)?fix.files[file]:digest)),
       "Review settings changed");
     let prior:LessonReceipt[]=[],last:{end:number;final:string}|undefined;
     const rootDir=directory(plan.name);

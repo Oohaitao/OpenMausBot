@@ -1,0 +1,17 @@
+{
+  "run": "90b2b338fa215789a35ac9abcb9596857ab31bd86715e40451fd9d2dc4aee99d",
+  "base": "aae40729f6dfb94229b7e25bed3147e745a358ee30788bfceb8b18b8b8679b7a",
+  "prior": "5a0ea433a59df1e84f38891761254e07695005a3c95eb95f24494fa86b02406a",
+  "original": "0dcedc604def6af37f2a8fc607a3c5e7225e7a3ec6c3c9f4aaa9cbefe9528b94",
+  "files": {
+    "check-receipts.ts": "e22fe9006e7436c8a02a623fad2ffe234cf31417af7566e8faae753866719eac",
+    "entry.ts": "34ab3626cf6379f8bb1f1918972f208869dab71865024b2a4f38b7356d7031ae",
+    "practice-run.ts": "be4084ea222662f0536c1ebad28740d0fb9c5dbf3ef09176030d303ac59d3f1b",
+    "practice.ts": "6c717931148958cb70c0ee920b80734b0ebb04192f77d94a3d2213105467da08"
+  },
+  "at": 1797277380,
+  "request": "d407d4234dd6640b07124107affa9c08443dc6c65ebf1906fe37999f4a9fe175",
+  "response": "29f6d9fa0a2f43c7e191b8bf245e8b3aac38764b4776b51cfbc7ed3f5d5bdb0a",
+  "firstResult": "fe7cff5ff6bff8e84358e8bbc8461b6a46b8054e59d9187a5be27623d65ec3d4",
+  "scope": "Only a local schema rejection on an allowed market tool can return a denial at the same cutoff. Preserve the original tool receipt and arguments. Do not dispatch, clamp, disclose data or change the initial prompt, budget, tools, policy or decisions. Unknown receipts still stop the run."
+}

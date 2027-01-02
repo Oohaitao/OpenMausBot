@@ -2,6 +2,7 @@ import {execFileSync} from "node:child_process";
 import {existsSync,mkdirSync,lstatSync} from "node:fs";
 import {join} from "node:path";
 import {isDeepStrictEqual as same} from "node:util";
+import {ZodError} from "zod";
 import {accountRiskGuide} from "../../../shared/account-risk.ts";
 import {judgmentTools} from "../../../server/agency/packet.ts";
 import {toolJob,type Job} from "../../../server/agency/reasoning.ts";
@@ -71,6 +72,24 @@ export function parseJob(call:{name:string;arguments:string},tools:typeof allowe
     Object.keys(args).every(k=>k!=="kind" && Object.hasOwn(job,k)),"Invalid tool arguments");
   return job;
 }
+// A schema denial is a terminal tool result, not permission to alter the limit,
+// infer an answer or call a different endpoint. Only known market reads qualify.
+export function checkedJob(call:{name:string;arguments:string},tools:typeof allowedTools){
+  try{return parseJob(call,tools);}
+  catch(error){
+    if(!(error instanceof ZodError) || !["fields","study","evidence","discover"].includes(call.name) ||
+      !tools.some(t=>t.name===call.name))throw error;
+    const limit=call.name==="fields" && error.issues.some(i=>i.code==="too_big" && i.maximum===200 &&
+      i.path.length===1 && i.path[0]==="limit");
+    return {kind:"denied" as const,tool:call.name,argumentsHash:hash(call.arguments),
+      reason:limit?"FIELDS_LIMIT_EXCEEDS_200":"INVALID_MARKET_TOOL_ARGUMENTS"};
+  }
+}
+export function deniedResult(reason:string){
+  return {status:"rejected",reason,executed:false,
+    message:reason==="FIELDS_LIMIT_EXCEEDS_200"?"The fields limit must be at most 200. No data returned.":
+      "Invalid arguments for this market tool. No data returned."};
+}
 export function dialogue(s:Setup,point:TrainingPoint,prior:LessonReceipt[],source:Source,
     folder:string,budget:Budget,spent:Spent){
   const clock=s.frame.market.asOf;
@@ -131,9 +150,10 @@ export function dialogue(s:Setup,point:TrainingPoint,prior:LessonReceipt[],sourc
       previous=[...r.messages,{role:"assistant",content:reply.text,tool_calls:reply.toolCalls.map(
         ({id,name,arguments:args})=>({id,type:"function",function:{name,arguments:args}}))}];
       for(const [i,call] of reply.toolCalls.entries()){
-        const job=parseJob(call,q.tools??allowedTools);
+        const job=checkedJob(call,q.tools??allowedTools);
         let result:unknown;
-        if(job.kind==="memory_search")result=await memory.search(job.query);
+        if(job.kind==="denied")result=deniedResult(job.reason);
+        else if(job.kind==="memory_search")result=await memory.search(job.query);
         else if(job.kind==="memory_read")result=await memory.open(job.ref);
         else result=await source.market(job);
         const body=JSON.stringify(result);
