@@ -1,0 +1,119 @@
+{
+  "day": "2026-12-13",
+  "proofs": [
+    {
+      "round": 1,
+      "version": "4d9ed62d0c20ff43250b9d2373a6dec3a9eb32647fd51a9ba15525646117e780",
+      "sources": [
+        "d7",
+        "d12",
+        "d20",
+        "d28",
+        "d41"
+      ],
+      "response": "bf76ce67bfa3213d03a649c7724b581d5213b891998bde7f9a6299f62e243dab",
+      "prior": "31c2a2f1e0f96c3dbb49274e51e33aedd997262c665f8a32efb76feee8bfdb74",
+      "confirmed": true,
+      "receipt": "e474899eaadf8f69e45ff91ca4e0fd5dc7b061c5ed5a5f19a873429bc2b4a7a2",
+      "verifiedAnswers": 47,
+      "methods": [
+        {
+          "ref": "d1",
+          "at": 1797148860,
+          "version": "b5706131ebb5c389394d994d4f2a943cd78e5b88e27388015b16944aa18b04d4",
+          "usage": "adjust",
+          "reason": "9a9b4d55b9910388baa7c859def32ad5263fc50b0f7188cde329da5dd9274c5c",
+          "answer": "ee68187fb1e9080975a40858c882b1b5517c5766ba0fcd04bb8f9c991e0fbb3a"
+        },
+        {
+          "ref": "d3",
+          "at": 1797150000,
+          "version": "b5706131ebb5c389394d994d4f2a943cd78e5b88e27388015b16944aa18b04d4",
+          "usage": "adjust",
+          "reason": "33dd38bbeb79b56df73f208fe47f4a1885c923a17abdeaae060ee7f4e00153b8",
+          "answer": "6e87d8a241f0d648f6776ace92d48853d555ed0615c84c414313ab7d9a05a5e3"
+        },
+        {
+          "ref": "d9",
+          "at": 1797152280,
+          "version": "b5706131ebb5c389394d994d4f2a943cd78e5b88e27388015b16944aa18b04d4",
+          "usage": "adjust",
+          "reason": "2980803ed425e1aca09925c8e0883e9cda148df85afc7d3040d1a88393bff98c",
+          "answer": "bd3b31db877715def344b24849efe30c6916a468b3097cd1e62cdfbad2de1ed4"
+        },
+        {
+          "ref": "d9",
+          "at": 1797152280,
+          "version": "d4ca41d1dee7d189010cbd6057034b21cbf9a72cf541fcef4fb5affd7953cec6",
+          "usage": "adopt",
+          "reason": "144556f2af8d89ef93fcaad4160b487bf747c8fde7cd0f9fe57d8e7d0381283a",
+          "answer": "bd3b31db877715def344b24849efe30c6916a468b3097cd1e62cdfbad2de1ed4"
+        },
+        {
+          "ref": "d9",
+          "at": 1797152280,
+          "version": "1653625f4d9f346f24ec743d87821786ba22c0febbc953f4b878f8bec5c29084",
+          "usage": "adopt",
+          "reason": "35de04f3d74388ed68f590fa3a2800fdf4c713b023da1424cc0e6656896e43a0",
+          "answer": "bd3b31db877715def344b24849efe30c6916a468b3097cd1e62cdfbad2de1ed4"
+        },
+        {
+          "ref": "d16",
+          "at": 1797156060,
+          "version": "5183da62450fc54cd3380dfcad9a90cbbd95e80834d1210cc564fdc00e774179",
+          "usage": "adopt",
+          "reason": "c8b1396bced54120c1e7ae62a5dff95f5660c32ba9006387d0169f1a42cef490",
+          "answer": "c37abc6c1513aae8b040ed6147af9dc27d327e197182679e62e0385ef18e917f"
+        },
+        {
+          "ref": "d16",
+          "at": 1797156060,
+          "version": "b5706131ebb5c389394d994d4f2a943cd78e5b88e27388015b16944aa18b04d4",
+          "usage": "adopt",
+          "reason": "c1685593e7fbef26a659de5971cfd85cf69ad1ae018d3e33de361d170fd117a3",
+          "answer": "c37abc6c1513aae8b040ed6147af9dc27d327e197182679e62e0385ef18e917f"
+        },
+        {
+          "ref": "d35",
+          "at": 1797163920,
+          "version": "5183da62450fc54cd3380dfcad9a90cbbd95e80834d1210cc564fdc00e774179",
+          "usage": "adopt",
+          "reason": "56525a8bf2dd29ec4d765bc43e80e942c9bd819f9fd159b9edab6bd682683ffd",
+          "answer": "cee6014a3917141548e68ba9d3aadfe4234a32ebc1139b7a71dfde0e1e1aaab8"
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "version": "6e1f08c2308a2a2a389ea0e5268c673903cc289d08dfb2393fb7d99cb813f65d",
+      "sources": [
+        "d11",
+        "d20",
+        "d21"
+      ],
+      "response": "8f34b2a085bf4d9efd1448e1fb92ac2253ead7327f353ca6ed2ed481d7cfb278",
+      "prior": "17b493d04ac6c0cdb8c6eba8e6bb5280429be01db597e017c7f5a496c3e8849b",
+      "confirmed": true,
+      "receipt": "a7082a2f9f8623e91de5c2a4a1c001ff5b2e12859820840d48a339bb5bb5db8a",
+      "verifiedAnswers": 55,
+      "methods": [
+        {
+          "ref": "d40",
+          "at": 1797163920,
+          "version": "5183da62450fc54cd3380dfcad9a90cbbd95e80834d1210cc564fdc00e774179",
+          "usage": "adopt",
+          "reason": "2a922ac36610a775e5c0a9fe79b6ed323cbe8323bbe75e91b854e3ba211b209f",
+          "answer": "3c3178e3f1f0801798217059b9789ae0056d8085f4c6f5bee01657d44f87fa94"
+        },
+        {
+          "ref": "d40",
+          "at": 1797163920,
+          "version": "b5706131ebb5c389394d994d4f2a943cd78e5b88e27388015b16944aa18b04d4",
+          "usage": "adjust",
+          "reason": "9b312fe05d0bd5b21b02bf81e33fb45ede834cd03cee563e95c9a0b5a3973b41",
+          "answer": "3c3178e3f1f0801798217059b9789ae0056d8085f4c6f5bee01657d44f87fa94"
+        }
+      ]
+    }
+  ]
+}

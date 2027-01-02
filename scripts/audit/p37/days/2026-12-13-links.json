@@ -1,0 +1,37 @@
+{
+  "day": "2026-12-13",
+  "version": "4d9ed62d0c20ff43250b9d2373a6dec3a9eb32647fd51a9ba15525646117e780",
+  "review": "bf76ce67bfa3213d03a649c7724b581d5213b891998bde7f9a6299f62e243dab",
+  "confirmation": "e474899eaadf8f69e45ff91ca4e0fd5dc7b061c5ed5a5f19a873429bc2b4a7a2",
+  "sources": [
+    {
+      "ref": "d7",
+      "answer": "c4c7593bebc002be2cf56a304c498a8a43e4454ab0e7f6badbdf89d63fc2de8c",
+      "at": 1797151200
+    },
+    {
+      "ref": "d12",
+      "answer": "467bb08c766108467a9cd228df39d50b533d4688fe137287a997a8b18f18ebfc",
+      "at": 1797152700
+    },
+    {
+      "ref": "d20",
+      "answer": "4b693308f088ccb9e99d0d62575562c38e31613200521fb4dfd1a8e40f4443fc",
+      "at": 1797156900
+    },
+    {
+      "ref": "d28",
+      "answer": "2a005e602048453910ffd03880c60a7af0a2a5017555d3bee63f8c3909f36f1c",
+      "at": 1797161040
+    },
+    {
+      "ref": "d41",
+      "answer": "cc1cf8b2696317ca1f2248c123a816c865a1c3d4bd9e8e3298a96ee337680358",
+      "at": 1797170100
+    }
+  ],
+  "scope": "Candidate links only. A changed path, a citation or P&L alone does not establish attribution.",
+  "repeatSearches": 2,
+  "repeatReceived": 1,
+  "mentions": []
+}

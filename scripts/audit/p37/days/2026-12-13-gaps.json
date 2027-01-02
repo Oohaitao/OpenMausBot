@@ -1,0 +1,38 @@
+[
+  {
+    "day": "2026-12-13",
+    "round": 1,
+    "gapStartInclusive": "2026-12-04T08:00:00Z",
+    "resume": "2026-12-13T08:00:00Z",
+    "excluded": {
+      "sealed_development_reserve": 2880,
+      "sealed_historical_reserve": 10080
+    },
+    "prior": "9502acec2a21677cddfc3d3b022749529531c2d6e5e8e7a4bba8eed11abb7091",
+    "new": "98c830c6e70294558d3f5101492316b50de29cb3fe3c3d3c14a378d1e3929533",
+    "packet": "87fab44ef3c70509a1b33226fd23acb9d37b14100b7cfa655ecf94bb1517ab0e",
+    "position": true,
+    "stop": true,
+    "pending": false,
+    "alert": false,
+    "feesUnresolved": true
+  },
+  {
+    "day": "2026-12-13",
+    "round": 2,
+    "gapStartInclusive": "2026-12-04T08:00:00Z",
+    "resume": "2026-12-13T08:00:00Z",
+    "excluded": {
+      "sealed_development_reserve": 2880,
+      "sealed_historical_reserve": 10080
+    },
+    "prior": "9502acec2a21677cddfc3d3b022749529531c2d6e5e8e7a4bba8eed11abb7091",
+    "new": "98c830c6e70294558d3f5101492316b50de29cb3fe3c3d3c14a378d1e3929533",
+    "packet": "87fab44ef3c70509a1b33226fd23acb9d37b14100b7cfa655ecf94bb1517ab0e",
+    "position": true,
+    "stop": true,
+    "pending": false,
+    "alert": false,
+    "feesUnresolved": true
+  }
+]
