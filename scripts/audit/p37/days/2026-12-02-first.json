@@ -1,0 +1,117 @@
+{
+  "day": "2026-12-02",
+  "status": "first_closed",
+  "record": {
+    "round": 1,
+    "proof": "5bf4c3278e3af0c883ff894053f03100313d72573b0216c9d1c7ab3668004bc7",
+    "tree": "ebd77cf0d963bf8c35f6773c67635a8d748a215e93f9545a2bccf0974b7db8bf",
+    "decisions": 154,
+    "actions": {
+      "wait": 107,
+      "submit": 12,
+      "exit": 10,
+      "hold": 25
+    },
+    "regularDecisions": 38,
+    "continuedPatrols": 58,
+    "spend": {
+      "calls": 261,
+      "tokens": 1288467,
+      "tools": 139,
+      "elapsedMs": 1726925
+    },
+    "repeatedWithinTurns": 0,
+    "rejections": [],
+    "reviewCorrections": 0,
+    "searchCalls": 20,
+    "found": 0,
+    "methods": {},
+    "result": "confirmed",
+    "lesson": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+    "replaced": false,
+    "review": "95eee95fbea06488ed6ff59bd5b939ff37bb8912bbe3a47e6064a77f823ffe5a",
+    "reviewCheck": "81462ede8b0bb28c4b22313691c5843dc95ed61b6b47d8e4fc76040b91ac44d8",
+    "paths": [
+      {
+        "start": 1796169600,
+        "end": 1796256000,
+        "minutes": 1440,
+        "patrols": 96,
+        "fills": 20,
+        "ambiguous": 0,
+        "unpricedFunding": 0,
+        "netPct": -0.4672559292,
+        "feePct": 0.1284755372,
+        "slippagePct": 0.102780392,
+        "drawdownPct": 0.4672559292,
+        "heldCloses": 156,
+        "proof": "8f2cee92a67bfd6f39dbd042406ae1bc0f1b798194bd59237b2f110473f49120",
+        "closed": 10,
+        "losses": 10,
+        "positive": 0,
+        "unresolved": {
+          "held": false,
+          "pending": false,
+          "alert": false,
+          "deferred": "deadline"
+        },
+        "early": [
+          {
+            "status": "unresolved"
+          },
+          {
+            "status": "unresolved"
+          },
+          {
+            "status": "resolved",
+            "reason": "take",
+            "knownAt": 1796253720,
+            "actualMinusOriginalPct": -0.1635871,
+            "unknownFunding": true
+          },
+          {
+            "status": "resolved",
+            "reason": "time",
+            "knownAt": 1796191260,
+            "actualMinusOriginalPct": 0.0504046
+          },
+          {
+            "status": "resolved",
+            "reason": "stop",
+            "knownAt": 1796220780,
+            "actualMinusOriginalPct": 0.3499348
+          },
+          {
+            "status": "unresolved"
+          },
+          {
+            "status": "resolved",
+            "reason": "stop",
+            "knownAt": 1796253660,
+            "actualMinusOriginalPct": 0.1503146
+          },
+          {
+            "status": "unresolved"
+          },
+          {
+            "status": "unresolved"
+          },
+          {
+            "status": "unresolved"
+          }
+        ]
+      }
+    ]
+  },
+  "sources": [
+    "d59",
+    "d60",
+    "d82",
+    "d84",
+    "d111",
+    "d112",
+    "d125",
+    "d141"
+  ],
+  "sameStart": true
+}
