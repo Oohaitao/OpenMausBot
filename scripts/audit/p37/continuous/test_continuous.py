@@ -53,6 +53,9 @@ class Continuous(unittest.TestCase):
         self.assertEqual(feed.tool("orderbook_and_derivatives", {"limit": 10}, D(1))["rows"], [])
         self.assertEqual(calculate("(len(close), sum(high>=low))", days, {}), (7, 7))
         self.assertEqual(len(calculate("close[-3:]", days, {})), 3)
+        self.assertEqual(calculate("len(abs(close-open)[high>=low])", days, {}), 7)
+        with self.assertRaises(ValueError):
+            calculate("close[high]", days, {})
         with self.assertRaises(ValueError):
             calculate("close", list(days)*40, {})
         for code in ("__import__('os')", "equity.__class__", "open('/etc/passwd')", "close*close.__class__",

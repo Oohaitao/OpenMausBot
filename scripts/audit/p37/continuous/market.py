@@ -100,7 +100,7 @@ FUNCS = dict(mean=statistics.mean, stdev=statistics.pstdev, corr=statistics.corr
 def calculate(code, rows, constants):
     require(isinstance(code, str) and len(code) <= 1200 and rows, "BAD_EXPRESSION")
     tree = ast.parse(code, mode="eval")
-    require(len(list(ast.walk(tree))) <= 180, "EXPRESSION_SIZE")
+    require(len(list(ast.walk(tree))) <= 600, "EXPRESSION_SIZE")
     names = {k: [float(r[k]) if r.get(k) is not None else None for r in rows]
              for k in rows[0] if k != "missing"}
     names.update({k: float(v) for k, v in constants.items()})
@@ -112,13 +112,22 @@ def calculate(code, rows, constants):
             return float(n.value)
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
             return -float(visit(n.operand))
-        if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name):
+        if isinstance(n, ast.Subscript):
             seq = visit(n.value)
+            require(isinstance(seq, list), "EXPECTED_SERIES")
             if isinstance(n.slice, ast.Slice):
                 return seq[slice(*(int(visit(v)) if v else None for v in (n.slice.lower, n.slice.upper, n.slice.step)))]
-            return seq[int(visit(n.slice))]
+            index = visit(n.slice)
+            if isinstance(index, list):
+                require(len(index)==len(seq) and all(v in (0, 1) for v in index), "INVALID_MASK")
+                return [x for x, keep in zip(seq, index, strict=True) if keep]
+            require(int(index)==index, "INTEGER_INDEX")
+            return seq[int(index)]
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and not n.keywords:
-            return FUNCS[n.func.id](*(visit(a) for a in n.args))
+            args = [visit(a) for a in n.args]
+            if n.func.id=="abs" and len(args)==1 and isinstance(args[0], list):
+                return [abs(v) for v in args[0]]
+            return FUNCS[n.func.id](*args)
         if isinstance(n, ast.Tuple):
             return tuple(visit(x) for x in n.elts)
         if isinstance(n, (ast.BinOp, ast.Compare)):
@@ -154,11 +163,11 @@ class Feed:
 
     def advance(self):
         t = self.now
-        self.now += 60
-        row = read_minutes(t, self.now)[t]
+        row = read_minutes(t, t+60)[t]
         self.rows[t] = row
         self.missing.update(row["missing"])
         require("klines" not in row["missing"], "MATCHING_BAR_MISSING")
+        self.now += 60
         return row
 
     def bars(self, interval, limit):

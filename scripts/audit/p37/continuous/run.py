@@ -18,6 +18,7 @@ configure()
 from investment.replay_risk import local_policy
 from engine import Account, INITIAL, check_wake
 from market import Feed, START, TRIAL, END
+from report import report
 
 TOOLS = ("market_bars", "orderbook_and_derivatives", "news_and_signals", "run_python", "GBrain")
 PRIVATE = ROOT / ".git/p37/continuous"
@@ -326,6 +327,7 @@ def main():
         finally:
             with os.fdopen(os.open(folder / "bill.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as bill:
                 bill.write(encode(dict(**replay.report(), engine=engine, **lock)))
+            report(folder)
         if stage == "A" and replay.interrupted is None:
             verify_trial(folder, lock["fingerprint"])
     finally:
