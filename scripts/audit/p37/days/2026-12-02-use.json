@@ -1,0 +1,73 @@
+{
+  "scope": "Same cutoff and market, both flat. Earlier trading paths and virtual equity differ. No exclusive causation or return claim.",
+  "original": "f8d21e887354e68901aa87b1e77558b6bbe7742b2d09311f4ee6c71d35b0db82",
+  "review": "95eee95fbea06488ed6ff59bd5b939ff37bb8912bbe3a47e6064a77f823ffe5a",
+  "privateReceipt": "6f7bdc17be6cedc2292621e461d61e8a8e4154d14280392532164f6e1824803f",
+  "version": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+  "previousRefs": [
+    "d59",
+    "d60",
+    "d82",
+    "d84",
+    "d111",
+    "d112",
+    "d125",
+    "d141"
+  ],
+  "comparison": [
+    {
+      "round": 1,
+      "decision": 39,
+      "at": 1796190360,
+      "request": "9d87ceea04efbf70c7e67740322cc76dd0ea48780a30cacef999c5dd196ab617",
+      "market": "bd303d7ca86655fd3e7b3a45f48bf2f66781a8178c44efb8a06fcba1fd5fbe08",
+      "searches": [],
+      "adoption": null,
+      "action": "wait",
+      "triggers": [
+        [
+          "close",
+          "lte"
+        ],
+        [
+          "delta",
+          "lte"
+        ],
+        [
+          "close",
+          "gte"
+        ]
+      ],
+      "nextAt": 1796190480,
+      "receipt": "39b154c242c4dbf4f07ad390fd0c893dc38cd7b46f50e7a093b59897fe30853e",
+      "following": "0b376e90c630f4ab58eb85b17b04bef5c30c8152f29652b5699f66f28790240b",
+      "followingAction": "wait"
+    },
+    {
+      "round": 2,
+      "decision": 41,
+      "at": 1796190360,
+      "request": "2afd0e0eeafb2908faf6325448208dfef30b39921f5d977e84c40dd9fe9468f6",
+      "market": "bd303d7ca86655fd3e7b3a45f48bf2f66781a8178c44efb8a06fcba1fd5fbe08",
+      "searches": [
+        "ee865f8867dbe644f716f20e15a181e9ede41c0a7745b11e14c6ed46fe61d1fc"
+      ],
+      "adoption": "65c55b8a6f08ae1bf0462b5ded7c93b529b76676d5c258750939b0fcb1b29b4c",
+      "action": "wait",
+      "triggers": [
+        [
+          "close",
+          "lte"
+        ],
+        [
+          "close",
+          "gte"
+        ]
+      ],
+      "nextAt": 1796190720,
+      "receipt": "eba5d72f43fb93a4521396763beb6733290560ada6f5f5fcab615a95058b7b5b",
+      "following": "bca4dbfd5f8367300f1c6e0ba08ed7ede9f6f40797c4308da8bd78ba2d692f5b",
+      "followingAction": "wait"
+    }
+  ]
+}
