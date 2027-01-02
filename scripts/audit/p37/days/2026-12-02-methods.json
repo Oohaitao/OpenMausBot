@@ -1,0 +1,110 @@
+{
+  "day": "2026-12-02",
+  "proofs": [
+    {
+      "round": 1,
+      "version": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+      "sources": [
+        "d59",
+        "d60",
+        "d82",
+        "d84",
+        "d111",
+        "d112",
+        "d125",
+        "d141"
+      ],
+      "response": "95eee95fbea06488ed6ff59bd5b939ff37bb8912bbe3a47e6064a77f823ffe5a",
+      "prior": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "confirmed": true,
+      "receipt": "6f7bdc17be6cedc2292621e461d61e8a8e4154d14280392532164f6e1824803f",
+      "verifiedAnswers": 154,
+      "methods": []
+    },
+    {
+      "round": 2,
+      "version": "b5706131ebb5c389394d994d4f2a943cd78e5b88e27388015b16944aa18b04d4",
+      "sources": [
+        "d7",
+        "d85",
+        "d86",
+        "d102",
+        "d115",
+        "d124",
+        "d125",
+        "d143"
+      ],
+      "response": "aed1557535119250efcfc3d6007eed749395f4607772d70e1888804052b067c7",
+      "prior": "8be6488e75b3d429e933f2f48115295a75c826ba6cf540427b14b513ff071506",
+      "confirmed": true,
+      "receipt": "b486a16695ec7c0dd63f187cf7eadbb6ffc07952015e905f05d8b2e079df0a5c",
+      "verifiedAnswers": 146,
+      "methods": [
+        {
+          "ref": "d29",
+          "at": 1796183400,
+          "version": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+          "usage": "adopt",
+          "reason": "43dd3ccd140ae778f2130ad0e4fefe19fc834b368dd96c558c9ebe2cf900e2b7",
+          "answer": "20e05b111faf6649866e5c6253776ab5ede528d299a0c0eb0b16fbd3e2e5294a"
+        },
+        {
+          "ref": "d41",
+          "at": 1796190360,
+          "version": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+          "usage": "adopt",
+          "reason": "65c55b8a6f08ae1bf0462b5ded7c93b529b76676d5c258750939b0fcb1b29b4c",
+          "answer": "eba5d72f43fb93a4521396763beb6733290560ada6f5f5fcab615a95058b7b5b"
+        },
+        {
+          "ref": "d45",
+          "at": 1796195400,
+          "version": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+          "usage": "adopt",
+          "reason": "5850852a261ca600241f444c8306fd7d564fa3e6f197226aca778fdfc22af306",
+          "answer": "6d0d9783411cda3e4cdc0b4f314fdeb85082aab0cf8192705fb522a1337ec162"
+        },
+        {
+          "ref": "d76",
+          "at": 1796214540,
+          "version": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+          "usage": "adopt",
+          "reason": "cff6db62c1220834d9508b6ec2c0cdbb9167879dafba9bf288cab565a8a680f5",
+          "answer": "939f7eff8e318090475f2ac3ce2d70e5c44553f26dd5c82f08610a850c3d1d30"
+        },
+        {
+          "ref": "d85",
+          "at": 1796220480,
+          "version": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+          "usage": "adopt",
+          "reason": "c7653268094f87a9d320618cab373052d30658df1743c601acdba31d31ae75cf",
+          "answer": "71343da30aac9d1e0cd29f0b67ae5995f0607a52f5daaf676aaacafa80837916"
+        },
+        {
+          "ref": "d86",
+          "at": 1796220660,
+          "version": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+          "usage": "adjust",
+          "reason": "49297c7aebfa8c88dfeb602972c4b13f05a914a51b126c2ade9c7e1324eb5b0b",
+          "answer": "a5f38b5f7b4455c2fce5456e71c6338353d33548cdfbbc5cad83e41b2d265243"
+        },
+        {
+          "ref": "d112",
+          "at": 1796236680,
+          "version": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+          "usage": "adopt",
+          "reason": "016efe8ab8cd5316b3d43211762676ff6b6d8740593dbb02bfecaea351fee983",
+          "answer": "450e542f30b9049a14ca28367e7ec5225208908b317082c4fa2613a065ba495b"
+        },
+        {
+          "ref": "d129",
+          "at": 1796247120,
+          "version": "65efc5277766cad8f51aa0aa8586f98eeefbfc7342df04137bd9f3945ca6e5c0",
+          "usage": "adopt",
+          "reason": "3dc609a72bd0f2801b80451e0c50809f2fe4626ded15cea33dd55e4898fbe058",
+          "answer": "f50ab6b94cbced55200d1b78f69d19b02b20016d4084285674396e765e00a5d3"
+        }
+      ]
+    }
+  ]
+}
