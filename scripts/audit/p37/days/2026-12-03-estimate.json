@@ -1,0 +1,178 @@
+{
+  "day": "2026-12-03",
+  "scope": "Narrative arithmetic only. No causal attribution for the changed follow-up or exit.",
+  "source": {
+    "round": 1,
+    "at": "2026-12-03T22:29:00Z",
+    "refs": [
+      "d136",
+      "d137"
+    ],
+    "inputs": [
+      "816789340b63ec97a6ed8c3692df78d9358c9acaccf0e6971340a32a7c551565",
+      "5086b18f18571ed0372bb05a6ca3330457960430911789ebce63a6cd54f0a6b0"
+    ],
+    "answers": [
+      "fa7f6f302ae222a2bc62f1f7418957ec1933dc6acc6a2ee57cbc3c6b19424d47",
+      "278e97f8dbee77cd718c63fb343b9fd8e0ce364c6c9e07b6f2796bffac2b9f8b"
+    ],
+    "review": "e43d0e137a2f417080e4fbfaca52de4167e097901d91c53e7b2d450adf0b611c",
+    "version": "1653625f4d9f346f24ec743d87821786ba22c0febbc953f4b878f8bec5c29084",
+    "confirmation": "e17657c478edbaf6b180d2b77fcbf89551ea6e11bf6c38730041dce669f77069",
+    "submit": {
+      "quantAccepted": true,
+      "feeIncludedPct": 22.567964,
+      "withExitSlippagePct": 22.959137,
+      "relativeQuoteErrorPct": -50.033915
+    },
+    "fill": {
+      "quantAccepted": true,
+      "feeIncludedPct": 21.845314,
+      "withExitSlippagePct": 22.236776,
+      "relativeQuoteErrorPct": 0.001022
+    }
+  },
+  "mentions": [
+    {
+      "ref": "d20",
+      "at": "2026-12-03T05:01:00Z",
+      "input": "72cb042125279820d33076f11e211a0a842af13d9af6fc1574141de2b4b7d353",
+      "answer": "c14e3802d11549a477a4c3276c0e955c9765ba94e4a83a979340af8d603518a5",
+      "usage": [
+        "adopt"
+      ],
+      "action": "submit",
+      "estimate": {
+        "quantAccepted": true,
+        "feeIncludedPct": 23.38905,
+        "withExitSlippagePct": 23.798206,
+        "relativeQuoteErrorPct": -0.010549
+      }
+    },
+    {
+      "ref": "d24",
+      "at": "2026-12-03T05:17:00Z",
+      "input": "a3ec3db5c43240b02a2789d9f89c69626f40e94b524f0f57e9eb06ca7e62e991",
+      "answer": "295c5682ee9db13ca0bd7924b013a1172526cd8a7c762f8a041eb3297718a2dd",
+      "usage": [
+        "adopt"
+      ],
+      "action": "submit",
+      "estimate": {
+        "quantAccepted": true,
+        "feeIncludedPct": 23.446566,
+        "withExitSlippagePct": 23.855745,
+        "relativeQuoteErrorPct": 0.004527
+      }
+    },
+    {
+      "ref": "d29",
+      "at": "2026-12-03T05:28:00Z",
+      "input": "c6fa27fc39438b1f18eb6b9a32e3ff71b210fe96755e65e1a666b2f15494b6aa",
+      "answer": "3b52d1630a25ef122c00793b7b0a758e173e51c57360fc528fce70ac89e8923e",
+      "usage": [
+        "adopt"
+      ],
+      "action": "submit",
+      "estimate": {
+        "quantAccepted": true,
+        "feeIncludedPct": 23.048152,
+        "withExitSlippagePct": 23.457171,
+        "relativeQuoteErrorPct": 0.012074
+      }
+    },
+    {
+      "ref": "d80",
+      "at": "2026-12-03T09:22:00Z",
+      "input": "a4fc977ce56bd2e703ef5c62aed3e7601a5481f3ce7bf2080682870e8573c4aa",
+      "answer": "b5d47a6e7d479bd3dffc4a435ba27344cf0c621ab816286aab3932e70aa7be88",
+      "usage": [
+        "adopt"
+      ],
+      "action": "submit",
+      "estimate": {
+        "quantAccepted": true,
+        "feeIncludedPct": 24.082913,
+        "withExitSlippagePct": 24.492346,
+        "relativeQuoteErrorPct": 0.361681
+      }
+    },
+    {
+      "ref": "d97",
+      "at": "2026-12-03T10:32:00Z",
+      "input": "65758dba3db466f9625b32b13c0c2d07cd37852784e9aa5e154387b6bcc664cf",
+      "answer": "b61697647ba2e9f42999682a88e7cf4af441248763fd9f1c44bf137aad133dda",
+      "usage": [
+        "adopt"
+      ],
+      "action": "submit",
+      "estimate": {
+        "quantAccepted": true,
+        "feeIncludedPct": 23.542246,
+        "withExitSlippagePct": 23.951462,
+        "relativeQuoteErrorPct": 0.007456
+      }
+    },
+    {
+      "ref": "d108",
+      "at": "2026-12-03T11:10:00Z",
+      "input": "335fcdd40dab7cb98d7328be9e8267862b40042c109dd99d4be09daa5912764b",
+      "answer": "95d7435b35a972b4f0059ee3c2178f6aedb96bbf522b262ff1af977fc4ea92a8",
+      "usage": [
+        "adopt"
+      ],
+      "action": "submit",
+      "estimate": {
+        "quantAccepted": true,
+        "feeIncludedPct": 24.019681,
+        "withExitSlippagePct": 24.429088,
+        "relativeQuoteErrorPct": -0.0046
+      }
+    }
+  ],
+  "sameTime": {
+    "ref": "d161",
+    "at": "2026-12-03T22:29:00Z",
+    "input": "86ff0ccd9a91d324fa0d595dc2a1143477df6c24c26b3a869da390db4be29659",
+    "market": "a2a2833a42642880cb4d2bf94177a500399f34f46dc0db488b8b66f8e3cbc789",
+    "answer": "c28b61fcc35c9499e4d6868587cf8839a2fb77dea67ab10812cd3e5396f081b8",
+    "action": "wait",
+    "retrieval": false,
+    "attribution": "unverified"
+  },
+  "reuse": {
+    "at": "2026-12-03T05:01:00Z",
+    "ref": "d20",
+    "market": "43174c959a3f5cc537c000eaaf8610eeff3c704f48c4819518d74fce4d3094fc",
+    "inputs": [
+      "13ec74e838f224815285e649d264678e3e5caa1fbe13c940dcd6e34a79577963",
+      "72cb042125279820d33076f11e211a0a842af13d9af6fc1574141de2b4b7d353"
+    ],
+    "answers": [
+      "77a1125148960b12a8c51d9ec012336d2ad96fea53318b001775ae9fe873067a",
+      "c14e3802d11549a477a4c3276c0e955c9765ba94e4a83a979340af8d603518a5"
+    ],
+    "query": "563228cfdfc8c272ba690e0f0d4b2b454e55b327a2aeb1af0d0216a7455bd59b",
+    "adoption": "015ef4ee49a64447599f9e6f011d802bbeae5df0af44b11865e4ac62af1dcb10",
+    "samePlan": true,
+    "sameFill": true,
+    "repeatQuote": {
+      "quantAccepted": true,
+      "feeIncludedPct": 23.38905,
+      "withExitSlippagePct": 23.798206,
+      "relativeQuoteErrorPct": -0.010549
+    },
+    "followUp": [
+      {
+        "at": "2026-12-03T05:15:00Z",
+        "action": "hold",
+        "receipt": "8281250c3a970439d277a8f73a6400f4b7c2fa43986ada15ed8c17954ed8a237"
+      },
+      {
+        "at": "2026-12-03T05:10:00Z",
+        "action": "exit",
+        "receipt": "86e72713eb4906e9b655b6b9e08b512825cb37f732eb8c5d10e7ef09aa069b1b"
+      }
+    ]
+  }
+}
