@@ -1,0 +1,16 @@
+{
+  "run": "90b2b338fa215789a35ac9abcb9596857ab31bd86715e40451fd9d2dc4aee99d",
+  "base": "a786bc637d722741086902b0423d272f1301bddee3ad649293b9463e654f6579",
+  "files": {
+    "close-review.ts": "493d018026bdc310ee8b3dafa4ff3c3d19f2d1d13afe012607268bd17280426f",
+    "practice-run.ts": "8702591b7e64a1b88669c716c8f8140d9bd1a9a2b2372be89a33ac209b285ce0"
+  },
+  "proof": "e71de98af5d26245227c690ef62c4d3a21d1209e4cba6a764056be7b29c07f44",
+  "rejections": [
+    "5fd4f2115b41a6604aad82366ff237adc0eaa16e7cb86ad99eedb425e8bac689",
+    "c928065b749341dc1ac9ae018e6727ad0d96b23b0d89fa246af34c78f72d4f23",
+    "b4f4b1dda824a6bf560cf2aa8eb40214fb3da6213779bf60a2f4d925f11fa652",
+    "41315f8451e05866a572ffbc97698419a3c183585178a1bb66ac5bdb79251542"
+  ],
+  "scope": "Preserve every request, response and explicit rejection. Only the sealed review above may use two further format corrections within the original inference budget. Explain the allowed report citation enum after a specific schema rejection. No change to the model, report schema, initial request, market, trades or lesson checks."
+}

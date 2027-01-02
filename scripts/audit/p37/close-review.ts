@@ -4,9 +4,9 @@ import {join} from "node:path";
 import {isDeepStrictEqual as same} from "node:util";
 import {modelAction} from "../../../server/agency/reasoning.ts";
 import {lessonText,reviewProof,trainingLesson,trainingProof,revisesMethod} from "../../../server/agency/training-experience.ts";
-import {ensure,hash,read,store} from "../p36/site.ts";
+import {ensure,hash,read,sha,store} from "../p36/site.ts";
 import {lock,type Budget} from "../p36/receipt.ts";
-import {dialogue,directory,emptySpend,reviewGuide,setup} from "./entry.ts";
+import {dialogue,directory,emptySpend,reviewGuide,root,setup} from "./entry.ts";
 import {type Clock,type Scope} from "./clock.ts";
 import {audit,verifyTurn} from "./check-receipts.ts";
 import {data,lead,publish,readExperience,type LessonReceipt} from "./memory.ts";
@@ -48,6 +48,13 @@ export function parseReview(text:string,book:DayBook,consulted:Record<string,str
     supersedes:replaced?{source:replaced.source,version:replaced.version}:undefined}};
 }
 
+// Keep the ordinary report schema. Never coerce a trading use into a report use.
+export function formatFeedback(error:unknown){
+  return error instanceof Error && /^uses\.\d+\.use Invalid option/.test(error.message)
+    ? {format:"Each report uses[].use must be exactly adopt, reject or cite. Adjust is not a report value. Preserve the evidence and judgments. Correct the invalid fields only."}
+    : {};
+}
+
 export async function review(h:Clock,plan:ReviewPlan,book:DayBook,prior:LessonReceipt[],first?:DayBook){
   const {day,round}=book.proof,cutoff=day+86400;
   const name=prefix(day,round),folder=directory(name);
@@ -62,7 +69,11 @@ export async function review(h:Clock,plan:ReviewPlan,book:DayBook,prior:LessonRe
   const record=reviewRecord(book,first),spent=emptySpend();
   const trace=audit();
   let correction:object|undefined;
-  for(let k=0;k<4;k++){
+  const fix=read(join(root,"daily-1-report-format.json"));
+  const recovery=fix.proof===hash(book.proof);
+  if(recovery)ensure(fix.rejections.length===4 && fix.rejections.every((v:string,i:number)=>
+    sha(join(directory(name+"-review-"+i),"rejection.json"))===v),"Unconfirmed rejection history");
+  for(let k=0;k<(recovery?6:4);k++){
     const path=directory(name+"-review-"+k);
     const query={guide:dailyReview,packet:{stage:"closed_review",record,...correction && {correction}}};
     const get=(job:object)=>h.reviewTool(day,job);
@@ -77,6 +88,8 @@ export async function review(h:Clock,plan:ReviewPlan,book:DayBook,prior:LessonRe
       const reason=error instanceof Error && /^[A-Z_]+$/.test(error.message)?error.message:"REVIEW_SCHEMA";
       correction={reason,rejected:r.text,effect:"Nothing written. Repair only the malformed fields or omit an unsupported lesson."};
       store(join(path,"rejection.json"),correction);
+      // Prior wire inputs must match byte for byte. The first new request explains the invalid field.
+      if(!recovery || k>=3)correction={...correction,...formatFeedback(error)};
       continue;
     }
     const {report,projection}=parsed;

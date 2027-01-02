@@ -1,10 +1,30 @@
 import {it,expect} from "vitest";
+import {existsSync} from "node:fs";
 import {join} from "node:path";
-import {read} from "../p36/site.ts";
+import {read,repo,sha} from "../p36/site.ts";
+import {modelAction} from "../../../server/agency/reasoning.ts";
 import {start,root} from "./entry.ts";
 import {grid,practicePacket,spans} from "./practice.ts";
 import {changes} from "./day-record.ts";
-import {dailyReview} from "./close-review.ts";
+import {dailyReview,formatFeedback} from "./close-review.ts";
+
+const folder=join(repo,".git/p37/daily-1-2026-12-03-r2");
+it.runIf(existsSync(folder))("preserves rejected reviews and explains only the actual invalid report field",()=>{
+  const fix=read(join(root,"daily-1-report-format.json"));
+  expect(read(join(folder,"verified.json")).proof).toBe(fix.proof);
+  expect(fix.rejections).toHaveLength(4);
+  for(const [i,digest] of fix.rejections.entries()){
+    const dir=folder+"-review-"+i;
+    const file=join(dir,"rejection.json");
+    expect(sha(file)).toBe(digest);
+    const original=read(join(dir,"call-0.response")).reply;
+    expect(read(file).rejected===original.text).toBe(true);
+    let failure:unknown;
+    try{modelAction(original,"investment");}catch(e){failure=e;}
+    expect(formatFeedback(failure).format).toContain("adopt, reject or cite");
+  }
+  expect(formatFeedback(new Error("NOT_A_REPORT"))).toEqual({});
+});
 
 it("retains every admitted minute without an overlap and keeps both sides of a gap separate",()=>{
   const rows=grid.days.flatMap((d,i)=>{
