@@ -1,0 +1,16 @@
+{
+  "day": "2026-12-16",
+  "start": 1797379200,
+  "primary": "0b7c9c9fe33c7f4f8f97480b94e300ecdf500a2f4d5cfd42d43ae6951c470807",
+  "repeat": "21aa2bddaf53aa1ed04d1f12a4e942c2ea1657cb2cbc87b68ca5bb69ab223a2a",
+  "firstInput": "8a5efa11089fecaa920ef44d02f16c6be49b4d71c08b9eebe774946b923938be",
+  "beforeWake": "90ae3b7f56922cd3916226eef13f07ed3f46ca54fb7990c1874a645635c1ef05",
+  "atWake": "891ee5702daabf82d41740f8c590aa0b517615c967d8cccbdebdf665778a06fa",
+  "consumed": "deadline",
+  "carried": false,
+  "protection": false,
+  "pending": false,
+  "watch": false,
+  "methods": "c958318a2f244da879cd400e2729fa0df5307f814b7b127cf16addcb6422deff",
+  "differentEquity": true
+}
