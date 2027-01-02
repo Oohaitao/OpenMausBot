@@ -9,7 +9,7 @@ import {memoryEpoch,memoryStartMs} from "./memory-epoch.ts";
 import {redactSecretsInText} from "./redact.ts";
 import {englishCue,memoryFailure,type createSharedMemory} from "./shared-memory.ts";
 import {jsonPayload,type CaptureTurn} from "./memory-capture.ts";
-import {revisesMethod,trainingHead,trainingProof} from "./agency/training-experience.ts";
+import {methodSource,revisesMethod,sealedMethod,trainingHead,trainingProof} from "./agency/training-experience.ts";
 import {isEnglishMemory} from "./memory-language.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
@@ -152,6 +152,11 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     if(quote && hash(quote)===digest)return quote;
   }
   function sourceValid(bot:string,row:Entry){
+    if(methodSource.test(row.source)){
+      const proof=sealedMethod(root,row.source);
+      return !!proof && proof.bot===bot && proof.at===row.at && proof.version===row.hash &&
+        row.kind==="revision" && row.category==="method" && !row.application && !row.parents && !row.replaces;
+    }
     if(row.source.startsWith("training/")){
       const proof=trainingProof(root,row.source);
       return !!proof && proof.bot===bot && proof.at===row.at && proof.version===row.hash &&
@@ -214,7 +219,16 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
     // Restore only exact, receipt-backed replacements. A failed, pending or unlinked review
     // cannot retire a fact. Never expire the original or touch unrelated host work here.
     for(const next of recovered){
-      if(!rows.includes(next) || !next.remote || !next.confirmedAt || !next.source.startsWith("training/"))continue;
+      if(!rows.includes(next) || !next.remote || !next.confirmedAt)continue;
+      const method=sealedMethod(root,next.source);
+      if(method?.supersedes && method.at<=next.confirmedAt){
+        const old=rows.find(r=>r.ref===method.supersedes);
+        const prior=old && sealedMethod(root,old.source);
+        if(old?.remote && old.confirmedAt && old.confirmedAt<=method.at && prior && prior.run===method.run &&
+           prior.writtenAt<method.writtenAt && prior.version!==method.version && visible(bot,old.ref))
+          old.retiredBy=next.source;
+      }
+      if(!next.source.startsWith("training/"))continue;
       const review=trainingProof(root,next.source);
       if(!review?.supersedes || review.at>next.confirmedAt)continue;
       const old=rows.find(r=>r.source===review.supersedes!.source);
@@ -369,8 +383,9 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
   function stage(bot:string,event:Event,staged=false,reject?:(reason:string)=>void){
     const denied=(reason:string)=>{reject?.(reason);return undefined;};
     if(!enabled(bot) || !client.writable)return denied("memory_disabled");
-    if((training || event.source.startsWith("training/")) && (!training || event.source!==training.source ||
-      !event.source.startsWith("training/") || event.replaces || event.parents || event.kind!=="revision"))
+    const sealed=event.source.startsWith("training/") || methodSource.test(event.source);
+    if((training || sealed) && (!training || event.source!==training.source ||
+      !sealed || event.replaces || event.parents || event.kind!=="revision"))
       return denied("invalid_training_source");
     if(event.at<memoryStartMs || !Number.isSafeInteger(event.at) || event.at>Date.now())return denied("invalid_time");
     if(!isEnglishMemory(event.text))return denied("invalid_language");

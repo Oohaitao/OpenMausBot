@@ -42,3 +42,17 @@ it("only retires the identified earlier personal method in a later closed review
   expect(revisesMethod(proof,source,next,next.at+1)).toBe(false);
   expect(reviewProof.safeParse({...next,supersedes:{source:"work/1",version:proof.version}}).success).toBe(false);
 });
+
+it("allows structural timeframes and payoff ratios without accepting prices or tuned thresholds",async()=>{
+  const {methodText,methodProof}=await import("./training-experience.ts");
+  const text=methodText({...lesson,after:"Check 1h / 4h structure and compare a 2:1 payoff against costs."});
+  expect(text).toContain("2:1");
+  expect(text).not.toMatch(/training|replay/i);
+  for(const after of ["Avoid shorts below 45,500.","Require volume ratio above 2.3.","Wait for RSI 70.",
+    "Wait for a move of 1.5m.","Always sell at 12:15."])
+    expect(()=>methodText({...lesson,after})).toThrow();
+  const input={bot:proof.bot,at:proof.at,run:proof.run,decision:proof.original,evidence:proof.request,
+    version:proof.version,writtenAt:day+3600,evidenceAt:day};
+  expect(methodProof.parse(input)).toEqual(input);
+  expect(methodProof.safeParse({...input,evidenceAt:input.writtenAt}).success).toBe(false);
+});

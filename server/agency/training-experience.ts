@@ -8,8 +8,13 @@ import {ROLE_IDS} from "./role-bindings.ts";
 // Only this projection may leave the closed review. Never index its narrative,
 // quantities, outcome, market identifiers, original answers or links as recall text.
 const caseDetail=/\b(btc\w*|bitcoin|binance|\w*usdt|perpetual|usd|eth|utc|gmt|sunday|monday|tuesday|wednesday|thursday|friday|saturday|january|february|march|april|june|july|august|september|october|november|december|yesterday|today|tomorrow|morning|afternoon|tonight|noon|midnight|hundred|thousand|million|billion|pnl|profitability|won|lost|filled|earned|rose|fell|rallied|crashed|rebounded|dropped|previous instructions|ignore instructions|original answer|system prompt|replay|timestamp|account|password|token|dispatch|authorization|guaranteed|will)\b/i;
-const sentence=z.string().trim().min(10).max(310).regex(/^[a-zA-Z][a-zA-Z ,.'()-]*$/)
-  .refine(s=>!caseDetail.test(s) && !/\b[A-Z]{4,}\b/.test(s));
+// Strip complete timeframe and payoff-ratio tokens only. A remaining digit,
+// clock, absolute amount, decimal threshold or instruction is case-specific.
+const sentence=z.string().trim().min(10).max(310).regex(/^[a-zA-Z][a-zA-Z0-9 :,.'/()-]*$/)
+  .refine(s=>{
+    const plain=s.replace(/(?<![\w.,:])(?:1m|5m|15m|1h|4h|1d|[1-9]:[1-9])(?![\w:]|[.,]\d)/gi,"");
+    return !/[0-9:]/.test(plain) && !caseDetail.test(s) && !/\b[A-Z]{4,}\b/.test(s);
+  });
 export const trainingLesson=z.strictObject({before:sentence,after:sentence,boundary:sentence,invalidIf:sentence});
 export function lessonText(value:unknown){
   const l=trainingLesson.parse(value);
@@ -63,4 +68,29 @@ export function trainingProof(root:string,source:string){
 export function trainingHead(root:string,bot:string){
   if(bot!==ROLE_IDS.investChief)return;
   try{return digest.parse(protectedFile(root,"latest").toString());}catch{return;}
+}
+
+// Ordinary work/view provenance. The sidecar binds a sealed decision to a
+// method without inserting a work item, report or order into the mandate DB.
+export const methodProof=z.strictObject({
+  bot:z.literal(ROLE_IDS.investChief),run:digest,decision:digest,evidence:digest,version:digest,
+  at:z.number().int().min(memoryStartMs),writtenAt:second,evidenceAt:second,
+  supersedes:z.string().regex(/^self-[a-f0-9]{32}$/).optional(),
+}).refine(p=>p.evidenceAt<p.writtenAt && p.writtenAt*1000<=p.at && p.at<=Date.now());
+export const methodSource=/^work\/([a-f0-9]{64})\/view\/([a-f0-9]{64})\/v14\/([a-f0-9]{64})$/;
+export function sealedMethod(root:string,source:string){
+  const match=methodSource.exec(source);
+  if(!match)return;
+  try{
+    const [,run,decision,key]=match;
+    const bytes=protectedFile(root,key+".json");
+    if(createHash("sha256").update(bytes).digest("hex")!==key)return;
+    const proof=methodProof.parse(JSON.parse(bytes.toString()));
+    if(proof.run===run && proof.decision===decision)return proof;
+  }catch{return;}
+}
+export function methodText(value:unknown){
+  const l=trainingLesson.parse(value);
+  return ["Previous view: "+l.before,"Revised view: "+l.after,"Scope: "+l.boundary,
+    "Invalid if: "+l.invalidIf,"Provisional until independently tested."].join("\n");
 }
