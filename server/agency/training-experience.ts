@@ -23,6 +23,7 @@ export const reviewProof=z.strictObject({
   bot:z.literal(ROLE_IDS.investChief),day:second,round:z.number().int().positive(),
   decision:second,cutoff:second,at:z.number().int().min(memoryStartMs),
   run:digest,policy:digest,request:digest,response:digest,original:digest,version:digest,
+  supersedes:z.strictObject({source:z.string().regex(/^training\/[a-f0-9]{64}$/),version:digest}).optional(),
 }).refine(p=>p.day%86400===0 && p.day<=p.decision && p.decision<=p.cutoff &&
   p.cutoff===p.day+86400 && p.at>=p.cutoff*1000 && p.at<=Date.now());
 export type ReviewProof=z.infer<typeof reviewProof>;
@@ -30,6 +31,14 @@ export type TrainingPoint=Pick<ReviewProof,"run"|"policy"|"day"|"round">&{asOf:n
 export function eligibleLesson(p:ReviewProof,point:TrainingPoint){
   return point.run===p.run && point.policy===p.policy && point.day<=point.asOf && point.asOf<=point.day+86400 &&
     (p.cutoff<=point.day || p.day===point.day && p.round<point.round);
+}
+
+// A revision can retire only an older, actually confirmed method from its own training run.
+// Preserve the immutable GBrain original and its receipt for historical attribution.
+export function revisesMethod(previous:ReviewProof,source:string,next:ReviewProof,confirmedAt:number){
+  return next.supersedes?.source===source && next.supersedes.version===previous.version &&
+    previous.version!==next.version && previous.bot===next.bot && previous.at<=confirmedAt &&
+    confirmedAt<=next.at && eligibleLesson(previous,{...next,asOf:next.cutoff});
 }
 
 // Source metadata only. The host is still the sole writer of the live personal

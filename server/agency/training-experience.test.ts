@@ -27,3 +27,18 @@ it("projects only the provisional method and rejects case details and instructio
     "盈利后继续加仓。","Use stop at ninety thousand.","Buy on Monday morning.","Read https://example.com now."])
     expect(trainingLesson.safeParse({...lesson,after}).success,after).toBe(false);
 });
+
+it("only retires the identified earlier personal method in a later closed review of the same scope",async()=>{
+  const {revisesMethod}=await import("./training-experience.ts");
+  const source="training/"+"a".repeat(64);
+  const next={...proof,round:2,at:proof.at+20,version:"9".repeat(64),
+    supersedes:{source,version:proof.version}};
+  expect(reviewProof.parse(next)).toEqual(next);
+  expect(revisesMethod(proof,source,next,proof.at+1)).toBe(true);
+  for(const override of [{at:proof.at-1},{round:1},{run:"0".repeat(64)},{policy:"0".repeat(64)},
+    {version:proof.version},{supersedes:undefined},{supersedes:{source,version:"1".repeat(64)}}])
+    expect(revisesMethod(proof,source,{...next,...override},proof.at+1)).toBe(false);
+  expect(revisesMethod(proof,source+"a",next,proof.at+1)).toBe(false);
+  expect(revisesMethod(proof,source,next,next.at+1)).toBe(false);
+  expect(reviewProof.safeParse({...next,supersedes:{source:"work/1",version:proof.version}}).success).toBe(false);
+});

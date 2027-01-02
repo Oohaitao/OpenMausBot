@@ -9,7 +9,7 @@ import {memoryEpoch,memoryStartMs} from "./memory-epoch.ts";
 import {redactSecretsInText} from "./redact.ts";
 import {englishCue,memoryFailure,type createSharedMemory} from "./shared-memory.ts";
 import {jsonPayload,type CaptureTurn} from "./memory-capture.ts";
-import {trainingHead,trainingProof} from "./agency/training-experience.ts";
+import {revisesMethod,trainingHead,trainingProof} from "./agency/training-experience.ts";
 import {isEnglishMemory} from "./memory-language.ts";
 
 type Client=ReturnType<typeof createSharedMemory>;
@@ -210,6 +210,17 @@ export function agentExperience(client:Client,root:string,enabled:Subject,source
         delete staged.pending;
         delete staged.staged;
       }else rows.push(row);
+    }
+    // Restore only exact, receipt-backed replacements. A failed, pending or unlinked review
+    // cannot retire a fact. Never expire the original or touch unrelated host work here.
+    for(const next of recovered){
+      if(!rows.includes(next) || !next.remote || !next.confirmedAt || !next.source.startsWith("training/"))continue;
+      const review=trainingProof(root,next.source);
+      if(!review?.supersedes || review.at>next.confirmedAt)continue;
+      const old=rows.find(r=>r.source===review.supersedes!.source);
+      if(!old?.remote || !old.confirmedAt || old.retiredBy || old.withdrawn || !sourceValid(bot,old))continue;
+      const prior=trainingProof(root,old.source);
+      if(prior && revisesMethod(prior,old.source,review,old.confirmedAt))old.retiredBy=next.source;
     }
     // A rebuilt index must confirm all recovered parts before an original
     // can be considered reviewed. Segment versions are rechecked by finishSegment.
