@@ -4,6 +4,7 @@ import unittest
 from access import START
 from audit_gaps import boundary, inspect
 from check_cash import PRIVATE
+from check_decisions import barrier_check, evidence_chain
 from check_estimate import DAY as DATE, assess, packet, quote, inspect as estimates
 from coverage_grid import DAY, GRID, registered
 from guard import guarded, load
@@ -15,6 +16,17 @@ from replay import ACTIVE
 
 
 class Pair(unittest.TestCase):
+    def test_barrier_method_has_original_source_and_flat_repeat(self):
+        chain=evidence_chain("2026-12-04")
+        self.assertEqual(len(chain["mentions"]),6)
+        report=barrier_check(chain)
+        self.assertTrue(report["sameBarAndFlat"] and report["differentEarlierEquity"])
+        self.assertLess(report["roomFromClosePct"],report["approximateRoundTripPct"])
+        self.assertTrue(report["repeatStillFlatAtPrimaryExit"])
+        self.assertLess(report["primaryNetPct"],0)
+        with self.assertRaisesRegex(ValueError,"MISSING_BARRIER_LINK"):
+            barrier_check({**chain,"sources":[]})
+
     def test_new_risk_lesson_is_distinct_from_changed_decision(self):
         with guarded(load(GRID)["policy"]) as policy:
             pair=estimates(policy)
