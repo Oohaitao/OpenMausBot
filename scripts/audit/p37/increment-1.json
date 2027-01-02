@@ -1,0 +1,7 @@
+{
+  "registeredAt": "2027-01-02T00:27:33Z",
+  "startInclusive": "2027-01-01T00:00:00Z",
+  "endExclusive": "2027-01-02T00:00:00Z",
+  "prior": "f17084729662f6cbd08b388f775a0d7a6a0072e00bcc876f22c3b5782aa6a330",
+  "purpose": "Append completed exchange dates only. All prior exclusions and risk rules continue to apply."
+}

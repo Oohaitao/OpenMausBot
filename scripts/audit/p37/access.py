@@ -1,5 +1,6 @@
 """Read-only projection of the active account and the two closed-minute sources."""
 from pathlib import Path
+from contextvars import ContextVar
 from decimal import Decimal as D
 import json
 import sys
@@ -38,10 +39,11 @@ def exclusions():
 
 
 BLOCKED = tuple(exclusions())
+REG_END = ContextVar("registered_end", default=END)
 
 
 def allowed(a, b):
-    return (type(a) is type(b) is int and START <= a < b <= END and a%60 == b%60 == 0
+    return (type(a) is type(b) is int and START <= a < b <= REG_END.get() and a%60 == b%60 == 0
             and not any(a < y and x < b for x, y, _ in BLOCKED))
 
 
