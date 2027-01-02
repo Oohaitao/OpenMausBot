@@ -1,0 +1,9 @@
+{
+  "run": "90b2b338fa215789a35ac9abcb9596857ab31bd86715e40451fd9d2dc4aee99d",
+  "original": "e6b4aaca0201679f55c0c2e65130d29624d4bdbe0c9bbfb83c8318686d3b0dd4",
+  "file": "practice_host.py",
+  "corrected": "863a91dcb608dd6e0f3c6f6cca1b1cdfb1cc4432142fe14fd06f8cd2e59a4d31",
+  "scope": "Pass the existing clock worker keyword arguments to Patrol.submit. Keep the same clock, model, tools, market, first sealed answer, initial run and request receipts.",
+  "received": 2,
+  "additionalCalls": 0
+}

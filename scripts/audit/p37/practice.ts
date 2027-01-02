@@ -37,6 +37,9 @@ export async function registration(h:Clock){
   const files=Object.fromEntries(["access.py","entry.ts","memory.ts","daily.py","practice_host.py","clock_host.py",
     "clock.ts","coverage.json","coverage_grid.py","registration.json","increment-1.json","../p36/plans.py",
     "../p36/contract.json"].map(f=>[f,sha(join(root,f))]));
+  const patch=read(join(root,"daily-1-worker.json"));
+  ensure(patch.file==="practice_host.py" && patch.corrected===files[patch.file],"Unregistered worker");
+  files[patch.file]=patch.original;
   const guide=hash(practiceGuide);
   const decisions={
     scope:"Every admitted minute on the locked grid including the appended date. Separate paths at each gap. No score for sealed days.",

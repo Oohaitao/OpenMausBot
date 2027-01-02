@@ -43,3 +43,17 @@ class PracticeTests(Daily):
         rejected=b.submit(b.event["id"],json.dumps(obj),digest(obj),{})
         self.assertIn("error",rejected)
         self.assertTrue(b.position)
+
+    def test_original_worker_envelope(self):
+        from practice_host import PracticeEngine
+        from guard import load
+        from check_cash import PRIVATE
+        engine=PracticeEngine(self.policy)
+        p=engine.open(START,START+86400)
+        path=PRIVATE/"daily-1-2026-12-02-r1-d0-0"
+        r=load(path/"call-1.response")["reply"]
+        key=load(path/"call-1.summary")["response"]
+        out=engine.handle("answer",event=p["event"]["id"],asOf=p["now"],receipt=key,text=r["text"],consulted={})
+        self.assertEqual(out["result"]["decision"]["action"],"wait")
+        self.assertEqual(out["result"]["receipt"],key)
+        self.assertGreater(out["result"]["until"],p["now"])

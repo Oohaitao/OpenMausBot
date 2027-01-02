@@ -48,9 +48,9 @@ class Practice(Patrol):
                                        close=self.visible()[-1].proof))
             self.event=None
 
-    def submit(self,*args):
+    def submit(self,*args,**kwargs):
         self.monitored=[]
-        result=super().submit(*args)
+        result=super().submit(*args,**kwargs)
         if "error" not in result:
             result["monitored"]=self.monitored
         return result
