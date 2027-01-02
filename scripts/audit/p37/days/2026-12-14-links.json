@@ -1,0 +1,202 @@
+{
+  "day": "2026-12-14",
+  "version": "64d6c7383967908da4e894d47364bb6d4ccfb12e9b8fb3ba5fd58fa12d043149",
+  "review": "4dc53183f3a24e1cd43d629d91ea3560be604cea790ccdee73ebfe3f7dcd1579",
+  "confirmation": "05f4a2e2540eb3a8b0beb91d26fc27cf516a258b9bd6315378d9eb83585bc7ed",
+  "sources": [
+    {
+      "ref": "d14",
+      "answer": "8eb0a22a005900f55571ecd7e0b1477c8f69d6e53a137c3e3cc8df295719d961",
+      "at": 1797239220
+    },
+    {
+      "ref": "d31",
+      "answer": "d14643aea7c7b3ab30a647e9de0e3e56a262cac9e594fcd3d346dccc7adab1ec",
+      "at": 1797248580
+    },
+    {
+      "ref": "d58",
+      "answer": "204bccb3762b3e8c9531472de0e4fa3832d3aa34fe7fc711f87f543bd81fff8d",
+      "at": 1797261480
+    },
+    {
+      "ref": "d107",
+      "answer": "c42705a308e5569c87b5117f15c3a838e82fc5d90a7a7f506aaa76079029ad3f",
+      "at": 1797287640
+    }
+  ],
+  "scope": "Candidate links only. A changed path, a citation or P&L alone does not establish attribution.",
+  "repeatSearches": 14,
+  "repeatReceived": 13,
+  "mentions": [
+    {
+      "at": 1797248580,
+      "ref": "d25",
+      "prior": "d31",
+      "simultaneous": true,
+      "earlierPathDiffers": true,
+      "changes": [
+        "action",
+        "side",
+        "entry",
+        "quantity",
+        "worst",
+        "stop",
+        "take",
+        "expires",
+        "exit",
+        "review"
+      ],
+      "queries": [
+        "ec2ed13358fae614172936e13ccfc77edead4e8dcce6ac4be475ff45f9af2402"
+      ],
+      "uses": [
+        [
+          "adopt",
+          "47b4b00b3e1ad2f887e38b5c8697950ccd5dff5ae4767fccf2cbae7d8375d49e"
+        ]
+      ],
+      "primary": "d14643aea7c7b3ab30a647e9de0e3e56a262cac9e594fcd3d346dccc7adab1ec",
+      "repeat": "58ef7db5a47ad236edf32b02a378bbd1bab00fab8a34fab5f60957e98457259d",
+      "outcome": [],
+      "until": 1797248640,
+      "nextAnswer": "f564e04341f0dcbcb8fd4b49bd54e28d7f2d11f081ca656355ce046108cbc087"
+    },
+    {
+      "at": 1797261480,
+      "ref": "d53",
+      "prior": "d58",
+      "simultaneous": true,
+      "earlierPathDiffers": true,
+      "changes": [
+        "action",
+        "side",
+        "entry",
+        "quantity",
+        "worst",
+        "stop",
+        "expires",
+        "review"
+      ],
+      "queries": [
+        "8e44074de095de7ed43ff8fe91195ce4e5728acdb2e2e0860c1e9601f4d82a7d"
+      ],
+      "uses": [
+        [
+          "adopt",
+          "5f75fc8c891e06eb21dbabda7495269c28154b116ceae97b51b7903de1193872"
+        ]
+      ],
+      "primary": "204bccb3762b3e8c9531472de0e4fa3832d3aa34fe7fc711f87f543bd81fff8d",
+      "repeat": "6bd47857e51d766b7ed8031d5c8fb75f9e55e490d8987b3bc155b3c72d4b1cde",
+      "outcome": [],
+      "until": 1797261600,
+      "nextAnswer": "b943e0d2655aa688abf6c5e897fd1cff6eadc41324f16eda560c3f3c1a59dc23"
+    },
+    {
+      "at": 1797266580,
+      "ref": "d60",
+      "prior": "d67",
+      "simultaneous": true,
+      "earlierPathDiffers": true,
+      "changes": [
+        "review"
+      ],
+      "queries": [
+        "7588132abe97d0c24e7036d8d72b13bf7f7d44f1921ef518f619b19cb38c9492"
+      ],
+      "uses": [
+        [
+          "adopt",
+          "971cfa545ea841497d0420a071816f1b08b01206d32ea4643bbe8e72ce1d6365"
+        ]
+      ],
+      "primary": "98688b0e7298886e7156ececdba736e4d80b568f7d904f356ced2910e3a0668e",
+      "repeat": "d53601848a601e06254620de22657e987813ae591512bed4a370017bf7ef1bec",
+      "outcome": [],
+      "until": 1797266820,
+      "nextAnswer": "e10e1952ccd160b5e1693fa50a8c18d3d0c92aa86ce9220aafbc316b12956b82"
+    },
+    {
+      "at": 1797282000,
+      "ref": "d87",
+      "prior": "d94",
+      "simultaneous": true,
+      "earlierPathDiffers": true,
+      "changes": [
+        "review"
+      ],
+      "queries": [
+        "2b0c98618ca9df0ef52a6c1416d903cdac569e24f7f3838d8c831e02cb8dbec7"
+      ],
+      "uses": [
+        [
+          "adopt",
+          "0eeda2c6d9b330451db5a2c259858cc1181c1ec4cc6af2f59b302972f93fed51"
+        ]
+      ],
+      "primary": "4355a61eedd52bc260366f2e9dc3087e7584432787bcd05e05415fa90768a416",
+      "repeat": "fdf9c22aebd9740ce417e331923a17aca87c090051aab271baf67ff389cda7c1",
+      "outcome": [],
+      "until": 1797282060,
+      "nextAnswer": "adebdd2afd707bcd614e0fc8af3c01b105e45904ca39155f98ae7a77ac45d046"
+    },
+    {
+      "at": 1797287640,
+      "ref": "d94",
+      "prior": "d107",
+      "simultaneous": true,
+      "earlierPathDiffers": true,
+      "changes": [
+        "review"
+      ],
+      "queries": [
+        "339502ece01df5efa5be560954e38047e5faecd76da1322ab429a3a05307138a"
+      ],
+      "uses": [
+        [
+          "adjust",
+          "ac287aa200bc25fc43018d67fb64682cffb9c40cdbae46d173a9633b52792e8c"
+        ]
+      ],
+      "primary": "c42705a308e5569c87b5117f15c3a838e82fc5d90a7a7f506aaa76079029ad3f",
+      "repeat": "7582c42019950f858de062b7dc85386c28bdc8f71967bb1bda946144919b2c2c",
+      "outcome": [],
+      "until": 1797288300,
+      "nextAnswer": "b8d90fa5c1dd1e3dc211ebe512de467458a02319fa3da12c7cc8a0bd4ba2f35b"
+    },
+    {
+      "at": 1797288420,
+      "ref": "d96",
+      "prior": "d109",
+      "simultaneous": true,
+      "earlierPathDiffers": true,
+      "changes": [
+        "action",
+        "side",
+        "entry",
+        "quantity",
+        "worst",
+        "stop",
+        "take",
+        "expires",
+        "exit",
+        "review"
+      ],
+      "queries": [
+        "6e4b3bc6dcdd760b4a5c557aa0fc5bc313bbba12501c3adac0aa1dcac5e3a198"
+      ],
+      "uses": [
+        [
+          "adopt",
+          "613e6be171adcb118896488a80eab7e25f75b7e4132e49481268197698f5e2cd"
+        ]
+      ],
+      "primary": "49a72efd362df33882dc4f2af77b01a7145a9cc3a8173ab519bf9829de0bbd1d",
+      "repeat": "8c12cff65e2c9412d4373dc3a60071363ad314749f506f95b19f31389dc37c34",
+      "outcome": [],
+      "until": 1797288480,
+      "nextAnswer": "0aed6a1346f3028b095f281704053c39dd726cc8eeffe7f54ba4a9010b9e02fd"
+    }
+  ]
+}
