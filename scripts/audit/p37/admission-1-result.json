@@ -1,0 +1,212 @@
+{
+  "row": "P3.7-01",
+  "registration": "7582ae87e0bd096a3e24e5536dd76d489fac70cf1af1b3f6939f2c719639932f",
+  "policy": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "steps": [
+    [
+      {
+        "request": "f0cad41ea593c94d6d93f06a27116d237bc1117bebe0f68cb7a0ff9ef4c25ce0",
+        "response": "996a9b11655cff567cd0769e9f1f0acedd91034884056979f94d52fcc81ef8f3",
+        "elapsed": 5507,
+        "received": 1798848771411,
+        "error": null,
+        "model": "gpt-6.3-astra",
+        "usage": {
+          "input": 2865,
+          "output": 96
+        },
+        "amount": null,
+        "provider": "1946ebb0c3f33ee4f986161f3fcd8ab42bde6e674d9b1dc0f92ecb552b1fea98",
+        "tools": [
+          "fields",
+          "memory_search"
+        ]
+      },
+      {
+        "request": "7b76502f59d3d3c9f3d1f3e2333230324dfb8c7af58add67f51f0a216d9b3507",
+        "response": "1dadc34b4e1c870ca99d8cb80265df1dba34681c4c5f2d93200045bfb09c3769",
+        "elapsed": 3659,
+        "received": 1798848780093,
+        "error": null,
+        "model": "gpt-6.3-astra",
+        "usage": {
+          "input": 3523,
+          "output": 62,
+          "cachedInput": 2862
+        },
+        "amount": null,
+        "provider": "66565f850a03374f38b8ba24147573806dacdf8dd093f0872db0a73cf8477d29",
+        "tools": [
+          "evidence"
+        ]
+      },
+      {
+        "request": "82dcdd120ce432eaf2b36a3cf0ec46ecd26d094fab2f67c4e6f4b93c4d576ceb",
+        "response": "6f61b9c7ca910f3ee60a5acedf513987aa7689d7f6141615caaaafa01ac3ce9a",
+        "elapsed": 16359,
+        "received": 1798848801184,
+        "error": null,
+        "model": "gpt-6.3-astra",
+        "usage": {
+          "input": 5903,
+          "output": 538,
+          "cachedInput": 3520
+        },
+        "amount": null,
+        "provider": "cb9c0b62a563aefe124d543bd26c6927a45cac5c344095675cb8e911da1c4a0b",
+        "tools": []
+      }
+    ],
+    [
+      {
+        "request": "6cc65557eb9b5e8bed550fb8a6ee90a39960b81d58eff418797be859e3c60a23",
+        "response": "a63d2ff063250f8321527ab51e6b2e991d382d1a999603321cd9b92fb5450863",
+        "elapsed": 6264,
+        "received": 1798848810560,
+        "error": null,
+        "model": "gpt-6.3-astra",
+        "usage": {
+          "input": 9825,
+          "output": 62
+        },
+        "amount": null,
+        "provider": "a7006eca65b9271a5e4a78e16efa72004439bd67c51976626399972c19f1613d",
+        "tools": [
+          "fields"
+        ]
+      },
+      {
+        "request": "bf6fc805346ac26401a14308e5b547ce924e830d4786cdab4afc6569e161e29d",
+        "response": "7063be5c61264bf55a1c32a503571cb16bc65a8a84848951e854ac94cadad509",
+        "elapsed": 36903,
+        "received": 1798848852347,
+        "error": null,
+        "model": "gpt-6.3-astra",
+        "usage": {
+          "input": 10399,
+          "output": 1232,
+          "reasoning": 21,
+          "cachedInput": 9822
+        },
+        "amount": null,
+        "provider": "bd5c393ebfaf189d2b345a9aa7290175f367354f996153e45b80c5f71d9769ea",
+        "tools": []
+      }
+    ],
+    [
+      {
+        "request": "f0cad41ea593c94d6d93f06a27116d237bc1117bebe0f68cb7a0ff9ef4c25ce0",
+        "response": "26ac659055f8fe6a1d52524e9e67ef6b45094d918a8db7b70bcaf0592ff8be04",
+        "elapsed": 5731,
+        "received": 1798849244140,
+        "error": null,
+        "model": "gpt-6.3-astra",
+        "usage": {
+          "input": 2865,
+          "output": 152,
+          "cachedInput": 2862
+        },
+        "amount": null,
+        "provider": "9cb31c3e1ca9159988cd26c43b66fc4ed4c8251ca3db529dddb2f82f92f7da67",
+        "tools": [
+          "memory_search",
+          "fields",
+          "evidence"
+        ]
+      },
+      {
+        "request": "fea114d961a91009583785dc0bf27ac405c7397dfb182a4e20b7a4877da72429",
+        "response": "b723858f31d4bb59c3a4a4df59f628a10928ee10799e446bca3bda4fd5a705bf",
+        "elapsed": 4134,
+        "received": 1798849254932,
+        "error": null,
+        "model": "gpt-6.3-astra",
+        "usage": {
+          "input": 3921,
+          "output": 53,
+          "cachedInput": 2862
+        },
+        "amount": null,
+        "provider": "26599778728611cd1428a20418930d15dd86214e519836cd921ea33e22efa315",
+        "tools": [
+          "evidence"
+        ]
+      },
+      {
+        "request": "ce202abc968ad9c34c0cbbc3e83e22042e926751259f0c8ec0770e8e194876fa",
+        "response": "5941182de3536ec33fea4b799fa18d9383081180fc76dea9425298eeaf288abd",
+        "elapsed": 18185,
+        "received": 1798849278503,
+        "error": null,
+        "model": "gpt-6.3-astra",
+        "usage": {
+          "input": 4482,
+          "output": 724,
+          "cachedInput": 3918
+        },
+        "amount": null,
+        "provider": "0b94a2fbc40cd76f490d4bad1d63eb914619e74344d65aad21c314edb8a1990c",
+        "tools": []
+      }
+    ]
+  ],
+  "tools": [
+    [
+      "fields",
+      "memory_search",
+      "evidence"
+    ],
+    [
+      "fields"
+    ],
+    [
+      "memory_search",
+      "fields",
+      "evidence",
+      "evidence"
+    ]
+  ],
+  "before": "wait",
+  "after": "wait",
+  "revision": "987bd5b32ee5829c615938206580b26b820955da4d83625f16480fd35c6676a1",
+  "source": "33ed8c0c066e02606d6a27794412e397400ce749b089be032a0ae47411659903",
+  "receipt": "e6947b99aaf6dcadb788e17d6037d073c4ced5acfab75f1da0cfe7c7db23412f",
+  "consulted": {
+    "method-2c569eed6626": "987bd5b32ee5829c615938206580b26b820955da4d83625f16480fd35c6676a1"
+  },
+  "usage": [
+    "adopt"
+  ],
+  "originalMemoryVisible": false,
+  "scopedReadBack": true,
+  "unchanged": true,
+  "spent": {
+    "calls": 8,
+    "tokens": 46702,
+    "elapsedMs": 96742,
+    "tools": 8,
+    "amount": null
+  },
+  "recovered": [
+    {
+      "state": "failed",
+      "reason": "recovery_required",
+      "origin": "ownership_record_not_private",
+      "effects": 0,
+      "operation": "remember",
+      "request": "2f4e13127025846929e5d2afdc7516c3f4c2436ae843b1d137cc0a220bfaae33",
+      "outcome": 0
+    },
+    {
+      "state": "failed",
+      "reason": "recovery_required",
+      "origin": "ownership_record_not_private",
+      "effects": 0,
+      "operation": "remember",
+      "request": "374cd1ee86b48ceee6eeaaf7770580251cbf2a3ddaada1f1a4597caef3311d99",
+      "outcome": 0
+    }
+  ],
+  "amendment": "76f962ca331d5cf31794a301702e06cada670d26b21b57242329a78f6e25c4a9",
+  "verifier": "5c6fe20ab75070ea659d9123cfec49e98384fe18bdbed8cd3a8174e16ed368b0"
+}

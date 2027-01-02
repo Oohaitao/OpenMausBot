@@ -1,0 +1,33 @@
+{
+  "row": "P3.7-01",
+  "input": "866cd389708d4db1d33865ea44942968aab8e8dd6ae8ab916700b3eb7682b241",
+  "calls": 8,
+  "tokens": 46702,
+  "tools": 8,
+  "elapsed": 96742,
+  "summaries": [
+    {
+      "phase": "before",
+      "action": "wait",
+      "used": 1
+    },
+    {
+      "phase": "review",
+      "action": "wait",
+      "used": 12
+    },
+    {
+      "phase": "after",
+      "action": "wait",
+      "used": 2
+    }
+  ],
+  "deployment": "cbecd7d9134b5a30053acfb16f1c6aa215db4ea9",
+  "confirmedPrivateRevisions": 1,
+  "automaticRecall": true,
+  "independent": false,
+  "actionChanged": false,
+  "exposure": false,
+  "fullDays": 0,
+  "priorFailures": 2
+}

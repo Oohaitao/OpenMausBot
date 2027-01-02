@@ -1,0 +1,16 @@
+{
+  "registration": "7582ae87e0bd096a3e24e5536dd76d489fac70cf1af1b3f6939f2c719639932f",
+  "current": "9b85e7f93a5fb3a6e09fa42fb48646b017502696d267edc395bff6ecf30c9c74",
+  "rule": "Accept actual decision refs within record. No other references, input, answer or budget changes.",
+  "sealed": [
+    [
+      "637966709173dfd7d7c331953bbce6393c537c3da62b344e7113dfb18b4bc6c2",
+      "f7a8f20c702112c150c3362070b85eea177c97ef0d10c9704b43874818d748af",
+      "988c6f5fe0d0ff2d32251e3c878ff92b017b37b7c92ed7208fca663bea596791"
+    ],
+    [
+      "e74fc2925d8f50410b7ef6a3e8e0ae2b5819d50d9e98fbdeca095053ccb68f8c",
+      "dc900dae5b250c288f47373aa6717bb3c52cb858c429ee5b8dead66c816fe096"
+    ]
+  ]
+}

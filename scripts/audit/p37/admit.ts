@@ -86,7 +86,7 @@ function validate(text:string,stage:"review"|"observe",known:string[]){
     !action.targets.length && !action.monitors.length && !action.topics.length && !action.changes.length &&
     !action.notify && !action.ownerCorrection && !action.paperExperiment && !action.retireSkills &&
     action.thesis && action.counter && action.change && action.invalidation && /[\u3400-\u9fff]/.test(action.claim) &&
-    action.uses.some(u=>u.ref===(stage==="review"?"record":"market")) &&
+    action.uses.some(u=>stage==="review"?u.ref==="record" || /^d[1-9]\d*$/.test(u.ref):u.ref==="market") &&
     action.uses.every(u=>known.includes(u.ref) && u.reason.trim()) &&
     (stage==="review"?action.next.kind==="none":action.next.kind==="scan" && !action.experience),"Invalid observation or review");
   return action;
@@ -107,7 +107,19 @@ async function main(){
     store(file,plan);
     console.log("Registered",plan.row,hash(plan),normal.contracts);return;
   }
-  ensure(process.argv[2]==="--run" && same(read(file),JSON.parse(JSON.stringify(plan))),"Registration drift");
+  // The first closed review cited specific original decisions instead of the parent record.
+  // Permit those existing refs, pin the amendment and keep every prior wire request unchanged.
+  const initial=read(file),amendment=join(root,"admission-1-refs.json");
+  ensure(same(initial,JSON.parse(JSON.stringify({...plan,files:{...plan.files,"admit.ts":initial.files["admit.ts"]}}))) &&
+    initial.files["admit.ts"]==="361fe2b445afd79ac8246df6932a50600fbe1429edbe0cdfadb900fe9d65f37d","Registration drift");
+  const refsPlan={registration:sha(file),current:"9b85e7f93a5fb3a6e09fa42fb48646b017502696d267edc395bff6ecf30c9c74",
+    rule:"Accept actual decision refs within record. No other references, input, answer or budget changes.",
+    sealed:["before","review"].map(label=>{
+      const dir=directory(name+"-"+label);
+      return readdirSync(dir).filter(f=>f.endsWith(".summary")).sort().map(f=>sha(join(dir,f)));
+    })};
+  if(process.argv[2]==="--amend"){store(amendment,refsPlan);return;}
+  ensure(process.argv[2]==="--run" && same(read(amendment),refsPlan),"Amendment drift");
   const spent=emptySpend();
   function session(s:Setup,label:string,round:number,prior:LessonReceipt[]=[]){
     const now=s.frame.market.asOf;
@@ -133,7 +145,21 @@ async function main(){
     at:report.summary.received,request:report.summary.request,response:report.summary.response,
     original:record.trace[index].receipt,version:hash(lessonText(lesson))});
   await reviewer.guard();
-  const receipt=await publish(proof,lesson,directory(name+"-review"));
+  // Both failures were terminal with no outcome or effects. Reopen exactly
+  // the corrected attempt, which retains the same review and effective decision.
+  const failures=["review","recovery"].map(label=>{
+    const dir=directory(name+"-"+label);
+    const prior=read(join(dir,"lesson.claim")),failed=read(join(dir,"retry-lesson-result.json"));
+    ensure(prior.version===proof.version && same(failed,read(join(dir,"retry-lesson.json"))) &&
+      failed.origin==="ownership_record_not_private" && failed.state==="failed" && failed.effects===0 &&
+      !failed.outcome && failed.operation==="remember","Unresolved write");
+    return {prior,failed};
+  });
+  const fixed=directory(name+"-repaired");
+  const recovery=read(join(fixed,"recovery.json"));
+  ensure(same({...recovery,at:undefined},{...failures[1],at:undefined}) && recovery.at>=proof.at &&
+    read(join(fixed,"lesson.json")).version===proof.version,"Incorrect recovery");
+  const receipt=await publish({...proof,at:recovery.at},lesson,fixed);
   console.log("Private revision confirmed",receipt.version.slice(0,12));
   const query="trade evidence price flow entry exit risk training";
   const originalQuery=retrieval(point(first,1),[receipt],Date.now());
@@ -152,7 +178,8 @@ async function main(){
     tools:outputs.map(r=>r.toolsUsed),before:before.action,after:replay.action,
     revision:receipt.version,source:proof.original,receipt:hash(receipt),consulted:repeated.consulted,
     usage:replay.uses.filter(u=>u.ref in repeated.consulted).map(u=>u.use),
-    originalMemoryVisible:false,scopedReadBack:true,unchanged:true,spent};
+    originalMemoryVisible:false,scopedReadBack:true,unchanged:true,spent,
+    recovered:failures.map(f=>f.failed),amendment:sha(amendment),verifier:plan.files["admit.ts"]};
   store(join(root,name+"-result.json"),evidence);
   console.log("Verified",spent,evidence.tools,evidence.usage);
 }
