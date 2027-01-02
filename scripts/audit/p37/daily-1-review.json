@@ -1,0 +1,18 @@
+{
+  "run": "90b2b338fa215789a35ac9abcb9596857ab31bd86715e40451fd9d2dc4aee99d",
+  "guide": "d7f81a0fdd01d76bb73f0da9c4192eb92926130a05730bb8082bd0018ef05d9d",
+  "files": {
+    "day-record.ts": "4b4d4301737f493847bff06328a1afbf15e67f1f0240481e73a85d52b0c778b7",
+    "day_close.py": "dbfddaff0d66ebc420877dd2aaae444334c01756ec611a048e550942c8555a4b",
+    "check_cash.py": "59971cc86d06f3503363bb76e56f9e4cb0bd69052164aa3a17cb19aeeeb2db47",
+    "close-review.ts": "da814949c66d835a91a71b9346a7ed551487511ef7f65d4d6e42f226d5801d6e",
+    "check-receipts.ts": "eba02c743bea5a896204f1b2f75fdec21a740287af3cc54abb2d91ed9bd76175",
+    "practice-run.ts": "26f378636b0d949de4db581464dc8a8f2d96cb240c640999e80e92799e8b7b90",
+    "practice.ts": "e22caa838197f0930c2225fa6614838fce7f6937faedc733119c795059efb8c7",
+    "daily-1-worker.json": "60d333295f7ce67b87ce1758c8cffd478e6e751b035e7e73c54bae103a664c7c",
+    "../../../server/agency/training-experience.ts": "3386f5d843ad2101700117748c2db460eb3b45f78d5ab9e9135b349b18fbd3eb",
+    "../../../server/agent-experience.ts": "3dd03407b990a2134caef492e214df9dee2bccf40a2b489296d73691e31216f4"
+  },
+  "boundary": "The closed review sees only the executed interval and its sealed evidence. Compare against the first round only after repeat decisions are sealed. Revision requires verified same-owner receipts.",
+  "handling": "Only current decision references. Keep all rounds. Withhold unsupported lessons and never replace an unknown write."
+}
