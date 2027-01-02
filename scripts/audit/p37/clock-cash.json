@@ -1,0 +1,31 @@
+{
+  "registration": "33ffe453e0611c42da38c40b960f29c1490d80932c1051dc05747af1ad714d68",
+  "paths": [
+    {
+      "minutes": 60,
+      "patrols": 4,
+      "fills": 2,
+      "ambiguous": 0,
+      "unpricedFunding": 0,
+      "netPct": -0.082135383936,
+      "feePct": 0.023586327936,
+      "slippagePct": 0.018869056,
+      "drawdownPct": 0.08828483140542462,
+      "heldCloses": 4,
+      "proof": "6491cc8911618e0afa3d6c15b70c2f511beadf8a078a2cf43f5a0cb0d33966c9"
+    },
+    {
+      "minutes": 60,
+      "patrols": 4,
+      "fills": 0,
+      "ambiguous": 0,
+      "unpricedFunding": 0,
+      "netPct": 0.0,
+      "feePct": 0.0,
+      "slippagePct": 0.0,
+      "drawdownPct": 0.0,
+      "heldCloses": 0,
+      "proof": "b2021c1503df784d8872c9204f9c4e2f51b5c5845f4516e9881537bca03fea70"
+    }
+  ]
+}

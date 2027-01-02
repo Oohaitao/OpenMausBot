@@ -1,0 +1,283 @@
+{
+  "registration": "33ffe453e0611c42da38c40b960f29c1490d80932c1051dc05747af1ad714d68",
+  "spent": {
+    "calls": 49,
+    "tokens": 225794,
+    "elapsedMs": 374687,
+    "tools": 26,
+    "amount": null
+  },
+  "requests": "cd502fb7c1a788feab1a89674523e47f512993029cf106a47c9322a8be9b9d7a",
+  "providerReceipts": 49,
+  "repeatedWithinTurns": 0,
+  "rejections": [],
+  "tools": [
+    "fields",
+    "memory_search",
+    "evidence",
+    "fields",
+    "evidence",
+    "evidence",
+    "evidence",
+    "fields",
+    "evidence",
+    "fields",
+    "evidence",
+    "fields",
+    "evidence",
+    "evidence",
+    "evidence",
+    "evidence",
+    "fields",
+    "evidence",
+    "fields",
+    "fields",
+    "evidence",
+    "fields",
+    "evidence",
+    "fields",
+    "evidence",
+    "evidence"
+  ],
+  "paths": [
+    {
+      "start": 1796252400,
+      "end": 1796256000,
+      "minutes": 60,
+      "patrols": 4,
+      "decisions": 12,
+      "checks": [
+        "submit",
+        "fill"
+      ],
+      "unpricedFunding": 0,
+      "proof": "8b6cd7513eba99b181ef1bdab4b5b9ad180f1f2e7e3180c48cad575655bb2578"
+    },
+    {
+      "start": 1796256000,
+      "end": 1796259600,
+      "minutes": 60,
+      "patrols": 4,
+      "decisions": 13,
+      "checks": [],
+      "unpricedFunding": 0,
+      "proof": "fe2ca9ca7222c4f84eb53cf7f49ab9f524e1f563d2a78f305417616af001a7d1"
+    }
+  ],
+  "midnight": {
+    "held": false,
+    "protected": false,
+    "pending": false,
+    "monitor": false,
+    "hash": "9cabe40db9ca1d6bc5863fdea082a01c0597a68484d6780e4df126d38f582a3b"
+  },
+  "restoredAfter": 2,
+  "restoredState": "e44aef10b0412720c0e83dca569558dfeed727651621e4c0283a273c4f4afdbe",
+  "timeline": [
+    {
+      "at": 1796252400,
+      "patrol": true,
+      "wake": "patrol",
+      "action": "wait",
+      "events": [],
+      "proof": "5491a4f1424edd969336b0f1eeaf5c9343202b109be2200e3e55b5846f4da74d"
+    },
+    {
+      "at": 1796253300,
+      "patrol": true,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "5bb4d5352b0ba478de988cf8605b3511d1dba78357c01f240fe2e1b3172a7051"
+    },
+    {
+      "at": 1796253660,
+      "patrol": false,
+      "wake": "condition",
+      "action": "submit",
+      "events": [
+        "submitted",
+        "entered"
+      ],
+      "proof": "768f99f22849bea2712df9e61c8b15139057425a535df7f422fdd57258dc1831"
+    },
+    {
+      "at": 1796253720,
+      "patrol": false,
+      "wake": "entered",
+      "action": "hold",
+      "events": [],
+      "proof": "e5bfdb3f7b48bc668b55add36bb12fcdd0ed829b59b809bac50671995a6099dd"
+    },
+    {
+      "at": 1796253900,
+      "patrol": false,
+      "wake": "condition",
+      "action": "exit",
+      "events": [
+        "exited"
+      ],
+      "proof": "adbed6a39eb051a4c7393a16268e36220369cf4ddb47d30775eb08d7b49cd1c4"
+    },
+    {
+      "at": 1796253960,
+      "patrol": false,
+      "wake": "exited",
+      "action": "wait",
+      "events": [],
+      "proof": "c8b35d5407fc61e0d43a3b0ad2dca6554f732541d6afb684ef0ef2cd30d54ea9"
+    },
+    {
+      "at": 1796254200,
+      "patrol": true,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "86866c8b7aa294693d18746ea6c408f96703d290c6a6b6dfc3afab11028bdc42"
+    },
+    {
+      "at": 1796254500,
+      "patrol": false,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "aec52b0fb407c105340288198e77b95d53ea422ac073fa2962bafdf130b0c9eb"
+    },
+    {
+      "at": 1796254560,
+      "patrol": false,
+      "wake": "condition",
+      "action": "wait",
+      "events": [],
+      "proof": "22029ad34ae1e202c9b712695b01c66c4d71c2a70effdbdaf719bae87c0e7c6d"
+    },
+    {
+      "at": 1796254800,
+      "patrol": false,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "aae8e03254f11c8ee9e2a27044d2200512968fae8101931440cf9ee5f63f80bb"
+    },
+    {
+      "at": 1796255100,
+      "patrol": true,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "acd900e72fe83fe3e140b19534ddaecc85578fdeb3f5fe4e771b748e9901e403"
+    },
+    {
+      "at": 1796255400,
+      "patrol": false,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "a4f3fc8cc9d8e015ae66f5521e23acb2eabc0b2360bcb74a46a209f46905fbbf"
+    },
+    {
+      "at": 1796256000,
+      "patrol": true,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "05d2961bd434ef855d3149bdc54f2233b614deac422228791d770e998912c6b5"
+    },
+    {
+      "at": 1796256300,
+      "patrol": false,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "f0de1c246226311a4676c41ccdc93546ae41f8266d98ae54a1ddfccbb1f35041"
+    },
+    {
+      "at": 1796256600,
+      "patrol": false,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "09b7c803a18c8255c2369ac800cf02ad0adeea4e9ecc62aa5ab7d8a4d9e191bd"
+    },
+    {
+      "at": 1796256900,
+      "patrol": true,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "defcb927527d24d7615858987572251607e705432a3a55b0eb681402b5111b1e"
+    },
+    {
+      "at": 1796257200,
+      "patrol": false,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "815ca8ede797435934485e09da4e90a22ec6fb8305502849b49d0105d1889043"
+    },
+    {
+      "at": 1796257260,
+      "patrol": false,
+      "wake": "condition",
+      "action": "wait",
+      "events": [],
+      "proof": "a7f57a9ad003b4ef5e7943f93e86a5e71f443097619a32dd9728794efb97b245"
+    },
+    {
+      "at": 1796257500,
+      "patrol": false,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "5ec2beb77025ca24d0c904bbe722b33e8aec7dd187d7f861d0098ecaabe30bc9"
+    },
+    {
+      "at": 1796257800,
+      "patrol": true,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "26e398e05f05f4902165a5dd555ddd1d90af285b8eeaa0b54468bfb5f555eb99"
+    },
+    {
+      "at": 1796258400,
+      "patrol": false,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "663f31a8d127a4685f22197e6293002d9a8b89c90fa7965dc5575a5cf02eca4e"
+    },
+    {
+      "at": 1796258700,
+      "patrol": true,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "5656b6d68e6ec05dcbb2100eb9b0add108a400d1b03d167751fc5334ec434aee"
+    },
+    {
+      "at": 1796258760,
+      "patrol": false,
+      "wake": "condition",
+      "action": "wait",
+      "events": [],
+      "proof": "0934da6860e60a88b71c75bd9f27bd38c7ac46a5897cfebead8cad54de02a290"
+    },
+    {
+      "at": 1796259060,
+      "patrol": false,
+      "wake": "deadline",
+      "action": "wait",
+      "events": [],
+      "proof": "678fb23d9778acb1ab7f1a43e431ab79de4b3d3ff8cce0e170f701c23ae7dff7"
+    },
+    {
+      "at": 1796259420,
+      "patrol": false,
+      "wake": "condition",
+      "action": "wait",
+      "events": [],
+      "proof": "7ae286d84bb505761fd03cc6680074d73582f14e7f5e2da8c8cb7d0d6ccb73a0"
+    }
+  ]
+}
