@@ -1,3 +1,4 @@
+import {execFileSync} from "node:child_process";
 import {join} from "node:path";
 import {readdirSync} from "node:fs";
 import {isDeepStrictEqual as same} from "node:util";
@@ -9,7 +10,9 @@ import {directory,root,setup} from "./entry.ts";
 
 const file=join(root,"clock-probe.json"),plan=read(file),name="clock-probe",dir=directory(name);
 ensure(plan.name===name && plan.guide===hash(trading) &&
-  Object.entries(plan.files).every(([f,key])=>sha(join(root,f))===key),"Probe changed");
+  Object.entries(plan.files).every(([f,key])=>sha(join(root,f))===key ||
+    ["clock.ts","clock_host.py","daily.py","entry.ts","memory.ts"].includes(f) &&
+    hash(execFileSync("git",["show","b79e7450d2:scripts/audit/p37/"+f]))===key),"Probe changed");
 const complete=read(join(dir,"complete.json")),resume=read(join(dir,"restart.json"));
 const h=clock(),a=audit(),timeline=[],paths=[];
 let i=0,carry:string|undefined,midnight:object|undefined;

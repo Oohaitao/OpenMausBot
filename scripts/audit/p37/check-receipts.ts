@@ -74,7 +74,8 @@ export async function verifyTurn(path:string,s:Setup,q:Prompt,budget:Budget,scop
   throw Error("Tool call without a final answer");
 }
 
-export async function verifyStep(h:Clock,plan:Scope,p:Point,name:string,round:number,prior:LessonReceipt[],a:Audit){
+export async function verifyStep(h:Clock,plan:Scope,p:Point,name:string,round:number,prior:LessonReceipt[],a:Audit,
+    packet:typeof tradePacket=tradePacket){
   const saved=read(join(directory(name),"decision.json"));
   const s=setup(p.frame);
   ensure(p.event && p.now===p.event.at && p.now===s.frame.market.asOf && lock(s)===plan.lock &&
@@ -85,7 +86,7 @@ export async function verifyStep(h:Clock,plan:Scope,p:Point,name:string,round:nu
   const point={day:dayOf(p.now),asOf:p.now,round,policy:plan.policy,run:plan.run};
   for(let k=0;k<=saved.attempt;k++){
     const path=directory(name+"-"+k);
-    const {data,tools,summaries}=await verifyTurn(path,s,tradePacket(p,correction),plan.budget,
+    const {data,tools,summaries}=await verifyTurn(path,s,packet(p,correction),plan.budget,
       point,prior,job=>h.tool(p,job),a);
     const out=await h.answer(p,data);
     if(k<saved.attempt){

@@ -26,7 +26,23 @@ def check(interval,records):
     before,after=interval["initialState"],interval["finalState"]
     require(len(records)==interval["count"] and len(interval["marks"])==len(rows) and
             [e for r in records for e in r["events"]]==interval["events"],"UNLINKED_EVENTS")
-    regular=[r["trigger"]["at"] for r in records if r["trigger"]["patrol"]]
+    regular=[]
+    source={row.t:row for row in rows}
+    for r in records:
+        if r["trigger"]["patrol"]:
+            regular.append(r["trigger"]["at"])
+        for m in r.get("monitored",[]):
+            wake=r["decision"]["next"]
+            t=m["at"]
+            require(r["decision"]["action"]=="wait" and not r["events"] and
+                    r["trigger"]["at"]<t<r["until"] and digest(wake)==m["watch"] and
+                    source[t-60].proof==m["close"],"INVALID_MONITOR")
+            for u in range(max(r["trigger"]["at"],t-CADENCE),t,60):
+                for rule in wake["any"]:
+                    v=Q(getattr(source[u],rule["field"]))
+                    threshold=Q(rule["value"])
+                    require(v<threshold if rule["op"]=="gte" else v>threshold,"MISSED_CONDITION")
+            regular.append(t)
     require([[t//CADENCE*CADENCE,t] for t in regular]==interval["patrols"] and
             [t//CADENCE for t in regular]==list(range(begin//CADENCE,(end-60)//CADENCE+1)),
             "PATROL_COUNT")

@@ -12,12 +12,14 @@ from replay import ACTIVE
 
 
 class Engine:
+    patrol=Patrol
+
     def __init__(self,policy):
         self.policy=policy
         self.binding=static_profile(policy)
         self.b=None
         self.main=None
-        self.inputs=None
+        self.inputs={}
         self.day=None
         self.rows=None
 
@@ -34,12 +36,13 @@ class Engine:
         whole=next(((a,b) for a,b in segments(day) if a<=start<end<=b),None)
         require(whole,"FORBIDDEN_INTERVAL")
         if day!=self.day:
+            self.inputs.clear()
             self.day,self.rows=day,day_rows(day)
         a,_=whole
         rows=tuple(r for r in self.rows if a<=r.t<end)
         if resume:
-            require(self.inputs and self.inputs[:2]==(start,end),"NO_SAME_START")
-            args=self.inputs
+            require((start,end) in self.inputs,"NO_SAME_START")
+            args=self.inputs[start,end]
         else:
             require(not self.main or start>=self.main.until,"TIME_REVERSAL")
             # Never skip an admitted minute in a continuous series.
@@ -49,8 +52,8 @@ class Engine:
                 require(all(key is not None for _,_,key in spans(self.main.until,start)),"SKIPPED_DATA")
             if previous:
                 rows=previous.tape.rows+tuple(r for r in rows if r.t>=start)
-            args=self.inputs=(start,end,rows,previous)
-        self.b=Patrol(self.policy,*args)
+            args=self.inputs[start,end]=(start,end,rows,previous)
+        self.b=self.patrol(self.policy,*args)
         self.branch=resume
         return self.frame()
 
@@ -97,13 +100,13 @@ class Engine:
         return dict(result=result,point=self.frame())
 
 
-def serve():
+def serve(engine=Engine):
     grid=load(GRID)
     with registered(),guarded(grid["policy"]) as policy:
         check_site()
         token=ACTIVE.set(True)
         try:
-            clock=Engine(policy)
+            clock=engine(policy)
             for line in sys.stdin:
                 msg=json.loads(line,object_pairs_hook=unique)
                 value=clock.handle(**msg)

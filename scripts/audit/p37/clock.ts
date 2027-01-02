@@ -22,8 +22,8 @@ export type Point={now:number;proof:string;initial:string;event:Event|null;
   frame?:Setup["frame"];replay?:Record<string,unknown>;instrument?:Record<string,string>};
 export type AgentStep={text:string;receipt:string;consulted:Record<string,string>};
 export type Scope={name:string;run:string;lock:string;policy:string;budget:Budget};
-export const clock=()=>{
-  const child=spawn(python,[join(root,"clock_host.py")],{cwd:repo,env:pythonEnv,stdio:["pipe","pipe","pipe"]});
+export const clock=(worker:"clock_host.py"|"practice_host.py"="clock_host.py")=>{
+  const child=spawn(python,[join(root,worker)],{cwd:repo,env:pythonEnv,stdio:["pipe","pipe","pipe"]});
   const done=once(child,"close");
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   let stderr="",busy=false;
@@ -48,6 +48,8 @@ export const clock=()=>{
   const key=(p:Point)=>({asOf:p.now,event:p.event?.id});
   return {close,binding:()=>call("binding"),open:(range:Range,resume=false):Promise<Point>=>call("open",{...range,resume}),
     async guard(p:Point){ensure(await call("guard",{asOf:p.now})===p.proof,"State changed");},
+    review:(day:number)=>call("review",{day}),
+    reviewTool:(day:number,job:object)=>call("reviewTool",{day,job}),
     tool:(p:Point,job:object)=>call("tool",{...key(p),job}),
     answer:(p:Point,data:AgentStep)=>call("answer",{...key(p),...data}),
     finish:(p:Point)=>call("finish",{asOf:p.now})};
@@ -57,7 +59,8 @@ export const dayOf=(t:number)=>Math.floor(t/86400)*86400;
 export const tradePacket=(p:Point,correction?:object)=>({guide:trading,packet:{
   stage:"historical_projection",instrument:p.instrument,replay:p.replay,...correction && {correction}}});
 
-export async function step(h:Clock,plan:Scope,p:Point,name:string,round:number,prior:LessonReceipt[]){
+export async function step(h:Clock,plan:Scope,p:Point,name:string,round:number,prior:LessonReceipt[],
+    packet:typeof tradePacket=tradePacket){
   const {event,frame}=p;
   ensure(event && event.at===p.now && frame && frame.market.asOf===p.now && frame.version===plan.policy,
     "No decision at cutoff");
@@ -81,7 +84,7 @@ export async function step(h:Clock,plan:Scope,p:Point,name:string,round:number,p
   for(let attempt=0;attempt<5;attempt++){
     const path=directory(name+"-"+attempt);
     const inquiry=dialogue(s,point,prior,{guard:()=>h.guard(p),market:job=>h.tool(p,job)},path,plan.budget,spent);
-    const r=await inquiry.run(tradePacket(p,correction));
+    const r=await inquiry.run(packet(p,correction));
     await inquiry.guard();
     const data:AgentStep={text:r.text,receipt:r.summary.response,consulted:r.consulted};
     const {result,point:next}=await h.answer(p,data);

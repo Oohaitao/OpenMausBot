@@ -33,6 +33,8 @@ def public(item):
 
 
 def wake_info(alarm):
+    if hasattr(alarm,"wire"):
+        return alarm.wire
     if not alarm:
         return None
     return dict(at=iso(alarm.due), **(export(alarm) if alarm.field else {}))
@@ -157,7 +159,7 @@ class Patrol(Session):
             request["plan"]=plan
         at=self.now
         trigger=self.event.copy()
-        ok=super().decide(key,request,receipt)
+        ok=super().decide(key,self.instruction(request),receipt)
         require(ok,"STALE_RECEIPT")
         if action in ("pass","observe"):
             self.advance(None)
@@ -176,6 +178,9 @@ class Patrol(Session):
             self.event["id"]=digest([self.chain,self.now,self.event["kind"],self.event["patrol"]])
         require(self.now>at or action=="cancel","STALLED_CLOCK")
         return trigger
+
+    def instruction(self,request):
+        return request
 
     def advance(self, alarm, manual=None, *, first=False):
         self.alarm=alarm

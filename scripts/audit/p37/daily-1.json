@@ -1,0 +1,53 @@
+{
+  "name": "daily-1",
+  "row": "P3.7-03",
+  "run": "90b2b338fa215789a35ac9abcb9596857ab31bd86715e40451fd9d2dc4aee99d",
+  "guide": "2bacb3ced9e0703fd4257c10193c4b76fc9f290d0dc8ee6586b0814267dbca35",
+  "files": {
+    "access.py": "bd93d47efdefdd05dcf0e64f324c7368b5e13708f7e1b119f78d1e582d2d741f",
+    "entry.ts": "0dcedc604def6af37f2a8fc607a3c5e7225e7a3ec6c3c9f4aaa9cbefe9528b94",
+    "memory.ts": "5b6c95a0e91dee5c5fd6a15d6a09356a733d260289f9f120eea9ecb7c1987bfd",
+    "daily.py": "6eb06b22886c5c0fb31c164b57e275da833995d8b399418c15508ad00f921943",
+    "practice_host.py": "e6b4aaca0201679f55c0c2e65130d29624d4bdbe0c9bbfb83c8318686d3b0dd4",
+    "clock_host.py": "7e3f94ee94556ea8832c87aaf5771b915279d72b1b63784237158706ecaedb10",
+    "clock.ts": "b8a3cba77961e533815b9bece49fba465bd82c6d0dd4acc1c94a1fb7a6929cd3",
+    "coverage.json": "ff89a6523105a238f101dcdde7dfb9eb462a42ce4d702dd41a7cc90fe14bf335",
+    "coverage_grid.py": "40059f22bd5f0da1b53cf117ee26978d4274ca3dc7aafebb8e93adcd5383fa7a",
+    "registration.json": "f17084729662f6cbd08b388f775a0d7a6a0072e00bcc876f22c3b5782aa6a330",
+    "increment-1.json": "5ab12e3561da9b765d4c66ca195b2556ad7f6cef80c6fbbf8b058395f0b66817",
+    "../p36/plans.py": "8040a7a29ccee56dea66690580b695da083cc3cc33a29303389f9c98f606b751",
+    "../p36/contract.json": "f31866f267ab44e40c4b3e99691af2a1f376db68d26c7bb1af801eca9ffdc76a"
+  },
+  "decisions": {
+    "scope": "Every admitted minute on the locked grid including the appended date. Separate paths at each gap. No score for sealed days.",
+    "sequence": "One primary and one full repeat per available day, each followed by the lead's own review. Stop after two regardless of outcome. Then continue the primary only.",
+    "memory": "Start with no earlier exercises. Only verified private provisional principles from preceding completed reviews of this run. No earlier answers in a trading packet.",
+    "cadence": "Each minute and patrol checked. Only the lead's explicit, conditional, flat watch can span quiet patrols. Never sign a new decision in code.",
+    "evaluate": "Compare common patrols and event cutoffs. Record actual changes separately from method attribution, path dependence, fees, slippage, drawdown and unresolved funding.",
+    "failure": "Save each rejection. Only correct an explicit denial at the same cutoff. Never resubmit unknown outcomes."
+  },
+  "policy": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "route": {
+    "driver": "openai-compat",
+    "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+    "model": "gpt-6.3-astra",
+    "effort": "provider_default",
+    "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+    "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+    "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+  },
+  "lock": "32409c78ef07ac5a1f91a8200b8c5b69c2ce2f6356321b8a2a2788c93d3cdb50",
+  "rounds": 2,
+  "budget": {
+    "calls": 45,
+    "tokens": 1400000,
+    "timeoutMs": 290000,
+    "output": 2500
+  },
+  "reviewBudget": {
+    "calls": 30,
+    "tokens": 5500000,
+    "timeoutMs": 290000,
+    "output": 4500
+  }
+}
