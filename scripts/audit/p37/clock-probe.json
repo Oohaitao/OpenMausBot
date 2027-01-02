@@ -1,0 +1,49 @@
+{
+  "name": "clock-probe",
+  "row": "P3.7-02",
+  "run": "670f26df1ff1eb72c906de81ee01116f191949fde027344a8fe80929f261a5fd",
+  "ranges": [
+    {
+      "start": 1796252400,
+      "end": 1796256000
+    },
+    {
+      "start": 1796256000,
+      "end": 1796259600
+    }
+  ],
+  "policy": "92b0ddd4b2fcb7de8e63e2059a9782a3038c9a60b6894cbbcd87a143e12a1904",
+  "lock": "32409c78ef07ac5a1f91a8200b8c5b69c2ce2f6356321b8a2a2788c93d3cdb50",
+  "route": {
+    "driver": "openai-compat",
+    "instance": "6a10197ca350bfaa77811ba9d410a69e6fee05f09be9029f1265a9deea52bdb4",
+    "model": "gpt-6.3-astra",
+    "effort": "provider_default",
+    "identity": "f9a530942765abfd7e1bc50d0f96e57f887987bd27bbcfc32d972ebf9105bd0b",
+    "settings": "2ea122396cbc919428def7565614488496bd1e6767bfa99f493077e2c3957e58",
+    "endpoint": "6590ed3e13f1a5e033c976698a6e2731eae76511b8c658aeeb0bd60cab7264d9"
+  },
+  "guide": "5c74f85e45fc8e3a23b6bfb98d4b75902e7dddb7d9bfdf065c9324cac0af2977",
+  "files": {
+    "clock.ts": "4dedf9cb767129083e8938409cde499200b5909ee50786489fa0c4e053d58fba",
+    "entry.ts": "0dcedc604def6af37f2a8fc607a3c5e7225e7a3ec6c3c9f4aaa9cbefe9528b94",
+    "access.py": "bd93d47efdefdd05dcf0e64f324c7368b5e13708f7e1b119f78d1e582d2d741f",
+    "daily.py": "d95f8d4688a16ac64b587c5932a638b893012935237c6038c1d8bc2c5ca0d122",
+    "clock_host.py": "e7b855684bd407fe3c28f237faeb998df1400c326c640d5e2e827a027b2331aa",
+    "coverage_grid.py": "40059f22bd5f0da1b53cf117ee26978d4274ca3dc7aafebb8e93adcd5383fa7a",
+    "coverage.json": "ff89a6523105a238f101dcdde7dfb9eb462a42ce4d702dd41a7cc90fe14bf335",
+    "registration.json": "f17084729662f6cbd08b388f775a0d7a6a0072e00bcc876f22c3b5782aa6a330",
+    "increment-1.json": "5ab12e3561da9b765d4c66ca195b2556ad7f6cef80c6fbbf8b058395f0b66817",
+    "memory.ts": "5b6c95a0e91dee5c5fd6a15d6a09356a733d260289f9f120eea9ecb7c1987bfd",
+    "../p36/plans.py": "8040a7a29ccee56dea66690580b695da083cc3cc33a29303389f9c98f606b751",
+    "../p36/contract.json": "f31866f267ab44e40c4b3e99691af2a1f376db68d26c7bb1af801eca9ffdc76a"
+  },
+  "prior": [],
+  "budget": {
+    "calls": 40,
+    "tokens": 850000,
+    "timeoutMs": 240000,
+    "output": 2600
+  },
+  "handling": "Eight UTC patrols, all intraperiod wakes. Restart after the second sealed decision. No memory write or trade requirement. No scoring."
+}
